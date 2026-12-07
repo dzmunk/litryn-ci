@@ -1,0 +1,15 @@
+/* The style bar: the paragraph's style, its override count and its menu on one row. */
+.style-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+}
+.style-bar > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.style-bar__count {
+    flex: 0 0 auto;
+    font-size: var(--fs-xs);
+    color: var(--c-accent);
+}

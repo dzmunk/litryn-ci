@@ -1,0 +1,17 @@
+.kit-provenance {
+    width: var(--icon-xs);
+    height: var(--icon-xs);
+    min-height: 0;
+    padding: 0;
+    border: var(--line-width) solid var(--c-fg-3);
+    border-radius: 50%;
+    background: transparent;
+}
+.kit-provenance[data-origin='overridden'] {
+    border-color: var(--c-accent);
+    background: var(--c-accent);
+}
+.kit-provenance[data-origin='inherited'] {
+    border-color: var(--c-fg-3);
+    background: linear-gradient(90deg, var(--c-fg-3) 50%, transparent 50%);
+}

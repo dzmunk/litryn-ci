@@ -1,0 +1,342 @@
+if(LITRYN_BUILD_TEXT_DISPLAY)
+    add_library(litryn_native_inspection STATIC src/native_inspection.c src/native_inspection_packet.c src/native_edit.c)
+    add_library(litryn::native_inspection ALIAS litryn_native_inspection)
+    target_link_libraries(litryn_native_inspection PUBLIC litryn::core)
+    litryn_configure_target(litryn_native_inspection)
+    if(NOT LITRYN_BUILD_GLYPH_GEOMETRY)
+        message(FATAL_ERROR "TEXT_DISPLAY requires GLYPH_GEOMETRY")
+    endif()
+    add_library(litryn_text_display STATIC
+        src/font_resources.c src/text_display.c src/text_layout.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/native_edit_capture.c src/native_gap.c)
+    add_library(litryn::text_display ALIAS litryn_text_display)
+    target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
+    litryn_configure_target(litryn_text_display)
+    if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        target_link_libraries(litryn_text_display PUBLIC litryn::paragraph_optimizer)
+        target_compile_definitions(litryn_text_display PUBLIC LITRYN_TEXT_OPTIMIZER=1)
+        if(LITRYN_BUILD_HYPHENATION_LIANG)
+            target_link_libraries(litryn_text_display PUBLIC litryn::hyphenation_liang)
+            target_compile_definitions(litryn_text_display PUBLIC LITRYN_TEXT_LIANG=1)
+        endif()
+    endif()
+    if(LITRYN_BUILD_TESTS)
+        if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+            add_executable(litryn_prose_fitting_tests tests/test_paragraph_optimizer.c tests/test_allocator.c)
+            target_include_directories(litryn_prose_fitting_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            target_link_libraries(litryn_prose_fitting_tests PRIVATE litryn::text_display)
+            target_compile_definitions(litryn_prose_fitting_tests PRIVATE LITRYN_TEST_PROSE_FITTING=1)
+            litryn_configure_target(litryn_prose_fitting_tests)
+            add_test(NAME litryn.composition_fitting_certificates COMMAND litryn_prose_fitting_tests --fitting)
+            set_tests_properties(litryn.composition_fitting_certificates PROPERTIES LABELS "text_display;paragraph_optimizer;witness")
+        endif()
+        add_executable(litryn_composition_policy_tests tests/test_composition_policy.c)
+        target_include_directories(litryn_composition_policy_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_composition_policy_tests PRIVATE litryn::text_display)
+        litryn_configure_target(litryn_composition_policy_tests)
+        add_test(NAME litryn.composition_policy COMMAND litryn_composition_policy_tests)
+        set_tests_properties(litryn.composition_policy PROPERTIES LABELS "text_display;paragraph_optimizer;witness")
+        add_executable(litryn_native_navigation_tests tests/test_native_navigation.c tests/test_allocator.c)
+        target_include_directories(litryn_native_navigation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_native_navigation_tests PRIVATE litryn::native_inspection)
+        litryn_configure_target(litryn_native_navigation_tests)
+        add_test(NAME litryn.native_navigation COMMAND litryn_native_navigation_tests)
+        set_tests_properties(litryn.native_navigation PROPERTIES LABELS "text_display;editor" TIMEOUT 60)
+        add_executable(litryn_native_edit_tests tests/test_native_edit.c tests/test_allocator.c)
+        target_include_directories(litryn_native_edit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_native_edit_tests PRIVATE litryn::native_inspection)
+        litryn_configure_target(litryn_native_edit_tests)
+        add_test(NAME litryn.native_edit COMMAND litryn_native_edit_tests)
+        set_tests_properties(litryn.native_edit PROPERTIES LABELS "text_display;editor" TIMEOUT 60)
+        add_executable(litryn_run_sort_tests tests/test_run_sort.c tests/test_allocator.c)
+        target_include_directories(litryn_run_sort_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_run_sort_tests PRIVATE litryn::native_inspection)
+        litryn_configure_target(litryn_run_sort_tests)
+        add_test(NAME litryn.run_sort COMMAND litryn_run_sort_tests)
+        set_tests_properties(litryn.run_sort PROPERTIES LABELS "text_display;editor" TIMEOUT 60)
+        add_executable(litryn_native_inspection_tests tests/test_native_inspection.c tests/test_allocator.c)
+        target_include_directories(litryn_native_inspection_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_native_inspection_tests PRIVATE litryn::native_inspection)
+        litryn_configure_target(litryn_native_inspection_tests)
+        add_test(NAME litryn.native_inspection COMMAND litryn_native_inspection_tests)
+        set_tests_properties(litryn.native_inspection PROPERTIES LABELS "text_display" TIMEOUT 60)
+        set(LITRYN_INSPECTION_ASSETS "" CACHE PATH "Optional compiled read-only Wasm assets for parity CTest")
+        if(LITRYN_INSPECTION_ASSETS AND NOT EMSCRIPTEN)
+            find_program(LITRYN_NODE_EXECUTABLE node REQUIRED)
+            if(NOT EXISTS "${LITRYN_INSPECTION_ASSETS}/litryn_inspection.json")
+                message(FATAL_ERROR "Build the inspection asset pair before selecting parity tests")
+            endif()
+            add_test(NAME litryn.native_input COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_input.mjs")
+            set_tests_properties(litryn.native_input PROPERTIES LABELS "editor;integration"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
+            add_test(NAME litryn.native_edit_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_edit_wasm.mjs"
+                "$<TARGET_FILE:litryn_native_edit_tests>" "${LITRYN_INSPECTION_ASSETS}" "$<TARGET_FILE:litryn_native_navigation_tests>")
+            set_tests_properties(litryn.native_edit_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+            add_test(NAME litryn.native_inspection_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_inspection_wasm.mjs"
+                "$<TARGET_FILE:litryn_native_inspection_tests>" "${LITRYN_INSPECTION_ASSETS}")
+            set_tests_properties(litryn.native_inspection_wasm PROPERTIES LABELS "text_display;integration" TIMEOUT 60)
+        endif()
+        add_executable(litryn_text_display_tests tests/test_glyph_geometry.c tests/test_allocator.c)
+        target_compile_definitions(litryn_text_display_tests PRIVATE LITRYN_TEST_TEXT_DISPLAY)
+        target_include_directories(litryn_text_display_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(litryn_text_display_tests PRIVATE litryn::text_display)
+        litryn_configure_target(litryn_text_display_tests)
+        add_test(NAME litryn.text_display COMMAND litryn_text_display_tests)
+        set_tests_properties(litryn.text_display PROPERTIES LABELS "text_display;glyph_geometry" TIMEOUT 120)
+    endif()
+    if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
+        add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c)
+        add_library(litryn::text_svg ALIAS litryn_text_svg)
+        target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz PRIVATE litryn_harfbuzz_dependency)
+        litryn_configure_target(litryn_text_svg)
+    endif()
+endif()
+if(LITRYN_BUILD_NATIVE_PUBLICATION)
+    if(NOT LITRYN_BUILD_TEXT_DISPLAY OR NOT LITRYN_BUILD_HARFBUZZ_ADAPTER OR NOT LITRYN_BUILD_LUAJIT)
+        message(FATAL_ERROR "NATIVE_PUBLICATION requires TEXT_DISPLAY, HARFBUZZ_ADAPTER and LUAJIT")
+    endif()
+endif()
+if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
+    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c cli/native_policy.c
+        cli/document_literals.c cli/font_catalogue.c)
+    if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        target_sources(litryn_live_session PRIVATE cli/native_publication.c cli/publication_compile.c)
+    endif()
+    target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
+    target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)
+    if(LITRYN_BUILD_RASTER_PNG)
+        target_link_libraries(litryn_live_session PUBLIC litryn_raster_image)
+        target_compile_definitions(litryn_live_session PUBLIC LITRYN_NATIVE_RASTER=1)
+    else()
+        target_compile_definitions(litryn_live_session PUBLIC LITRYN_NATIVE_RASTER=0)
+    endif()
+endif()
+if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
+    add_executable(litryn_native_paint_tests tests/test_native_paint.c tests/test_allocator.c)
+    target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(litryn_native_paint_tests PRIVATE litryn::text_svg litryn::luajit)
+    if(LITRYN_BUILD_HYPHENATION_LIANG AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        litryn_test_hyphenation_packs(litryn_native_paint_tests)
+    endif()
+    if(LITRYN_BUILD_EDITOR)
+        target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_EDITOR)
+        target_link_libraries(litryn_native_paint_tests PRIVATE litryn_live_session)
+        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+    endif()
+    if(LITRYN_BUILD_RASTER_PNG)
+        # PNG fixtures as seeds and the TIFF fixtures (Tests.cmake), whose PDF samples are read
+        # back.
+        target_include_directories(litryn_native_paint_tests PRIVATE
+            "${CMAKE_CURRENT_BINARY_DIR}/png-seeds" "${CMAKE_CURRENT_BINARY_DIR}/tiff-fixtures")
+    endif()
+    litryn_configure_target(litryn_native_paint_tests)
+    add_test(NAME litryn.native_paint COMMAND litryn_native_paint_tests)
+    if(LITRYN_BUILD_EDITOR)
+        add_test(NAME litryn.native_edit_retries COMMAND litryn_native_paint_tests --edit-retries)
+    endif()
+    # White-box boundary checks compile the actual file-local writer, without a
+    # production test API or a second decimal implementation.
+    add_executable(litryn_svg_integer_tests tests/test_svg_integer.c tests/test_allocator.c)
+    target_include_directories(litryn_svg_integer_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_svg_integer_tests PRIVATE litryn::text_svg litryn_harfbuzz_dependency)
+    litryn_configure_target(litryn_svg_integer_tests)
+    add_test(NAME litryn.svg_integer COMMAND litryn_svg_integer_tests)
+    set_tests_properties(litryn.svg_integer PROPERTIES LABELS "text_display;harfbuzz;integration")
+    if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND LITRYN_BUILD_HYPHENATION_LIANG)
+        add_test(NAME litryn.composition_reconstructed_space COMMAND litryn_native_paint_tests --reconstruction-space)
+        set_tests_properties(litryn.composition_reconstructed_space PROPERTIES LABELS "text_display;paragraph_optimizer;integration")
+        add_test(NAME litryn.composition_profiles_auto COMMAND litryn_native_paint_tests --profiles-auto)
+        set_tests_properties(litryn.composition_profiles_auto PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 180)
+        add_test(NAME litryn.composition_profiles COMMAND litryn_native_paint_tests --profiles)
+        set_tests_properties(litryn.composition_profiles PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 180)
+        if(LITRYN_BUILD_EDITOR)
+            add_test(NAME litryn.composition_publication COMMAND litryn_native_paint_tests --composition-publication)
+            set_tests_properties(litryn.composition_publication PROPERTIES LABELS "text_display;editor;runtime;integration" TIMEOUT 180)
+        endif()
+        add_test(NAME litryn.automatic_hyphenation_pipeline COMMAND litryn_native_paint_tests --hyphenation)
+        set_tests_properties(litryn.automatic_hyphenation_pipeline PROPERTIES LABELS "text_display;editor;hyphenation;integration" TIMEOUT 180)
+    endif()
+    if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        if(LITRYN_BUILD_EDITOR)
+            # Each subject's publication session cases in shards, as its session cases (each well
+            # under its timeout in the Wasm tree), as subject:shards; each subject's check proves
+            # its shards take every case once.
+            foreach(entry typography:1 paragraphs:2 scopes:2 tables:1 publication:1 blocks:3
+                    objects:1 frames:1)
+                string(REPLACE ":" ";" entry "${entry}")
+                list(GET entry 0 subject)
+                list(GET entry 1 shards)
+                foreach(shard RANGE 1 ${shards})
+                    add_test(NAME litryn.publication_session.${subject}.${shard}
+                        COMMAND litryn_editor_session_${subject}_tests --publication
+                            --shard ${shard}/${shards})
+                    set_tests_properties(litryn.publication_session.${subject}.${shard} PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display" TIMEOUT 180)
+                endforeach()
+                add_test(NAME litryn.publication_session.${subject}.shards
+                    COMMAND litryn_editor_session_${subject}_tests --publication
+                        --check-shards ${shards})
+                set_tests_properties(litryn.publication_session.${subject}.shards PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display")
+            endforeach()
+            # A warm sections publication with every allocation failing in turn: apart from
+            # publication_session, whose time it would double under sanitizers.
+            add_test(NAME litryn.sections_allocation_failures COMMAND litryn_editor_session_publication_tests --sections-allocation-failures)
+            set_tests_properties(litryn.sections_allocation_failures PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display" TIMEOUT 600)
+            add_test(NAME litryn.native_scene COMMAND litryn_native_paint_tests --scene)
+            set_tests_properties(litryn.native_scene PROPERTIES LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 180)
+        endif()
+        add_test(NAME litryn.frame_composition COMMAND litryn_native_paint_tests --frames)
+        set_tests_properties(litryn.frame_composition PROPERTIES LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 180)
+        add_test(NAME litryn.paragraph_plan_reuse COMMAND litryn_native_paint_tests --plan-reuse)
+        set_tests_properties(litryn.paragraph_plan_reuse PROPERTIES LABELS "text_display;runtime;paragraph_optimizer;integration" TIMEOUT 180)
+    endif()
+    add_test(NAME litryn.composition_pipeline COMMAND litryn_native_paint_tests --composition)
+    set_tests_properties(litryn.composition_pipeline PROPERTIES LABELS "text_display;runtime;paragraph_optimizer;integration" TIMEOUT 180)
+    if(LITRYN_BUILD_EDITOR AND LITRYN_INSPECTION_ASSETS AND NOT EMSCRIPTEN)
+        add_test(NAME litryn.native_packet_wrapping COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet.mjs" "$<TARGET_FILE:litryn_native_paint_tests>")
+        set_tests_properties(litryn.native_packet_wrapping PROPERTIES LABELS "text_display;editor;integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
+        add_test(NAME litryn.native_word_capture_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_word_capture_wasm.mjs"
+            "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}")
+        add_test(NAME litryn.profiles_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
+            "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --profiles-packet)
+        set_tests_properties(litryn.profiles_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+        if(TARGET litryn_hyphenation_liang AND TARGET litryn_paragraph_optimizer)
+            add_test(NAME litryn.hyphenation_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
+                "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --hyphenation-packet)
+            set_tests_properties(litryn.hyphenation_wasm PROPERTIES LABELS "text_display;editor;hyphenation;integration" TIMEOUT 60)
+        endif()
+        add_test(NAME litryn.composition_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
+            "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --composition-packet)
+        set_tests_properties(litryn.composition_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+        if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+            add_test(NAME litryn.optimized_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
+                "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --optimized-packet)
+            set_tests_properties(litryn.optimized_wasm PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 60)
+        endif()
+        add_test(NAME litryn.native_page_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_word_capture_wasm.mjs"
+            "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --page-packet)
+        set_tests_properties(litryn.native_page_wasm PROPERTIES LABELS "text_display;integration")
+        set_tests_properties(litryn.native_word_capture_wasm PROPERTIES
+            LABELS "text_display;editor;integration" TIMEOUT 60)
+    endif()
+    # Bundled examples compose and export through the public command.
+    if(LITRYN_BUILD_EDITOR AND TARGET litryn)
+        foreach(example generated-report native-text-preview headings literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue multilingual thai-line-breaking)
+            set(evaluate "")
+            if(example MATCHES "^(native-text-preview|exact-decimals|declared-commands|extension-authority|generated-report)$")
+                set(evaluate --evaluate)
+            endif()
+            set(example_output "${CMAKE_CURRENT_BINARY_DIR}/compile-example-${example}.pdf")
+            if(EMSCRIPTEN)
+                # The test executable owns a virtual filesystem, not the host build tree.
+                set(example_output "/compile-example-${example}.pdf")
+            endif()
+            add_test(NAME litryn.compile_example_${example} COMMAND litryn compile
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/${example}.litryn"
+                -o "${example_output}"
+                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos" ${evaluate})
+            set_tests_properties(litryn.compile_example_${example} PROPERTIES
+                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
+        endforeach()
+        if(NOT EMSCRIPTEN)
+            # Independent evidence: reads what `litryn compile` writes, with no engine code but
+            # core's inflater (pdf.h, held to zlib by its own test) for image samples.
+            add_executable(litryn_composition_output_tests tests/test_composition_output.c)
+            target_compile_definitions(litryn_composition_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            target_include_directories(litryn_composition_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            # sqrt: a call, not a folded constant, where nothing optimizes (Clang Debug).
+            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core m)
+            litryn_configure_target(litryn_composition_output_tests)
+            # In shards, each its own process and folder: the three slowest cases one a shard, the
+            # rest round-robin over the others (test_composition_output.c's case table).
+            set(LITRYN_COMPOSITION_OUTPUT_SHARDS 10)
+            foreach(shard RANGE 1 ${LITRYN_COMPOSITION_OUTPUT_SHARDS})
+                add_test(NAME litryn.composition_output.${shard} COMMAND litryn_composition_output_tests
+                    "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${CMAKE_CURRENT_BINARY_DIR}/composition-output"
+                    --shard ${shard}/${LITRYN_COMPOSITION_OUTPUT_SHARDS})
+                set_tests_properties(litryn.composition_output.${shard} PROPERTIES
+                    LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 120)
+            endforeach()
+            # PDF/X-4 output holds each rule its writer claims, each with a negative control,
+            # and refuses what X-4 cannot take, located (OUTPUT "PDF/X-4").
+            add_executable(litryn_pdfx_output_tests tests/test_pdfx_output.c)
+            target_compile_definitions(litryn_pdfx_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            target_include_directories(litryn_pdfx_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            target_link_libraries(litryn_pdfx_output_tests PRIVATE litryn::core)
+            litryn_configure_target(litryn_pdfx_output_tests)
+            add_test(NAME litryn.pdfx_output COMMAND litryn_pdfx_output_tests
+                "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pdfx-output")
+            set_tests_properties(litryn.pdfx_output PROPERTIES
+                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 120)
+            # A table built in Lua is the same table written in source, PDF and facts alike.
+            add_executable(litryn_generated_tables_tests tests/test_generated_tables.c)
+            target_compile_definitions(litryn_generated_tables_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            litryn_configure_target(litryn_generated_tables_tests)
+            add_test(NAME litryn.generated_tables COMMAND litryn_generated_tables_tests
+                "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+            set_tests_properties(litryn.generated_tables PROPERTIES
+                LABELS "text_display;runtime;luajit;integration" TIMEOUT 300)
+        endif()
+        # Maths compiles with the release's maths face, the build's own, added to its faces
+        # (LANGUAGE §7).
+        set(maths_output "${CMAKE_CURRENT_BINARY_DIR}/compile-example-maths.pdf")
+        if(EMSCRIPTEN)
+            set(maths_output "/compile-example-maths.pdf")
+        endif()
+        add_test(NAME litryn.compile_example_maths COMMAND litryn compile
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/maths.litryn" -o "${maths_output}"
+            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
+        set_tests_properties(litryn.compile_example_maths PROPERTIES
+            LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
+        # The editorial publication compiles from its own directory, with its declared images.
+        set(editorial_output "${CMAKE_CURRENT_BINARY_DIR}/compile-example-editorial-publication.pdf")
+        if(EMSCRIPTEN)
+            set(editorial_output "/compile-example-editorial-publication.pdf")
+        endif()
+        add_test(NAME litryn.compile_example_editorial_publication COMMAND litryn compile
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/editorial-publication/publication.litryn"
+            -o "${editorial_output}"
+            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
+        set_tests_properties(litryn.compile_example_editorial_publication PROPERTIES
+            LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
+        # Starter files are ordinary documents: they compile with nothing but the files their
+        # images name, beside them, in a build tree or virtual filesystem alike, and with no
+        # warning: a new document opens clean.
+        foreach(starter blank report fixed-page editorial)
+            set(starter_output "${CMAKE_CURRENT_BINARY_DIR}/compile-starter-${starter}.pdf")
+            if(EMSCRIPTEN)
+                set(starter_output "/compile-starter-${starter}.pdf")
+            endif()
+            add_test(NAME litryn.compile_starter_${starter} COMMAND litryn compile
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/starters/${starter}.litryn"
+                -o "${starter_output}"
+                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
+            set_tests_properties(litryn.compile_starter_${starter} PROPERTIES
+                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60
+                FAIL_REGULAR_EXPRESSION "warning:")
+        endforeach()
+    endif()
+    set_tests_properties(litryn.native_paint PROPERTIES LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 180)
+    if(LITRYN_BUILD_EDITOR)
+        set_tests_properties(litryn.native_edit_retries PROPERTIES LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 180)
+    endif()
+endif()
+if(LITRYN_BUILD_TEXT_DISPLAY AND LITRYN_BUILD_TESTS)
+    add_executable(litryn_font_resource_tests tests/test_font_resources.c tests/test_allocator.c)
+    target_include_directories(litryn_font_resource_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_font_resource_tests PRIVATE litryn::text_display)
+    litryn_configure_target(litryn_font_resource_tests)
+    add_test(NAME litryn.font_resources COMMAND litryn_font_resource_tests)
+    set_tests_properties(litryn.font_resources PROPERTIES LABELS "text_display" TIMEOUT 30)
+endif()
