@@ -299,6 +299,7 @@ static bool justification_ranges(void)
         litryn_composition_spec again = litryn_composition_defaults();
         again.justify = s->justify;
         again.placement = s->placement;
+        litryn_composition_settle(&again);
         for (litryn_composition_field k = LITRYN_COMPOSITION_WORD_SPACING_MIN;
              k <= LITRYN_COMPOSITION_LETTER_SPACING_MAX; ++k)
         {
@@ -491,19 +492,14 @@ static bool scoring_values(void)
         litryn_composition_resolution r;
         CHECK(litryn_composition_resolve(a, f.source, id, f.authored, NULL, &r) == LITRYN_OK &&
               r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED);
+        /* Unwritten, a hyphen costs 5 in ragged text (TEXT_COMPOSITION "Scoring"). */
         for (size_t j = 0; j < 2; ++j)
         {
-            CHECK(r.spec.scoring[j] == (i == j   ? 12345u
-                                        : j == 0 ? 10u
-                                                 : LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET));
+            CHECK(r.spec.scoring[j] == (i == j ? 12345u : j == 0 ? 10u : 5u));
         }
-        /* Unwritten, a hyphen costs 5 in ragged text and 50 in justified (TEXT_COMPOSITION
-         * "Scoring"). */
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 5u) &&
+        CHECK(r.spec.hyphen_penalty_written == (i == 1) &&
               litryn_composition_value(&r.spec, LITRYN_COMPOSITION_AUTOMATIC_PENALTY) ==
                   (i == 1 ? 12345 : 5));
-        r.spec.justify = true;
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 50u));
         const size_t field = LITRYN_COMPOSITION_LINE_PENALTY + i;
         CHECK((r.specified & (1u << field)) && r.origins[field].length == 5 &&
               !memcmp(text + r.origins[field].start, "12345", 5));
@@ -519,6 +515,67 @@ static bool scoring_values(void)
                 false, 0, 0));
         }
     }
+
+    /* An unwritten penalty follows the alignment wherever it is set, before or after; a written
+     * one is kept: 50 justified, 5 otherwise. */
+    static const struct
+    {
+        const char *text;
+        unsigned penalty;
+        bool written;
+    } settled[] = {
+        {"\\style(basic,align:justify)\n\\document(style:basic)\nText", 50, false},
+        {"\\style(basic,align:center-justify)\n\\document(style:basic)\nText", 50, false},
+        {"\\style(basic,align:center)\n\\document(style:basic)\nText", 5, false},
+        {"\\style(base,align:justify)\n\\style(basic,base:base,align:end)\n"
+         "\\document(style:basic)\nText",
+         5, false},
+        {"\\style(base,scoring:(auto-hyphen-penalty:7))\n\\style(basic,base:base,align:justify)\n"
+         "\\document(style:basic)\nText",
+         7, true},
+        {"\\style(basic,align:justify,scoring:(auto-hyphen-penalty:0))\n\\document(style:basic)\n"
+         "Text",
+         0, true}};
+
+    for (size_t i = 0; i < sizeof(settled) / sizeof(*settled); ++i)
+    {
+        fixture f = {0};
+        const litryn_allocator a = litryn_allocator_system();
+        const litryn_source_id id = {91};
+        const char *text = settled[i].text;
+        CHECK(litryn_source_create(a, text, strlen(text), &f.source) == LITRYN_OK);
+        CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
+        CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
+        CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
+        litryn_composition_resolution r;
+        CHECK(litryn_composition_resolve(a, f.source, id, f.authored, NULL, &r) == LITRYN_OK &&
+              r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED);
+        CHECK(r.spec.scoring[1] == settled[i].penalty &&
+              r.spec.hyphen_penalty_written == settled[i].written &&
+              !(r.specified & (1u << LITRYN_COMPOSITION_AUTOMATIC_PENALTY)) == !settled[i].written);
+        destroy(&f);
+    }
+    /* The typed setters settle alike: justified 50, a written 9 kept through a later alignment. */
+    litryn_composition_spec spec = litryn_composition_defaults();
+    CHECK(spec.scoring[1] == 5 && !spec.hyphen_penalty_written);
+    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_ALIGNMENT, 1) ==
+              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          spec.scoring[1] == 50);
+    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_ALIGNMENT, 0) ==
+              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          spec.scoring[1] == 5);
+    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_AUTOMATIC_PENALTY, 9) ==
+              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          spec.hyphen_penalty_written);
+    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_ALIGNMENT, 1) ==
+              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          spec.scoring[1] == 9);
+    litryn_composition_spec made = litryn_composition_defaults();
+    CHECK(litryn_composition_apply(&made, "align", (const unsigned char *)"justify", 7, NULL) ==
+              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          made.scoring[1] == 50 && !made.hyphen_penalty_written);
     CHECK(composition_case("\\style(basic,policy:prose-v1)\n\\document(style:basic)\nText",
                            LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, false, false, 0, 0));
     CHECK(composition_case(
@@ -1106,7 +1163,7 @@ static bool composition_scopes(void)
     CHECK(r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && r.spec.hyphenation &&
           LITRYN_RANGE_STRETCH(r.spec.word_spacing) == 20 &&
           LITRYN_RANGE_SHRINK(r.spec.word_spacing) == 20 && r.spec.scoring[0] == 10 &&
-          litryn_composition_hyphen_penalty(&r.spec) == 50);
+          r.spec.scoring[1] == 50);
     CHECK(r.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_WORD_SPACING_MIN] == LITRYN_COMPOSITION_ENGINE_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_AUTOMATIC_PENALTY] == LITRYN_COMPOSITION_ENGINE_SCOPE);

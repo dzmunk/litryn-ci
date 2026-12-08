@@ -306,7 +306,7 @@ static litryn_result hyphenate_zone(const composition_context *c, size_t pi,
  * justified, a first pass without automatic hyphens. */
 static litryn_paragraph_scoring paragraph_scoring(const litryn_composition_spec *p)
 {
-    const litryn_u64 hyphen = litryn_composition_hyphen_penalty(p);
+    const litryn_u64 hyphen = p->scoring[1];
     return (litryn_paragraph_scoring){.line_penalty = p->scoring[0],
                                       .authored_discretionary_penalty = (litryn_u32)hyphen,
                                       .automatic_hyphenation_penalty = (litryn_u32)hyphen,

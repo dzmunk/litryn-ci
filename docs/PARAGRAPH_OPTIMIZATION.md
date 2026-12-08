@@ -742,6 +742,26 @@ measures (justified lines; word spacing against its desired width):
 Both set the same two hyphens (`Noth-`, `apolo-`); a line's hyphen ends 380pt from the page's
 edge, against TeX's 379.99pt, and an opening quotation mark after the indent stands at it (72pt,
 TeX 71.93pt).
+
+Scaling first also distorts glyphs as TeX does. A line's glyph scale, measured from each word's
+width in the PDF against its width shaped by HarfBuzz at the natural size (TeX's 12pt being
+11.955 PDF points), is in LuaLaTeX exactly ±2.0% on every line whose spaces leave their natural
+width, and within 2.2% of natural spacing on the other 13 of 32: TeX scales first. Sharing each
+adjustment between the ranges in proportion to their capacities instead halves the distortion but
+moves the spaces (justified lines; mean |scale|, lines at the 2% limit, mean change of scale
+between adjacent lines, then word spacing):
+
+| | Scaling first | Shared by capacity | LuaLaTeX + microtype |
+| --- | --- | --- | --- |
+| Mean glyph scale | 1.60% | 0.84% | 1.64% |
+| Lines at the scaling limit | 20 of 32 | 0 | 19 of 32 |
+| Adjacent lines' change of scale | 1.65% | 1.00% | 1.42% |
+| Word spacing, mean distance from desired | 11.9% | 18.5% | 12.5% |
+| Within 5% | 15 of 33 | 5 | 13 |
+
+In the corpus (paragraph composer, glyph scaling 98% to 102%) sharing takes the mean from 13.8%
+to 21.5% and the lines within 5% from 327 to 77, and on the editor's numbered prose (justified
+lines) from 15.1% to 18.2%; the breaks are the same, since the fit counts both capacities either way.
 `font_expansion_internal` owns effective-fragment discovery, policy validity and ppm
 conversion. Exact candidates use its allocation-free visitor over transient composition
 and spacing views. Invalid expansion limits make that edge unusable; alternate complete
