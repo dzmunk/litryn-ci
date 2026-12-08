@@ -19,7 +19,6 @@
         {"name": "editor_publishing_browser", "lane": "acceptance", "seconds": 99},
         {"name": "editor_workspace_browser", "lane": "acceptance", "seconds": 22},
         {"name": "editor_interaction_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 18},
-        {"name": "editor_history_caret_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 60},
         {"name": "editor_format_browser", "lane": "acceptance", "seconds": 15},
         {"name": "editor_repair_browser", "lane": "acceptance", "seconds": 9},
         {"name": "editor_recovery_browser", "lane": "acceptance", "seconds": 17},

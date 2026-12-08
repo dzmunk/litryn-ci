@@ -1647,12 +1647,6 @@ const litrynBuildPreview = async (
                     if (geometry.stop(stop).target !== target)
                         throw Error('Relocation target mismatch');
                     setRange(stop, data.native.relocationFocus ?? stop, false, activate);
-                    // Undo and Redo's caret may stand anywhere: the view scrolls to it.
-                    if (data.native.relocationReveal)
-                        root.querySelector('[data-native-edit=caret]')?.scrollIntoView({
-                            block: 'nearest',
-                            inline: 'nearest',
-                        });
                     performance.mark('litryn-caret-placed');
                 } catch (error) {
                     editClear();
@@ -1726,12 +1720,12 @@ const litrynBuildPreview = async (
                 }),
             );
             if (markRequest) drawMarks();
+            // The caret or range is painted in its frame now, and stays the same selection: a
+            // word the keyboard is composing at it goes on (its input holds while the selection
+            // does).
             if (nativeSelection && !editController)
                 try {
-                    nativeSelection = geometry.editRange(
-                        nativeSelection.anchor,
-                        nativeSelection.focus,
-                    );
+                    geometry.editRange(nativeSelection.anchor, nativeSelection.focus);
                 } catch {
                     const focus = nativeSelection.focus;
                     editClear();

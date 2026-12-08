@@ -293,7 +293,8 @@ def journeys(args: argparse.Namespace) -> int:
     return 1 if counts["FAIL"] else 0
 
 
-COUNT = re.compile(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)")
+# CTest's count, which leaves out the failed tests when there are none.
+COUNT = re.compile(r"(\d+)% tests passed(?:, (\d+) tests? failed)? out of (\d+)")
 
 
 def result(args: argparse.Namespace) -> int:
@@ -302,7 +303,7 @@ def result(args: argparse.Namespace) -> int:
     passed = failed = 0
     for log in sorted(logs.rglob("*.log")):
         for match in COUNT.finditer(log.read_text(errors="replace")):
-            total, bad = int(match[3]), int(match[2])
+            total, bad = int(match[3]), int(match[2] or 0)
             passed, failed = passed + total - bad, failed + bad
     record = dict(
         lane=args.lane,
