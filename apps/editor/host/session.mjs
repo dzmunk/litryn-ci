@@ -690,21 +690,26 @@ const paragraphChange = (body) => {
         'hyphenate-zone',
         'keep-together',
         'indent-after',
+        'balance-lines',
+        'hyphenate-across',
     ];
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
     // Hyphenation's word rules (LANGUAGE §6): counts, a limit and a Boolean (a
-    // zone is a length, below); markers are written from the Outline. Keeping a
-    // paragraph's lines together and indenting the next paragraph are Booleans.
+    // zone is a length, below), and across a column 0 true, 1 false, 2 spread;
+    // markers are written from the Outline. Keeping a paragraph's lines together,
+    // indenting the next paragraph and balancing lines are Booleans.
     const hyphenation = is(
         'hyphenate-min-word',
         'hyphenate-before',
         'hyphenate-after',
         'hyphenate-limit',
         'hyphenate-capitalized',
+        'hyphenate-across',
         'keep-together',
         'indent-after',
+        'balance-lines',
     );
     // Indents (LANGUAGE §4), the lanes' gutter and a hyphenation zone are
     // lengths; a first-line indent may be negative.
@@ -780,11 +785,14 @@ const paragraphChange = (body) => {
                                         'hyphenate-capitalized',
                                         'keep-together',
                                         'indent-after',
+                                        'balance-lines',
                                     )
                                   ? 1
-                                  : field >= 4
-                                    ? 8
-                                    : 3) ||
+                                  : is('hyphenate-across')
+                                    ? 2
+                                    : field >= 4
+                                      ? 8
+                                      : 3) ||
                 (is('drop-cap') && choice < 1) ||
                 (is('split') && choice < 2) ||
                 (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||

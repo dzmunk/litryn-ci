@@ -5,6 +5,9 @@
 #include "litryn/vector.h"
 #include "paragraph_optimizer.h"
 
+/* The most hyphens one paragraph's `hyphenate-across` bars, one composition each. */
+#define LITRYN_OPTIMIZER_ACROSS_BARS 4
+
 typedef struct litryn_optimizer_range
 {
     size_t start, end;
@@ -136,7 +139,9 @@ typedef struct litryn_optimizer_builder
     litryn_typesetting_view text;
     litryn_line_compose_request composition;
     litryn_compose_evaluator *evaluator;
-    litryn_vector candidates, states, reverse, floors;
+    /* floors: each paragraph's keep floor, the region it starts in at the least; cuts: its
+     * widow cut (litryn_optimizer_cut), one a paragraph, beside them. */
+    litryn_vector candidates, states, reverse, floors, cuts;
     litryn_vector floor_reason_store, floor_cause_store;
     litryn_paragraph_keep_reason *floor_reasons; /* NULL without keeps; recorded, not derived. */
     size_t *floor_causes;
@@ -211,6 +216,11 @@ typedef struct litryn_optimizer_builder
      * places exactly that candidate path. forced holds ascending candidate
      * indices; forced_plan the selected lines it must reproduce. */
     bool uniform_flow, forced_capture;
+    /* `hyphenate-across` (litryn_paragraph_scoring.across): the automatic hyphens, by their
+     * consumed boundary, the current paragraph may not take because a line ending at them stood
+     * before a column, frame or page turn it may not end (litryn_optimizer_hyphen_barred). */
+    size_t across_barred[LITRYN_OPTIMIZER_ACROSS_BARS];
+    size_t across_count;
     /* Flow searched through the index with certified vertical metrics: unequal measures, or a
      * story with a drop cap, whose paragraph's lines have their own measures; a uniform story's
      * other paragraphs keep the uniform route. */
@@ -427,13 +437,31 @@ litryn_result litryn_optimizer_flow_spacing(litryn_optimizer_builder *, litryn_l
 litryn_result litryn_optimizer_flow_before(litryn_optimizer_builder *, size_t);
 /* Past a full region to the next one's top. */
 void litryn_optimizer_skip_full(litryn_optimizer_builder *, litryn_optimizer_cursor *);
+
 /* Whether `height` more fits in a region from `used`; always in the virtual overset suffix. */
+/* A widow cut (LANGUAGE §6 `widows`): the paragraph's line `line` (from its first) starts region
+ * `region` at the least, so the region before it ends early and the last run keeps its lines;
+ * `line` SIZE_MAX for none. */
+typedef struct litryn_optimizer_cut
+{
+    size_t line, region;
+} litryn_optimizer_cut;
+
+/* Move `cursor` to the region the paragraph's widow cut asks before its line `line`. */
+void litryn_optimizer_cut_cursor(litryn_optimizer_builder *, size_t paragraph, size_t line,
+                                 litryn_optimizer_cursor *cursor);
+/* Whether region `region` holds `lines` lines `height` high from its top: a path frame's one. */
+bool litryn_optimizer_region_holds(const litryn_optimizer_builder *, size_t region, size_t lines,
+                                   litryn_layout_unit height);
 bool litryn_optimizer_fits(litryn_optimizer_builder *, size_t region, litryn_layout_unit used,
                            litryn_layout_unit height);
-/* The first keep rule paragraphs [first, last] break as placed, and the paragraph breaking it. */
+/* The first keep rule paragraphs [first, last] break as placed, and the paragraph breaking it;
+ * for a widow, the cut that mends it (cut->line SIZE_MAX: none, the group moves on). An orphans
+ * or widows rule the lines cannot keep is recorded on its paragraph (unkept) and broken by none. */
 litryn_paragraph_keep_reason litryn_optimizer_keep_violation(litryn_optimizer_builder *,
                                                              size_t first, size_t last,
-                                                             size_t *cause);
+                                                             size_t *cause,
+                                                             litryn_optimizer_cut *cut);
 /* Sets a split paragraph's lines [first, end) in its lanes from the cursor, which then stands
  * below them (litryn_paragraph_flow.split_lanes); every fit is tested as litryn_optimizer_fits. */
 litryn_result litryn_optimizer_place_lanes(litryn_optimizer_builder *, unsigned lanes, size_t first,
@@ -492,12 +520,14 @@ bool litryn_optimizer_same_band(const litryn_optimizer_builder *, size_t pi);
 bool litryn_optimizer_inner_top(const litryn_optimizer_builder *, size_t region);
 /* A region's top below its frame's columns' top: a span band's top within its frame, else 0. */
 litryn_layout_unit litryn_optimizer_region_origin(const litryn_optimizer_builder *, size_t region);
-/* Where line `line` of paragraph `paragraph`, its baseline `above` below its top, stands in a
- * region from `used`: on the baseline grid when it is aligned (litryn_paragraph_flow.grid_align),
- * else at `used`. Never above `used` by more than LITRYN_LAYOUT_GRID_TOLERANCE. */
+/* Where line `line` of paragraph `paragraph`, of extents `v` about its baseline, stands in a
+ * region from `used`: at a region's top by its first baseline (litryn_paragraph_flow.first_kinds,
+ * first_floors), which may stand it higher or lower; on the baseline grid when it is aligned
+ * (litryn_paragraph_flow.grid_align); else at `used`. Never above `used` by more than
+ * LITRYN_LAYOUT_GRID_TOLERANCE but at a region's top. */
 litryn_result litryn_optimizer_grid_top(const litryn_optimizer_builder *, size_t paragraph,
                                         size_t line, size_t region, litryn_layout_unit used,
-                                        litryn_layout_unit above, litryn_layout_unit *top);
+                                        litryn_paragraph_vertical, litryn_layout_unit *top);
 /* Balances the band of regions [first, end) holding the cursor, as litryn_optimizer_balance
  * balances a frame; *extent its height then, or zero when it does not balance. */
 litryn_result litryn_optimizer_balance_band(litryn_optimizer_builder *, size_t first, size_t end,
@@ -583,8 +613,6 @@ void litryn_optimizer_reuse_expansion(const litryn_optimizer_builder *, const si
 litryn_justification_request litryn_optimizer_spacing_request(const litryn_optimizer_builder *,
                                                               const litryn_line_compose_result *);
 void litryn_optimizer_reuse_rewind(litryn_optimizer_builder *, size_t paragraph);
-/* A paragraph of this generation is placed from a floor a broken keep set. */
-void litryn_optimizer_reuse_floored(litryn_optimizer_builder *);
 /* The paragraph-local fast path (litryn_paragraph_optimizer_request.local_edit): when the store's
  * last generation holds every other paragraph, the paragraphs before the edited one restored and
  * staged from it, *paragraph the edited one (SIZE_MAX: the build takes every paragraph) and

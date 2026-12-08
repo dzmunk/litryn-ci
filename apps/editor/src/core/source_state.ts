@@ -144,7 +144,12 @@ export function makeState(p: Projection, text: string) {
                 'aria-label': 'Litryn source editor',
                 spellcheck: 'false',
             }),
-            keymap.of([...defaultKeymap, indentWithTab, ...searchKeymap]),
+            // Ctrl+Enter is Insert › Page Break, as in Word, in Source as on the page.
+            keymap.of([
+                ...defaultKeymap.filter((binding) => binding.key !== 'Mod-Enter'),
+                indentWithTab,
+                ...searchKeymap,
+            ]),
             EditorView.updateListener.of((update) => observed(p, update)),
             sessionUndo(p),
         ],

@@ -1882,11 +1882,13 @@ static bool reference_shows(void)
     "Below the weir the river widens and slows, and the path keeps to the higher ground.\n\n"
 
 /* Page references' fixture (LANGUAGE §12): a paragraph of refs references to a heading after
- * paragraphs paragraphs, on A6 pages numbered in arabic or roman. */
+ * paragraphs paragraphs, on A6 pages numbered in arabic or roman; no keep moves a line, so the
+ * heading's page is the lines' count. */
 static size_t settle_text(char *out, size_t cap, unsigned refs, unsigned paragraphs, bool roman)
 {
-    size_t n = (size_t)snprintf(out, cap, "\\document(size: a6)\n\\paginate(body%s){\nSee",
-                                roman ? ", numbering: roman" : "");
+    size_t n = (size_t)snprintf(
+        out, cap, "\\document(size: a6, orphans: 0, widows: 0)\n\\paginate(body%s){\nSee",
+        roman ? ", numbering: roman" : "");
     for (unsigned i = 0; i < refs && n < cap; ++i)
     {
         n += (size_t)snprintf(out + n, cap - n, " \\ref(late, show: page)");
@@ -1908,7 +1910,7 @@ static size_t settle_text(char *out, size_t cap, unsigned refs, unsigned paragra
 static bool page_references_settle(void)
 {
     static char text[16384];
-    size_t n = settle_text(text, sizeof(text), 60, 62, false);
+    size_t n = settle_text(text, sizeof(text), 60, 60, false);
     CHECK(n);
     session t;
     CHECK(session_open(&t, text, n, true, 0));
@@ -1952,7 +1954,7 @@ static bool page_references_settle(void)
               facts_contain(&t, "Middle: page 4 of 4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     /* Contents page numbers (LANGUAGE §12): each entry's page, after a tab, settles with the
      * rest; an edit that moves a heading renumbers its entry, as cold. */
@@ -1977,7 +1979,7 @@ static bool page_references_settle(void)
         CHECK(facts_contain(&t, "Weir\t2") && facts_contain(&t, "Ford\t4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     /* A list of tables (LANGUAGE §8), in a story of its own: each table by its number and
      * caption, with the page of its first line (its caption above, or its first row), settled the
@@ -2007,7 +2009,7 @@ static bool page_references_settle(void)
         CHECK(facts_contain(&t, "Table 1 Weirs\t2") && facts_contain(&t, "Table 2\t4"));
         CHECK(proof_equals_cold(t.s, &t.report));
         session_close(&t);
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
     }
     static const char plain[] = "\\paginate(p){No page is named here.}\n";
     CHECK(session_open(&t, plain, sizeof(plain) - 1, true, 0));
@@ -2092,7 +2094,7 @@ static bool page_references_settle(void)
     double medians[2] = {0};
     for (size_t v = 0; v < 2; ++v)
     {
-        n = settle_text(text, sizeof(text), 60, 62, false);
+        n = settle_text(text, sizeof(text), 60, 60, false);
         for (char *at_show = strstr(text, ", show: page"); v && at_show;
              at_show = strstr(at_show, ", show: page"))
         {
@@ -2135,7 +2137,7 @@ static bool page_references_settle(void)
            medians[0], medians[1]);
 
     /* Roman numbers: read as ix the references set the heading on page x, read as x on page ix. */
-    n = settle_text(text, sizeof(text), 76, 56, true);
+    n = settle_text(text, sizeof(text), 60, 55, true);
     CHECK(n);
     test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
@@ -2906,13 +2908,13 @@ static bool lane_points(session *t)
  * to, two rows, the last line split again on a second page; a line more makes 3 and 3; three lanes
  * fit two lines each, the first two lanes left of the body's middle; fifteen lines more fill the
  * first page's lanes to its end and continue, split again, on a second; taking them away and the
- * split off gives one column of lines over two pages. Points land on the lane holding them; every
- * publication equals a cold one, its proof included. */
+ * split off gives one column of lines over two pages, no keep moving a line. Points land on the
+ * lane holding them; every publication equals a cold one, its proof included. */
 static bool split_lanes_follow_edits(void)
 {
     static const char text[] =
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line,split:2,"
-        "split-gutter:0.2in)\n"
+        "split-gutter:0.2in,orphans:0,widows:0)\n"
         "\\style(lead,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in){\\block(lead){Lead}\n\n"
         "\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E}}\n";
@@ -3087,12 +3089,13 @@ static bool span_points(session *t)
  * four more lines; the lead's band balances two and two above the span and the rest fill the band
  * below. A lead line more balances three and two; a second line in the span leaves the band below
  * one row and two lines go to a second page; taken away and the span made plain, the lines fill
- * the columns. Every publication equals a cold one, its proof included; points land on the
- * region holding them. */
+ * the columns, no keep moving a line. Every publication equals a cold one, its proof included;
+ * points land on the region holding them. */
 static bool span_bands_follow_edits(void)
 {
     static const char text[] =
-        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line,orphans:0,"
+        "widows:0)\n"
         "\\style(wide,base:base,span:all)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in){"
         "\\block(base){L\\newline{}L\\newline{}L\\newline{}L}\n\n\\block(wide){Span}\n\n"
@@ -3273,6 +3276,358 @@ static bool breaks_end_keeps(void)
     session_close(&t);
     puts("PASS a break ends a keep with next: the heading before a chapter that starts a page "
          "stays, a list item's break is its marker's; equal to cold");
+    return true;
+}
+
+/* \\break under edits (LANGUAGE "\\break"): written between paragraphs or inside one, of each kind
+ * a two-column paginate takes, alone or beside a style's own break-before, and removed, each
+ * publication equal to a cold compile with its proof; the page and column counts say where the
+ * next paragraph starts. */
+static bool break_atoms_follow_edits(void)
+{
+    static const char text[] =
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
+        "\\style(opener,base:base,break-before:page)\n"
+        "\\paginate(a,width:4in,height:2in,margin:0.25in,columns:2,gutter:0.25in){"
+        "\\block(base){One.}\n\n\\block(base){Two three.}\n\n\\block(base){Four.}}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t first, later, pages; /* Lines in the first page's columns, and the page count. */
+    } steps[] = {
+        {NULL, NULL, 3, 0, 1},
+        {"\\block(base){Two", "\\break(column)\n\n\\block(base){Two", 1, 2, 1},
+        {"\\break(column)", "\\break(page)", 1, 0, 2},
+        {"\\break(page)", "\\break", 1, 0, 2},
+        {"\\break\n\n", "", 3, 0, 1},
+        {"{Two three.}", "{Two \\break(column) three.}", 2, 2, 1},
+        {"\\break(column) ", "\\break(frame) ", 2, 0, 2},
+        {"\\block(base){Four", "\\block(opener){Four", 2, 0, 3},
+        {"\\break(frame) ", "", 2, 0, 2},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        size_t first = 0, later = 0, pages = 0;
+        CHECK(page_columns(&t, 0, &first, &later, &pages));
+        if (first != steps[k].first || later != steps[k].later || pages != steps[k].pages)
+            fprintf(stderr, "break step %zu: %zu and %zu lines on the first of %zu\n", k, first,
+                    later, pages);
+        CHECK(first == steps[k].first && later == steps[k].later && pages == steps[k].pages);
+    }
+    session_close(&t);
+    puts("PASS \\break under edits: a column, page and frame break between paragraphs and inside "
+         "one, beside a style's break, and removed; equal to cold");
+    return true;
+}
+
+/* A page's lines in order: each one's left edge, its cells, and whether its last cell is generated
+ * (an automatic hyphen). */
+typedef struct
+{
+    litryn_i64 left;
+    size_t cells;
+    bool hyphen;
+} page_line;
+
+static bool page_lines(session *t, size_t page, page_line *lines, size_t capacity, size_t *count)
+{
+    litryn_live_snapshot snap;
+    litryn_inspection_view v;
+    litryn_inspection_work w;
+    CHECK(litryn_editor_session_snapshot(t->s, &snap) == LITRYN_OK && snap.inspection &&
+          litryn_native_inspection_get(snap.inspection, &v, &w) == LITRYN_OK);
+    size_t n = 0, line = SIZE_MAX;
+    for (size_t i = 0; i < v.region_count; ++i)
+    {
+        litryn_inspection_region r;
+        CHECK(litryn_native_inspection_region(snap.inspection, i, &r) == LITRYN_OK);
+        if (r.page != page || r.kind != LITRYN_INSPECTION_CELL)
+            continue;
+        if (r.line != line)
+        {
+            CHECK(n < capacity);
+            line = r.line;
+            lines[n++] = (page_line){.left = r.left};
+        }
+        ++lines[n - 1].cells;
+        lines[n - 1].hyphen = r.layout_generated;
+    }
+    *count = n;
+    return true;
+}
+
+/* `balance-lines` (LANGUAGE §6) under edits: a heading's built-in look balances its two lines, so
+ * its first stands short; written false, the first line fills and one word stands on the second.
+ * Balanced, a heading whose two lines unbalanced end at a hyphen moves the word whole; a one-line
+ * heading is unchanged. Each publication equal to cold, its proof included. */
+static bool balanced_lines_follow_edits(void)
+{
+    static const char text[] = "\\paginate(a,width:3in,height:3in,margin:0.25in){"
+                               "\\heading{Notes for Visiting Skippers}\n\nShort.}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t lines, first; /* The heading's lines, and its first line's cells. */
+    } steps[] = {
+        {NULL, NULL, 2, 9},
+        {"\\heading{", "\\heading(balance-lines: false){", 2, 18},
+        {"(balance-lines: false)", "", 2, 9},
+        {"Visiting Skippers", "Skippers", 2, 9},
+        {"\\heading{", "\\heading(balance-lines: false){", 2, 15},
+        {"Skippers}", "Ships}", 1, 15},
+        {"(balance-lines: false)", "", 1, 15},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        page_line lines[16];
+        size_t n = 0;
+        CHECK(page_lines(&t, 0, lines, 16, &n));
+        if (n != steps[k].lines + 1 || lines[0].cells != steps[k].first)
+            fprintf(stderr, "balance step %zu: %zu lines, the first of %zu cells\n", k, n,
+                    lines[0].cells);
+        CHECK(n == steps[k].lines + 1 && lines[0].cells == steps[k].first);
+    }
+    session_close(&t);
+    puts("PASS balance-lines under edits: a heading's two lines balanced by its built-in look, "
+         "unbalanced written false, a one-line heading unchanged; equal to cold");
+    return true;
+}
+
+/* Orphans and widows are 2 unless written (LANGUAGE §6), under edits: a paragraph that would leave
+ * one line at a column's foot opens the next column; `orphans: 0` lets that line stay, `orphans: 2`
+ * written is the default. A three-line paragraph after one line would leave one line alone at the
+ * next column's top: it opens that column whole, and `widows: 0` lets the line go on alone. Each
+ * publication equal to cold, its proof included. */
+static bool orphans_and_widows_default(void)
+{
+    static const char text[] =
+        "\\style(base,leading:18pt,space-before:0pt,space-after:0pt)\n"
+        "\\paginate(a,width:4in,height:1.4in,margin:0.25in,columns:2,gutter:0.25in){"
+        "\\block(base){One.}\n\n\\block(base){Two.}\n\n\\block(base){Three three three three "
+        "three three three three three.}}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t first, later;
+    } steps[] = {
+        {NULL, NULL, 2, 3},
+        {"space-after:0pt)", "space-after:0pt,orphans:0)", 3, 2},
+        {"orphans:0", "orphans:2", 2, 3},
+        {"\\block(base){Two.}\n\n", "", 1, 3},
+        {"orphans:2", "widows:0", 3, 1},
+        {",widows:0", "", 1, 3},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        size_t first = 0, later = 0, pages = 0;
+        CHECK(page_columns(&t, 0, &first, &later, &pages));
+        if (first != steps[k].first || later != steps[k].later)
+            fprintf(stderr, "orphans step %zu: %zu and %zu lines\n", k, first, later);
+        CHECK(first == steps[k].first && later == steps[k].later);
+    }
+    session_close(&t);
+    puts("PASS orphans and widows 2 unless written, 0 turning them off, under edits; equal to "
+         "cold");
+    return true;
+}
+
+#define TIDE_TEXT \
+    "The tide tables for the year are pinned beside the harbour office door, and every " \
+    "skipper is expected to consult them before sailing. The flood reaches the outer bar " \
+    "nearly an hour before it reaches the inner quay, so a vessel leaving on the ebb must " \
+    "allow for the difference. "
+
+/* A widow takes lines from the column before it (LANGUAGE §6), never moving its paragraph: two
+ * columns six lines high, a one-line paragraph and a long one. The long one starts beside the
+ * first, its last line alone on the third page's top until the second page's last column ends a
+ * line early, so it has two; `widows: 0` lets the line stand alone, and the default takes the
+ * line again. One-line frames and a path keep no orphans or widows: each holds its line, nothing
+ * overset. Each publication equal to cold, its proof included. */
+static bool widows_end_a_column_early(void)
+{
+    static const char text[] = "\\document(orphans:2)\n"
+                               "\\paginate(a,width:4in,height:1.6in,margin:0.2in,columns:2){Short "
+                               "one.\n\n" TIDE_TEXT TIDE_TEXT "}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+    CHECK(proof_equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        size_t pages, first[3], later[3];
+    } steps[] = {
+        {NULL, NULL, 3, {5, 6, 2}, {6, 5, 0}},
+        {"orphans:2)", "orphans:2,widows:0)", 3, {5, 6, 1}, {6, 6, 0}},
+        {",widows:0", "", 3, {5, 6, 2}, {6, 5, 0}},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        for (size_t page = 0; page < steps[k].pages; ++page)
+        {
+            size_t first = 0, later = 0, pages = 0;
+            CHECK(page_columns(&t, page, &first, &later, &pages));
+            if (pages != steps[k].pages || first != steps[k].first[page] ||
+                later != steps[k].later[page])
+                fprintf(stderr, "widows step %zu page %zu of %zu: %zu and %zu lines\n", k, page,
+                        pages, first, later);
+            CHECK(pages == steps[k].pages && first == steps[k].first[page] &&
+                  later == steps[k].later[page]);
+        }
+    }
+    session_close(&t);
+
+    /* Three frames a line high, a path and a frame, through which one story runs: placed as with no
+     * keeps at all, a line in each small frame and on the path. */
+#define SMALL(keeps) \
+    keeps "\\page(p,width:4in,height:6in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:0.2in)" \
+          "\\frame(b,x:0.5in,y:1in,width:3in,height:0.2in)" \
+          "\\frame(c,x:0.5in,y:1.5in,width:3in,height:0.2in)" \
+          "\\frame(d,x:0.5in,y:2in,along:\\ellipse(width:3in,height:1.5in))" \
+          "\\frame(e,x:0.5in,y:4in,width:3in,height:1.5in)}\n" \
+          "\\story(s,through:[a,b,c,d,e]){" TIDE_TEXT "}\n"
+    static const char small[] = SMALL(""), none[] = SMALL("\\document(orphans:0,widows:0)\n");
+#undef SMALL
+    page_line kept[32], bare[32];
+    size_t n = 0, m = 0;
+    CHECK(session_open(&t, small, sizeof(small) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+    CHECK(page_lines(&t, 0, kept, 32, &n));
+    session_close(&t);
+    CHECK(session_open(&t, none, sizeof(none) - 1, true, 0));
+    CHECK(page_lines(&t, 0, bare, 32, &m));
+    session_close(&t);
+    if (n != m || n < 4)
+        fprintf(stderr, "small frames: %zu lines, %zu with no keeps\n", n, m);
+    CHECK(n == m && n >= 4);
+    for (size_t i = 0; i < n; ++i)
+    {
+        CHECK(kept[i].left == bare[i].left && kept[i].cells == bare[i].cells &&
+              kept[i].hyphen == bare[i].hyphen);
+    }
+    puts("PASS widows take a line from the column before, never moving the paragraph; frames and "
+         "paths too small for a keep each hold their line; equal to cold");
+    return true;
+}
+
+#undef TIDE_TEXT
+
+#define ACROSS_TEXT \
+    "Navigational considerations surrounding intertidal anchorages necessitate extraordinary " \
+    "circumspection; harbourmasters' recommendations, notwithstanding contemporary " \
+    "instrumentation, emphasise unquestionable responsibilities concerning approaching vessels, " \
+    "particularly throughout unpredictable meteorological circumstances, when established " \
+    "characteristically conservative procedures become indispensable."
+
+/* Whether page `page`'s first column ends at an automatic hyphen, and its lines there. */
+static bool first_column_hyphen(session *t, size_t page, bool *hyphen, size_t *count)
+{
+    page_line lines[64];
+    size_t n = 0;
+    CHECK(page_lines(t, page, lines, 64, &n) && n);
+    litryn_i64 least = INT64_MAX, most = INT64_MIN;
+    for (size_t i = 0; i < n; ++i)
+    {
+        least = lines[i].left < least ? lines[i].left : least;
+        most = lines[i].left > most ? lines[i].left : most;
+    }
+    *count = 0;
+    for (size_t i = 0; i < n && lines[i].left - least <= (most - least) / 2; ++i)
+    {
+        *hyphen = lines[i].hyphen;
+        ++*count;
+    }
+    return true;
+}
+
+/* `hyphenate-across` (LANGUAGE §6) under edits, in one paragraph over two pages of two columns:
+ * `true` lets automatic hyphens end the first column and the first page; `false` keeps them from
+ * both; `spread` from the page's end alone, a page turn without a binding. Each publication equal
+ * to cold, its proof included: the setting is in the paragraph's plan key. */
+static bool hyphens_across_follow_edits(void)
+{
+    static const char text[] =
+        "\\document(align:justify,hyphenate:true,hyphenate-across:true)\n"
+        "\\paginate(a,width:3in,height:2in,margin:0.2in,columns:2){" ACROSS_TEXT " " ACROSS_TEXT
+        "}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(equals_cold(t.s, &t.report));
+
+    static const struct
+    {
+        const char *from, *to;
+        bool column, page; /* An automatic hyphen ends the first column, the first page. */
+    } steps[] = {
+        {NULL, NULL, true, true},
+        {"across:true", "across:false", false, false},
+        {"across:false", "across:spread", true, false},
+        {"across:spread", "across:true", true, true},
+    };
+
+    for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
+    {
+        if (steps[k].from)
+        {
+            const size_t at = offset_of(t.s, steps[k].from);
+            CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
+            CHECK(proof_equals_cold(t.s, &t.report));
+        }
+        bool column = false;
+        size_t count = 0;
+        CHECK(first_column_hyphen(&t, 0, &column, &count));
+        page_line lines[64];
+        size_t n = 0;
+        CHECK(page_lines(&t, 0, lines, 64, &n) && n);
+        if (column != steps[k].column || lines[n - 1].hyphen != steps[k].page)
+            fprintf(stderr, "across step %zu: column %d, page %d\n", k, column,
+                    lines[n - 1].hyphen);
+        CHECK(column == steps[k].column && lines[n - 1].hyphen == steps[k].page);
+    }
+    session_close(&t);
+    puts("PASS hyphenate-across under edits: true, false and spread at a column's and a page's "
+         "end; equal to cold");
     return true;
 }
 
@@ -3657,7 +4012,7 @@ static bool footnoted_pages_follow_edits(void)
     size_t n =
         (size_t)snprintf(text, sizeof(text),
                          "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
-                         "\\paginate(a,footnote-space:0pt,width:3in,height:2.4in,margin:0.25in){");
+                         "\\paginate(a,footnote-space:0pt,width:3in,height:2.55in,margin:0.25in){");
     for (size_t k = 0; k < 16; ++k)
     {
         n += (size_t)snprintf(
@@ -4405,7 +4760,10 @@ int main(int argc, char **argv)
                          paginate_opening_tops() && balanced_columns_follow_edits() &&
                          balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&
                          span_bands_follow_edits() && span_chapters_follow_edits() &&
-                         breaks_end_keeps() && endnotes_follow_edits() && grid_follows_edits() &&
+                         breaks_end_keeps() && break_atoms_follow_edits() &&
+                         balanced_lines_follow_edits() && orphans_and_widows_default() &&
+                         widows_end_a_column_early() && hyphens_across_follow_edits() &&
+                         endnotes_follow_edits() && grid_follows_edits() &&
                          tabs_follow_direction() && repeated_rows_follow_edits() &&
                          repeated_rows_never_fit() && footnotes_follow_edits() &&
                          footnoted_pages_follow_edits() && drop_caps_follow_direction() &&

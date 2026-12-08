@@ -51,6 +51,10 @@ typedef struct litryn_text_flow_builder
      * paragraph separator or a heading. Text after a block with none between continues the
      * paragraph the block stands in (LANGUAGE §12). */
     bool separated;
+    /* A `\\break`'s transition for the next paragraph of the text (litryn_text_flow_break), zero
+     * for none. */
+    unsigned char pending_break;
+    unsigned char taken_break; /* The open paragraph's, taken from pending_break; zero for none. */
     litryn_flow_owner identity;
     litryn_flow_budget *budget;
     /* The open paragraph's fragments as they came, what was charged before it began, and whether
@@ -90,6 +94,10 @@ litryn_result litryn_text_flow_generated_title(litryn_text_flow_builder *b,
                                                const unsigned char *bytes, size_t length,
                                                size_t title);
 litryn_result litryn_text_flow_boundary(litryn_text_flow_builder *b, litryn_text_boundary boundary);
+/* `\\break(kind)` (LANGUAGE "\\break"): the paragraph before it ends, and the next one of the
+ * text takes `transition` (litryn_publishing_paragraph.break_before: 1 column, 2 frame, 3 page,
+ * 4 left, 5 right) as its own `break-before`, whatever its style says. */
+litryn_result litryn_text_flow_break(litryn_text_flow_builder *b, unsigned char transition);
 /* The one caret line of a story with no Content; origin is the zero-length interior. */
 litryn_result litryn_text_flow_empty_story(litryn_text_flow_builder *, litryn_flow_owner,
                                            litryn_authored_handle story, size_t context,
