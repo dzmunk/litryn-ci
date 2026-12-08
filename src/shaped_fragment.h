@@ -16,17 +16,6 @@ typedef struct litryn_shaped_fragment
     litryn_layout_unit base_advance;
 } litryn_shaped_fragment;
 
-/* A measurement group's edge beside a line's original text (PARAGRAPH_OPTIMIZATION "Measurement
- * groups"): a reshaped patch's glyphs next to it from original typesetting run `run`, measured with
- * that run's slice of the line: their design advances summed, and that sum's rounded magnitude,
- * which the patch's own width counts. run SIZE_MAX: no such glyphs. */
-typedef struct litryn_flow_join
-{
-    size_t run;
-    int64_t design;
-    litryn_layout_unit width;
-} litryn_flow_join;
-
 typedef litryn_result (*litryn_shaped_fragment_fn)(void *, const litryn_shaped_fragment *, size_t);
 
 /* Neutral immutable physical-cluster facts; no derived tracking policy types. */
@@ -39,7 +28,7 @@ typedef struct litryn_shaped_cluster
     litryn_typesetting_direction direction;
 } litryn_shaped_cluster;
 
-/* A run's fixed letter spacing (LANGUAGE §6, `tracking`) per tracked cluster: its key's em
+/* A run's fixed letter spacing (LANGUAGE_12 §6, `tracking`) per tracked cluster: its key's em
  * coefficient of its materialized size, rounded once; zero for none. */
 static inline litryn_result litryn_fixed_tracking_amount(const litryn_typesetting_key *key,
                                                          litryn_layout_unit *out)
@@ -161,7 +150,7 @@ static inline litryn_result litryn_desired_letter_eligible(const litryn_typesett
 }
 
 /* Two adjacent eligible clusters take their runs' desired letter spacing when the runs share face,
- * units per em, size and amount: one amount, after the first (LANGUAGE §6). */
+ * units per em, size and amount: one amount, after the first (LANGUAGE_12 §6). */
 typedef struct litryn_desired_class
 {
     litryn_typesetting_face face;

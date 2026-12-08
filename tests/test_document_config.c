@@ -1,5 +1,4 @@
 #include "document_config.h"
-#include "graph_problems.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
@@ -43,7 +42,8 @@ static bool composition_case(const char *text, litryn_document_config_outcome ex
     if (expected == LITRYN_DOCUMENT_CONFIG_RESOLVED)
     {
         CHECK(r.spec.present == present && r.spec.justify == justify);
-        CHECK(LITRYN_RANGE_STRETCH(r.spec.word_spacing) == stretch &&
+        CHECK(r.spec.objective == (strstr(text, "objective:score-only") ? 1u : 2u) &&
+              LITRYN_RANGE_STRETCH(r.spec.word_spacing) == stretch &&
               LITRYN_RANGE_SHRINK(r.spec.word_spacing) == shrink);
     }
     else
@@ -73,15 +73,17 @@ static bool composition_case(const char *text, litryn_document_config_outcome ex
 
 static bool composition(void)
 {
-    /* A style that writes no composition option declares no composition. */
-    CHECK(composition_case("\\style(basic)\n\\document(style:basic)\nText",
-                           LITRYN_DOCUMENT_CONFIG_RESOLVED, false, false, 33, 20));
+    CHECK(composition_case("\\style(basic,objective:fit-first)\n\\document(style:basic)\nText",
+                           LITRYN_DOCUMENT_CONFIG_RESOLVED, true, false, 33, 20));
     CHECK(composition_case("\\style(basic,align:start)\n\\document(style:basic)\nText",
                            LITRYN_DOCUMENT_CONFIG_RESOLVED, true, false, 33, 20));
     CHECK(composition_case("Text", LITRYN_DOCUMENT_CONFIG_RESOLVED, false, false, 33, 20));
-    /* Line breaking defaults to optimized. */
-    CHECK(composition_case("\\style(basic,align:justify)\n\\document(style:basic)\nText",
-                           LITRYN_DOCUMENT_CONFIG_RESOLVED, true, true, 33, 20));
+    /* Line breaking defaults to optimized; score-only optimization requires justify. */
+    CHECK(composition_case("\\style(basic,objective:score-only)\n\\document(style:basic)\nText",
+                           LITRYN_DOCUMENT_CONFIG_COMBINATION, false, false, 0, 0));
+    CHECK(composition_case(
+        "\\style(basic,objective:score-only,align:justify)\n\\document(style:basic)\nText",
+        LITRYN_DOCUMENT_CONFIG_RESOLVED, true, true, 33, 20));
     /* \\document admits style, composition and reading order; pages belong to \\page and
      * \\paginate. */
     CHECK(composition_case("\\document(page:(width:6in,height:9in))\nText",
@@ -97,94 +99,128 @@ static bool composition(void)
     {
         char text[512];
         snprintf(text, sizeof(text),
-                 "\\style(basic,%salign:justify,"
+                 "\\style(basic,%sobjective:score-only,align:justify,"
                  "hyphenate:true,word-spacing:(min:50%%,"
                  "max:200%%),glyph-scaling:(max:102%%),"
                  "letter-spacing:(min:-5%%,max:5%%),protrusion:true)\n\\document(style:basic%s)",
                  styles[i], orders[i]);
         CHECK(composition_case(text, LITRYN_DOCUMENT_CONFIG_RESOLVED, true, true, 100, 50));
     }
-    CHECK(composition_case("\\style(basic, "
+    CHECK(composition_case("\\style(basic, objective:fit-first,"
                            "align:start,hyphenate:true)\n\\document(style: basic)",
                            LITRYN_DOCUMENT_CONFIG_RESOLVED, true, false, 33, 20));
     const char *bad[] = {
-        "objective:fit-first",
+        "objective:unknown",
         "policy:prose-v3",
-        "align:justify,align:justify",
-        "align:\"justify\"",
-        "align:justify,letter-spacing:true",
-        "word-spacing:(max:201%)",
-        "word-spacing:(min:49%)",
-        "word-spacing:(min:75)",
-        "word-spacing:(min:99.9%)",
-        "align:justify,glyph-scaling:(min:97.9999%)",
-        "align:justify,letter-spacing:(max:5.01%)",
-        "align:justify,letter-spacing:(max:0pt)",
-        "align:justify,letter-spacing:(max:1% - 1%)",
-        "align:justify,letter-spacing:(max:0.002)",
-        "word-spacing:(max:150%,max:150%)",
-        "line-breaking:greedy",
+        "objective:score-only,objective:score-only",
+        "objective:\"score-only\"",
+        "objective:score-only,language:da",
+        "objective:score-only",
+        "objective:score-only,hyphenate:true",
+        "objective:score-only,letter-spacing:(max:1%)",
+        "objective:score-only,glyph-scaling:(max:101%)",
+        "objective:score-only,align:justify,letter-spacing:true",
+        "objective:score-only,word-spacing:(max:201%)",
+        "objective:score-only,word-spacing:(min:49%)",
+        "objective:score-only,word-spacing:(min:75)",
+        "objective:score-only,word-spacing:(min:99.9%)",
+        "objective:score-only,align:justify,glyph-scaling:(min:97.9999%)",
+        "objective:score-only,align:justify,letter-spacing:(max:5.01%)",
+        "objective:score-only,align:justify,letter-spacing:(max:0pt)",
+        "objective:score-only,align:justify,letter-spacing:(max:1% - 1%)",
+        "objective:score-only,align:justify,letter-spacing:(max:0.002)",
+        "objective:score-only,word-spacing:(max:150%,max:150%)",
+        "objective:fit-first,line-breaking:greedy",
         /* Former profile selectors are ordinary unsupported spellings, not aliases. */
-        "align:justify,letter-spacing:(profile:latin-v1)",
-        "align:justify,glyph-scaling:(profile:latin-v1,max:100.0001%)",
-        "align:justify,protrusion:latin-v1",
-        "align:justify,glyph-scaling:latin-v1",
-        "align:justify,protrusion:True",
-        "align:justify,protrusion:()",
-        "align:justify,glyph-scaling:(max:100.0001%,max:100.0002%)",
+        "objective:score-only,align:justify,letter-spacing:(profile:latin-v1)",
+        "objective:score-only,align:justify,glyph-scaling:(profile:latin-v1,max:100.0001%)",
+        "objective:score-only,align:justify,protrusion:latin-v1",
+        "objective:score-only,align:justify,glyph-scaling:latin-v1",
+        "objective:score-only,align:justify,protrusion:True",
+        "objective:score-only,align:justify,protrusion:()",
+        "objective:score-only,align:justify,glyph-scaling:(max:100.0001%,max:100.0002%)",
         /* Exact Ratios refuse finer than the fixed encoding rather than rounding. */
-        "align:justify,glyph-scaling:(max:100.00001%)",
-        "word-spacing:(max:112.5%)",
-        "align:justify,glyph-scaling:(max:101%/3)",
-        "align:justify,letter-spacing:(min:-0.001%)",
-        "word-spacing:(min:-75%)",
-        "word-spacing:(max:10pt)",
+        "objective:score-only,align:justify,glyph-scaling:(max:100.00001%)",
+        "objective:score-only,word-spacing:(max:112.5%)",
+        "objective:score-only,align:justify,glyph-scaling:(max:101%/3)",
+        "objective:score-only,align:justify,letter-spacing:(min:-0.001%)",
+        "objective:score-only,word-spacing:(min:-75%)",
+        "objective:score-only,word-spacing:(max:10pt)",
         /* Encoded spellings are not author syntax. */
-        "word-spacing:(max-percent:150)",
-        "align:justify,glyph-scaling:(max-ppm:1010000)",
+        "objective:score-only,word-spacing:(max-percent:150)",
+        "objective:score-only,align:justify,glyph-scaling:(max-ppm:1010000)",
         /* A merged record keeps min <= desired <= max: here the defaults' desired values. */
-        "align:justify,letter-spacing:(min:0.5%)",
-        "align:justify,letter-spacing:(max:-0.5%)",
-        "align:justify,letter-spacing:(min:-5.01%)",
-        "align:justify,glyph-scaling:(min:100.0001%)",
-        "align:justify,glyph-scaling:(max:99.9999%)",
-        "align:justify,word-spacing:(min:101%)",
-        "align:justify,word-spacing:(max:99%)",
+        "objective:score-only,align:justify,letter-spacing:(min:0.5%)",
+        "objective:score-only,align:justify,letter-spacing:(max:-0.5%)",
+        "objective:score-only,align:justify,letter-spacing:(min:-5.01%)",
+        "objective:score-only,align:justify,glyph-scaling:(min:100.0001%)",
+        "objective:score-only,align:justify,glyph-scaling:(max:99.9999%)",
+        "objective:score-only,align:justify,word-spacing:(min:101%)",
+        "objective:score-only,align:justify,word-spacing:(max:99%)",
         /* A desired value past an inherited min or max, or written twice. */
-        "align:justify,word-spacing:(desired:134%)",
-        "align:justify,glyph-scaling:(min:98%,max:99.5%)",
-        "align:justify,letter-spacing:(desired:1%)",
-        "align:justify,letter-spacing:(desired:1pt)",
-        "align:justify,word-spacing:(desired:100%,desired:100%)",
+        "objective:score-only,align:justify,word-spacing:(desired:134%)",
+        "objective:score-only,align:justify,glyph-scaling:(min:98%,max:99.5%)",
+        "objective:score-only,align:justify,letter-spacing:(desired:1%)",
+        "objective:score-only,align:justify,letter-spacing:(desired:1pt)",
+        "objective:score-only,align:justify,word-spacing:(desired:100%,desired:100%)",
         /* Removed spellings are simply unknown. */
-        "align:justify,font-expansion:on",
-        "align:justify,word-spacing:(stretch:20%)",
-        "align:justify,word-spacing:(shrink:10%)",
+        "objective:score-only,align:justify,font-expansion:on",
+        "objective:score-only,align:justify,word-spacing:(stretch:20%)",
+        "objective:score-only,align:justify,word-spacing:(shrink:10%)",
     };
     const litryn_document_config_outcome expected[] = {
-        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_CONFLICT,    LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_TYPE,        LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_CONFLICT,    LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_TYPE,        LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_TYPE,        LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_CONFLICT,    LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_TYPE,        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_BOUNDS,
-        LITRYN_DOCUMENT_CONFIG_BOUNDS,      LITRYN_DOCUMENT_CONFIG_TYPE,
-        LITRYN_DOCUMENT_CONFIG_CONFLICT,    LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
-        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_CONFLICT,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        /* `language` is the style's text property; the composition alone refuses. */
+        LITRYN_DOCUMENT_CONFIG_COMBINATION,
+        LITRYN_DOCUMENT_CONFIG_COMBINATION,
+        LITRYN_DOCUMENT_CONFIG_COMBINATION,
+        LITRYN_DOCUMENT_CONFIG_COMBINATION,
+        LITRYN_DOCUMENT_CONFIG_COMBINATION,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_CONFLICT,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_CONFLICT,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_BOUNDS,
+        LITRYN_DOCUMENT_CONFIG_TYPE,
+        LITRYN_DOCUMENT_CONFIG_CONFLICT,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+        LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
     };
     _Static_assert(sizeof(bad) / sizeof(*bad) == sizeof(expected) / sizeof(*expected), "rows");
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
@@ -417,7 +453,7 @@ static bool justification_ranges(void)
          "desired 100% and max 101%"},
         {"align:justify,glyph-scaling:(min:98%,desired:99%)", "99%",
          "composition `glyph-scaling.desired` expects the Ratio 100%: desired glyph scaling other "
-         "than 100% is not implemented"},
+         "than 100% is not available yet"},
         {"align:justify,glyph-scaling:(desired:100%,desired:100%)", "desired:100%",
          "composition `glyph-scaling.desired` is supplied more than once"},
         {"align:justify,word-spacing:(stretch:20%)", "stretch",
@@ -490,20 +526,11 @@ static bool scoring_values(void)
         CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
         litryn_composition_resolution r;
         CHECK(litryn_composition_resolve(a, f.source, id, f.authored, NULL, &r) == LITRYN_OK &&
-              r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED);
+              r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && r.spec.objective == 2);
         for (size_t j = 0; j < 2; ++j)
         {
-            CHECK(r.spec.scoring[j] == (i == j   ? 12345u
-                                        : j == 0 ? 10u
-                                                 : LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET));
+            CHECK(r.spec.scoring[j] == (i == j ? 12345u : j == 0 ? 10u : 0u));
         }
-        /* Unwritten, a hyphen costs 5 in ragged text and 50 in justified (TEXT_COMPOSITION
-         * "Scoring"). */
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 5u) &&
-              litryn_composition_value(&r.spec, LITRYN_COMPOSITION_AUTOMATIC_PENALTY) ==
-                  (i == 1 ? 12345 : 5));
-        r.spec.justify = true;
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 50u));
         const size_t field = LITRYN_COMPOSITION_LINE_PENALTY + i;
         CHECK((r.specified & (1u << field)) && r.origins[field].length == 5 &&
               !memcmp(text + r.origins[field].start, "12345", 5));
@@ -563,7 +590,7 @@ static bool named_composition(void)
         char text[2048];
         const int length =
             snprintf(text, sizeof(text),
-                     "\\style(basic, align:justify)\n"
+                     "\\style(basic, objective:fit-first,align:justify)\n"
                      "\\document(style: basic)\n"
                      "\\page(p,width:6in,height:8in,bleed:0in)\n"
                      "\\style(base,font-weight:700,hyphenate:true,word-spacing:(max:120%%)%s)\n"
@@ -585,14 +612,11 @@ static bool named_composition(void)
         CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
         CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-              LITRYN_OK);
+        CHECK(litryn_publishing_build(a, f.source, id, f.authored, &graph) == LITRYN_OK);
         if (rows[row].outcome == LITRYN_DOCUMENT_CONFIG_CONFLICT ||
             rows[row].outcome == LITRYN_DOCUMENT_CONFIG_UNSUPPORTED)
         {
-            /* A flat style's options are the graph's: a repeated or unknown name is its problem,
-             * left out there. */
-            graph_first_problem(&graph);
+            /* A flat style's options are the graph's: a repeated or unknown name refuses there. */
             CHECK(!graph.result && graph.outcome != LITRYN_PUBLISHING_READY);
             destroy(&f);
             continue;
@@ -606,8 +630,8 @@ static bool named_composition(void)
               r.outcome == rows[row].outcome);
         if (!row || row == 8)
         {
-            CHECK(r.spec.present && r.spec.optimized && r.spec.justify && !r.spec.hyphenation &&
-                  LITRYN_RANGE_STRETCH(r.spec.word_spacing) == 20 &&
+            CHECK(r.spec.present && r.spec.objective == 2 && r.spec.optimized && r.spec.justify &&
+                  !r.spec.hyphenation && LITRYN_RANGE_STRETCH(r.spec.word_spacing) == 20 &&
                   LITRYN_RANGE_SHRINK(r.spec.word_spacing) == 10 &&
                   LITRYN_RANGE_STRETCH(r.spec.glyph_scaling) == 4000 &&
                   LITRYN_RANGE_SHRINK(r.spec.glyph_scaling) == (row ? 0u : 3000u));
@@ -719,8 +743,8 @@ static bool composition_declaration_changes(void)
          false},
         {"scoring:(auto-hyphen-penalty:500),", "scoring:(auto-hyphen-penalty:0),",
          LITRYN_COMPOSITION_AUTOMATIC_PENALTY, 0, false},
-        /* A record's last part goes with its record. */
-        {"scoring:(auto-hyphen-penalty:0),", "", LITRYN_COMPOSITION_AUTOMATIC_PENALTY, 0, true},
+        {"scoring:(auto-hyphen-penalty:0),", "scoring:(),", LITRYN_COMPOSITION_AUTOMATIC_PENALTY, 0,
+         true},
         {"scoring:(auto-hyphen-penalty:0),", "scoring:(line-penalty:10,auto-hyphen-penalty:0),",
          LITRYN_COMPOSITION_LINE_PENALTY, 10, false},
         {"", "hyphenate:false,", LITRYN_COMPOSITION_HYPHENATION, 0, false},
@@ -740,18 +764,18 @@ static bool composition_declaration_changes(void)
          LITRYN_COMPOSITION_WORD_SPACING_MAX, 120, false},
         {"word-spacing:(max:120%,min:90%),", "word-spacing:(min:90%),",
          LITRYN_COMPOSITION_WORD_SPACING_MAX, 0, true},
-        {"word-spacing:(max:120%),", "", LITRYN_COMPOSITION_WORD_SPACING_MAX, 0, true},
-        {"hyphenate:true,word-spacing:(max:120%),", "hyphenate:true,",
-         LITRYN_COMPOSITION_WORD_SPACING_MAX, 0, true},
+        {"word-spacing:(max:120%),", "word-spacing:(),", LITRYN_COMPOSITION_WORD_SPACING_MAX, 0,
+         true},
         {"word-spacing:(\r\n -- keep\r\n ),", "word-spacing:(\r\n -- keep\r\n max:120%),",
          LITRYN_COMPOSITION_WORD_SPACING_MAX, 120, false},
         {"word-spacing:(min:90%,desired:100%),", "word-spacing:(min:80%,desired:100%),",
          LITRYN_COMPOSITION_WORD_SPACING_MIN, 80, false},
         {"", "glyph-scaling:(max:100.4%),", LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 1004000, false},
-        {"glyph-scaling:(max:100.4%),", "", LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 0, true},
+        {"glyph-scaling:(max:100.4%),", "glyph-scaling:(),", LITRYN_COMPOSITION_GLYPH_SCALING_MAX,
+         0, true},
         {"glyph-scaling:(max:100.4%,min:99.999%),", "glyph-scaling:(min:99.999%),",
          LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 0, true},
-        /* A commented record cannot be replaced; removing its last part keeps the comment. */
+        /* A commented record cannot be replaced; ordinary removal keeps the comment. */
         {"glyph-scaling:(\r\n -- keep\r\n max:100.4%),", "glyph-scaling:(\r\n -- keep\r\n ),",
          LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 0, true},
         {"letter-spacing:(min:-0.2%),", "letter-spacing:(max:0.3%,min:-0.2%),",
@@ -789,24 +813,22 @@ static bool composition_declaration_changes(void)
         {"protrusion:true,", "protrusion:false,", LITRYN_COMPOSITION_PROTRUSION, 0, false},
         {"protrusion:true,", "", LITRYN_COMPOSITION_PROTRUSION, 0, true},
         {"", "", LITRYN_COMPOSITION_HYPHENATION, 0, true},
-        /* Outside a part's range, a record field, and a value of another kind. */
+        /* Outside a part's range, a record field, and removed spellings. */
         {"letter-spacing:(min:-0.2%),", NULL, LITRYN_COMPOSITION_LETTER_SPACING_MIN, -501, false},
         {"word-spacing:(max:120%),", NULL, LITRYN_COMPOSITION_WORD_SPACING_MAX, 49, false},
         {"glyph-scaling:(min:99%),", NULL, LITRYN_COMPOSITION_GLYPH_SCALING_MIN, 1020001, false},
         {"word-spacing:(min:70%),", NULL, LITRYN_COMPOSITION_WORD_SPACING_DESIRED, 201, false},
         {"glyph-scaling:(min:99%),", NULL, LITRYN_COMPOSITION_GLYPH_SCALING, 1000000, false},
-        /* An option of no name is left out, kept as written beside the field set. */
-        {"font-expansion:on,", "glyph-scaling:(max:101%),font-expansion:on,",
-         LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 1010000, false},
+        {"font-expansion:on,", NULL, LITRYN_COMPOSITION_GLYPH_SCALING_MAX, 1010000, false},
         {"protrusion:latin-v1,", NULL, LITRYN_COMPOSITION_PROTRUSION, 0, false},
         {"hyphenate:\n -- inside binding\n false,", NULL, LITRYN_COMPOSITION_HYPHENATION, 0, true},
-        {"unknown:off,", "hyphenate:false,unknown:off,", LITRYN_COMPOSITION_HYPHENATION, 0, false},
+        {"unknown:off,", NULL, LITRYN_COMPOSITION_HYPHENATION, 0, false},
         {"hyphenate:true,hyphenate:false,", NULL, LITRYN_COMPOSITION_HYPHENATION, 0, false},
     };
 
     for (size_t row = 0; row < sizeof(rows) / sizeof(rows[0]); ++row)
     {
-        const char *prefix = "\xef\xbb\xbf\\style(basic,align:justify)"
+        const char *prefix = "\xef\xbb\xbf\\style(basic,objective:fit-first,align:justify)"
                              "\n\\document(style:basic)\n"
                              "\\page(p,width:6in,height:8in,bleed:0in)\n"
                              "\\style(base,hyphenate:true,"
@@ -832,11 +854,10 @@ static bool composition_declaration_changes(void)
         CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
         CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-              LITRYN_OK);
+        CHECK(litryn_publishing_build(a, f.source, id, f.authored, &graph) == LITRYN_OK);
         if (!rows[row].after && !graph.result)
         {
-            /* Refused in the graph, before any plan. */
+            /* A repeated or unknown flat option refuses in the graph, before any plan. */
             destroy(&f);
             continue;
         }
@@ -939,8 +960,7 @@ static bool composition_declaration_changes(void)
         CHECK(litryn_token_stream_lex(f.tokens, f.source, revision) == LITRYN_OK);
         CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, revision) == LITRYN_OK);
         CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
-        CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-                  LITRYN_OK &&
+        CHECK(litryn_publishing_build(a, f.source, id, f.authored, &graph) == LITRYN_OK &&
               graph.result);
         litryn_composition_resolution resolution;
         CHECK(litryn_composition_resolve_publishing(a, f.source, id, f.authored, NULL, graph.result,
@@ -952,87 +972,9 @@ static bool composition_declaration_changes(void)
     return true;
 }
 
-/* `composer` is one composition field (LANGUAGE §6): each cascade level supplies it, a style
- * or block writing only it resolves a composition of its own, and an unknown choice refuses. */
-static bool composer_levels(void)
-{
-    const char *text = "\\style(basic,composer:line)\n"
-                       "\\document(style:basic)\n"
-                       "\\style(Parent,composer:paragraph)\n"
-                       "\\style(Body,base:Parent,leading:14pt)\n"
-                       "\\style(Plain,leading:12pt)\n"
-                       "\\story(s,through:[]){\\block(Body,composer:line){Text}}\n";
-    fixture f = {0};
-    const litryn_allocator a = litryn_allocator_system();
-    const litryn_source_id id = {91};
-    CHECK(litryn_source_create(a, text, strlen(text), &f.source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
-    litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-              LITRYN_OK &&
-          graph.result);
-    litryn_composition_resolution r;
-    /* The document's style: every story's, present though it writes nothing else. */
-    CHECK(litryn_composition_resolve_publishing(a, f.source, id, f.authored, NULL, graph.result, 0,
-                                                &r) == LITRYN_OK);
-    CHECK(r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && r.spec.present &&
-          r.spec.composer == LITRYN_COMPOSER_LINE &&
-          r.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
-    /* A paragraph style's base over the document's. */
-    CHECK(litryn_composition_resolve_scope(a, f.source, id, f.authored, NULL, graph.result, 0,
-                                           "Body", litryn_authored_handle_null(), &r) == LITRYN_OK);
-    CHECK(r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
-          r.spec.composer == LITRYN_COMPOSER_PARAGRAPH &&
-          r.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_PARAGRAPH_SCOPE);
-    /* A style writing none takes the document's. */
-    CHECK(litryn_composition_resolve_scope(a, f.source, id, f.authored, NULL, graph.result, 0,
-                                           "Plain", litryn_authored_handle_null(),
-                                           &r) == LITRYN_OK);
-    CHECK(r.spec.composer == LITRYN_COMPOSER_LINE &&
-          r.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
-    /* Whether an element styled by it resolves a composition of its own: a composer is one. */
-    bool writes = false;
-    litryn_flow_budget budget = {.max_visits = 1000, .max_bytes = 100000};
-    CHECK(litryn_composition_style_writes(f.source, id, f.authored, &budget, graph.result, "Body",
-                                          &writes) == LITRYN_OK &&
-          writes);
-    CHECK(litryn_composition_style_writes(f.source, id, f.authored, &budget, graph.result, "Plain",
-                                          &writes) == LITRYN_OK &&
-          !writes);
-    litryn_publishing_destroy(graph.result);
-    destroy(&f);
-    /* The field's values, generated and from a script, as source spells them. */
-    litryn_composition_spec spec = litryn_composition_defaults();
-    char spelled[64];
-    CHECK(spec.composer == LITRYN_COMPOSER_PARAGRAPH);
-    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_COMPOSER, 1) ==
-              LITRYN_DOCUMENT_CONFIG_RESOLVED &&
-          litryn_composition_value(&spec, LITRYN_COMPOSITION_COMPOSER) == 1 &&
-          litryn_composition_value_text(LITRYN_COMPOSITION_COMPOSER, 1, spelled) == LITRYN_OK &&
-          !strcmp(spelled, "line"));
-    CHECK(litryn_composition_set(&spec, LITRYN_COMPOSITION_COMPOSER, 2) ==
-          LITRYN_DOCUMENT_CONFIG_BOUNDS);
-    CHECK(litryn_composition_apply(&spec, "composer", (const unsigned char *)"paragraph", 9,
-                                   NULL) == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
-          spec.composer == LITRYN_COMPOSER_PARAGRAPH);
-    CHECK(litryn_composition_apply(&spec, "composer", (const unsigned char *)"best", 4, NULL) ==
-          LITRYN_DOCUMENT_CONFIG_UNSUPPORTED);
-    CHECK(composition_case("\\style(basic,composer:line)\n\\document(style:basic)\nText",
-                           LITRYN_DOCUMENT_CONFIG_RESOLVED, true, false, 33, 20));
-    CHECK(composition_case("\\style(basic,composer:best)\n\\document(style:basic)\nText",
-                           LITRYN_DOCUMENT_CONFIG_UNSUPPORTED, false, false, 0, 0));
-    puts("PASS composer is one composition field: document, paragraph style chain and default "
-         "levels, composer-only styles resolve, generated and script values");
-    return true;
-}
-
 static bool composition_scopes(void)
 {
-    const char *text = "\\style(basic,align:justify,word-spacing:(max:130%))\n"
+    const char *text = "\\style(basic,objective:fit-first,align:justify,word-spacing:(max:130%))\n"
                        "\\document(style:basic)\n"
                        "\\page(p,width:6in,height:9in)\n"
                        "\\style(Parent,word-spacing:(max:120%))\n"
@@ -1049,12 +991,10 @@ static bool composition_scopes(void)
     CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-              LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, f.source, id, f.authored, &graph) == LITRYN_OK &&
           graph.result);
     litryn_publishing_view view;
-    /* The three declared styles, then the document's own (the `\\document` call's), last. */
-    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.style_count == 5);
+    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.style_count == 4);
     litryn_composition_resolution r;
     test_allocator_state memory = {0};
     const litryn_authored_handle local = view.styles[3].composition;
@@ -1062,9 +1002,8 @@ static bool composition_scopes(void)
                                            NULL, graph.result, 0, "Body", local, &r) == LITRYN_OK);
     CHECK(r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && r.spec.hyphenation &&
           LITRYN_RANGE_STRETCH(r.spec.word_spacing) == 20 &&
-          LITRYN_RANGE_SHRINK(r.spec.word_spacing) == 20 && r.spec.scoring[0] == 10 &&
-          litryn_composition_hyphen_penalty(&r.spec) == 50);
-    CHECK(r.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
+          LITRYN_RANGE_SHRINK(r.spec.word_spacing) == 20 && r.spec.scoring[0] == 10);
+    CHECK(r.scopes[LITRYN_COMPOSITION_OBJECTIVE] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_WORD_SPACING_MIN] == LITRYN_COMPOSITION_ENGINE_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_AUTOMATIC_PENALTY] == LITRYN_COMPOSITION_ENGINE_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_WORD_SPACING_MAX] == LITRYN_COMPOSITION_PARAGRAPH_SCOPE);
@@ -1096,255 +1035,10 @@ static bool composition_scopes(void)
     return true;
 }
 
-/* The first \\block of `text` with its own options changed by the planner: `expected` is the
- * text after the edit, or NULL when the planner refuses. */
-static bool options_case(const char *text, const char *subject, const litryn_option_change *changes,
-                         size_t count, const char *expected)
-{
-    fixture f = {0};
-    const litryn_allocator a = litryn_allocator_system();
-    const litryn_source_id id = {93};
-    CHECK(litryn_source_create(a, text, strlen(text), &f.source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
-    const size_t at = (size_t)(strstr(text, "\\block") - text);
-    litryn_authored_handle call = litryn_authored_handle_null();
-    for (size_t i = 0; i < litryn_authored_result_node_count(f.authored); ++i)
-    {
-        const litryn_authored_handle h = {(litryn_u32)i};
-        litryn_authored_node_info n;
-        litryn_authored_origin o;
-        if (litryn_authored_result_node(f.authored, h, &n) == LITRYN_OK &&
-            n.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION && n.origin_count &&
-            litryn_authored_result_origin(f.authored, h, 0, &o) == LITRYN_OK && o.start == at)
-        {
-            call = h;
-        }
-    }
-    CHECK(litryn_authored_handle_is_valid(call));
-    litryn_vector bytes;
-    CHECK(litryn_vector_init(&bytes, a, 1, 1) == LITRYN_OK);
-    litryn_source_edit edit;
-    const litryn_result r = litryn_options_plan(a, f.source, id, 1, f.authored, call, subject,
-                                                changes, count, &bytes, &edit);
-    if (!expected)
-    {
-        if (r != LITRYN_ERROR_INVALID_ARGUMENT)
-            fprintf(stderr, "options plan not refused (%d): %s\n", r, text);
-        CHECK(r == LITRYN_ERROR_INVALID_ARGUMENT);
-    }
-    else
-    {
-        CHECK(r == LITRYN_OK);
-        char after[512];
-        const size_t length = strlen(text);
-        CHECK(length - edit.delete_length + edit.insert_length < sizeof(after));
-        memcpy(after, text, edit.start);
-        /* An edit inserting nothing carries no bytes (source.h: NULL iff the length is 0). */
-        if (edit.insert_length)
-            memcpy(after + edit.start, edit.insert, edit.insert_length);
-        memcpy(after + edit.start + edit.insert_length, text + edit.start + edit.delete_length,
-               length - edit.start - edit.delete_length);
-        after[length - edit.delete_length + edit.insert_length] = 0;
-        if (strcmp(after, expected))
-            fprintf(stderr, "options plan: %s\nexpected %s\n", after, expected);
-        CHECK(!strcmp(after, expected));
-        /* Every allocation refused in turn: refused whole, nothing kept. */
-        test_allocator_state memory = {0};
-        litryn_source_edit untouched = {0};
-        CHECK(litryn_options_plan(test_allocator_make(&memory), f.source, id, 1, f.authored, call,
-                                  subject, changes, count, &bytes, &untouched) == LITRYN_OK);
-        const size_t sites = memory.attempts;
-        for (size_t fail = 1; fail <= sites; ++fail)
-        {
-            memory.fail_on_attempt = memory.attempts + fail;
-            CHECK(litryn_options_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
-                                      call, subject, changes, count, &bytes,
-                                      &untouched) == LITRYN_ERROR_OUT_OF_MEMORY &&
-                  !memory.live_count);
-        }
-    }
-    litryn_vector_destroy(&bytes);
-    destroy(&f);
-    return true;
-}
-
-#define SPELLED(s) (const unsigned char *)(s), sizeof(s) - 1
-
-static bool own_options(void)
-{
-    const litryn_option_change hyphenate_off = {"hyphenate", NULL, NULL, 0};
-    const litryn_option_change size = {"font-size", NULL, SPELLED("12pt")};
-    const litryn_option_change leading_off = {"leading", NULL, NULL, 0};
-    const litryn_option_change family_off = {"font-family", NULL, NULL, 0};
-    CHECK(options_case("\\block(Body,hyphenate:false){T}", NULL, &hyphenate_off, 1,
-                       "\\block(Body){T}"));
-    /* A list losing its last entry goes whole; a call with none gains one after its name. */
-    CHECK(options_case("\\block(hyphenate:false){T}", NULL, &hyphenate_off, 1, "\\block{T}"));
-    CHECK(options_case("\\block{T}", NULL, &size, 1, "\\block(font-size:12pt){T}"));
-    CHECK(options_case("\\block{T}", NULL, &hyphenate_off, 1, "\\block{T}"));
-    /* The list's spacing is followed. */
-    const litryn_option_change both[] = {size, leading_off};
-    CHECK(options_case("\\block(Body, leading: 14pt){T}", NULL, both, 2,
-                       "\\block(Body, font-size: 12pt){T}"));
-    CHECK(options_case("\\block(Body, font-size: 9pt, leading: 14pt){T}", NULL, both, 2,
-                       "\\block(Body, font-size: 12pt){T}"));
-    /* Parts of a record merge by name: written in place, removed, added together. */
-    const litryn_option_change parts[] = {{"word-spacing", "min", NULL, 0},
-                                          {"word-spacing", "max", SPELLED("130%")}};
-    CHECK(options_case("\\block(Body,word-spacing:(min:80%,max:120%)){T}", NULL, parts, 2,
-                       "\\block(Body,word-spacing:(max:130%)){T}"));
-    const litryn_option_change gone[] = {{"word-spacing", "min", NULL, 0},
-                                         {"word-spacing", "max", NULL, 0}};
-    CHECK(options_case("\\block(Body,word-spacing:(min:80%,max:120%)){T}", NULL, gone, 2,
-                       "\\block(Body){T}"));
-    const litryn_option_change added[] = {{"word-spacing", "min", SPELLED("90%")},
-                                          {"word-spacing", "max", SPELLED("110%")}};
-    CHECK(options_case("\\block(Body){T}", NULL, added, 2,
-                       "\\block(Body,word-spacing:(min:90%,max:110%)){T}"));
-    CHECK(options_case("\\block(Body,word-spacing:100%){T}", NULL, added, 2, NULL));
-    /* The subject replaced or written first. */
-    CHECK(options_case("\\block(Body,hyphenate:false){T}", "New", &hyphenate_off, 1,
-                       "\\block(New){T}"));
-    CHECK(options_case("\\block(hyphenate:false){T}", "New", NULL, 0,
-                       "\\block(New,hyphenate:false){T}"));
-    CHECK(options_case("\\block{T}", "New", NULL, 0, "\\block(New){T}"));
-    /* An empty subject removes it; with nothing else written, the list goes too. */
-    CHECK(options_case("\\block(Body, hyphenate: false){T}", "", NULL, 0,
-                       "\\block(hyphenate: false){T}"));
-    CHECK(options_case("\\block(Body){T}", "", NULL, 0, "\\block{T}"));
-    CHECK(options_case("\\block(hyphenate:false){T}", "", NULL, 0, "\\block(hyphenate:false){T}"));
-    CHECK(options_case("\\block{T}", "", NULL, 0, "\\block{T}"));
-    /* A comment in what goes refuses; one beside what stays is kept. */
-    CHECK(
-        options_case("\\block(Body, -- note\n hyphenate:false){T}", NULL, &hyphenate_off, 1, NULL));
-    CHECK(options_case("\\block(Body,hyphenate:false -- note\n){T}", NULL, &hyphenate_off, 1,
-                       "\\block(Body -- note\n){T}"));
-    CHECK(options_case("\\block(Body,leading:2pt,hyphenate:false -- note\n){T}", NULL, &leading_off,
-                       1, "\\block(Body,hyphenate:false -- note\n){T}"));
-    CHECK(options_case("\\block(font-family:\"A--B\",leading:2pt){T}", NULL, &family_off, 1,
-                       "\\block(leading:2pt){T}"));
-    /* An option written twice, or changed twice, refuses. */
-    CHECK(options_case("\\block(leading:1pt,leading:2pt){T}", NULL, &leading_off, 1, NULL));
-    const litryn_option_change twice[] = {leading_off, leading_off};
-    CHECK(options_case("\\block(leading:1pt){T}", NULL, twice, 2, NULL));
-    puts("PASS a call's own options written, removed and added as one edit: records by part, "
-         "subject written or removed, spacing followed, comments kept or refused, allocation "
-         "refusal");
-    return true;
-}
-
-/* `text` with `language`'s exceptions written as `words`: `expected` is the text after the edit
- * (NULL when refused); `declared`, when given, the \document declared in its place. */
-static bool exceptions_case(const char *text, const char *language, const char *words,
-                            const char *expected, const char *declared)
-{
-    fixture f = {0};
-    const litryn_allocator a = litryn_allocator_system();
-    const litryn_source_id id = {93};
-    CHECK(litryn_source_create(a, text, strlen(text), &f.source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
-    litryn_vector bytes;
-    CHECK(litryn_vector_init(&bytes, a, 1, 1) == LITRYN_OK);
-    litryn_source_edit edit;
-    bool declare = false;
-    const litryn_result r =
-        litryn_exceptions_plan(a, f.source, id, 1, f.authored, language, strlen(language), words,
-                               strlen(words), &bytes, &edit, &declare);
-    if (!expected)
-    {
-        CHECK(r == LITRYN_ERROR_INVALID_ARGUMENT && !bytes.length);
-    }
-    else
-    {
-        CHECK(r == LITRYN_OK);
-        CHECK(declare == !!declared);
-        CHECK(!declared ||
-              (bytes.length == strlen(declared) && !memcmp(bytes.data, declared, bytes.length)));
-        char after[512];
-        const size_t length = strlen(text);
-        CHECK(length - edit.delete_length + edit.insert_length < sizeof(after));
-        memcpy(after, text, edit.start);
-        if (edit.insert_length)
-            memcpy(after + edit.start, edit.insert, edit.insert_length);
-        memcpy(after + edit.start + edit.insert_length, text + edit.start + edit.delete_length,
-               length - edit.start - edit.delete_length);
-        after[length - edit.delete_length + edit.insert_length] = 0;
-        if (strcmp(after, expected))
-            fprintf(stderr, "exceptions plan: %s\nexpected %s\n", after, expected);
-        CHECK(!strcmp(after, expected));
-        test_allocator_state memory = {0};
-        litryn_vector_clear(&bytes);
-        CHECK(litryn_exceptions_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
-                                     language, strlen(language), words, strlen(words), &bytes,
-                                     &edit, &declare) == LITRYN_OK);
-        const size_t sites = memory.attempts;
-        for (size_t fail = 1; fail <= sites; ++fail)
-        {
-            litryn_vector_clear(&bytes);
-            memory.fail_on_attempt = memory.attempts + fail;
-            CHECK(litryn_exceptions_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
-                                         language, strlen(language), words, strlen(words), &bytes,
-                                         &edit, &declare) == LITRYN_ERROR_OUT_OF_MEMORY &&
-                  !memory.live_count && !bytes.length);
-        }
-    }
-    litryn_vector_destroy(&bytes);
-    destroy(&f);
-    return true;
-}
-
-static bool exceptions(void)
-{
-    static const char listed[] =
-        "\\document(style: basic, hyphenate-exceptions: (en-us: [\"harbour-master\", "
-        "\"lighthouse\"]))\n";
-    /* A language's words written in place, added after the others, removed with the record when
-     * the last. */
-    CHECK(exceptions_case(listed, "en-us", "harbour-master",
-                          "\\document(style: basic, hyphenate-exceptions: (en-us: "
-                          "[\"harbour-master\"]))\n",
-                          NULL));
-    CHECK(exceptions_case(listed, "de", " Schiff-fahrt,See-hafen ",
-                          "\\document(style: basic, hyphenate-exceptions: (en-us: "
-                          "[\"harbour-master\", \"lighthouse\"], de: [\"Schiff-fahrt\", "
-                          "\"See-hafen\"]))\n",
-                          NULL));
-    CHECK(exceptions_case(listed, "en-us", " , ", "\\document(style: basic)\n", NULL));
-    CHECK(exceptions_case("\\document(style: basic)\n", "en-gb", "tide-way",
-                          "\\document(style: basic, hyphenate-exceptions: (en-gb: "
-                          "[\"tide-way\"]))\n",
-                          NULL));
-    /* A quote or backslash is escaped, for the graph to refuse as no word. */
-    CHECK(exceptions_case("\\document(style: basic)\n", "en", "a\"b",
-                          "\\document(style: basic, hyphenate-exceptions: (en: "
-                          "[\"a\\\"b\"]))\n",
-                          NULL));
-    /* No \document: one to declare; nothing to remove is no edit. */
-    CHECK(exceptions_case("\\style(basic)\n", "en-us", "tide-way", "\\style(basic)\n",
-                          "\\document(hyphenate-exceptions: (en-us: [\"tide-way\"]))"));
-    CHECK(exceptions_case("\\style(basic)\n", "en-us", "", "\\style(basic)\n", NULL));
-    /* A tag that is no name, a control character. */
-    CHECK(exceptions_case(listed, "en us", "tide-way", NULL, NULL));
-    CHECK(exceptions_case(listed, "", "tide-way", NULL, NULL));
-    CHECK(exceptions_case(listed, "en", "tide\x01way", NULL, NULL));
-    puts("PASS one language's hyphenation exceptions written, added or removed as one part of "
-         "\\document's record, or the record to declare one with; allocation refusal");
-    return true;
-}
-
 int main(void)
 {
     return composition() && justification_ranges() && scoring_values() && named_composition() &&
-                   composition_declaration_changes() && composition_scopes() && composer_levels() &&
-                   own_options() && exceptions()
+                   composition_declaration_changes() && composition_scopes()
                ? 0
                : 1;
 }

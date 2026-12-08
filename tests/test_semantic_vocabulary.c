@@ -21,49 +21,18 @@
     "\\document(decorations:[d])\n\\artwork(d){\\frame(h,x:0.5in,y:0.1in,width:4in,height:0.4in)" \
     "{" text "}}\n\\paginate(main){\\heading(level: 1){A}\n}\n"
 
-/* A two-page PDF, its pages 1in by 1in and 2in by 1in, in `out`: its length. */
-static size_t two_page_pdf(char *out, size_t capacity)
-{
-    static const char *const objects[4] = {
-        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 144 72] >>"};
-    size_t offsets[5] = {0};
-    int n = snprintf(out, capacity, "%%PDF-1.4\n");
-    for (size_t k = 0; k < 4; ++k)
-    {
-        offsets[k + 1] = (size_t)n;
-        n += snprintf(out + n, capacity - (size_t)n, "%zu 0 obj\n%s\nendobj\n", k + 1, objects[k]);
-    }
-    const int xref = n;
-    n += snprintf(out + n, capacity - (size_t)n, "xref\n0 5\n0000000000 65535 f \n");
-    for (size_t k = 1; k <= 4; ++k)
-    {
-        n += snprintf(out + n, capacity - (size_t)n, "%010zu 00000 n \n", offsets[k]);
-    }
-    n += snprintf(out + n, capacity - (size_t)n,
-                  "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref);
-    return n > 0 && (size_t)n < capacity ? (size_t)n : 0;
-}
-
 /* Complete composition of one source through the session's canonical route. */
 static litryn_result compose(const char *source, test_allocator_state *memory,
                              litryn_editor_session **out, litryn_live_report *report)
 {
     litryn_live_policy policy = session_policy();
-    litryn_result r = litryn_editor_session_create_with_files(
-        test_allocator_make(memory), 42, &policy, source, strlen(source), NULL, 0, NULL, out);
-    /* The project holds one picture, at the path the editor gives its bytes (FIGURE_FILE), and
-     * a two-page PDF (TWO_PAGES). */
+    litryn_result r = litryn_editor_session_create(test_allocator_make(memory), 42, &policy, source,
+                                                   strlen(source), out);
+    /* The project holds one picture, at the path the editor gives its bytes (FIGURE_FILE). */
     r = r != LITRYN_OK
             ? r
             : litryn_editor_session_library_supply(*out, "images/27f45f710ae1d156.png",
                                                    test_png_bytes, sizeof(test_png_bytes));
-    char pdf[1024];
-    const size_t pdf_length = two_page_pdf(pdf, sizeof(pdf));
-    r = r != LITRYN_OK || !pdf_length
-            ? r
-            : litryn_editor_session_library_supply(*out, "images/two.pdf", pdf, pdf_length);
     if (r != LITRYN_OK)
     {
         return r;
@@ -74,23 +43,13 @@ static litryn_result compose(const char *source, test_allocator_state *memory,
     return r != LITRYN_OK ? r : litryn_editor_session_prepare(*out, report);
 }
 
-/* Whether `source` is refused: its publication refused, or composed with an error standing in,
- * listed (LANGUAGE "Problems and their stand-ins"). */
 static bool refuses(const char *source)
 {
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     litryn_live_report report;
     const litryn_result r = compose(source, &memory, &s, &report);
-    litryn_editor_problem problems[4];
-    const size_t listed =
-        r == LITRYN_OK ? litryn_editor_session_problems_from(s, &report, 0, problems, 4) : 0;
-    bool error = false;
-    for (size_t i = 0; i < listed; ++i)
-    {
-        error |= problems[i].code < 4000;
-    }
-    const bool refused = r == LITRYN_OK && (report.status != LITRYN_OK || error);
+    const bool refused = r == LITRYN_OK && report.status != LITRYN_OK;
     if (!refused)
     {
         fprintf(stderr, "expected refusal r=%d status=%d: %s\n", (int)r, (int)report.status,
@@ -98,26 +57,6 @@ static bool refuses(const char *source)
     }
     litryn_editor_session_destroy(s);
     return refused;
-}
-
-/* Whether `source` composes with a problem standing in where it is, listed (LANGUAGE "Problems
- * and their stand-ins"). */
-static bool stands_in(const char *source)
-{
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    const litryn_result r = compose(source, &memory, &s, &report);
-    litryn_editor_problem problems[4];
-    const bool listed = r == LITRYN_OK && report.status == LITRYN_OK &&
-                        litryn_editor_session_problems_from(s, &report, 0, problems, 4) != 0;
-    if (!listed)
-    {
-        fprintf(stderr, "expected a problem standing in r=%d status=%d: %s\n", (int)r,
-                (int)report.status, source);
-    }
-    litryn_editor_session_destroy(s);
-    return listed;
 }
 
 /* Whether the source-derived index says a story may hold a call, which evaluation indexes again
@@ -139,8 +78,8 @@ static bool index_calls(const char *text, bool expected)
     CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){7}, &authored) ==
           LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){7}, authored, NULL, NULL,
-                                            &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, source, (litryn_source_id){7}, authored, &graph) ==
+              LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
     const bool calls = x->calls;
@@ -182,8 +121,8 @@ static bool semantics(const char *text, size_t entries, size_t issues, const cha
     CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){7}, &authored) ==
           LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){7}, authored, NULL, NULL,
-                                            &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, source, (litryn_source_id){7}, authored, &graph) ==
+              LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
     if (x->entries.length != entries || x->issues.length != issues)
@@ -219,7 +158,7 @@ static bool composes(const char *source)
         fprintf(stderr, "compose failed r=%d phase=%d status=%d doc=%d: %s\n", (int)r,
                 (int)report.phase, (int)report.status, (int)report.document.outcome, source);
         litryn_editor_problem problems[4];
-        const size_t n = litryn_editor_session_problems_from(s, &report, 0, problems, 4);
+        const size_t n = litryn_editor_session_problems(s, &report, problems, 4);
         for (size_t i = 0; i < n; ++i)
         {
             fprintf(stderr, "problem code=%zu %zu..%zu\n", problems[i].code, problems[i].from,
@@ -238,12 +177,12 @@ static bool outline_and_rename(void)
     static const char source[] =
         IN_STORY("\\heading(intro, level: 1, numbering: arabic){Intro}\r\nSee \\ref(intro) and "
                  "\\link(intro){there}.\n\n\\heading(more, level: 2, numbering: arabic){More}\n\n"
-                 "\\link(\"https://example.org\"){out}\n\n\\equation{x}\n");
+                 "\\link(\"https://example.org\"){out}\n");
     test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 9, &policy, source,
-                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 9, &policy, source,
+                                       strlen(source), &s) == LITRYN_OK);
     litryn_vector json = {0};
     CHECK(litryn_editor_session_outline(s, 1, 1048576, &json) == LITRYN_OK);
     CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
@@ -251,11 +190,6 @@ static bool outline_and_rename(void)
     CHECK(strstr(text, "\"number\":\"1\",\"title\":\"Intro\",\"label\":\"intro\"") != NULL);
     CHECK(strstr(text, "\"number\":\"1.1\",\"title\":\"More\"") != NULL);
     CHECK(strstr(text, "\"url\":true") != NULL);
-    /* Every target a reference can name, an equation with no id among them. */
-    CHECK(strstr(text, "\"targets\":[{\"kind\":\"heading\",\"label\":\"intro\",\"number\":\"1\","
-                       "\"title\":\"Intro\",\"generated\":false") != NULL);
-    CHECK(strstr(text, "{\"kind\":\"equation\",\"label\":\"\",\"number\":\"\",\"title\":\"\"") !=
-          NULL);
     litryn_vector_destroy(&json);
     CHECK(litryn_editor_session_outline(s, 2, 1048576, &json) == LITRYN_ERROR_REVISION_MISMATCH);
 
@@ -264,7 +198,7 @@ static bool outline_and_rename(void)
                                     .kind = LITRYN_EDITOR_LABEL_RENAME,
                                     .text = "more",
                                     .length = 4};
-    rename.style = "intro";
+    memcpy(rename.style.bytes, "intro", 6);
     litryn_editor_receipt receipt;
     /* A name already declared refuses and is unobservable. */
     CHECK(litryn_editor_session_execute(s, &rename, &receipt) == LITRYN_OK &&
@@ -284,7 +218,7 @@ static bool outline_and_rename(void)
     static const char renamed[] =
         IN_STORY("\\heading(start, level: 1, numbering: arabic){Intro}\r\nSee \\ref(start) and "
                  "\\link(start){there}.\n\n\\heading(more, level: 2, numbering: arabic){More}\n\n"
-                 "\\link(\"https://example.org\"){out}\n\n\\equation{x}\n");
+                 "\\link(\"https://example.org\"){out}\n");
     CHECK(length == strlen(renamed) && !memcmp(bytes, renamed, length));
     litryn_editor_command undo = {.sequence = ++rename.sequence,
                                   .revision = litryn_editor_session_state(s).revision,
@@ -297,99 +231,34 @@ static bool outline_and_rename(void)
     return true;
 }
 
-/* Block content stands wherever block content does (LANGUAGE "Where blocks stand"): a heading in a
- * list item, a cell, a footnote and an endnote is set there and numbered in its level's sequence,
- * in the outline in reading order; after text of its paragraph it is refused there as anywhere. */
-static bool headings_where_blocks_stand(void)
-{
-    static const char source[] =
-        IN_STORY("\\heading(level: 1, numbering: arabic){Guide}\n\\list(kind: numbered){\\item{"
-                 "\\heading(level: 2, numbering: arabic){Step}\nDo this.}}\n\\table{\\row{\\cell{"
-                 "\\heading(level: 2, numbering: arabic){Celled}\nText.} | b}}\nA\\footnote{"
-                 "\\heading(level: 2, numbering: arabic){Noted}\nNote.}.\nB\\endnote{"
-                 "\\heading(level: 2, numbering: arabic){Ended}\nNote.}.\n\n\\endnotes\n");
-    CHECK(composes(source));
-    test_allocator_state memory = {0};
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 9, &policy, source,
-                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
-    litryn_vector json = {0};
-    CHECK(litryn_editor_session_outline(s, 1, 1048576, &json) == LITRYN_OK);
-    CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
-    const char *text = json.data;
-    /* A footnote's body is read after its text, as each is (the assembly's order); an endnote's
-     * where \\endnotes collects it. */
-    static const char *const entries[] = {
-        "\"number\":\"1\",\"title\":\"Guide\"", "\"number\":\"1.1\",\"title\":\"Step\"",
-        "\"number\":\"1.2\",\"title\":\"Celled\"", "\"number\":\"1.3\",\"title\":\"Ended\"",
-        "\"number\":\"1.4\",\"title\":\"Noted\""};
-    const char *at = text;
-    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i)
-    {
-        at = strstr(at, entries[i]);
-        if (!at)
-        {
-            fprintf(stderr, "outline entry %zu missing: %s\n", i, text);
-            return false;
-        }
-    }
-    litryn_vector_destroy(&json);
-    litryn_editor_session_destroy(s);
-    CHECK(!memory.live_count && !memory.metadata_error);
-    CHECK(stands_in(IN_STORY("\\table{\\row{\\cell{A \\emph{\\heading{H}}} | b}}\n")));
-    CHECK(stands_in(IN_STORY("A\\footnote{N \\strong{\\heading{H}}}.\n")));
-    puts("PASS a heading stands wherever block content does: in an item, a cell and a note, "
-         "numbered in its level's sequence and in the outline; never inside a formatting command");
-    return true;
-}
-
-/* Ids and targets are subjects, written first without a name or anywhere by their one name
- * (LANGUAGE §2): both spellings set the same page, and a subject written twice is problem 3330 at
- * the second. A rename rewrites the subjects, and a heading's level defaults to 1. */
-static bool problem_at(const char *source, const char *at);
-static bool same_page(const char *a, const char *b);
-static bool different_page(const char *a, const char *b);
-static bool twice_at(const char *source, const char *at);
+/* Ids and targets are subjects, written first without a name (LANGUAGE_12 §2): their names are no
+ * options, refused at their own bytes. A rename rewrites the subjects, and a heading's level
+ * defaults to 1. */
+static bool refuses_at(const char *source, const char *at);
 
 static bool subjects(void)
 {
     CHECK(composes(IN_STORY("\\heading{Level one by default}\n")));
     static const char *const named[][2] = {
-        {IN_STORY("\\heading(id: a){A}\n\nSee \\ref(a, show: page).\n"),
-         IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: page).\n")},
-        {IN_STORY("\\heading(level: 2, id: a){A}\n\nSee \\ref(a, show: page).\n"),
-         IN_STORY("\\heading(a, level: 2){A}\n\nSee \\ref(a, show: page).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(show: title, to: a).\n"),
-         IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: title).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\link(to: a){it}.\n"),
-         IN_STORY("\\heading(a){A}\n\nSee \\link(a){it}.\n")},
-        {IN_STORY("\\link(to: \"https://example.org\"){out}\n"),
-         IN_STORY("\\link(\"https://example.org\"){out}\n")},
-        {IN_STORY("\\contents(depth: 1, of: \\heading)\n\n\\heading{One}\n"),
-         IN_STORY("\\contents(\\heading, depth: 1)\n\n\\heading{One}\n")},
+        {IN_STORY("\\heading(id: a){A}\n"), "id: a"},
+        {IN_STORY("\\heading(level: 2, id: a){A}\n"), "id: a"},
+        {IN_STORY("\\heading(a){A}\n\nSee \\ref(to: a).\n"), "to: a"},
+        {IN_STORY("\\heading(a){A}\n\nSee \\link(to: a){it}.\n"), "to: a"},
+        {IN_STORY("\\link(to: \"https://example.org\"){out}\n"), "to: \""},
     };
     for (size_t i = 0; i < sizeof(named) / sizeof(*named); ++i)
     {
-        CHECK(composes(named[i][0]) && same_page(named[i][0], named[i][1]));
+        CHECK(refuses_at(named[i][0], named[i][1]));
     }
-    static const char *const twice[][2] = {
-        {IN_STORY("\\heading(a, id: b){A}\n"), "id: b"},
-        {IN_STORY("\\heading(id: a, id: b){A}\n"), "id: b"},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(a, to: a).\n"), "to: a)"},
-    };
-    for (size_t i = 0; i < sizeof(twice) / sizeof(*twice); ++i)
-    {
-        CHECK(twice_at(twice[i][0], twice[i][1]));
-    }
-    /* A subject holds what the command takes, by either spelling. */
-    CHECK(problem_at(IN_STORY("\\contents(of: 1)\n"), "1)"));
+    /* `of:` holding a selector is an unknown option holding a call, refused like any other. */
+    CHECK(refuses(IN_STORY("\\contents(of: \\heading)\n\n\\heading{One}\n")));
+    CHECK(refuses_at(IN_STORY("\\contents(of: 1)\n"), "of: 1"));
     static const char source[] = IN_STORY("\\heading(a){A}\n\nSee \\ref(a) and \\link(a){it}.\n");
     test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 9, &policy, source,
-                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 9, &policy, source,
+                                       strlen(source), &s) == LITRYN_OK);
     litryn_vector json = {0};
     CHECK(litryn_editor_session_outline(s, 1, 1048576, &json) == LITRYN_OK);
     CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
@@ -398,7 +267,7 @@ static bool subjects(void)
     litryn_vector_destroy(&json);
     litryn_editor_command rename = {
         .sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_LABEL_RENAME, .text = "b", .length = 1};
-    rename.style = "a";
+    memcpy(rename.style.bytes, "a", 2);
     litryn_editor_receipt receipt;
     CHECK(litryn_editor_session_execute(s, &rename, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK);
@@ -425,49 +294,6 @@ static bool painted_bytes(const char *source, size_t *out)
     return true;
 }
 
-/* A `\\let` string written as a command is set whole, however long (LANGUAGE §12 "Limits"): 600
- * words paint more than 3000 bytes beyond one word's. */
-static bool long_strings_shown(void)
-{
-    static const char before[] = "\\let(note: \"";
-    static const char after[] = "\")\n" IN_STORY("\\note");
-    char text[sizeof(before) + 3000 + sizeof(after)];
-    size_t painted[2];
-    for (unsigned long_note = 0; long_note < 2; ++long_note)
-    {
-        size_t at = (size_t)snprintf(text, sizeof(text), "%s", before);
-        for (unsigned k = 0; k < (long_note ? 600u : 1u); ++k)
-        {
-            at += (size_t)snprintf(text + at, sizeof(text) - at, "%s", k ? " word" : "word");
-        }
-        snprintf(text + at, sizeof(text) - at, "%s", after);
-        CHECK(painted_bytes(text, &painted[long_note]));
-    }
-    CHECK(painted[1] > painted[0] + 3000);
-    puts("PASS a 3000-byte shared string is set whole as text");
-    return true;
-}
-
-/* A label is as long as its numbers make it (LANGUAGE §12 "Limits"): a figure numbered 99999 in
- * capital roman numerals, a 105-byte label, paints whole in its caption and in a reference. */
-static bool long_labels_shown(void)
-{
-    size_t painted[2];
-    for (unsigned large = 0; large < 2; ++large)
-    {
-        char text[512];
-        snprintf(text, sizeof(text),
-                 IN_STORY("\\figure(g, numbering: \"{n:I}\", start: %u){\\rectangle(width: 1in, "
-                          "height: 1in, fill: black)\n\\caption{c}}\n\nSee \\ref(g)."),
-                 large ? 99999u : 1u);
-        CHECK(painted_bytes(text, &painted[large]));
-    }
-    /* Two labels of 105 bytes where they were one. */
-    CHECK(painted[1] >= painted[0] + 2 * 104);
-    puts("PASS a 105-byte label paints whole in its caption and a reference");
-    return true;
-}
-
 /* \\contents composes generated paragraphs before layout; a caret cannot enter them. */
 static bool generated_contents(void)
 {
@@ -483,12 +309,12 @@ static bool generated_contents(void)
     /* A list of tables; tables have no levels. */
     CHECK(composes(IN_STORY("\\contents(\\table)\n\n\\table{\\caption{One}\n\\row{a | b}}\n")));
     CHECK(composes(IN_STORY("\\contents(\\table, page-numbers: false)\n\nNo tables.\n")));
-    CHECK(problem_at(IN_STORY("\\contents(\\table, depth: 2)\n"), "2)"));
+    CHECK(refuses_at(IN_STORY("\\contents(\\table, depth: 2)\n"), "2)"));
     CHECK(refuses(IN_STORY("\\contents(\\table(id: a))\n")));
     CHECK(refuses(IN_STORY("\\contents(\\heading(level: 1))\n")));
     CHECK(refuses(IN_STORY("\\contents(heading)\n")));
-    CHECK(stands_in(IN_STORY("\\outline\n"))); /* A call to no command. */
-    CHECK(stands_in(IN_STORY("Inline \\emph{\\contents} here.\n")));
+    CHECK(refuses(IN_STORY("\\outline\n")));
+    CHECK(refuses(IN_STORY("Inline \\contents here.\n")));
     CHECK(refuses(IN_STORY("\\heading(contents: 1){One}\n")));
     /* The generated lines paint, and add no caret stop to the body beneath them. */
     static const char plain[] = IN_STORY("\\heading(level:1){One}\n\nBody.\n");
@@ -544,8 +370,8 @@ static bool note_labels(const char *text, const char *labels, size_t uncollected
     CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){7}, &authored) ==
           LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){7}, authored, NULL, NULL,
-                                            &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, source, (litryn_source_id){7}, authored, &graph) ==
+              LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
     const litryn_semantic_entry *entries = x->entries.data;
@@ -594,7 +420,7 @@ static bool blocked_with(const char *source, size_t code, const char *at)
     const bool blocked = preflight.blocked != 0;
     litryn_native_preflight_release(&preflight);
     litryn_editor_problem problems[8];
-    const size_t n = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
+    const size_t n = litryn_editor_session_problems(s, &report, problems, 8);
     const size_t want = (size_t)(strstr(source, at) - source);
     bool found = false;
     for (size_t i = 0; i < n; ++i)
@@ -610,8 +436,7 @@ static bool blocked_with(const char *source, size_t code, const char *at)
     return blocked && found;
 }
 
-/* Layout lists problem `code` located at `at` (its first occurrence) for `source`, standing in or
- * refusing the whole document. */
+/* Layout refuses `source` with problem `code` located at `at` (its first occurrence). */
 static bool refused_with(const char *source, size_t code, const char *at)
 {
     test_allocator_state memory = {0};
@@ -619,7 +444,7 @@ static bool refused_with(const char *source, size_t code, const char *at)
     litryn_live_report report;
     CHECK(compose(source, &memory, &s, &report) == LITRYN_OK);
     litryn_editor_problem problems[8];
-    const size_t n = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
+    const size_t n = litryn_editor_session_problems(s, &report, problems, 8);
     const size_t want = (size_t)(strstr(source, at) - source);
     bool found = false;
     for (size_t i = 0; i < n; ++i)
@@ -640,12 +465,11 @@ static bool refused_with(const char *source, size_t code, const char *at)
     return found;
 }
 
-/* Footnotes and endnotes (LANGUAGE §8): two counters in reading order, "{n}" by default, a
+/* Footnotes and endnotes (LANGUAGE_12 §8): two counters in reading order, "{n}" by default, a
  * `for:` style's or the note's own numbering, `start:`, a restart at the headings a format reads;
  * an endnote is collected by an \\endnotes after it in its own text; footnotes compose. A keep
  * group that no fresh column top holds, with or without a footnote's demand, stops a paginate's
- * growth, never pages added without end: the text is left out from there, a problem at its first
- * unplaced line (3091).
+ * growth and is refused at its first unplaced line (problem 3091), never pages added without end.
  */
 /* An empty item's or note's caret line is as deep as its marker's or label's line: in a frame of
  * every height from 20pt to 80pt, the empty body composes, is overset or is refused exactly as the
@@ -742,7 +566,7 @@ static bool notes(void)
                    "\\style(for: \\endnote, font-size: 9pt, mark-style: mark)\n" IN_STORY(
                        "A\\endnote{x}\\endnote(mark-style: mark){y}\n\n\\endnotes\n")));
     /* \\endnotes stands alone; notes do not nest; options are the note's own. */
-    CHECK(refuses(IN_STORY("A\\endnote{x}\n\nText \\emph{\\endnotes} here.\n")));
+    CHECK(refuses(IN_STORY("A\\endnote{x}\n\nText \\endnotes here.\n")));
     CHECK(refuses(IN_STORY("A\\endnote{B\\endnote{c}}\n\n\\endnotes\n")));
     CHECK(refuses(IN_STORY("A\\endnote(level: 2){x}\n\n\\endnotes\n")));
     CHECK(refuses(IN_STORY("A\\endnote(numbering: bogus){x}\n\n\\endnotes\n")));
@@ -750,6 +574,7 @@ static bool notes(void)
     CHECK(refuses(IN_STORY("A\\endnote(mark-style: nope){x}\n\n\\endnotes\n")));
     CHECK(refuses(IN_STORY("A\\endnote\n\n\\endnotes\n")));
     CHECK(refuses(IN_STORY("A\\endnote{x}\n\n\\endnotes(depth: 2)\n")));
+    CHECK(refuses(IN_STORY("A\\endnote{\\heading{H}}\n\n\\endnotes\n")));
     CHECK(refuses("\\style(for: \\endnote, mark-style: nope)\n" IN_STORY("A.\n")));
     CHECK(refuses("\\style(for: \\endnote(level: 2), font-size: 9pt)\n" IN_STORY("A.\n")));
     /* A located problem that blocks output: an endnote nothing collects, also in a document whose
@@ -757,55 +582,6 @@ static bool notes(void)
     CHECK(blocked_with(IN_STORY("A\\endnote{x}.\n"), 2004, "\\endnote"));
     CHECK(blocked_with("\\command(y){ return doc.text('y') }\n" IN_STORY("A\\endnote{x}\\y.\n"),
                        2004, "\\endnote"));
-    /* The footnote area is its text owner's (LANGUAGE "Notes"): `footnote-rule:` merges by part
-     * over \\document's over the defaults, a colour alone is its paint and `none` drops it;
-     * `footnote-space:` is the space above the area. The defaults written out paint what their
-     * absence does. */
-#define NOTED(document, owner) \
-    "\\document(width: 2.5in, height: 1.5in, margin: 0.25in" document ")\n\\paginate(main" owner \
-    "){A\\footnote{The note.} b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g " \
-    "h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l m n o p q r s t u v w x y " \
-    "z.}\n"
-    CHECK(same_page(NOTED("", ""),
-                    NOTED(", footnote-rule: (paint: black, width: 0.5pt, length: 30mm, gap: 4pt), "
-                          "footnote-space: 8pt",
-                          "")));
-    CHECK(same_page(
-        NOTED(", footnote-rule: (paint: (r: 200, g: 0, b: 0))", ", footnote-rule: (width: 2pt)"),
-        NOTED("", ", footnote-rule: (paint: (r: 200, g: 0, b: 0), width: 2pt)")));
-    CHECK(same_page(NOTED("", ", footnote-rule: (r: 200, g: 0, b: 0)"),
-                    NOTED("", ", footnote-rule: (paint: (r: 200, g: 0, b: 0))")));
-    CHECK(same_page(NOTED(", footnote-rule: none", ", footnote-rule: (length: 40mm)"),
-                    NOTED("", ", footnote-rule: (length: 40mm)")));
-    CHECK(same_page(NOTED(", footnote-space: 20pt", ""), NOTED("", ", footnote-space: 20pt")));
-    CHECK(different_page(NOTED("", ""), NOTED("", ", footnote-space: 20pt")));
-    CHECK(different_page(NOTED("", ""), NOTED(", footnote-rule: none", "")));
-    CHECK(different_page(NOTED("", ""), NOTED("", ", footnote-rule: (length: column)")));
-    CHECK(different_page(NOTED("", ""), NOTED("", ", footnote-rule: (gap: 1pt)")));
-    /* A story and a frame with its own text take them too; a frame a story runs through sets
-     * the story's text and takes none (3368). Each value out of range is 3366 where written, and
-     * a box on a note 3367 at its option. */
-    CHECK(different_page("\\story(s,through:[f]){A\\footnote{n} b.}\n\\page(p,width:3in,"
-                         "height:3in){\\frame(f,x:0in,y:0in,width:2in,height:2in)}\n",
-                         "\\story(s,through:[f],footnote-rule:none){A\\footnote{n} b.}\n\\page(p,"
-                         "width:3in,height:3in){\\frame(f,x:0in,y:0in,width:2in,height:2in)}\n"));
-    CHECK(different_page("\\page(p,width:3in,height:3in){\\frame(x:0in,y:0in,width:2in,height:"
-                         "2in){A\\footnote{n} b.}}\n",
-                         "\\page(p,width:3in,height:3in){\\frame(x:0in,y:0in,width:2in,height:"
-                         "2in,footnote-rule:(length:column)){A\\footnote{n} b.}}\n"));
-    CHECK(refused_with("\\story(s,through:[f]){A\\footnote{n}}\n\\page(p,width:3in,height:3in){"
-                       "\\frame(f,x:0in,y:0in,width:2in,height:2in,footnote-rule:none)}\n",
-                       3368, "footnote-rule:none"));
-    CHECK(refused_with(NOTED("", ", footnote-rule: 3pt"), 3366, "3pt"));
-    CHECK(refused_with(NOTED("", ", footnote-rule: (width: 0pt)"), 3366, "0pt"));
-    CHECK(refused_with(NOTED("", ", footnote-rule: (dash: [1pt])"), 3366, "dash:"));
-    CHECK(refused_with(NOTED(", footnote-space: 1em", ""), 3366, "1em"));
-    CHECK(refused_with("\\style(for: \\footnote, fill: (r: 200, g: 0, b: 0))\n" NOTED("", ""), 3367,
-                       "(r: 200"));
-    CHECK(refused_with("\\style(n, inset: (top: 2pt))\n"
-                       "\\paginate(main){A\\footnote(style: n){The note.} b.}\n",
-                       3367, "(top: 2pt)"));
-#undef NOTED
     /* A paragraph one line longer than a column with widows: 2, and one that fills a column but
      * for its last line's footnote, which takes the room that line needs. */
     CHECK(refused_with(
@@ -816,34 +592,21 @@ static bool notes(void)
         3091, "one"));
     CHECK(refused_with(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
-        "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
-        "\\paginate(a,footnote-space:6pt,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0."
-        "2in){"
+        "\\style(for: \\footnote, font-size: 8pt, leading: 10pt, space-before: 6pt)\n"
+        "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){"
         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
         "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n",
         3091, "one"));
-    /* Text wrap: problems 3119, 3121 and 3122, each located; a wrap on an object in its line or
-     * on a figure is refused at it, and an object with a wrap and no line after it stands in its
-     * own line, listed at it. */
+    /* Text wrap (STATUS "Text wrap"): problems 3119, 3121 and 3122, each located; a wrap on an
+     * object written in text is refused at its value as other realization refusals are. */
     CHECK(refused_with("\\page(p,width:4in,height:4in){\\rectangle(x:1in,y:1in,width:1in,"
                        "height:1in,wrap:bounds,wrap-side:middle)}\n",
                        3119, "middle"));
     CHECK(refused_with("\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n"
                        "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,"
-                       "height:3in)}\n\\story(s,through:[a]){A \\group(width:1in,"
-                       "height:1in,wrap:bounds){\\tag} B.}\n",
-                       3308, "bounds"));
-    CHECK(refused_with("\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n"
-                       "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,"
-                       "height:3in)}\n\\story(s,through:[a]){A.\n\n\\figure(anchor:top,"
-                       "wrap:jump){\\tag}\n\nB.}\n",
-                       3351, "jump"));
-#define WRAP_LAST \
-    "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n" \
-    "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:3in)}\n" \
-    "\\story(s,through:[a]){A.\n\n\\tag(anchor:top,wrap:jump)}\n"
-    CHECK(stands_in(WRAP_LAST) && refused_with(WRAP_LAST, 3352, "\\tag"));
-#undef WRAP_LAST
+                       "height:3in)}\n\\story(s,through:[a]){A.\n\n\\group(anchor:top,width:1in,"
+                       "height:1in,wrap:bounds){\\tag}\n\nB.}\n",
+                       1000 + LITRYN_LIVE_EVALUATION, "bounds"));
     CHECK(refused_with("\\page(p,width:4in,height:4in){\\rectangle(x:1in,y:1in,width:1in,"
                        "height:1in,wrap:\\ellipse(width:1in,height:1in))}\n",
                        3121, "\\ellipse"));
@@ -856,7 +619,7 @@ static bool notes(void)
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,wrap:bounds)}\n"
         "\\story(s,through:[a]){A.\n\n\\list{\\item{One}}}\n",
         3161, "One"));
-    /* Beside a wrap each its own: a list (above), a drop cap, a first line's style and
+    /* Beside a wrap each its own (W5c): a list (above), a drop cap, a first line's style and
      * balanced columns; a list in a shaped frame stays 3122. */
 #define BESIDE(columns, text) \
     "\\style(c,drop-cap:2)\n\\style(o,font-weight:700)\n\\style(f,first-line-style:o)\n" \
@@ -872,8 +635,8 @@ static bool notes(void)
                        "shape:\\ellipse(width:3in,height:3in))}\n"
                        "\\story(s,through:[a]){A.\n\n\\list{\\item{One}}}\n",
                        3122, "One"));
-    /* Footnotes beside a wrap: a wrap reaching into its column's notes, at the note's text
-     * (3159). An object at its column's top moving lines into a wrap: at the object, 3160. */
+    /* Footnotes beside a wrap (W5a): a wrap reaching into its column's notes, at the note's text
+     * (3159). An object at its column's top moving lines into a wrap (W5b): at the object, 3160. */
     CHECK(refused_with(
         "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)}\n"
@@ -891,11 +654,11 @@ static bool notes(void)
         "\\group(anchor:top,width:1in,height:0.6in){\\tag}\n\n" EDGE_LOREM "End.}\n",
         3160, "\\group(anchor:top"));
 #undef EDGE_LOREM
-    /* Shaped frames: a box option with `shape:`, at the option. */
+    /* Shaped frames (STATUS "Shaped frames"): a box option with `shape:`, at the option. */
     CHECK(refused_with("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:2in,"
                        "shape:\\ellipse(width:2in,height:2in)){A.}}\n",
                        3134, "width:2in,shape"));
-    /* A frame's vertical-align: a word it has not, other
+    /* A frame's vertical-align (STATUS "Frame alignment and growth"): a word it has not, other
      * than top in a shaped frame, and on a path (3135), at the value or the option; and other than
      * top where its lines cannot move, at its value (3165): beside a wrap, on the baseline grid,
      * with a spanning paragraph, and justified with a table or a drop cap. */
@@ -936,7 +699,7 @@ static bool notes(void)
                                "\\rectangle(x:1in,y:3in,width:1in,height:0.5in,wrap:bounds)", "A."),
                        3166, "cap-height"));
 #undef ALIGNED
-    /* Auto-size (`grow`): a wrap reaching the grown frame,
+    /* Auto-size (`grow`, STATUS "Frame alignment and growth"): a wrap reaching the grown frame,
      * at its grow option, else the frame (3176); an object at its column's bottom likewise; a
      * wrap below where it grows to reaches nothing, and an object at its column's top stays. */
 #define GROWN(options, page, text) \
@@ -955,9 +718,9 @@ static bool notes(void)
         "(a,"));
     CHECK(composes(GROWN("", "", "A.\n\n\\group(anchor:top,width:1in,height:0.5in){\\tag}\n\nB.")));
 #undef GROWN
-    /* Text on a path: a box option, an effect T1 does not set, a path
+    /* Text on a path (STATUS "Text on a path"): a box option, an effect T1 does not set, a path
      * option without a path, a reach past the path, two subpaths, each where written (3135); a
-     * strike, underline, overline, link and paragraph box bend with it. */
+     * strike in its text at the strike (3122). */
 #define ALONG_ARC "\\path{\\move(x:0in,y:0in) \\to(x:3in,y:0in)}"
     /* A turned table cell (`rotation`): a list in one is refused where it starts in it (3155); a
      * strike, a line, a link, a footnote's mark and bold text turn with it, and an unturned cell
@@ -970,18 +733,20 @@ static bool notes(void)
     CHECK(refused_with(TURNED("\\list{\\item{Listed}}"), 3155, "Listed"));
     CHECK(composes(TURNED("x\\footnote{n} \\strong{bold}")));
 #undef TURNED
-    /* An inline picture stands in its line in a body row's cell, upright or turned, and in a
-     * header or footer row, repeated with it (composition_output objects_in_any_text). */
+    /* An inline picture in a body row's cell, upright or turned, stands in its line; in a header
+     * or footer row (repeated as text alone) or a caption it is refused at it. */
 #define PICTURE "\\group(width:2mm,height:2mm){\\dot}"
 #define DOT_ART "\\artwork(dot){\\rectangle(x:0in,y:0in,width:2mm,height:2mm)}\n"
     CHECK(composes(DOT_ART IN_STORY("\\table{\\row{A " PICTURE
                                     " | \\cell(rotation: 90deg){B " PICTURE "}}}\n")));
     CHECK(composes(DOT_ART IN_STORY("\\table(header-rows: 1){\\row{H | I}\n\\row{"
                                     "\\cell(rotation: 180deg){B " PICTURE "} | C}}\n")));
-    CHECK(composes(DOT_ART IN_STORY("\\table(header-rows: 1){\\row{H " PICTURE " | I}\n"
-                                    "\\row{B | C}}\n")));
-    CHECK(composes(DOT_ART IN_STORY("\\table(footer-rows: 1){\\row{B | C}\n\\row{"
-                                    "\\cell(rotation: 90deg){F " PICTURE "} | I}}\n")));
+    CHECK(refuses_at(DOT_ART IN_STORY("\\table(header-rows: 1){\\row{H " PICTURE " | I}\n"
+                                      "\\row{B | C}}\n"),
+                     "\\group(width"));
+    CHECK(refuses_at(DOT_ART IN_STORY("\\table(footer-rows: 1){\\row{B | C}\n\\row{"
+                                      "\\cell(rotation: 90deg){F " PICTURE "} | I}}\n"),
+                     "\\group(width"));
 #undef DOT_ART
 #undef PICTURE
     /* A quarter turn is as deep as its widest line, with or without its row's least height, and
@@ -1006,12 +771,6 @@ static bool notes(void)
     CHECK(composes(
         IN_STORY("\\table{\\row{a | \\cell{\\list{\\item{One}\n\\item{Two}}\n\nAfter}}}\n")));
     CHECK(composes(IN_STORY("\\table{\\row{\\cell(rotation: 90deg){Up\n\nMid\n\nTop} | b}}\n")));
-    /* A quarter turn closing its row, its lines stacked deeper than its row: what follows, a
-     * row or the text after the table, starts at the row's end, not below the stack. */
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 90deg){A\\newline{}B\\newline{}C"
-                            "\\newline{}D}}}\n\nAfter.\n")));
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 270deg){A\\newline{}B\\newline{}"
-                            "C\\newline{}D}}\n\\row{e | f}}\n")));
     CHECK(composes(IN_STORY("\\table{\\row{a | \\cell{One\n\nTwo\\footnote{n}\n\nThree}}}\n")));
     /* An empty item and an empty endnote hold one caret line between their braces. */
     CHECK(composes(IN_STORY("\\list{\\item{a}\n\\item{}}\n")));
@@ -1048,20 +807,22 @@ static bool notes(void)
                        "\\path{\\move(x:0in,y:0in) \\to(x:1in,y:0in) \\move(x:0in,y:1in) "
                        "\\to(x:1in,y:1in)}){A.}}\n",
                        3135, "\\path{"));
-    CHECK(composes("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
-                   ",path-effect:skew){A \\strike{struck} \\underline{under} "
-                   "\\format(overline:(dash:[1pt])){over}.}}\n"));
-    CHECK(composes("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
-                   "){A \\link(\"https://example.org\"){linked}.}}\n"));
-    CHECK(composes("\\style(boxed, fill: (r: 200, g: 200, b: 200), inset: 1mm)\n"
-                   "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
-                   "){\\block(boxed){Boxed}}}\n"));
+    CHECK(refused_with("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
+                       "){A \\strike{struck}.}}\n",
+                       3122, "struck"));
+    CHECK(refused_with("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
+                       "){A \\link(\"https://example.org\"){linked}.}}\n",
+                       3122, "linked"));
+    CHECK(refused_with("\\style(boxed, fill: (r: 200, g: 200, b: 200), inset: 1mm)\n"
+                       "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
+                       "){\\block(boxed){Boxed}}}\n",
+                       3122, "Boxed"));
     CHECK(composes("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
                    ",path-side:bottom,path-start:0.5in){Along.}}\n"));
     CHECK(composes("\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,along:" ALONG_ARC
                    ",path-align:center,path-effect:gravity){Along.}}\n"));
 #undef ALONG_ARC
-    /* Not yet beside footnotes: a problem at the object (3096), which stands at its anchor line. */
+    /* Not yet beside footnotes: refused at the object (problem 3096). */
     CHECK(refused_with("\\artwork(m){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n"
                        "\\paginate(a,width:3in,height:2.4in,margin:0.25in){A\\footnote{N}.\n\n"
                        "\\group(width:1in,height:0.5in,anchor:bottom){\\m}\n\nB.\n}\n",
@@ -1095,7 +856,7 @@ static bool observe(litryn_editor_session *s, painted *out)
     {
         litryn_vector svg = {0};
         CHECK(litryn_editor_session_proof(s, report.revision, report.publication, false, page,
-                                          SIZE_MAX, false, &svg) == LITRYN_OK);
+                                          SIZE_MAX, &svg) == LITRYN_OK);
         CHECK(litryn_vector_append(&svg, "", 1) == LITRYN_OK);
         static const char mark[] = "<svg data-image=\"";
         for (const char *at = strstr(svg.data, mark); at; at = strstr(at + 1, mark))
@@ -1132,68 +893,20 @@ static bool observe(litryn_editor_session *s, painted *out)
 }
 
 /* Refused, located where `at` first stands in the source. */
-/* A problem at `at`: a call in text with an option or value in error stands as its bytes, the
- * problem listed there (LANGUAGE "Problems and their stand-ins"); what does not stand in refuses
- * there. */
-static bool problem_at(const char *source, const char *at)
+static bool refuses_at(const char *source, const char *at)
 {
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     litryn_live_report report;
     const litryn_result r = compose(source, &memory, &s, &report);
     const size_t want = (size_t)(strstr(source, at) - source);
-    litryn_editor_problem problems[4];
-    const size_t listed = r == LITRYN_OK && report.status == LITRYN_OK
-                              ? litryn_editor_session_problems_from(s, &report, 0, problems, 4)
-                              : 0;
-    bool stands_in = false;
-    for (size_t i = 0; i < listed; ++i)
-    {
-        stands_in |= problems[i].code < LITRYN_PUBLISHING_WARNING_BASE && problems[i].from == want;
-    }
-    const bool located =
-        r == LITRYN_OK && (stands_in || (report.status != LITRYN_OK && report.document.has_origin &&
-                                         report.document.origin.start == want));
+    const bool located = r == LITRYN_OK && report.status != LITRYN_OK &&
+                         report.document.has_origin && report.document.origin.start == want;
     if (!located)
     {
         fprintf(stderr, "expected refusal at %zu, got r=%d status=%d at %zu (%d): %s\n", want,
                 (int)r, (int)report.status, report.document.origin.start,
                 (int)report.document.has_origin, source);
-    }
-    litryn_editor_session_destroy(s);
-    return located;
-}
-
-/* Refused as a subject written twice (3330), at `at`. */
-static bool twice_at(const char *source, const char *at)
-{
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    const litryn_result r = compose(source, &memory, &s, &report);
-    const size_t want = (size_t)(strstr(source, at) - source);
-    /* A call in text stands in whole, its problem listed (LANGUAGE "Problems and their
-     * stand-ins"); elsewhere the publication refuses at it. */
-    litryn_editor_problem problems[4];
-    const size_t listed =
-        r == LITRYN_OK ? litryn_editor_session_problems_from(s, &report, 0, problems, 4) : 0;
-    bool stands_in = false;
-    for (size_t i = 0; i < listed; ++i)
-    {
-        stands_in |= problems[i].code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
-                                             LITRYN_PUBLISHING_HINT_SUBJECT_TWICE &&
-                     problems[i].from == want;
-    }
-    const bool located =
-        r == LITRYN_OK && ((report.status == LITRYN_OK && stands_in) ||
-                           (report.status != LITRYN_OK && report.native_has_origin &&
-                            report.native_origin_start == want &&
-                            report.publishing_hint == LITRYN_PUBLISHING_HINT_SUBJECT_TWICE));
-    if (!located)
-    {
-        fprintf(stderr, "expected 3330 at %zu, got status %d at %zu hint %d: %s\n", want,
-                (int)report.status, report.native_origin_start, (int)report.publishing_hint,
-                source);
     }
     litryn_editor_session_destroy(s);
     return located;
@@ -1234,12 +947,11 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
         figure = e->kind == LITRYN_SEMANTIC_FIGURE ? e : NULL;
     }
     CHECK(figure);
-    litryn_vector bytes;
-    CHECK(litryn_vector_init(&bytes, a, 1, 1) == LITRYN_OK);
+    char bytes[256];
     litryn_source_edit edit = {0};
     const litryn_result r =
         litryn_semantic_figure_plan(source, (litryn_source_id){7}, authored, figure, field, value,
-                                    strlen(value), &bytes, &edit);
+                                    strlen(value), bytes, sizeof(bytes), &edit);
     bool ok = r == expected;
     if (ok && written)
     {
@@ -1248,10 +960,7 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
         CHECK(length + edit.insert_length < sizeof(after) &&
               edit.start + edit.delete_length <= length);
         memcpy(after, text, edit.start);
-        if (edit.insert_length) /* A same-value write inserts nothing, from no pointer. */
-        {
-            memcpy(after + edit.start, edit.insert, edit.insert_length);
-        }
+        memcpy(after + edit.start, edit.insert, edit.insert_length);
         memcpy(after + edit.start + edit.insert_length, text + edit.start + edit.delete_length,
                length - edit.start - edit.delete_length);
         after[length - edit.delete_length + edit.insert_length] = 0;
@@ -1265,7 +974,6 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
     {
         fprintf(stderr, "figure write r=%d: %s\n", (int)r, text);
     }
-    litryn_vector_destroy(&bytes);
     litryn_publishing_destroy(graph.result);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
@@ -1294,16 +1002,15 @@ static bool figure_forms(void)
         "\\group(width:1in,height:0.5in){\n-- a comment\n\\dot\n}\n}\n\nB.\n")));
     CHECK(composes(FIGURE_ART IN_STORY("\\figure{\\group(width:1in,height:1in){\\dot}}\n")));
     /* Removed figure options are simply unknown. */
-    CHECK(problem_at(IN_STORY("\\figure(f, resource:pic, width:1in, height:1in){"
+    CHECK(refuses_at(IN_STORY("\\figure(f, resource:pic, width:1in, height:1in){"
                               "\\caption{C.}}\n"),
                      "resource:pic,"));
-    /* The id and the picture's file are subjects, written first or by their names. */
-    CHECK(same_page(IN_STORY("\\figure(id: f){" FIGURE_IMAGE("", FIGURE_FILE) "}\n"),
-                    IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE) "}\n")));
-    CHECK(same_page(IN_STORY("\\figure(f){" FIGURE_IMAGE("", "file: " FIGURE_FILE) "}\n"),
-                    IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE) "}\n")));
+    /* The id and the picture's file are subjects, written first: their names are no options. */
+    CHECK(refuses_at(IN_STORY("\\figure(id: f){" FIGURE_IMAGE("", FIGURE_FILE) "}\n"), "id: f"));
+    CHECK(refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", "file: " FIGURE_FILE) "}\n"),
+                     "file: "));
     /* A picture names its file: `resource:` is unknown there too. */
-    CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",resource:pic") "}\n"),
+    CHECK(refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",resource:pic") "}\n"),
                      "resource:pic"));
     /* An image picture is fitted, aligned and clipped by its group, as any group does. */
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:contain", FIGURE_FILE) "}\n")));
@@ -1314,31 +1021,28 @@ static bool figure_forms(void)
                                                              "156a4710b694c25f2774f8475b8817d9d690"
                                                              "afe2716a81ab019\"") "}\n")));
     CHECK(
-        problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:fill", FIGURE_FILE) "}\n"), "fill"));
-    CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",content-align:top", FIGURE_FILE) "}\n"),
+        refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:fill", FIGURE_FILE) "}\n"), "fill"));
+    CHECK(refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",content-align:top", FIGURE_FILE) "}\n"),
                      "top)"));
-    CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",clip:box", FIGURE_FILE) "}\n"), "box"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
+    CHECK(refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",clip:box", FIGURE_FILE) "}\n"), "box"));
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
                                          "\\dot}}\n"),
                      "contain"));
     /* A bare image is its own picture, at its file's size or scaled in proportion by one length,
-     * and so is a use of an artwork written directly, which takes its alternative text too; the
-     * figure owns its anchor (LANGUAGE §5, §8). */
+     * and so is a use of an artwork written directly, at its natural size, which takes its
+     * alternative text alone; the figure owns its anchor (LANGUAGE_12 §5, §8). */
     CHECK(composes(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ")}\n")));
     CHECK(composes(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",width:1in,alt:\"A\")\n"
                             "\\caption{C.}}\n")));
     CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\caption{C.}\n\\dot(alt:\"Dot\")}\n")));
     CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\dot}\n")));
-    CHECK(problem_at(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",width:1in,height:1in)}\n"),
+    CHECK(refuses_at(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",width:1in,height:1in)}\n"),
                      "1in)}"));
-    CHECK(problem_at(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",anchor:top)}\n"), "anchor:"));
-    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\dot(width:1in)}\n")));
-    /* Both lengths: the graph, which draws a sized use, finds the problem at the second. */
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\dot(height:2in,width:1in)}\n"),
-                     "width:1in)}"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\dot\\dot}\n"), "\\dot}"));
-    /* Elsewhere in text a use written directly stands in its line unless its anchor says
-     * otherwise (anchored_uses), and an unknown name is an unknown command there too. */
+    CHECK(refuses_at(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",anchor:top)}\n"), "anchor:"));
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\dot(width:1in)}\n"), "width:1in)}"));
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\dot\\dot}\n"), "\\dot}"));
+    /* Elsewhere in text a use written directly stands in its line, any other anchor refused at
+     * it, and an unknown name is an unknown command there too. */
     CHECK(composes(FIGURE_ART IN_STORY("A \\dot B.\n")));
     /* It is no call: its story is indexed from source alone, never again by evaluation; a call
      * in its text is still one, and so is a command no artwork names. */
@@ -1349,65 +1053,58 @@ static bool figure_forms(void)
     CHECK(semantics(FIGURE_ART IN_STORY("\\heading{A}\n\nX \\dot{\\heading{B}} Y\n\n"
                                         "\\heading{C}\n"),
                     2, 0, NULL, NULL, NULL));
-    /* In text, an image's and a use's `style:` names their object style: its wrap wraps nothing
-     * there, so the line is as without it; a name no style has is refused at it. */
-    CHECK(same_page(FIGURE_ART "\\style(w,wrap:bounds,wrap-gap:6pt)\n" IN_STORY(
-                        "A \\dot(style:w) B \\image(" FIGURE_FILE ",height:9pt,style:w).\n"),
-                    FIGURE_ART "\\style(w,wrap:bounds,wrap-gap:6pt)\n" IN_STORY(
-                        "A \\dot B \\image(" FIGURE_FILE ",height:9pt).\n")));
-    CHECK(problem_at(FIGURE_ART IN_STORY("A \\dot(alt:\"D\",style:nope) B.\n"), "nope)"));
-    CHECK(problem_at(IN_STORY("A \\image(" FIGURE_FILE ",height:9pt,style:nope) B.\n"), "nope)"));
+    CHECK(refuses_at(FIGURE_ART IN_STORY("A \\dot(anchor:top) B.\n"), "\\dot"));
     CHECK(refuses(IN_STORY("\\figure(f){\\nothing}\n")));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f, artwork:dot){\\group(width:1in,height:1in){"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f, artwork:dot){\\group(width:1in,height:1in){"
                                          "\\dot}}\n"),
                      "artwork:"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f, alt:\"A\"){\\group(width:1in,height:1in){"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f, alt:\"A\"){\\group(width:1in,height:1in){"
                                          "\\dot}}\n"),
                      "alt:"));
     /* No picture: the figure; a second picture or caption, text or another command: itself. */
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\caption{C.}}\n"), "\\figure"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\caption{C.}}\n"), "\\figure"));
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
                                          "\\group(width:2in,height:1in){\\dot}}\n"),
                      "\\group(width:2in"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
                                          "\\caption{A.}\\caption{B.}}\n"),
                      "\\caption{B.}"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot} "
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot} "
                                          "Words}\n"),
                      " Words"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}"
                                          "\\strong{x}}\n"),
                      "\\strong"));
-    /* The picture's own options: unknown ones, and its box, both lengths or neither (LANGUAGE
+    /* The picture's own options: unknown ones, and its box, both lengths or neither (LANGUAGE_12
      * §5: neither is its picture's natural size), refused at the one written. */
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,area:bleed){"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,opacity:50%){"
                                          "\\dot}}\n"),
-                     "area"));
+                     "opacity"));
     CHECK(
-        problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",x:1in") "}\n"), "x:1in"));
-    CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",width:1in") "}\n"),
+        refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",x:1in") "}\n"), "x:1in"));
+    CHECK(refuses_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",width:1in") "}\n"),
                      "width:1in)"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in){\\dot}}\n"), "1in)"));
-    CHECK(problem_at(IN_STORY("\\figure(f){\\group(height:1in){\\image(" FIGURE_FILE ")}}\n"),
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in){\\dot}}\n"), "1in)"));
+    CHECK(refuses_at(IN_STORY("\\figure(f){\\group(height:1in){\\image(" FIGURE_FILE ")}}\n"),
                      "1in)"));
-    CHECK(problem_at(IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\image}}\n"), "\\image"));
-    CHECK(problem_at(
+    CHECK(refuses_at(IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\image}}\n"), "\\image"));
+    CHECK(refuses_at(
         IN_STORY("\\figure(f){\\group(width:0in,height:1in){\\image(" FIGURE_FILE ")}}\n"), "0in"));
     /* What a picture names must be there: a missing file, or no path at all, refuses with the
      * graph, at the picture (test_shared_values). */
     CHECK(refuses(IN_STORY("\\figure(f){" FIGURE_IMAGE("", "\"images/gone.png\"") "}\n")));
     CHECK(refuses(IN_STORY("\\figure(f){" FIGURE_IMAGE("", "gone") "}\n")));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\gone}}\n"),
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\gone}}\n"),
                      "\\gone"));
     /* A group holds exactly one use, written as the bare name. */
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){"
                                          "\\dot(x:1in)}}\n"),
                      "\\dot(x"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){"
+    CHECK(refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){"
                                          "\\dot\\dot}}\n"),
                      "\\dot}"));
     CHECK(
-        problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){x}}\n"), "x}}"));
+        refuses_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){x}}\n"), "x}}"));
 
     /* The id is written on the figure, the size and alt on its picture. */
     CHECK(figure_write(FIGURE_ART IN_STORY("\\figure{\\group(width:1in,height:1in){\\dot}}"),
@@ -1432,7 +1129,7 @@ static bool figure_forms(void)
         IN_STORY("\\figure(f){\\group(width:1in,height:2in,fit:contain){\\image(" FIGURE_FILE
                  ")}}")));
     /* A picture written directly: a use takes its alternative text after its name, in a new
-     * option list or first in its own; a use and a bare image one length at a time. */
+     * option list or first in its own, and nothing else; a bare image one length at a time. */
     CHECK(figure_write(FIGURE_ART IN_STORY("\\figure(f){\\dot\n\\caption{C.}}"),
                        LITRYN_SEMANTIC_FIGURE_ALT, "A dot", LITRYN_OK,
                        FIGURE_ART IN_STORY("\\figure(f){\\dot(alt:\"A dot\")\n\\caption{C.}}")));
@@ -1440,9 +1137,7 @@ static bool figure_forms(void)
                        LITRYN_SEMANTIC_FIGURE_ALT, "New", LITRYN_OK,
                        FIGURE_ART IN_STORY("\\figure(f){\\dot(alt:\"New\")}")));
     CHECK(figure_write(FIGURE_ART IN_STORY("\\figure(f){\\dot}"), LITRYN_SEMANTIC_FIGURE_WIDTH,
-                       "2in", LITRYN_OK, FIGURE_ART IN_STORY("\\figure(f){\\dot(width:2in)}")));
-    CHECK(figure_write(FIGURE_ART IN_STORY("\\figure(f){\\dot(width:2in)}"),
-                       LITRYN_SEMANTIC_FIGURE_HEIGHT, "1in", LITRYN_ERROR_INVALID_ARGUMENT, NULL));
+                       "2in", LITRYN_ERROR_INVALID_ARGUMENT, NULL));
     CHECK(figure_write(IN_STORY("\\figure(f){\\image(" FIGURE_FILE ")}"),
                        LITRYN_SEMANTIC_FIGURE_WIDTH, "2in", LITRYN_OK,
                        IN_STORY("\\figure(f){\\image(" FIGURE_FILE ",width:2in)}")));
@@ -1479,18 +1174,18 @@ static bool figure_forms(void)
     CHECK(figure_write(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}}"),
                        LITRYN_SEMANTIC_FIGURE_ANCHOR, "inline", LITRYN_ERROR_INVALID_ARGUMENT,
                        NULL));
-    /* A span is all or 2 or more columns (LANGUAGE §5). */
+    /* A span is all or 2 to 16 columns (LANGUAGE_12 §5). */
     CHECK(figure_write(
         FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}}"),
         LITRYN_SEMANTIC_FIGURE_SPAN, "all", LITRYN_OK,
         FIGURE_ART IN_STORY("\\figure(f,span:all){\\group(width:1in,height:1in){\\dot}}")));
     CHECK(figure_write(
         FIGURE_ART IN_STORY("\\figure(f,span:all){\\group(width:1in,height:1in){\\dot}}"),
-        LITRYN_SEMANTIC_FIGURE_SPAN, "40", LITRYN_OK,
-        FIGURE_ART IN_STORY("\\figure(f,span:40){\\group(width:1in,height:1in){\\dot}}")));
+        LITRYN_SEMANTIC_FIGURE_SPAN, "16", LITRYN_OK,
+        FIGURE_ART IN_STORY("\\figure(f,span:16){\\group(width:1in,height:1in){\\dot}}")));
     for (size_t k = 0; k < 4; ++k)
     {
-        static const char *const wrong[] = {"1", "4294967295", "", "two"};
+        static const char *const wrong[] = {"1", "17", "", "two"};
         CHECK(figure_write(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in){\\dot}}"),
                            LITRYN_SEMANTIC_FIGURE_SPAN, wrong[k], LITRYN_ERROR_INVALID_ARGUMENT,
                            NULL));
@@ -1509,9 +1204,8 @@ static bool figure_forms(void)
         static const char figured[] = FIGURE_ART IN_STORY(
             "A.\n\n\\figure(f){\\caption{Above.}\n\\group(width:1in,height:1in){\\dot}}\n");
         litryn_live_report report;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 5, &policy,
-                                                      figured, sizeof(figured) - 1, NULL, 0, NULL,
-                                                      &s) == LITRYN_OK);
+        CHECK(litryn_editor_session_create(test_allocator_make(&memory), 5, &policy, figured,
+                                           sizeof(figured) - 1, &s) == LITRYN_OK);
         CHECK(!litryn_editor_session_trusted(s) && litryn_editor_session_authorized(s));
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
@@ -1542,8 +1236,8 @@ static bool placement_acceptance(void)
     litryn_live_policy policy = session_policy();
     policy.editable = true;
     litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 77, &policy, source,
-                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 77, &policy, source,
+                                       strlen(source), &s) == LITRYN_OK);
     CHECK(litryn_editor_session_library_supply(s, "images/27f45f710ae1d156.png", test_png_bytes,
                                                sizeof(test_png_bytes)) == LITRYN_OK);
     litryn_editor_receipt receipt;
@@ -1626,7 +1320,7 @@ static bool placement_acceptance(void)
             {3, "", LITRYN_OK, NULL},
             {4, "x", LITRYN_ERROR_INVALID_ARGUMENT, NULL},
             {2, "tab\x01", LITRYN_ERROR_INVALID_ARGUMENT, NULL},
-            /* The paper's colour and the slug (LANGUAGE §5, §7). */
+            /* The paper's colour and the slug (LANGUAGE_12 §5, §7). */
             {7, "white", LITRYN_OK, "paper: white"},
             {8, "0.25", LITRYN_OK, "slug: 0.25in"},
             {7, "paper", LITRYN_ERROR_INVALID_ARGUMENT, NULL},
@@ -1709,7 +1403,7 @@ static bool placement_acceptance(void)
                                          .frame_columns = cases[i].level,
                                          .text = cases[i].value,
                                          .length = strlen(cases[i].value)};
-            set.style = cases[i].owner;
+            snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", cases[i].owner);
             CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
                   receipt.status == LITRYN_OK);
             size_t size = 0;
@@ -1755,7 +1449,7 @@ static bool placement_acceptance(void)
                                          .frame_columns = refused[i].level,
                                          .text = refused[i].value,
                                          .length = strlen(refused[i].value)};
-            set.style = refused[i].owner;
+            snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", refused[i].owner);
             CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
                   receipt.status != LITRYN_OK && litryn_editor_session_state(s).revision == before);
         }
@@ -1786,27 +1480,26 @@ static bool placement_acceptance(void)
           moved.pages >= moved.art + 1);
 
     /* Deleting the artwork leaves the written page, which the text holds. It has no id
-     * (LANGUAGE §3): it is the page tree's one image, `#N` of this revision. */
-    char art[24] = {0};
-    const char *const art_id = art;
+     * (LANGUAGE_12 §3): it is the page tree's one image, `#N` of this revision. */
+    litryn_publishing_object_id art = {{0}};
     {
         litryn_publishing_report graph = {0};
         litryn_publishing_view view;
         CHECK(litryn_editor_session_publishing(s, litryn_editor_session_state(s).revision,
                                                &graph) == LITRYN_OK &&
               graph.result && litryn_publishing_get(graph.result, &view) == LITRYN_OK);
-        for (size_t i = 0; i < view.node_count && !art[0]; ++i)
+        for (size_t i = 0; i < view.node_count && !art.bytes[0]; ++i)
         {
             if (view.nodes[i].kind == LITRYN_PUBLISHING_NODE_IMAGE)
             {
-                snprintf(art, sizeof(art), "#%zu", i);
+                snprintf(art.bytes, sizeof(art.bytes), "#%zu", i);
             }
         }
         litryn_publishing_destroy(graph.result);
-        CHECK(art[0]);
+        CHECK(art.bytes[0]);
     }
     litryn_publishing_tree_request removal = {
-        .action = LITRYN_PUBLISHING_TREE_DELETE, .ids = &art_id, .count = 1};
+        .action = LITRYN_PUBLISHING_TREE_DELETE, .ids = &art, .count = 1};
     litryn_editor_command remove = {.sequence = ++sequence,
                                     .revision = litryn_editor_session_state(s).revision,
                                     .kind = LITRYN_EDITOR_PAGE_TREE,
@@ -1893,7 +1586,7 @@ static bool layout_explanations(void)
                     "\\block(ch){Two.}}\n",
                     "\"reason\":\"next-page\""));
     /* A keep group that cannot end its region together moves as a whole. */
-    static const char keep[] = "\\style(k,keep-with-next:1)\n"
+    static const char keep[] = "\\style(k,keep-with-next:true)\n"
                                "\\page(p,width:4in,height:3in){\n"
                                "  \\frame(a,x:0in,y:0in,width:4in,height:0.6in)\n"
                                "  \\frame(b,x:0in,y:1in,width:4in,height:2in)\n"
@@ -1978,7 +1671,7 @@ static bool first_page(const char *source, test_allocator_state *memory, litryn_
     }
     CHECK(report.status == LITRYN_OK);
     CHECK(litryn_editor_session_proof(*s, report.revision, report.publication, false, 0, SIZE_MAX,
-                                      false, out) == LITRYN_OK);
+                                      out) == LITRYN_OK);
     return true;
 }
 
@@ -2001,282 +1694,7 @@ static bool same_page(const char *a, const char *b)
     return same;
 }
 
-/* Hyphenation's word rules and the document's exceptions (LANGUAGE §6). Unset, a rule is the
- * patterns' own (en-us: two letters before a hyphen, three after, capitals hyphenated); each
- * written at that value paints the same page. */
-#define HYPHENATED(document, rules) \
-    "\\style(basic, align: justify, hyphenate: true" rules ")\n" \
-    "\\document(style: basic" document ")\n" \
-    "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){Typography begins with the " \
-    "rhythm of ordinary prose. The same words can form an uneven edge or a carefully justified " \
-    "column, and Copenhagen editors remember Constantinople fondly. Narrow measures make the " \
-    "differences between hyphenation policies easy to inspect.}\n"
-
-static bool different_page(const char *a, const char *b)
-{
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL, *t = NULL;
-    litryn_vector x = {0}, y = {0};
-    CHECK(first_page(a, &memory, &s, &x) && first_page(b, &memory, &t, &y));
-    const bool different = x.length != y.length || memcmp(x.data, y.data, x.length);
-    litryn_vector_destroy(&x);
-    litryn_vector_destroy(&y);
-    litryn_editor_session_destroy(s);
-    litryn_editor_session_destroy(t);
-    return different;
-}
-
-static bool hyphenation_rules(void)
-{
-    /* The rules written at their defaults (LANGUAGE "Hyphenation rules": en-us's 2 and 3, one
-     * letter, capitals, three lines in a row, no zone) set what their absence does. */
-    CHECK(same_page(HYPHENATED("", ""),
-                    HYPHENATED("", ", hyphenate-before: 2, hyphenate-after: 3, "
-                                   "hyphenate-min-word: 1, hyphenate-capitalized: true, "
-                                   "hyphenate-limit: 3, hyphenate-zone: 0pt")));
-    /* Each rule moves the breaks of this text: Constantino-ple, care-fully, Copen-hagen. */
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-capitalized: false")));
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-after: 5")));
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-before: 4")));
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-min-word: 9")));
-    /* A block's own rule is its paragraphs' as its style's is. */
-    CHECK(same_page(HYPHENATED("", ", hyphenate-after: 5"),
-                    "\\style(basic, align: justify, hyphenate: true)\n"
-                    "\\document(style: basic)\n"
-                    "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){"
-                    "\\block(hyphenate-after: 5){Typography begins with the rhythm of ordinary "
-                    "prose. The same words can form an uneven edge or a carefully justified "
-                    "column, and Copenhagen editors remember Constantinople fondly. Narrow "
-                    "measures make the differences between hyphenation policies easy to "
-                    "inspect.}}\n"));
-    /* Exceptions break a word only at its hyphens, case aside; another language's, and words of
-     * a language without patterns, change nothing. */
-    CHECK(different_page(
-        HYPHENATED("", ""),
-        HYPHENATED(", hyphenate-exceptions: (en-us: [\"con-stan-ti-no-ple\", \"Hyphenation\"])",
-                   "")));
-    CHECK(same_page(HYPHENATED("", ""),
-                    HYPHENATED(", hyphenate-exceptions: (en-gb: [\"con-stan-ti-no-ple\"], "
-                               "da: [\"con-stan-ti-no-ple\"])",
-                               "")));
-    CHECK(same_page(
-        HYPHENATED(", hyphenate-exceptions: (en-us: [\"Con-stan-ti-no-ple\"])", ""),
-        HYPHENATED(", hyphenate-exceptions: (en-us: [\"con-stan-ti-no-ple\", \"Con-stantinople\"])",
-                   "")));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-before: 17"), 3261, "17"));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-min-word: 0"), 3261, "0)"));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-capitalized: 1"), 3261, "1)"));
-    /* At the default three this text's lines end in hyphens two in a row at most: a limit of
-     * one moves it, two changes nothing. With no limit (0) it ends four in a row (mea-, differ-,
-     * hyphen-, in-), which three bars. A negative count is refused. */
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-limit: 1")));
-    CHECK(same_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-limit: 2")));
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-limit: 0")));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-limit: -1"), 3261, "-1)"));
-    /* Any count (LANGUAGE "Limits"): one longer than the paragraph's run bars nothing more. */
-    CHECK(
-        same_page(HYPHENATED("", ", hyphenate-limit: 0"), HYPHENATED("", ", hyphenate-limit: 40")));
-    CHECK(same_page(HYPHENATED("", ", hyphenate-limit: 0"),
-                    HYPHENATED("", ", hyphenate-limit: 99999999999")));
-    /* A zone keeps an automatic hyphen off a line that would leave that little or less empty
-     * ended before the hyphen's word; an em zone is of the paragraph's own font size. A zone of
-     * a hundredth of a point changes nothing here. */
-    CHECK(different_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-zone: 0.5in")));
-    CHECK(same_page(HYPHENATED("", ""), HYPHENATED("", ", hyphenate-zone: 0.01pt")));
-    CHECK(same_page(HYPHENATED("", ", font-size: 10pt, hyphenate-zone: 4em"),
-                    HYPHENATED("", ", font-size: 10pt, hyphenate-zone: 40pt")));
-    CHECK(different_page(HYPHENATED("", ", font-size: 10pt"),
-                         HYPHENATED("", ", font-size: 10pt, hyphenate-zone: 4em")));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-zone: -1pt"), 3261, "-1pt"));
-    CHECK(refused_with(HYPHENATED("", ", hyphenate-zone: 2"), 3261, "2)"));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: [\"-tide\"])", ""), 3260,
-                       "\"-tide\""));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: [\"ti--de\"])", ""), 3260,
-                       "\"ti--de\""));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: [\"ti-de\", \"ti-de\"])", ""),
-                       3260, "\"ti-de\"]"));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide\")", ""), 3260,
-                       "\"tide\")"));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: [\"tide\"]", ""), 3260, "[\"tide\"]"));
-    /* Alignment (LANGUAGE §6): `justify` is `start-justify`; `center-justify` centres the
-     * last line alone; `full-justify` justifies it too. */
-    CHECK(same_page(HYPHENATED("", ""), "\\style(basic, align: start-justify, hyphenate: true)\n"
-                                        "\\document(style: basic)\n"
-                                        "\\paginate(main, width: 2.6in, height: 6in, margin: "
-                                        "0.5in){Typography begins with the "
-                                        "rhythm of ordinary prose. The same words can form an "
-                                        "uneven edge or a carefully justified column, and "
-                                        "Copenhagen editors remember Constantinople fondly. "
-                                        "Narrow measures make the differences between "
-                                        "hyphenation policies easy to inspect.}\n"));
-    CHECK(different_page(HYPHENATED("", ""),
-                         "\\style(basic, align: center-justify, hyphenate: true)\n"
-                         "\\document(style: basic)\n"
-                         "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){Typography "
-                         "begins with the rhythm of ordinary prose. The same words can form an "
-                         "uneven edge or a carefully justified column, and Copenhagen editors "
-                         "remember Constantinople fondly. Narrow measures make the differences "
-                         "between hyphenation policies easy to inspect.}\n"));
-    CHECK(different_page(HYPHENATED("", ""),
-                         "\\style(basic, align: full-justify, hyphenate: true)\n"
-                         "\\document(style: basic)\n"
-                         "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){Typography "
-                         "begins with the rhythm of ordinary prose. The same words can form an "
-                         "uneven edge or a carefully justified column, and Copenhagen editors "
-                         "remember Constantinople fondly. Narrow measures make the differences "
-                         "between hyphenation policies easy to inspect.}\n"));
-    /* Refused at the composition value, as any other unknown word there. */
-    CHECK(
-        refuses("\\style(basic, align: justify-all)\n\\document(style: basic)\n" IN_STORY("A\n")));
-    puts("PASS hyphenation: word rules and exceptions; start-, center- and full-justify");
-    return true;
-}
-
-#undef HYPHENATED
-
-/* Keeps (LANGUAGE §6): `keep-with-next: <lines>` keeps a paragraph's last line with the next
- * one's first lines, all of them when it has fewer. Frame a holds three lines: "First.", "Kept."
- * and the first line of the paragraph after, so one line kept fits and two move "Kept." on. */
-#define KEPT(keep, after) \
-    "\\style(k, keep-with-next: " keep ")\n" \
-    "\\page(p, width: 2in, height: 3in){\n" \
-    "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
-    "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
-    "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
-    "First.\n\n\\block(k){Kept.}\n\n" after "}}\n"
-#define LONG "The next paragraph runs over several lines of this narrow frame."
-#define PAGED(keep) \
-    "\\style(k, keep-with-next: " keep ")\n" \
-    "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(k){Kept.}" \
-    "\n\n" LONG "}}\n"
-
-/* Relative leading and indents (LANGUAGE §6): an em resolves against each paragraph's own font
- * size and inherits as written, so `leading: 1.4em` on the document's 10pt style sets a 24pt
- * block at 33.6pt; each page equals the one with the absolute lengths written. */
-#define RELATIVE(leading, heading, start, first, end) \
-    "\\style(basic, font-family: \"Tinos\", font-size: 10pt, leading: " leading ")\n" \
-    "\\document(style: basic)\n" \
-    "\\style(h, font-size: 24pt" heading ")\n" \
-    "\\paginate(m, width: 3in, height: 4in, margin: 0.5in){\\block(h){Heading words that " \
-    "wrap over lines}\n\n\\block(start-indent: " start ", first-indent: " first \
-    ", end-indent: " end "){Body text that runs over several lines of the page so that the " \
-    "indents show clearly here.}\n\n\\list{\\item{One item of a list that wraps over its " \
-    "lines.}}}\n"
-
-static bool relative_lengths(void)
-{
-    CHECK(same_page(RELATIVE("1.4em", "", "2em", "1em", "1.5em"),
-                    RELATIVE("14pt", ", leading: 33.6pt", "20pt", "10pt", "15pt")));
-    CHECK(same_page(RELATIVE("1.4em", "", "2em", "-1em", "0em"),
-                    RELATIVE("14pt", ", leading: 33.6pt", "20pt", "-10pt", "0pt")));
-    CHECK(same_page(RELATIVE("1em + 4pt", "", "1em + 10pt", "0pt", "0pt"),
-                    RELATIVE("14pt", ", leading: 28pt", "20pt", "0pt", "0pt")));
-    CHECK(different_page(RELATIVE("1.4em", "", "2em", "1em", "1.5em"),
-                         RELATIVE("1.4em", ", leading: 14pt", "2em", "1em", "1.5em")));
-    /* A list item's indent in em, of the item's own font size. */
-    CHECK(same_page("\\style(basic, font-family: \"Tinos\", font-size: 10pt)\n"
-                    "\\document(style: basic)\n"
-                    "\\style(for: \\list, start-indent: 3em)\n"
-                    "\\paginate(m, width: 3in, height: 4in, margin: 0.5in){\\list{\\item{One item "
-                    "of a list that wraps over its lines.}}}\n",
-                    "\\style(basic, font-family: \"Tinos\", font-size: 10pt)\n"
-                    "\\document(style: basic)\n"
-                    "\\style(for: \\list, start-indent: 30pt)\n"
-                    "\\paginate(m, width: 3in, height: 4in, margin: 0.5in){\\list{\\item{One item "
-                    "of a list that wraps over its lines.}}}\n"));
-    /* A nested item adds its enclosing item's indent, each em of its own item's font size: 2em
-     * at 10pt and 2em at 20pt are 20pt and 40pt, not 4em at 20pt. */
-#define NESTED(OUTER, INNER) \
-    "\\style(basic, font-family: \"Tinos\", font-size: 10pt)\n\\document(style: basic)\n" \
-    "\\style(outer, start-indent: " OUTER ")\n" \
-    "\\style(inner, start-indent: " INNER ", font-size: 20pt)\n" \
-    "\\paginate(m, width: 6in, height: 4in, margin: 0.5in){\n" \
-    "\\list(style: outer){\\item{Outer\n\\list(style: inner){\\item{Inner}}}}\n}\n"
-    CHECK(same_page(NESTED("2em", "2em"), NESTED("20pt", "40pt")));
-    CHECK(different_page(NESTED("2em", "2em"), NESTED("20pt", "80pt")));
-#undef NESTED
-    /* Leading is positive; start and end indents never negative; a first indent's parts take one
-     * sign and never hang past the start edge. */
-    CHECK(refuses(RELATIVE("0em", "", "0pt", "0pt", "0pt")));
-    CHECK(refuses(RELATIVE("-1em", "", "0pt", "0pt", "0pt")));
-    CHECK(refuses(RELATIVE("1.4em", "", "-1em", "0pt", "0pt")));
-    CHECK(refuses(RELATIVE("1.4em", "", "0pt", "0pt", "-1em")));
-    CHECK(refuses(RELATIVE("1.4em", "", "2em", "-1em + 2pt", "0pt")));
-    CHECK(refuses(RELATIVE("1.4em", "", "1em", "-2em", "0pt")));
-    /* A start indent and a first indent of different units are decided at the paragraph's size. */
-    CHECK(refused_with(RELATIVE("1.4em", "", "10pt", "-20pt", "0pt"), 3302, "\\block(start"));
-    CHECK(refused_with(RELATIVE("1.4em", "", "10pt", "-2em", "0pt"), 3302, "\\block(start"));
-    CHECK(same_page(RELATIVE("1.4em", "", "10pt", "-1em", "0pt"),
-                    RELATIVE("1.4em", "", "10pt", "-10pt", "0pt")));
-    /* An empty paginate under a relative leading composes. */
-    CHECK(composes("\\style(basic, font-family: \"Tinos\", leading: 1.4em)\n"
-                   "\\document(style: basic)\n\\paginate(m, width: 3in, height: 4in){}\n"));
-    puts("PASS relative lengths: leading and indents in em, of each paragraph's font size");
-    return true;
-}
-
-#undef RELATIVE
-
-/* `keep-together`: the paragraph after "First." moves whole to frame b; on generated pages a
- * paragraph longer than a page opens the next page and breaks there, as any paragraph does. */
-#define TOGETHER(flag, text) \
-    "\\style(t, keep-together: " flag ")\n" \
-    "\\page(p, width: 2in, height: 3in){\n" \
-    "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
-    "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
-    "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
-    "First.\n\n\\block(t){" text "}}}\n"
-#define TOGETHER_PAGED(flag, text) \
-    "\\style(t, keep-together: " flag ")\n" \
-    "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(t){" text "}}}\n"
-#define LONGER LONG " It goes on."
-#define MANY LONG " " LONG " " LONG
-
-static bool keeps(void)
-{
-    /* Zero keeps nothing: the page is the one without the style's keep. */
-    CHECK(same_page(KEPT("0", LONG), KEPT("0", LONG)));
-    CHECK(same_page(KEPT("1", LONG), KEPT("0", LONG)));
-    CHECK(different_page(KEPT("2", LONG), KEPT("1", LONG)));
-    CHECK(same_page(KEPT("2", LONG), KEPT("8", LONG)));
-    CHECK(explained(KEPT("2", LONG), "\"reason\":\"keep-with-next\""));
-    /* A next paragraph of one line is all the lines a larger count keeps. */
-    CHECK(same_page(KEPT("3", "Short."), KEPT("1", "Short.")));
-    /* Generated pages place it the same way, and their check of the placed lines agrees. */
-    CHECK(same_page(PAGED("1"), PAGED("0")));
-    CHECK(different_page(PAGED("2"), PAGED("1")));
-    /* A line count, any whole number; a Boolean is a value of another kind. */
-    CHECK(refuses(KEPT("1.5", LONG)));
-    CHECK(same_page(KEPT("12", LONG), KEPT("8", LONG)));
-    CHECK(refuses(KEPT("true", LONG)));
-    CHECK(refuses(KEPT("1pt", LONG)));
-    CHECK(different_page(TOGETHER("true", LONGER), TOGETHER("false", LONGER)));
-    CHECK(explained(TOGETHER("true", LONGER), "\"reason\":\"keep-together\""));
-    /* A paragraph that fits where it stands is not moved. */
-    CHECK(same_page(TOGETHER("true", "Short."), TOGETHER("false", "Short.")));
-    CHECK(same_page(TOGETHER_PAGED("true", "Short."), TOGETHER_PAGED("false", "Short.")));
-    CHECK(different_page(TOGETHER_PAGED("true", LONGER), TOGETHER_PAGED("false", LONGER)));
-    /* Longer than any column: it opens the next column and breaks there, never overset. */
-    CHECK(composes(TOGETHER_PAGED("true", MANY)));
-    CHECK(different_page(TOGETHER_PAGED("true", MANY), TOGETHER_PAGED("false", MANY)));
-    CHECK(refuses(TOGETHER("1", LONG)));
-    puts("PASS keeps: keep-with-next as a line count, keep-together");
-    return true;
-}
-
-#undef KEPT
-#undef PAGED
-#undef TOGETHER
-#undef TOGETHER_PAGED
-#undef MANY
-#undef LONGER
-#undef LONG
-
-/* One cascade (LANGUAGE §6): a style sets properties only (3167); declarations share one
+/* One cascade (LANGUAGE_12 §6): a style sets properties only (3167); declarations share one
  * namespace (3168); an element's own property options come before its own style and every
  * `for:` style, an item's before its list's, a list's `style:` styles and numbers its items, a
  * block's own paragraph properties come before its style's; ordinary spaces beside a fixed space
@@ -2310,12 +1728,6 @@ static bool style_cascade(void)
                         "\\list(kind: numbered, style: s){\\item{One}\\item{Two}}\n"),
                     IN_STORY("\\list(kind: numbered, numbering: \"({n})\"){\\item(font-size: "
                              "14pt){One}\\item(font-size: 14pt){Two}}\n")));
-    /* An empty numbering format decodes to no bytes, which has no storage: refused, in a style
-     * as in a counter style. */
-    CHECK(refuses("\\style(s, numbering: \"\")\n" IN_STORY(
-        "\\list(kind: numbered, style: s){\\item{One}\\item{Two}}\n")));
-    CHECK(refuses("\\style(for: \\heading(level: 1), numbering: \"\")\n" IN_STORY(
-        "\\heading(level: 1){A}\n")));
     CHECK(same_page(IN_STORY("\\list(font-size: 20pt){\\item(font-size: 10pt){One}}\n"),
                     IN_STORY("\\list{\\item(font-size: 10pt){One}}\n")));
     CHECK(same_page("\\style(s, font-size: 20pt)\n" IN_STORY(
@@ -2333,7 +1745,7 @@ static bool style_cascade(void)
     CHECK(same_page(IN_STORY("12\\space(thin) 500 and 7 \\space(em) 8.\n"),
                     IN_STORY("12\\space(thin)500 and 7\\space(em)8.\n")));
     /* Text properties only on an inline element; a repeated own option is ambiguous. */
-    CHECK(problem_at(IN_STORY("\\link(\"https://a.b\", leading: 2pt){a}\n"), "leading"));
+    CHECK(refuses_at(IN_STORY("\\link(\"https://a.b\", leading: 2pt){a}\n"), "leading"));
     CHECK(composes(
         IN_STORY("\\link(\"https://a.b\", font-size: 14pt){a} \\verb(italic: true){b}\n")));
     CHECK(refuses(IN_STORY("\\heading(font-size: 20pt, font-size: 10pt){T}\n")));
@@ -2355,7 +1767,7 @@ static bool style_cascade(void)
         "\\figure(f2){" PICTURE "\\caption{F2}}\n")
 #define PICTURE "\\group(width:1in,height:0.5in){\\a}"
 
-/* Counters (LANGUAGE §8): each figure kind counts apart, labelled by its name or its style,
+/* Counters (LANGUAGE_12 §8): each figure kind counts apart, labelled by its name or its style,
  * `reset-at: \\heading(level: k)` restarts one at those headings (a `for: \\figure` style every
  * kind's) and `none` never; `page` and anything else are problem 3171. */
 static bool counters(void)
@@ -2374,43 +1786,18 @@ static bool counters(void)
     CHECK(refused_with("\\style(s, reset-at: \\heading(level: 9))\n" IN_STORY("A\n"), 3171,
                        "\\heading(level: 9)"));
     CHECK(composes("\\style(for: \\figure(kind: figure), numbering: roman)\n" IN_STORY("A\n")));
-    /* A figure's `style:` (LANGUAGE §6): its counter options before the `for:` styles, its
-     * wrap ignored in text; its kind's counter shared with the unstyled figures. */
-#define STYLED_FIGURES(style) \
-    "\\artwork(a){\\rectangle(x:0in,y:0in,width:1in,height:0.5in,fill:(r:0,g:0,b:0))}\n" \
-    "\\style(look, base: plate-look, wrap: bounds)\n" \
-    "\\style(plate-look, numbering: \"Plate {n:I}\")\n" \
-    "\\style(for: \\figure, numbering: \"Fig. {n}\")\n" IN_STORY( \
-        "\\figure(s1, style: " style "){" PICTURE "\\caption{S1}}\n\n" \
-        "\\figure(s2){" PICTURE "\\caption{S2}}\n")
-    CHECK(semantics(STYLED_FIGURES("look"), 4, 0, "s1", "Plate I", "S1"));
-    CHECK(semantics(STYLED_FIGURES("look"), 4, 0, "s2", "Fig. 2", "S2"));
-    CHECK(composes(STYLED_FIGURES("look")));
-    CHECK(problem_at(STYLED_FIGURES("nosuch"), "nosuch"));
-#undef STYLED_FIGURES
     /* A list of one kind's figures, each with its page. */
     CHECK(composes(KINDS "\\paginate(q){\\contents(\\figure(kind: plate), page-numbers: true)\n\n"
                          "\\contents(\\figure)}\n"));
     CHECK(refuses(KINDS "\\paginate(q){\\contents(\\figure(kind: plate), depth: 2)}\n"));
-    /* A bulleted list's marker and the gap after it (LANGUAGE §6), its own or its styles'. */
+    /* A bulleted list's marker and the gap after it (LANGUAGE_12 §6), its own or its styles'. */
     CHECK(same_page("\\style(for: \\list, marker: \"\xE2\x80\x93\", marker-gap: 2mm)\n" IN_STORY(
                         "\\list{\\item{One}\\item{Two}}\n"),
                     IN_STORY("\\list(marker: \"\xE2\x80\x93\", marker-gap: 2mm){\\item{One}"
                              "\\item{Two}}\n")));
     CHECK(refused_with("\\style(for: \\list, marker: \"\")\n" IN_STORY("A\n"), 3172, "\"\")"));
     CHECK(refused_with("\\style(for: \\list, marker-gap: -1pt)\n" IN_STORY("A\n"), 3172, "-1pt"));
-    CHECK(
-        refused_with("\\style(for: \\list, marker-gap: -0.5em)\n" IN_STORY("A\n"), 3172, "-0.5em"));
-    /* A gap in em is of the item's own font size: 0.5em at 20pt is 10pt. */
-    CHECK(same_page("\\style(for: \\list, font-size: 20pt, marker-gap: 0.5em)\n" IN_STORY(
-                        "\\list{\\item{One}\\item{Two}}\n"),
-                    "\\style(for: \\list, font-size: 20pt, marker-gap: 10pt)\n" IN_STORY(
-                        "\\list{\\item{One}\\item{Two}}\n")));
-    CHECK(different_page("\\style(for: \\list, font-size: 20pt, marker-gap: 0.5em)\n" IN_STORY(
-                             "\\list{\\item{One}\\item{Two}}\n"),
-                         "\\style(for: \\list, font-size: 20pt, marker-gap: 6pt)\n" IN_STORY(
-                             "\\list{\\item{One}\\item{Two}}\n")));
-    puts("PASS counters: figure kinds, a figure's style, reset-at, lists of figures, markers");
+    puts("PASS counters: figure kinds, reset-at, lists of figures, markers");
     return true;
 }
 
@@ -2420,7 +1807,7 @@ static bool counters(void)
 #define CARD(body) "\\page(p,width:4in,height:4in){\n" body "}\n"
 #define BOXED "fill:(r:200,g:220,b:240),stroke:(paint:(r:0,g:0,b:128),width:2pt),corner:4pt"
 
-/* Object styles (LANGUAGE §6): a frame's, a drawn shape's or a group's style gives what the
+/* Object styles (LANGUAGE_12 §6): a frame's, a drawn shape's or a group's style gives what the
  * object does not write, through its `base:` chain and then `for:` styles of its command; two
  * unrelated `for:` styles setting one property are problem 3169 at the object. */
 static bool object_styles(void)
@@ -2484,9 +1871,9 @@ static bool object_styles(void)
     CHECK(same_page(WRAPPED("\\style(w,wrap-gap:6pt,wrap-side:left)\n", SQUARE ",style:w)\n"),
                     WRAPPED("", SQUARE ")\n")));
     CHECK(!same_page(WRAPPED("", SQUARE ",wrap:jump)\n"), WRAPPED("", SQUARE ")\n")));
-    CHECK(refused_with(WRAPPED("\\style(w,wrap:jump)\n",
-                               "\\frame(b,x:0.5in,y:3.6in,width:3in,height:0.3in,style:w){Text}\n"),
-                       3280, "w){Text}"));
+    CHECK(same_page(WRAPPED("\\style(w,wrap:jump)\n",
+                            "\\frame(b,x:0.5in,y:3.6in,width:3in,height:0.3in,style:w){Text}\n"),
+                    WRAPPED("", "\\frame(b,x:0.5in,y:3.6in,width:3in,height:0.3in){Text}\n")));
     CHECK(refused_with(WRAPPED("\\style(w,wrap:sideways)\n", SQUARE ",style:w)\n"), 3119,
                        "sideways"));
     /* An image's and an artwork use's style: their wrap, a named style's and `for: \\image`;
@@ -2556,8 +1943,8 @@ static bool generated_structure_is_read_only(void)
         "    c.heading({level=1,numbering = 'arabic',id='h',body=doc.text('Made')}),\n"
         "    c.block({composer='line',body=doc.forward(body)}),\n"
         "    c.list({body={c.item({body=doc.text('Item')})}}),\n"
-        "    c.figure({body={c.group({width=(1*inch),height=(1*inch),body=c.place({'chart'})}),\n"
-        "                    c.caption({body=doc.text('Cap')})}}),\n"
+        "    c.figure({artwork='chart',width=(1*inch),height=(1*inch),\n"
+        "              caption=c.caption({body=doc.text('Cap')})}),\n"
         "  })\n"
         "}\n"
         "\\lua{c=doc\n"
@@ -2580,172 +1967,6 @@ static bool generated_structure_is_read_only(void)
     }
     litryn_editor_session_destroy(s);
     puts("PASS generated structure is read-only; only a forwarded input has editing cells");
-    return true;
-}
-
-/* A reference shows what it asks for, or is a problem located at it (LANGUAGE §8 "\ref"): its
- * label, the default, or its number asked of a target with none is a problem standing as `?`, never
- * the target's title in a number's place; its title or page is shown. The document composes. */
-static bool unnumbered_references(void)
-{
-    static const char source[] =
-        "\\paginate(text){\\heading(plain, level: 1){Methods}\n\n"
-        "\\heading(counted, level: 1, numbering: arabic){Results}\n\n"
-        "A \\ref(plain) B \\ref(plain, show: number) C \\ref(plain, show: title) D "
-        "\\ref(plain, show: page) E \\ref(counted) F \\ref(counted, show: number) G "
-        "\\ref(plain, show: label-title) H \\ref(counted, show: label-title).}\n";
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    CHECK(report.semantic_issue_count == 3);
-    const char *first = strstr(source, "\\ref(plain)");
-    const char *second = strstr(source, "\\ref(plain, show: number)");
-    const char *third = strstr(source, "\\ref(plain, show: label-title)");
-    for (size_t i = 0; i < 3; ++i)
-    {
-        CHECK(report.semantic_issues[i].kind == LITRYN_SEMANTIC_UNNUMBERED_TARGET &&
-              !strcmp(report.semantic_issues[i].label, "plain"));
-    }
-    CHECK(report.semantic_issues[0].origin.start == (size_t)(first - source) &&
-          report.semantic_issues[1].origin.start == (size_t)(second - source) &&
-          report.semantic_issues[2].origin.start == (size_t)(third - source));
-    litryn_editor_session_destroy(s);
-    CHECK(memory.live_count == 0);
-    puts("PASS a reference asking for the number of an unnumbered target, its label alone or "
-         "with its title, is a located problem");
-    return true;
-}
-
-/* A page's number read in text of a page whose numbering gives it none, by \\ref(show: page),
- * \\page-number or \\page-count, is a problem at the read (2009), standing as `?`, found once
- * the references settle; the document composes. A page with a number reads it, and a target set
- * on no page is no such problem. */
-static bool unlabelled_page_reads(void)
-{
-    static const char source[] = "\\document(numbering: none)\n"
-                                 "\\paginate(text){\\heading(h){A}\n\n"
-                                 "See page \\ref(h, show: page) of \\page-count, here "
-                                 "\\page-number.}\n";
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    const char *const reads[] = {"\\ref(h, show: page)", "\\page-count", "\\page-number"};
-    size_t found = 0;
-    for (size_t k = 0; k < 3; ++k)
-    {
-        const size_t at = (size_t)(strstr(source, reads[k]) - source);
-        for (size_t i = 0; i < report.semantic_issue_count; ++i)
-        {
-            const litryn_semantic_issue *issue = &report.semantic_issues[i];
-            found += issue->kind == LITRYN_SEMANTIC_UNLABELLED_PAGE && issue->origin.start == at &&
-                     !strcmp(issue->label, k == 0 ? "h" : "");
-        }
-    }
-    if (found != 3 || report.semantic_issue_count != 3)
-        for (size_t i = 0; i < report.semantic_issue_count; ++i)
-            fprintf(stderr, "issue %u at %zu\n", (unsigned)report.semantic_issues[i].kind,
-                    report.semantic_issues[i].origin.start);
-    CHECK(found == 3 && report.semantic_issue_count == 3);
-    litryn_editor_session_destroy(s);
-    /* Numbered, the same reads are no problem. */
-    static const char numbered[] = "\\paginate(text){\\heading(h){A}\n\n"
-                                   "See page \\ref(h, show: page) of \\page-count, here "
-                                   "\\page-number.}\n";
-    s = NULL;
-    CHECK(compose(numbered, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK &&
-          report.semantic_issue_count == 0);
-    litryn_editor_session_destroy(s);
-    CHECK(memory.live_count == 0);
-    puts("PASS a page's number read of a page that has none is a located problem at each read");
-    return true;
-}
-
-/* A numbering format's braces and tab (LANGUAGE §8): `{{` and `}}` write a brace and `{tab}` a
- * tab in the label; a placeholder an element does not take, an unclosed brace or a lone `}` is a
- * problem at those bytes (3600, a list's 3601), and the default label stands in. */
-static bool numbering_format_braces_and_faults(void)
-{
-    CHECK(semantics(IN_STORY("\\heading(b,numbering:\"{{{n}}}{tab}\"){B}\n"), 1, 0, "b", "{1}\t",
-                    "B"));
-    static const char source[] =
-        "\\paginate(text){\\heading(numbering: \"Part {p}\"){A}\n\n"
-        "\\heading(level: 2, numbering: \"{1}.{n\"){B}\n\n"
-        "\\list(kind: numbered, numbering: \"{n}} {q}\"){\\item{c}}\n\n"
-        "\\figure(f, numbering: \"Plate {{{n}}}\"){\\rectangle(width: 1in, height: 1in, "
-        "fill: black)\\caption{D}}}\n";
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-
-    static const struct
-    {
-        const char *at;
-        size_t length;
-        unsigned code;
-    } faults[] = {{"{p}", 3, 3600}, {"{n\"", 2, 3600}, {"} {q}", 1, 3601}};
-
-    bool found[3] = {false};
-    for (size_t i = 0; i < report.semantic_issue_count; ++i)
-    {
-        const litryn_semantic_issue *issue = &report.semantic_issues[i];
-        for (size_t k = 0; k < 3; ++k)
-        {
-            found[k] |= issue->kind == LITRYN_SEMANTIC_LABEL_OPTION &&
-                        litryn_semantic_issue_code(issue) == faults[k].code &&
-                        issue->origin.start == (size_t)(strstr(source, faults[k].at) - source) &&
-                        issue->origin.length == faults[k].length;
-        }
-    }
-    if (report.semantic_issue_count != 3 || !found[0] || !found[1] || !found[2])
-        for (size_t i = 0; i < report.semantic_issue_count; ++i)
-            fprintf(stderr, "issue %u at %zu+%zu\n", (unsigned)report.semantic_issues[i].kind,
-                    report.semantic_issues[i].origin.start,
-                    report.semantic_issues[i].origin.length);
-    CHECK(report.semantic_issue_count == 3 && found[0] && found[1] && found[2]);
-    litryn_editor_session_destroy(s);
-    CHECK(memory.live_count == 0);
-    puts("PASS a numbering format writes braces and a tab, and its faults are located problems");
-    return true;
-}
-
-/* A title asked of a target with none (a table with no caption, as an equation) is a
- * problem at the reference (2007), standing as `?`; a footnote with `numbering: none` is a problem
- * at the footnote (2008), numbered as by default. The document composes. */
-static bool untitled_references_and_unmarked_footnotes(void)
-{
-    static const char source[] = "\\paginate(text){\\table(tides){\\row{\\cell{a}}}\n\n"
-                                 "A \\ref(tides) B \\ref(tides, show: title) "
-                                 "C\\footnote(numbering: none){Aside.} D "
-                                 "\\ref(tides, show: label-title).}\n";
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    const size_t titled = (size_t)(strstr(source, "\\ref(tides, show: title)") - source);
-    const size_t note = (size_t)(strstr(source, "\\footnote") - source);
-    const size_t both = (size_t)(strstr(source, "\\ref(tides, show: label-title)") - source);
-    bool untitled = false, unmarked = false, untitled_both = false;
-    for (size_t i = 0; i < report.semantic_issue_count; ++i)
-    {
-        const litryn_semantic_issue *issue = &report.semantic_issues[i];
-        untitled |= issue->kind == LITRYN_SEMANTIC_UNTITLED_TARGET &&
-                    issue->origin.start == titled && !strcmp(issue->label, "tides");
-        untitled_both |= issue->kind == LITRYN_SEMANTIC_UNTITLED_TARGET &&
-                         issue->origin.start == both && !strcmp(issue->label, "tides");
-        unmarked |=
-            issue->kind == LITRYN_SEMANTIC_UNNUMBERED_FOOTNOTE && issue->origin.start == note;
-    }
-    if (report.semantic_issue_count != 3 || !untitled || !unmarked || !untitled_both)
-        for (size_t i = 0; i < report.semantic_issue_count; ++i)
-            fprintf(stderr, "issue %u at %zu\n", (unsigned)report.semantic_issues[i].kind,
-                    report.semantic_issues[i].origin.start);
-    CHECK(report.semantic_issue_count == 3 && untitled && unmarked && untitled_both);
-    litryn_editor_session_destroy(s);
-    CHECK(memory.live_count == 0);
-    puts("PASS a title asked of an untitled target and an unmarked footnote are located problems");
     return true;
 }
 
@@ -2830,9 +2051,8 @@ static bool non_printing_layers(void)
 }
 
 /* Decorations → Insert running head and Insert page count: a checked write at the end of an
- * artwork frame's text (inside the block wrapping it, if one does), one Undo step, exact replay, a
- * changed payload under one sequence refused; a missing artwork or frame, `\\body` text and a page
- * count with heading options change nothing.
+ * artwork frame's text, one Undo step, exact replay, a changed payload under one sequence refused;
+ * a missing artwork or frame, `\\body` text and a page count with heading options change nothing.
  */
 static bool decoration_fields(void)
 {
@@ -2840,9 +2060,7 @@ static bool decoration_fields(void)
         "\\document(decorations:(first:[folio],rest:[head,folio,shown]))\n"
         "\\artwork(head){\\frame(chapter,x:1in,y:0.2in,width:3in,height:0.3in){Head}\n"
         "\\frame(section,x:4in,y:0.2in,width:3in,height:0.3in){}}\n"
-        "\\style(fine,font-size:9pt)\n"
-        "\\artwork(folio){\\frame(x:1in,y:10.4in,width:4in,height:0.3in){\\block(fine){Page "
-        "\\page-number of }}}\n"
+        "\\artwork(folio){\\frame(x:1in,y:10.4in,width:4in,height:0.3in){Page \\page-number of }}\n"
         "\\artwork(shown){\\frame(b,x:1in,y:10in,width:4in,height:0.3in){\\body}}\n"
         "\\paginate(main){\\heading(level: 1){One}\n\n\\heading(level: 2){Two}\n\nText.\n}\n";
     test_allocator_state memory = {0};
@@ -2861,12 +2079,7 @@ static bool decoration_fields(void)
         {"head", "chapter", 0, 1, 0, 2, "{Head \\ref(\\heading(level: 1), show: title)}"},
         {"head", "section", 0, 2, 1, 0, "{\\ref(\\heading(level: 2), which: first)}"},
         {"head", "section", 0, 0, 2, 1, "{\\ref(\\heading, which: last, show: number)}"},
-        {"head", "section", 0, 2, 1, 3,
-         "{\\ref(\\heading(level: 2), which: first, show: label-title)}"},
-        /* Text wrapped in one block takes it inside the block, in its style. */
-        {"folio", "", 1, 0, 0, 0, "{\\block(fine){Page \\page-number of \\page-count}}"},
-        /* A `\\body` is text like any: the field follows it. */
-        {"shown", "b", 0, 1, 0, 0, "{\\body \\ref(\\heading(level: 1))}"},
+        {"folio", "", 1, 0, 0, 0, "{Page \\page-number of \\page-count}"},
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
@@ -2881,7 +2094,7 @@ static bool decoration_fields(void)
                                      .paragraph_choice = cases[i].show,
                                      .text = cases[i].frame,
                                      .length = strlen(cases[i].frame)};
-        set.style = cases[i].artwork;
+        snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", cases[i].artwork);
         CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK);
         size_t size = 0;
@@ -2913,10 +2126,8 @@ static bool decoration_fields(void)
         const char *artwork, *frame;
         unsigned field, level, which, show;
     } refused[] = {
-        {"nowhere", "", 0, 1, 0, 0},
-        {"head", "nothing", 0, 1, 0, 0},
-        {"folio", "", 1, 1, 0, 0},
-        {"head", "", 0, 7, 0, 0},
+        {"nowhere", "", 0, 1, 0, 0}, {"head", "nothing", 0, 1, 0, 0}, {"shown", "", 0, 1, 0, 0},
+        {"folio", "", 1, 1, 0, 0},   {"head", "", 0, 7, 0, 0},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -2931,7 +2142,7 @@ static bool decoration_fields(void)
                                      .paragraph_choice = refused[i].show,
                                      .text = refused[i].frame,
                                      .length = strlen(refused[i].frame)};
-        set.style = refused[i].artwork;
+        snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", refused[i].artwork);
         CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
               receipt.status != LITRYN_OK && litryn_editor_session_state(s).revision == before);
     }
@@ -2940,275 +2151,15 @@ static bool decoration_fields(void)
     return true;
 }
 
-/* A figure's Outline title is its caption's words, and reveals the caption's first byte, whatever
- * space stands between the caption and the picture (an artwork's use, a shape, a group). */
-static bool figure_title(const char *source)
-{
-    test_allocator_state memory = {0};
-    litryn_editor_session *s = NULL;
-    litryn_live_report report;
-    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    litryn_vector json = {0};
-    CHECK(litryn_editor_session_outline(s, litryn_editor_session_state(s).revision, 1048576,
-                                        &json) == LITRYN_OK);
-    CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
-    char reveal[48];
-    const size_t at = (size_t)(strstr(source, "Title}") - source);
-    snprintf(reveal, sizeof(reveal), "\"reveal\":[%zu,%zu]", at, at + 5);
-    const bool ok =
-        strstr(json.data, "\"title\":\"Title\",") != NULL && strstr(json.data, reveal) != NULL;
-    if (!ok)
-    {
-        fprintf(stderr, "figure title: %s\n", (const char *)json.data);
-    }
-    litryn_vector_destroy(&json);
-    litryn_editor_session_destroy(s);
-    CHECK(!memory.live_count);
-    return ok;
-}
-
-static bool figure_titles(void)
-{
-    static const char *const sources[] = {
-        FIGURE_ART IN_STORY("A.\n\n\\figure{\\dot \\caption{Title}}\n"),
-        FIGURE_ART IN_STORY("A.\n\n\\figure{\\dot\n\\caption{Title}}\n"),
-        FIGURE_ART IN_STORY("A.\n\n\\figure{\\caption{Title} \\dot}\n"),
-        IN_STORY("A.\n\n\\figure{\\rectangle(width:1in,height:1in) \\caption{Title}}\n"),
-        FIGURE_ART IN_STORY(
-            "A.\n\n\\figure{\\group(width:1in,height:1in){\\dot}  \\caption{Title}}\n"),
-    };
-    for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); ++i)
-    {
-        CHECK(figure_title(sources[i]));
-    }
-    puts("PASS a figure's Outline title is its caption's words, revealing its first byte");
-    return true;
-}
-
-/* Every numbered kind is one contract (LANGUAGE §8 "Numbered elements"): a list item and a note
- * take an id and are a reference's target, by label and by page; a figure or table can be left
- * out of \\contents; an equation takes a table's placement: `anchor: above`, `align` and `span`,
- * its number standing at the end of its measure (3345). */
-#define TWO_PAGES "\"images/two.pdf\""
-
-/* An object in text or a figure takes the options it takes on a page, with its anchor (LANGUAGE §5
- * "Anchored objects"): a page's place and layer are refused as a drawn shape's (3304), each at the
- * option. A group's arrangement, transform, mask, opacity, blend and effects and an image's PDF
- * page and box compose it: it is drawn as the same object in an artwork is, so it paints as a use
- * of that artwork does, in its line, on lines of its own and as a figure's picture. */
-static bool text_object_options(void)
-{
-    /* Each object's options, then what follows them. */
-    static const char *const composed[][2] = {
-        {"\\group(width:1in,height:1in,opacity:50%", "){\\dot}"},
-        {"\\group(width:1in,height:1in,rotation:90deg,origin:(x:0.5in,y:0.5in)", "){\\dot}"},
-        {"\\group(rotation:90deg,origin:(x:0.5in,y:0.5in),skew:(x:0deg,y:0deg)", "){\\dot}"},
-        {"\\group(width:1in,height:1in,shadow:black,blend:multiply", "){\\dot}"},
-        {"\\group(width:1in,height:1in,mask:dot", "){\\dot}"},
-        {"\\group(scale:50%", "){\\dot}"},
-        {"\\image(" TWO_PAGES ",pdf-page:2", ")"},
-        {"\\image(" TWO_PAGES ",pdf-page:2,height:2in", ")"},
-        {"\\image(" TWO_PAGES ",pdf-box:media", ")"},
-    };
-    for (size_t i = 0; i < sizeof(composed) / sizeof(composed[0]); ++i)
-    {
-        char object[160], anchored[160], art[1024], text[1024];
-        snprintf(object, sizeof(object), "%s%s", composed[i][0], composed[i][1]);
-        snprintf(anchored, sizeof(anchored), "%s,anchor:above,align:end,x:2pt%s", composed[i][0],
-                 composed[i][1]);
-        snprintf(art, sizeof(art), FIGURE_ART "\\artwork(twin){%s}\n" IN_STORY("A \\twin b.\n"),
-                 object);
-        snprintf(text, sizeof(text), FIGURE_ART IN_STORY("A %s b.\n"), object);
-        CHECK(composes(text) && same_page(art, text));
-        snprintf(art, sizeof(art),
-                 FIGURE_ART
-                 "\\artwork(twin){%s}\n" IN_STORY("A.\n\\twin(anchor:above,align:end,x:2pt)\nB.\n"),
-                 object);
-        snprintf(text, sizeof(text), FIGURE_ART IN_STORY("A.\n%s\nB.\n"), anchored);
-        CHECK(same_page(art, text));
-        snprintf(art, sizeof(art),
-                 FIGURE_ART
-                 "\\artwork(twin){%s}\n" IN_STORY("\\figure(f){\\twin\n\\caption{C.}}\n"),
-                 object);
-        snprintf(text, sizeof(text), FIGURE_ART IN_STORY("\\figure(f){%s\n\\caption{C.}}\n"),
-                 object);
-        CHECK(same_page(art, text));
-    }
-    /* Its alternative text is the object's, and a PDF's page on a PNG is refused at it. */
-    CHECK(composes(FIGURE_ART IN_STORY(
-        "A \\group(width:1in,height:1in,opacity:50%,alt:\"Faded\"){\\dot} b.\n")));
-    CHECK(refused_with(IN_STORY("A \\image(" FIGURE_FILE ",pdf-page:2) b.\n"), 3106, "pdf-page"));
-
-    static const struct
-    {
-        const char *source, *at;
-        size_t code;
-    } refused[] = {
-        {FIGURE_ART IN_STORY("A \\group(width:1in,height:1in,layer:x){\\dot} b.\n"), "layer", 3304},
-        {IN_STORY("A \\image(" FIGURE_FILE ",area:(x:0in,y:0in,width:1in,height:1in)) b.\n"),
-         "area", 3304},
-        {FIGURE_ART IN_STORY("A \\dot(layer:x) b.\n"), "layer", 3304},
-    };
-
-    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
-    {
-        CHECK(refused_with(refused[i].source, refused[i].code, refused[i].at));
-    }
-    puts("PASS an object in text takes its page options with its anchor, a composed one painted "
-         "as a use of its artwork twin; a page's place and layer refused");
-    return true;
-}
-
-/* An artwork's use in text takes every anchor a group holding it takes (LANGUAGE §5 "Anchored
- * objects"), and is set as that group is: on lines of its own, at its column's top or bottom or
- * in its margin. Written so beside text on its line, it stands out of its site (3320), as the
- * group does, whatever its name turns out to call. */
-#define TICK_ART "\\artwork(tick){\\rectangle(x:0in,y:0in,width:0.3in,height:0.2in)}\n"
-
-static bool anchored_uses(void)
-{
-    static const char *const anchors[] = {"above", "top", "bottom", "outside", "inside"};
-    for (size_t i = 0; i < sizeof(anchors) / sizeof(anchors[0]); ++i)
-    {
-        char use[512], group[512];
-        snprintf(use, sizeof(use),
-                 TICK_ART IN_STORY("One line of text.\n\n\\tick(anchor: %s)\n\nAnd after.\n"),
-                 anchors[i]);
-        snprintf(
-            group, sizeof(group),
-            TICK_ART IN_STORY("One line of text.\n\n\\group(anchor: %s){\\tick}\n\nAnd after.\n"),
-            anchors[i]);
-        CHECK(composes(use));
-        CHECK(same_page(use, group));
-    }
-    /* Scaled by its one length, as in its line. */
-    CHECK(different_page(
-        FIGURE_ART IN_STORY("A.\n\\dot(anchor: above, align: end, width: 2in)\nB.\n"),
-        FIGURE_ART IN_STORY("A.\n\\dot(anchor: above, align: end)\nB.\n")));
-    CHECK(same_page(
-        TICK_ART IN_STORY("A.\n\\tick(anchor: above, align: end, x: 2pt)\nB.\n"),
-        TICK_ART IN_STORY("A.\n\\group(anchor: above, align: end, x: 2pt){\\tick}\nB.\n")));
-    CHECK(refused_with(FIGURE_ART IN_STORY("A \\dot(anchor: above) b.\n"), 3320, "\\dot"));
-    CHECK(refused_with(FIGURE_ART IN_STORY("A.\n\\dot(anchor: top) b.\n"), 3320, "\\dot"));
-    puts("PASS an artwork's use in text takes every anchor, set as a group holding it");
-    return true;
-}
-
-static bool numbered_elements(void)
-{
-    CHECK(semantics(IN_STORY("\\list(kind: numbered){\n\\item{A}\n\\item(step){B}\n}\n"), 2, 0,
-                    "step", "2.", ""));
-    CHECK(semantics(IN_STORY("A\\footnote{N.} B\\footnote(n2){M.}\n"), 2, 0, "n2", "2", ""));
-    CHECK(semantics(IN_STORY("A\\endnote(e1){N.}\n\n\\endnotes\n"), 2, 0, "e1", "1", ""));
-    CHECK(composes(IN_STORY("\\list(kind: numbered){\n\\item(step){B}\n}\n\nStep "
-                            "\\ref(step) on page \\ref(step, show: page), note \\ref(n) on "
-                            "page \\ref(n, show: page).\\footnote(n){N.}\n")));
-    CHECK(different_page(IN_STORY("\\list(kind: numbered){\n\\item(step){B}\n}\n\nStep "
-                                  "\\ref(step).\n"),
-                         IN_STORY("\\list(kind: numbered){\n\\item(step){B}\n}\n\nStep "
-                                  "\\ref(step, show: page).\n")));
-    /* `contents: false`: listed by nothing, set where written. */
-    CHECK(same_page(IN_STORY("\\contents(\\figure)\n\n\\table(t, contents: false){\\row{a}}\n"),
-                    IN_STORY("\\contents(\\figure)\n\n\\table(t){\\row{a}}\n")));
-    CHECK(different_page(
-        IN_STORY("\\contents(\\table)\n\n\\table(t, contents: false){\\row{a}\\caption{T.}}\n"),
-        IN_STORY("\\contents(\\table)\n\n\\table(t){\\row{a}\\caption{T.}}\n")));
-    CHECK(
-        different_page(IN_STORY("\\contents(\\figure)\n\n\\figure(f, contents: false){\\rectangle("
-                                "width: 1in, height: 1in, fill: black)\\caption{F.}}\n"),
-                       IN_STORY("\\contents(\\figure)\n\n\\figure(f){\\rectangle(width: 1in, "
-                                "height: 1in, fill: black)\\caption{F.}}\n")));
-    CHECK(problem_at(IN_STORY("\\table(t, contents: 1){\\row{a}}\n"), "1)"));
-    /* An equation's placement, set in the release's maths face. */
-    litryn_vector stix;
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
-                       &stix));
-    const litryn_live_native_policy saved = session_native;
-    session_native.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
-    CHECK(composes(IN_STORY("\\equation(e, anchor: above, align: start, span: all){a = b}\n")));
-    CHECK(different_page(IN_STORY("\\equation(align: end){a = b}\n"),
-                         IN_STORY("\\equation{a = b}\n")));
-    CHECK(different_page(IN_STORY("\\equation(align: start){a = b}\n"),
-                         IN_STORY("\\equation{a = b}\n")));
-    CHECK(problem_at(IN_STORY("\\equation(anchor: top){a = b}\n"), "top"));
-    CHECK(refused_with(
-        "\\style(for: \\equation, numbering: arabic)\n" IN_STORY("\\equation(align: end){a = b}\n"),
-        3345, "end"));
-    session_native = saved;
-    litryn_vector_destroy(&stix);
-    return true;
-}
-
-/* `for:` restyles emphasis, importance, items and cells (LANGUAGE §6 "Matching"): each native
- * look is a built-in style below every declared one, filling only what they leave unset; an
- * item's `for: \\item` styles come before its list's. */
-static bool native_looks_restyled(void)
-{
-    CHECK(same_page("\\style(for: \\emph, italic: false)\n" IN_STORY("A \\emph{b} c.\n"),
-                    IN_STORY("A b c.\n")));
-    CHECK(same_page("\\style(for: \\strong, font-weight: 400)\n" IN_STORY("A \\strong{b} c.\n"),
-                    IN_STORY("A b c.\n")));
-    CHECK(same_page("\\style(for: \\emph, font-weight: 700)\n" IN_STORY("A \\emph{b} c.\n"),
-                    IN_STORY("A \\strong{\\emph{b}} c.\n")));
-    CHECK(same_page("\\style(for: \\strong, italic: true)\n" IN_STORY("A \\strong{b} c.\n"),
-                    IN_STORY("A \\strong{\\emph{b}} c.\n")));
-    CHECK(different_page(
-        "\\style(for: \\item, space-before: 20pt)\n" IN_STORY("\\list{\\item{A}\\item{B}}\n"),
-        IN_STORY("\\list{\\item{A}\\item{B}}\n")));
-    CHECK(same_page(
-        "\\style(for: \\item, space-before: 20pt)\n"
-        "\\style(for: \\list(level: 1), space-before: 2pt)\n" IN_STORY(
-            "\\list{\\item{A}\\item{B}}\n"),
-        "\\style(for: \\item, space-before: 20pt)\n" IN_STORY("\\list{\\item{A}\\item{B}}\n")));
-    CHECK(same_page("\\style(for: \\cell, align: end)\n" IN_STORY(
-                        "\\table(column-widths: [2in, 2in]){\\row{\\cell{a} | \\cell{b}}}\n"),
-                    IN_STORY("\\table(column-widths: [2in, 2in]){\\row{\\cell(align: end){a} | "
-                             "\\cell(align: end){b}}}\n")));
-    /* A bare cell, written between `|` with no \\cell, takes them as a written one: its text,
-     * paragraph and box properties, an empty one its box. */
-    CHECK(same_page(
-        "\\style(for: \\cell, align: end, italic: true, fill: (r: 250, g: 214, b: 160),\n"
-        "  inset: 2pt)\n" IN_STORY("\\table(column-widths: [2in, 2in, 1in]){\\row{a | "
-                                   "\\cell{b} |}}\n"),
-        "\\style(for: \\cell, align: end, italic: true, fill: (r: 250, g: 214, b: 160),\n"
-        "  inset: 2pt)\n" IN_STORY("\\table(column-widths: [2in, 2in, 1in]){\\row{\\cell{a} | "
-                                   "\\cell{b} |}}\n")));
-    CHECK(different_page("\\style(for: \\cell, fill: (r: 250, g: 214, b: 160))\n" IN_STORY(
-                             "\\table(column-widths: [2in, 2in]){\\row{a |}}\n"),
-                         IN_STORY("\\table(column-widths: [2in, 2in]){\\row{a |}}\n")));
-    CHECK(
-        same_page("\\style(for: \\cell, font-size: 14pt)\n" IN_STORY(
-                      "\\table(column-widths: [2in, 2in]){\\row{a | b}}\n"),
-                  IN_STORY("\\table(column-widths: [2in, 2in]){\\row{\\cell(font-size: 14pt){a} | "
-                           "\\cell(font-size: 14pt){b}}}\n")));
-    CHECK(refused_with("\\style(for: \\emph(level: 1), italic: false)\n" IN_STORY("A.\n"), 3043,
-                       "level"));
-    CHECK(
-        refused_with("\\style(for: \\strike, italic: false)\n" IN_STORY("A.\n"), 3042, "\\strike"));
-    return true;
-}
-
 int main(void)
 {
     test_allocator_state fonts = {0};
     CHECK(session_fonts(&fonts));
-    CHECK(figure_titles());
     CHECK(outline_and_rename());
-    CHECK(headings_where_blocks_stand());
-    CHECK(untitled_references_and_unmarked_footnotes());
-    CHECK(numbering_format_braces_and_faults());
     CHECK(non_printing_layers());
-    CHECK(unnumbered_references());
-    CHECK(unlabelled_page_reads());
     CHECK(subjects());
-    CHECK(numbered_elements());
-    CHECK(text_object_options());
-    CHECK(anchored_uses());
-    CHECK(native_looks_restyled());
     CHECK(generated_structure_is_read_only());
     CHECK(generated_contents());
-    CHECK(long_strings_shown());
-    CHECK(long_labels_shown());
     CHECK(notes());
     CHECK(placement_acceptance());
     CHECK(figure_forms());
@@ -3217,9 +2168,6 @@ int main(void)
     CHECK(style_cascade());
     CHECK(object_styles());
     CHECK(counters());
-    CHECK(hyphenation_rules());
-    CHECK(keeps());
-    CHECK(relative_lengths());
     CHECK(decoration_fields());
     CHECK(composes(IN_STORY("Hello \\ref(x).\n\n\\heading(x,level:1,numbering: arabic){Title}\n")));
     CHECK(composes(IN_STORY("A \\link(\"https://a.b\"){link} here.\n")));
@@ -3237,18 +2185,16 @@ int main(void)
         static const char plain[] = IN_STORY("Plain \\strong{prose}.\n");
         static const char lua[] = "\\command(x){ return doc.text('y') }\n";
         litryn_live_report report;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
-                                                      plain, sizeof(plain) - 1, NULL, 0, NULL,
-                                                      &s) == LITRYN_OK);
+        CHECK(litryn_editor_session_create(test_allocator_make(&memory), 1, &policy, plain,
+                                           sizeof(plain) - 1, &s) == LITRYN_OK);
         CHECK(!litryn_editor_session_trusted(s) && litryn_editor_session_authorized(s));
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
         litryn_editor_session_destroy(s);
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2, &policy, lua,
-                                                      sizeof(lua) - 1, NULL, 0, NULL,
-                                                      &s) == LITRYN_OK);
+        CHECK(litryn_editor_session_create(test_allocator_make(&memory), 2, &policy, lua,
+                                           sizeof(lua) - 1, &s) == LITRYN_OK);
         CHECK(!litryn_editor_session_authorized(s));
-        /* Untrusted it renders, each Lua call a needs-trust stand-in (LANGUAGE §9). */
+        /* Untrusted it renders, each Lua call a needs-trust stand-in (LANGUAGE_12 §9a). */
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
         litryn_editor_session_destroy(s);
 
@@ -3277,9 +2223,9 @@ int main(void)
 
         for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
         {
-            CHECK(litryn_editor_session_create_with_files(
-                      test_allocator_make(&memory), 3, &policy, commands[i].source,
-                      strlen(commands[i].source), NULL, 0, NULL, &s) == LITRYN_OK);
+            CHECK(litryn_editor_session_create(test_allocator_make(&memory), 3, &policy,
+                                               commands[i].source, strlen(commands[i].source),
+                                               &s) == LITRYN_OK);
             if (litryn_editor_session_authorized(s) != commands[i].authorized)
                 fprintf(stderr, "authorization %zu: %s\n", i, commands[i].source);
             CHECK(litryn_editor_session_authorized(s) == commands[i].authorized);
@@ -3310,7 +2256,7 @@ int main(void)
     /* Labels survive unrelated edits: only their own spelling identifies them. */
     CHECK(semantics(IN_STORY("Intro words before.\n\n\\heading(x,level:1,numbering: arabic){A}\n"),
                     1, 0, "x", "1", "A"));
-    /* Counter options (LANGUAGE §8): numbering by style or format, through a `for:` style or a
+    /* Counter options (LANGUAGE_12 §8): numbering by style or format, through a `for:` style or a
      * named one, {k} heading numbers, start:, and none. */
     {
 #define COUNTED \
@@ -3343,7 +2289,7 @@ int main(void)
             CHECK(semantics(COUNTED, 11, 0, labels[i].label, labels[i].number, titles[i]));
         }
 #undef COUNTED
-        /* Text takes any colour value (LANGUAGE §5); a colour it cannot read is refused. */
+        /* Text takes any colour value (LANGUAGE_12 §5); a colour it cannot read is refused. */
         CHECK(composes("\\let(rust:(r:180,g:80,b:40))\n"
                        "\\style(warm,color:\\tint(rust,amount:60%))\n" IN_STORY(
                            "\\color(rust){a} \\format(warm){b} \\color(black){c} "
@@ -3369,7 +2315,7 @@ int main(void)
                                          .text = "rust",
                                          .length = 4};
             /* The rectangle has no id: it is node 0, `#0`. */
-            set.style = "#0";
+            snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", "#0");
             CHECK(litryn_editor_session_execute(session, &set, &receipt) == LITRYN_OK &&
                   receipt.status == LITRYN_OK);
             size_t size = 0;
@@ -3397,7 +2343,7 @@ int main(void)
                                           .text = "nothing",
                                           .length = 7};
             /* The rectangle has no id: it is node 0, `#0`. */
-            set.style = "#0";
+            snprintf(set.style.bytes, sizeof(set.style.bytes), "%s", "#0");
             CHECK(litryn_editor_session_execute(session, &set, &receipt) == LITRYN_OK &&
                   receipt.status != LITRYN_OK);
             litryn_editor_session_destroy(session);
@@ -3407,8 +2353,7 @@ int main(void)
         CHECK(refuses(IN_STORY("\\heading(numbering: \"{x}\"){A}\n")));
         CHECK(refuses(IN_STORY("\\heading(numbering: greek){A}\n")));
         CHECK(refuses(IN_STORY("\\heading(start: 0){A}\n")));
-        /* A style's numbering format that does not read is left out, its default in force. */
-        CHECK(stands_in("\\style(for: \\heading(level: 1), numbering: \"{n\")\n" IN_STORY("A\n")));
+        CHECK(!composes("\\style(for: \\heading(level: 1), numbering: \"{n\")\n" IN_STORY("A\n")));
     }
     /* Explicit reading order drives counters, not declaration or page order. */
     CHECK(semantics("\\document(reading-order:[b,a])\n"
@@ -3450,7 +2395,7 @@ int main(void)
     /* Receiving contexts refuse with the construct located, never silently. */
     CHECK(refuses(IN_STORY("\\item{Outside a list.}\n")));
     CHECK(refuses(IN_STORY("\\caption{Outside a figure.}\n")));
-    /* A list stands inside a paragraph, which goes on after it (LANGUAGE §12). */
+    /* A list stands inside a paragraph, which goes on after it (LANGUAGE_12 §12). */
     {
         test_allocator_state memory = {0};
         litryn_editor_session *s = NULL;
@@ -3460,72 +2405,26 @@ int main(void)
               report.status == LITRYN_OK);
         litryn_editor_session_destroy(s);
     }
-    CHECK(refuses(IN_STORY("Inline \\emph{\\contents(\\heading)} in prose.\n")));
+    CHECK(refuses(IN_STORY("Inline \\contents(\\heading) in prose.\n")));
     CHECK(refuses(IN_STORY("\\strong{\\list{\\item{A}}}\n")));
     CHECK(refuses(IN_STORY("\\list{Plain text is not an item.}\n")));
-    CHECK(refuses(
-        IN_STORY("\\list{\\item{A \\emph{\\heading(level:1){In a formatting command.}}}}\n")));
-    CHECK(refuses(IN_STORY("\\list(kind:numbered,start:-1){\\item{A}}\n")));
-    /* A list's kind says whether it is numbered (LANGUAGE "Lists"): a bulleted list's own
-     * numbering or start (3349) and a numbered list's own marker (3350) are problems where
-     * written, the list standing in as its bytes; `numbering: none` turns a numbered list's counter
-     * off; a style setting what a kind does not use is ignored. */
-    {
-        static const struct
-        {
-            const char *source, *at;
-            litryn_publishing_hint hint;
-        } wrong[] = {
-            {IN_STORY("\\list(numbering:roman){\\item{A}}\n"), "roman",
-             LITRYN_PUBLISHING_HINT_LIST_COUNTER},
-            {IN_STORY("\\list(kind:bulleted,start:3){\\item{A}}\n"), "3)",
-             LITRYN_PUBLISHING_HINT_LIST_COUNTER},
-            {IN_STORY("\\list(kind:numbered,marker:\"-\"){\\item{A}}\n"),
-             "marker:", LITRYN_PUBLISHING_HINT_LIST_MARKER},
-        };
-
-        for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); ++i)
-        {
-            test_allocator_state memory = {0};
-            litryn_editor_session *s = NULL;
-            litryn_live_report report;
-            CHECK(compose(wrong[i].source, &memory, &s, &report) == LITRYN_OK &&
-                  report.status == LITRYN_OK);
-            /* The call stands in as its bytes, listed with the option's problem where written. */
-            litryn_editor_problem problems[4];
-            const size_t listed = litryn_editor_session_problems_from(s, &report, 0, problems, 4);
-            bool found = false;
-            for (size_t k = 0; k < listed; ++k)
-            {
-                found |= problems[k].code ==
-                             LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)wrong[i].hint &&
-                         problems[k].from ==
-                             (size_t)(strstr(wrong[i].source, wrong[i].at) - wrong[i].source);
-            }
-            CHECK(found);
-            litryn_editor_session_destroy(s);
-        }
-        CHECK(
-            composes(IN_STORY("\\list(kind:numbered,numbering:none,marker-gap:1em){\\item{A}}\n")));
-        CHECK(composes(IN_STORY("\\list(marker:\"-\",marker-gap:1em){\\item{A}}\n")));
-        CHECK(composes("\\style(st,numbering:roman,marker:\"x\")\n" IN_STORY(
-            "\\list(style:st){\\item{A}}\n\n\\list(kind:numbered,style:st){\\item{B}}\n")));
-    }
+    CHECK(refuses(IN_STORY("\\list{\\item{\\heading(level:1){No heading in an item.}}}\n")));
+    CHECK(refuses(IN_STORY("\\list(start:-1){\\item{A}}\n")));
     CHECK(refuses(IN_STORY("\\ref\n")));
     CHECK(refuses(IN_STORY("\\ref(\"string\")\n")));
     /* A heading kind is read on a page and has no page of its own to show. */
     CHECK(refuses(IN_STORY("\\ref(\\heading,show:page)\n")));
-    /* A running head is read after layout (LANGUAGE §8): in a text owner it would make
+    /* A running head is read after layout (LANGUAGE_12 §8): in a text owner it would make
      * pagination depend on its own result, refused where it stands until it settles like a page
      * reference. Repeated text admits it. The page fields settle in a text owner's text. */
-    CHECK(problem_at(IN_STORY("\\heading(level: 1){A}\n\nSee \\ref(\\heading(level: 1)).\n"),
+    CHECK(refuses_at(IN_STORY("\\heading(level: 1){A}\n\nSee \\ref(\\heading(level: 1)).\n"),
                      "\\heading(level: 1))"));
-    CHECK(problem_at(IN_STORY("See \\ref(\\heading, show: title).\n"), "\\heading, show"));
-    CHECK(problem_at("\\page(p,width:4in,height:4in){\\frame(c,x:1in,y:1in,width:2in,height:1in){"
+    CHECK(refuses_at(IN_STORY("See \\ref(\\heading, show: title).\n"), "\\heading, show"));
+    CHECK(refuses_at("\\page(p,width:4in,height:4in){\\frame(c,x:1in,y:1in,width:2in,height:1in){"
                      "\\ref(\\heading(level: 1), show: title)}}\n",
                      "\\heading(level: 1), show"));
     CHECK(composes(IN_STORY("Of \\page-count{} pages.\n")));
-    /* Any command that takes no body may end its name with an empty {} (LANGUAGE §12); any
+    /* Any command that takes no body may end its name with an empty {} (LANGUAGE_12 §12); any
      * other group after one is a syntax problem. */
     CHECK(composes(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){}s.\n")));
     CHECK(composes(IN_STORY("\\contents{}\n\n\\heading{T}\n")));
@@ -3537,14 +2436,14 @@ int main(void)
     CHECK(
         composes(DECORATED("\\ref(\\heading(level: 2), which: first, from: main, show: number)")));
     CHECK(composes(DECORATED("\\page-number{} of \\page-count{}")));
-    CHECK(problem_at(DECORATED("\\ref(\\heading(level: 7))"), "7))"));
-    CHECK(problem_at(DECORATED("\\ref(\\heading(kind: one))"), "kind"));
-    CHECK(problem_at(DECORATED("\\ref(\\figure)"), "\\figure"));
-    CHECK(problem_at(DECORATED("\\ref(\\heading, which: middle)"), "middle"));
-    CHECK(problem_at(DECORATED("\\ref(\\heading, from: nowhere)"), "nowhere"));
-    CHECK(problem_at(DECORATED("\\ref(\\heading, show: page)"), "page)"));
-    CHECK(problem_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, which: first)\n"), "first"));
-    CHECK(problem_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, from: main)\n"), "main)\n"));
+    CHECK(refuses_at(DECORATED("\\ref(\\heading(level: 7))"), "7))"));
+    CHECK(refuses_at(DECORATED("\\ref(\\heading(kind: one))"), "kind"));
+    CHECK(refuses_at(DECORATED("\\ref(\\figure)"), "\\figure"));
+    CHECK(refuses_at(DECORATED("\\ref(\\heading, which: middle)"), "middle"));
+    CHECK(refuses_at(DECORATED("\\ref(\\heading, from: nowhere)"), "nowhere"));
+    CHECK(refuses_at(DECORATED("\\ref(\\heading, show: page)"), "page)"));
+    CHECK(refuses_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, which: first)\n"), "first"));
+    CHECK(refuses_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, from: main)\n"), "main)\n"));
     CHECK(composes(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, show: label)\n")));
     CHECK(refuses(IN_STORY("\\link{No target.}\n")));
     CHECK(refuses(IN_STORY("\\link(\"a\",to:b){Both.}\n")));

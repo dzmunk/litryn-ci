@@ -9,16 +9,13 @@ import { spawnSync } from 'node:child_process';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
-const fontDir = path.resolve('dependencies/fonts/tinos');
+const fontDir = path.resolve('tests/fonts/tinos');
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
     path.join(fontDir, `Tinos-${f}.ttf`),
 );
-// The build's own maths face, which `litryn compile` uses by default: the session is given it too.
-const mathFont = path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf');
-const directory = temporaryDirectory('litryn-ownership-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-ownership-'));
 const number = (n) => {
     const b = Buffer.alloc(8);
     b.writeBigUInt64BE(BigInt(n));
@@ -36,7 +33,7 @@ const compile = async (source, ...extra) =>
     });
 const outputFile = (name) => path.join(directory, name);
 async function session(source, use) {
-    const worker = new EditorWorker(executable, ['Tinos', ...faces, mathFont]);
+    const worker = new EditorWorker(executable, ['--evaluate', 'Tinos', ...faces]);
     try {
         const bytes = Buffer.from(source);
         let r = await worker.request(OP.open, 1, 0, 0, bytes);
@@ -107,24 +104,19 @@ for (const { source, code, at, where, text } of refusals) {
     assert(!refused.stderr.includes('ran'), refused.stderr);
     await session(source, async (worker) => {
         const r = await prepared(worker);
+        assert.notEqual(r.renderStatus, 0, source);
         const problem = r.problems.find((p) => p.code === code);
         assert(problem, `${source}: ${JSON.stringify(r.problems)}`);
         assert.equal(problem.from, typeof at === 'string' ? source.indexOf(at) : at);
         assert(problem.to > problem.from, 'the refusal covers the unowned bytes');
         assert.equal(r.source, Buffer.from(source).toString('base64'), 'exact bytes kept');
         assert.equal(r.steps, 0, 'no source change, no history');
-        // Left out: what is written composes, and the problem makes no story or page of its own.
         const graph = await worker.request(24, 1, 0, 1);
-        const written = (name) => source.split(`\\${name}(`).length - 1;
-        assert.equal(graph.publishing.stories.length, written('paginate'), 'no hidden story');
-        assert.equal(
-            graph.publishing.pages.length,
-            written('paginate') + written('page'),
-            'no hidden page',
-        );
+        assert.equal(graph.publishing.stories.length, 0, 'no hidden story');
+        assert.equal(graph.publishing.pages.length, 0, 'no hidden page');
     });
 }
-console.log('PASS root text, Content and calls are problems where they stand, with nothing run');
+console.log('PASS root text, Content and calls refuse where they stand, with nothing run');
 
 // 2. Empty sources: no story, page or frame, and output needing pages says so.
 for (const source of [
@@ -158,11 +150,7 @@ for (const source of [
         const preflight = await worker.request(45, 1, 0, 1, token);
         assert.equal(preflight.status, 0);
         assert.equal(preflight.preflight.pages, 0);
-        assert.notEqual(
-            (await worker.request(46, 1, 0, 1, Buffer.concat([token, number(0)]))).status,
-            0,
-            'proof refuses',
-        );
+        assert.notEqual((await worker.request(46, 1, 0, 1, token)).status, 0, 'proof refuses');
         assert.equal(pagesIn(await factsOf(worker, r)), 0);
     });
 }
@@ -190,8 +178,8 @@ assert.equal(outputs.main, outputs.text);
     const other = '\\paginate(main){A}\n';
     assert.equal((await compile(other, '--check')).status, 0);
     const missing = await compile('\\story(s,through:[main]){A}\n', '--check');
-    assert.equal(missing.status, 3, 'undeclared, like any other name: it stands in');
-    assert.match(missing.stderr, /no frame has this id/);
+    assert.equal(missing.status, 4, 'undeclared, like any other name');
+    assert.match(missing.stderr, /undeclared/);
     // Other declarations neither create nor place a story.
     const unplaced = await compile(
         '\\page(p,width:2in,height:2in)\n\\story(main,through:[]){A}\n',
@@ -233,7 +221,6 @@ const sdk = process.env.LITRYN_EDITOR_ASSETS
           worker: executable,
           assets: process.env.LITRYN_EDITOR_ASSETS,
           fonts: faces,
-          mathFont,
       })
     : null;
 try {

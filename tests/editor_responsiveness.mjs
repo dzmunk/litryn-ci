@@ -93,7 +93,7 @@ console.log(
 // components, two cells and three story scopes (last has no editable cells).
 const packet = new Uint8Array(136 + 64 + 3 * 56 + 2 * 96),
     view = new DataView(packet.buffer);
-packet.set([76, 78, 73, 16, 76, 69, 0, 0]);
+packet.set([76, 78, 73, 15, 76, 69, 0, 0]);
 const put = (at, n) => view.setBigUint64(at, BigInt.asUintN(64, BigInt(n)), true);
 for (const [at, n] of [
     [8, packet.length],

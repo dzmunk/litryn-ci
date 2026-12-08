@@ -1,4 +1,4 @@
--- Side breaks after a page written in a paginate's text (LANGUAGE §7): the written page's place
+-- Side breaks after a page written in a paginate's text (LANGUAGE_12 section 7): the written page's place
 -- decides the sides of the pages after it, so sizing settles it. editor_publication_reuse.mjs.
 \document(binding: left, width: 4in, height: 4in, decorations: (first: [opener], rest: [folio]))
 \artwork(opener){\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, fill: black)}

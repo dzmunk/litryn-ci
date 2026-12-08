@@ -1,9 +1,0 @@
-Hyphenation patterns for Turkish (tr).
-Copyright (C) 1987 Pierre A. MacKay, 2008, 2011 TUG
-Authors: Pierre A. MacKay, H. Turgut Uyar, S. Ekin Kocabas, Mojca Miklavec.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-tr.tex is the original source, and upstream/hyph-tr.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/tr.hyph is generated from hyph-tr.pat.txt by tools/compile_hyphenation.py.
-
-Licence: LPPL-1.3c; see LICENSE.

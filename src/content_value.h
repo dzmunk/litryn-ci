@@ -40,30 +40,11 @@ typedef enum litryn_content_kind
     LITRYN_CONTENT_VERBATIM, /* \\verbatim[[…]]: one text child, a literal paragraph scope. */
     LITRYN_CONTENT_SPACE,    /* \\space or \\space(kind): no children, `kind` optional. */
     LITRYN_CONTENT_NEWLINE,  /* \\newline: no children, no settings. */
-    /* Maths (LANGUAGE §12): one text child, its notation, which parses as source's does.
+    /* Maths (LANGUAGE_12 §12): one text child, its notation, which parses as source's does.
      * MATH is inline, `\\( … \\)`; EQUATION is `\\equation`, with `id`, `style`, `numbering`
      * and `start`. */
     LITRYN_CONTENT_MATH,
-    LITRYN_CONTENT_EQUATION,
-    LITRYN_CONTENT_QUOTE,      /* \\quote(style){…}: one child, its blocks. */
-    LITRYN_CONTENT_TAB,        /* \\tab: no children, no settings. */
-    LITRYN_CONTENT_PAGE_COUNT, /* \\page-count: no children, no settings. */
-    /* \\contents(of, depth, page-numbers, style): no children; `of` is `heading` (the default),
-     * `table` or `figure`, and `kind` a figure's kind, as `\\contents(\\figure(kind: plate))`. */
-    LITRYN_CONTENT_CONTENTS,
-    /* \\footnote and \\endnote(style, numbering, start, mark-style){…}: one child, the body;
-     * \\endnotes: no children, no settings. */
-    LITRYN_CONTENT_FOOTNOTE,
-    LITRYN_CONTENT_ENDNOTE,
-    LITRYN_CONTENT_ENDNOTES,
-    /* A visual a doc constructor built (doc.figure's picture, or an object in text, LANGUAGE
-     * §9): one text child, its canonical source spelling, read by the source readers; it stands
-     * among a figure's children or in text, never among a list's items, a table's rows or a
-     * row's cells. */
-    LITRYN_CONTENT_VISUAL,
-    /* \\page-number in a text owner's own text (doc.page_number): no children, no settings; the
-     * page of the line it is set on, settled as a page reference is. */
-    LITRYN_CONTENT_PAGE_NUMBER
+    LITRYN_CONTENT_EQUATION
 } litryn_content_kind;
 
 typedef enum litryn_content_outcome
@@ -172,15 +153,6 @@ typedef struct litryn_content_binding
     litryn_content_reference reference;
 } litryn_content_binding;
 
-/* `italic`'s three values (LANGUAGE §6): `toggle` is the style the text would have without
- * the setting, flipped. */
-typedef enum litryn_content_italic
-{
-    LITRYN_CONTENT_UPRIGHT,
-    LITRYN_CONTENT_ITALIC,
-    LITRYN_CONTENT_ITALIC_TOGGLE
-} litryn_content_italic;
-
 typedef struct litryn_content_property
 {
     litryn_presentation_property kind;
@@ -195,14 +167,11 @@ typedef struct litryn_content_property
             size_t length;
         } text;
 
-        /* Canonical Length; em remains unresolved. `tracking` too, the character transforms'
-         * Length, Ratio or Angle, and `font-width`'s Ratio. */
-        litryn_quantity size;
-        litryn_u32 color; /* COLOR_SET | 0xRRGGBB. */
+        litryn_quantity size; /* Canonical Length; em remains unresolved. `tracking` too. */
+        litryn_u32 color;     /* COLOR_SET | 0xRRGGBB. */
         bool boolean;
         /* `caps`, `figures`, `figure-spacing`, `kerning`: the word's litryn_presentation_choice
-         * index; `stylistic-sets`: bit k for set k + 1; `font-weight` (STRONG): the weight, a
-         * whole number from 1 to 1000; `italic` (EMPHASIS): a litryn_content_italic. */
+         * index; `stylistic-sets`: bit k for set k + 1. */
         unsigned choice;
     } as;
 
@@ -211,7 +180,7 @@ typedef struct litryn_content_property
      * ink); a TEXT_STROKE's name (`stroke`). False for every other kind. */
     bool named;
 
-    /* `text-stroke` alone (Lua's `text_stroke`, LANGUAGE §5), resolved at realization as
+    /* `text-stroke` alone (Lua's `text_stroke`, LANGUAGE_12 §5), resolved at realization as
      * source's: `none` when it writes no part and is not `named`; a name alone (`named`, in
      * `as.text`), a colour's or a `\\let` line's; or a line record of the parts `written` says,
      * its paint an sRGB colour, `color` (COLOR_SET | 0xRRGGBB), or a colour's name (`named`, in
@@ -247,7 +216,7 @@ typedef enum litryn_content_setting_kind
     LITRYN_CONTENT_SETTING_BOOLEAN,
     LITRYN_CONTENT_SETTING_QUANTITY,
     /* A table column's `fr` share (`doc.fr(n)`): a positive scalar in `quantity`, no quantity
-     * itself, so it joins no arithmetic (LANGUAGE §1, LANGUAGE §9). */
+     * itself, so it joins no arithmetic (LANGUAGE_12 §1, task amendment 15). */
     LITRYN_CONTENT_SETTING_FR,
     /* A table's paint written as an `(r:, g:, b:)` record: 0xRRGGBB in `color`. */
     LITRYN_CONTENT_SETTING_COLOR
@@ -305,7 +274,7 @@ litryn_result litryn_content_sequence(litryn_content_builder *builder,
 /* Native semantic vocabulary with the forms and types source has: HEADING (level, label, numbered),
  * LIST of ITEM children (ordered, start), ITEM, LINK (url or to), REF (to, show), FIGURE (resource
  * or artwork, width, height, alt, label, numbered) with at most one CAPTION child, CAPTION, TABLE
- * (LANGUAGE §8) of ROW children and at most one CAPTION first or last, ROW of cells (each a CELL
+ * (LANGUAGE_12 §8) of ROW children and at most one CAPTION first or last, ROW of cells (each a CELL
  * or the inline Content of a bare cell), CELL of one body. A table's, row's or cell's record and
  * list options are flat dotted keys (`stroke.top.width`, `corner.top-left`, `column-widths.2`). An
  * unknown or mistyped setting refuses here; a name's target resolves during realization. */
@@ -330,15 +299,6 @@ litryn_result litryn_content_block(litryn_content_builder *, const unsigned char
                                    const litryn_content_setting *composition, size_t count,
                                    litryn_content_handle body, litryn_content_outcome *,
                                    litryn_content_handle *);
-
-/* Whether `q` is a value the character transform `kind` takes (LANGUAGE §6), one rule for
- * source, a library's styles and Lua: `baseline-shift` a Length whose absolute part is from -1000pt
- * to 1000pt and whose em part from -100em to 100em; `horizontal-scale` and `vertical-scale` a Ratio
- * from 1% to 1000%; `slant` an Angle from -85deg to 85deg; `font-width` as
- * litryn_content_font_width. False for any other kind. */
-bool litryn_content_transform_valid(litryn_presentation_property kind, litryn_quantity q);
-/* `font-width` (LANGUAGE §6): a Ratio from 1% to 1000% in whole thousandths, as thousandths. */
-bool litryn_content_font_width(litryn_quantity q, unsigned *thousandths);
 
 litryn_result litryn_content_presentation(litryn_content_builder *builder, litryn_content_kind kind,
                                           litryn_content_handle body,

@@ -41,8 +41,8 @@ if role in ('dbus', 'weston', 'ibus', 'keyring'):
         sock.listen()
     while True:
         signal.pause()
-if role == 'command':
-    print('first command attempt', flush=True)
+if role == 'validation':
+    print('first acceptance attempt', flush=True)
     if mode == 'signal':
         os.kill(os.getppid(), signal.SIGTERM)
         while True:
@@ -51,6 +51,8 @@ if role == 'command':
         left = subprocess.Popen([sys.executable, '-c', 'import signal; signal.pause()'])
         (output / 'left-child.json').write_text(json.dumps({'pid': left.pid}))
     sys.exit(7 if mode == 'test-failure' else 0)
+if role == 'build-prerequisites' and mode == 'preflight-failure':
+    sys.exit(9)
 """
 
 
@@ -67,7 +69,6 @@ class EditorCiSessionTests(unittest.TestCase):
         self.sentinel = self.ambient / "keep"
         self.sentinel.write_text("unrelated session")
         self.popen = subprocess.Popen
-        self.command = [sys.executable, "tests/run_journeys.py", "--shard", "1"]
 
     def execute(self, mode="pass"):
         def child(command, **kwargs):
@@ -102,8 +103,6 @@ class EditorCiSessionTests(unittest.TestCase):
             LITRYN_EDITOR_HEADLESS="1",
             PYTHONPATH=str(self.ambient),
             GTK_IM_MODULE="ambient-input",
-            LITRYN_EDITOR_ASSETS="/assets/app",
-            CCACHE_DIR="/cache/ccache",
         )
         with (
             patch.dict(os.environ, ambient),
@@ -111,7 +110,7 @@ class EditorCiSessionTests(unittest.TestCase):
             patch.object(ci, "STARTUP_SECONDS", 0.5),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            code = ci.execute(self.output, self.command)
+            code = ci.execute(self.output, 2)
         self.assertEqual(self.sentinel.read_text(), "unrelated session")
         report = json.loads((self.output / "session.json").read_text())
         self.assertEqual(report["exit"], code)
@@ -125,17 +124,18 @@ class EditorCiSessionTests(unittest.TestCase):
                 os.kill(record["pid"], 0)
         return code, report
 
-    def test_runs_the_command_once_in_the_private_environment(self):
+    def test_full_both_real_driver_and_private_environment(self):
         code, report = self.execute()
         self.assertEqual(code, 0)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["command"], self.command)
-        command = json.loads((self.output / "command-observed.json").read_text())["argv"]
-        self.assertEqual(command, self.command)
-        self.assertEqual(sum(c["name"] == "command" for c in report["commands"]), 1)
-        observed = json.loads((self.output / "command-observed.json").read_text())["env"]
-        self.assertEqual(observed["LITRYN_EDITOR_ASSETS"], "/assets/app")
-        self.assertEqual(observed["CCACHE_DIR"], "/cache/ccache")
+        command = json.loads((self.output / "validation-observed.json").read_text())["argv"]
+        self.assertEqual(command[:2], [sys.executable, "tools/validate.py"])
+        self.assertEqual(command[-5:], ["editor-app", "--suite", "full", "--browser", "both"])
+        self.assertEqual(command[command.index("--build-root") + 1], str(self.output / "build"))
+        self.assertEqual(
+            command[command.index("--evidence-dir") + 1], str(self.output / "evidence")
+        )
+        self.assertEqual(sum(c["name"] == "validation" for c in report["commands"]), 1)
         for observation in self.output.glob("*-observed.json"):
             observed = json.loads(observation.read_text())
             env = observed["env"]
@@ -158,25 +158,25 @@ class EditorCiSessionTests(unittest.TestCase):
         self.assertEqual(info[-2:], ["tests/ime_platform_keys.py", "info"])
         self.assertTrue((self.output / "hashes.json").is_file())
         names = [c["name"] for c in report["commands"]]
-        self.assertLess(names.index("keyring-ready"), names.index("command"))
+        self.assertLess(names.index("keyring-ready"), names.index("validation"))
         keyring = json.loads((self.output / "keyring-observed.json").read_text())
         self.assertIn("--foreground", keyring["argv"])
         self.assertNotIn("--password-store=basic", json.dumps(report))
 
-    def test_keyring_failure_blocks_the_command_and_cleans_owned_services(self):
+    def test_keyring_failure_blocks_acceptance_and_cleans_owned_services(self):
         for mode in ("fail-keyring", "unready-keyring", "locked-keyring"):
             with self.subTest(mode=mode):
                 self.output = self.directory / mode
                 code, _ = self.execute(mode)
                 self.assertNotEqual(code, 0)
-                self.assertFalse((self.output / "command.log").exists())
+                self.assertFalse((self.output / "validation.log").exists())
 
-    def test_nonzero_command_is_not_retried_or_masked(self):
+    def test_nonzero_acceptance_is_not_retried_or_masked(self):
         code, report = self.execute("test-failure")
         self.assertEqual(code, 7)
         self.assertEqual(report["status"], "failed")
-        self.assertEqual(sum(c["name"] == "command" for c in report["commands"]), 1)
-        self.assertIn("first command attempt", (self.output / "command.log").read_text())
+        self.assertEqual(sum(c["name"] == "validation" for c in report["commands"]), 1)
+        self.assertIn("first acceptance attempt", (self.output / "validation.log").read_text())
         left = json.loads((self.output / "left-child.json").read_text())["pid"]
         state = Path(f"/proc/{left}/stat")
         if state.exists():
@@ -202,27 +202,33 @@ class EditorCiSessionTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("weston is missing", report["error"])
         self.assertFalse((self.output / "dbus.log").exists())
-        self.assertFalse((self.output / "command.log").exists())
+        self.assertFalse((self.output / "validation.log").exists())
 
     def test_incompatible_xwayland_fails_before_session_services(self):
         code, report = self.execute("incompatible-xwayland")
         self.assertEqual(code, 1)
         self.assertIn("Xwayland lacks -glamor/-geometry", report["error"])
         self.assertFalse((self.output / "dbus.log").exists())
-        self.assertFalse((self.output / "command.log").exists())
+        self.assertFalse((self.output / "validation.log").exists())
 
-    def test_failed_startup_never_runs_the_command(self):
+    def test_failed_startup_never_runs_acceptance(self):
         code, _ = self.execute("fail-weston")
         self.assertEqual(code, 1)
-        self.assertFalse((self.output / "command.log").exists())
+        self.assertFalse((self.output / "validation.log").exists())
         self.assertIn("deliberate startup failure", (self.output / "weston.log").read_text())
 
-    def test_unready_service_is_bounded_and_never_runs_the_command(self):
+    def test_unready_service_is_bounded_and_never_runs_acceptance(self):
         code, report = self.execute("unready-ibus")
         self.assertEqual(code, 1)
         self.assertIn("socket not ready", report["error"])
         self.assertFalse((self.output / "ibus-initialize.log").exists())
-        self.assertFalse((self.output / "command.log").exists())
+        self.assertFalse((self.output / "validation.log").exists())
+
+    def test_build_preflight_failure_starts_no_services(self):
+        code, _ = self.execute("preflight-failure")
+        self.assertEqual(code, 9)
+        self.assertFalse((self.output / "dbus.log").exists())
+        self.assertFalse((self.output / "validation.log").exists())
 
     def test_signal_cleans_only_owned_processes(self):
         with self.popen(
@@ -242,8 +248,33 @@ class EditorCiSessionTests(unittest.TestCase):
         keep = self.output / "keep"
         keep.write_text("earlier evidence")
         with self.assertRaises(FileExistsError):
-            ci.execute(self.output, self.command)
+            ci.execute(self.output, 2)
         self.assertEqual(keep.read_text(), "earlier evidence")
+
+    def test_workflow_full_job_and_always_failure_artifacts(self):
+        # Narrow checks supplement actionlint and execution; not a YAML parser.
+        workflow = (ci.ROOT / ".github/workflows/native-ci.yml").read_text()
+        job = workflow.split("\n  editor-full:\n")[1].split("\n  library-configurations:")[0]
+        self.assertIn("name: editor-full\n    runs-on: ubuntu-26.04", job)
+        self.assertIn("python3 tools/editor_ci_session.py --jobs 2", job)
+        self.assertIn("set -euo pipefail", job)
+        self.assertIn("if: always()\n        uses: actions/upload-artifact@v4", job)
+        for path in (
+            "litryn-editor-full-setup",
+            "litryn-editor-full/evidence",
+            "litryn-editor-full/identities",
+            "litryn-editor-full/*.log",
+        ):
+            self.assertIn(path, job)
+        self.assertIn("if-no-files-found: error", job)
+        for forbidden in (
+            "continue-on-error",
+            "|| true",
+            "LITRYN_ALLOW_DESKTOP_IME",
+            "LITRYN_EDITOR_HEADLESS",
+            "--os-ime",
+        ):
+            self.assertNotIn(forbidden, job)
 
 
 if __name__ == "__main__":

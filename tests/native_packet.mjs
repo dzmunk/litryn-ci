@@ -7,8 +7,6 @@ import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { canonicalSvg, decodeDraw, renderedSvg } from './native_svg_oracle.mjs';
 import { packetOracle, base64Packet, flatPacket } from './native_packet_oracle.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
-import { inspectionAbi } from '../tools/inspection_abi.mjs';
 // Literal independent markup witnesses: script strings are not paint, and a
 // nested clipped image cannot truncate the containing page or its following ink.
 const literalPage =
@@ -150,7 +148,7 @@ async function geometryCase(kind) {
         HEAPU8: new Uint8Array(memory.buffer),
         _litryn_edit_pointer: () => 0,
         _litryn_edit_frame_pointer: () => 0,
-        _litryn_inspection_abi_version: () => inspectionAbi() - (kind === 'abi' ? 1 : 0),
+        _litryn_inspection_abi_version: () => (kind === 'abi' ? 13 : 14),
         _litryn_inspection_generation: () => 1,
         _malloc(size) {
             mallocs++;
@@ -225,9 +223,7 @@ async function geometryCase(kind) {
             },
         },
         ownerWindow = { parent };
-    // The worker writes the reader's interface version in when it embeds the adapter.
     vm.runInNewContext(source, {
-        LITRYN_INSPECTION_ABI: inspectionAbi(),
         window: ownerWindow,
         document: { documentElement: { dataset: { litrynEditor: 'true' } } },
         performance: { mark: (name) => events.push(name) },
@@ -311,7 +307,7 @@ for (const kind of [
 console.log(
     'PASS offset bytes, complete preflight and actual geometry growth/allocation/import/retirement',
 );
-const directory = temporaryDirectory('litryn-packet-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-packet-'));
 try {
     const [raw, answers, html] = ['raw', 'answers', 'html'].map((n) => path.join(directory, n));
     execFileSync(

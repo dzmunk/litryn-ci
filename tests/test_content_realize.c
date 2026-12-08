@@ -4,7 +4,6 @@
 #include "litryn/syntax.h"
 #include "realization_checks.h"
 #include "syntax_evidence.h"
-#include "typography_basis.h"
 #include <stdint.h>
 
 typedef struct fixture
@@ -144,7 +143,7 @@ static bool generated(void)
         litryn_content_handle root;
         CHECK(text(b, "Before ", &p[0]) && text(b, "A.\n\nB.", &body) && text(b, " after.", &p[2]));
         const litryn_content_property prop = {.kind = LITRYN_PRESENTATION_STRONG,
-                                              .as.choice = LITRYN_TYPOGRAPHY_BOLD};
+                                              .as.boolean = true};
         CHECK(wrap(b, kinds[k], body, k == 2 ? &prop : NULL, k == 2 ? 1 : 0, &p[1]) &&
               sequence(b, p, 3, &root));
         litryn_content_value *v = NULL;
@@ -170,8 +169,8 @@ static bool generated(void)
                 items.utf8[item->logical_start] == 'A' || items.utf8[item->logical_start] == 'B';
             /* The outside prefix also starts B, distinguish it by its length. */
             const bool styled = inside && item->logical_length == 2;
-            CHECK((c.values->weight == LITRYN_TYPOGRAPHY_BOLD) == (styled && (k == 0 || k == 2)));
-            CHECK((c.values->style == LITRYN_TYPOGRAPHY_ITALIC) == (styled && k == 1));
+            CHECK((c.values.weight == LITRYN_TYPOGRAPHY_BOLD) == (styled && (k == 0 || k == 2)));
+            CHECK((c.values.style == LITRYN_TYPOGRAPHY_ITALIC) == (styled && k == 1));
         }
         request.inline_only = true;
         litryn_content_realize_report refused;
@@ -276,9 +275,9 @@ static bool shared_contexts(void)
         litryn_typography_context c;
         CHECK(litryn_typography_get_context(
                   items.typography, litryn_text_item_get(&items, i).context, &c) == LITRYN_OK);
-        CHECK(c.values->font_size.absolute.numerator == 5 &&
-              c.values->font_size.absolute.denominator == (i == 0 ? 18u : 9u));
-        basis[i] = test_context_basis(items.typography, &c, LITRYN_TYPOGRAPHY_FONT_SIZE);
+        CHECK(c.values.font_size.absolute.numerator == 5 &&
+              c.values.font_size.absolute.denominator == (i == 0 ? 18u : 9u));
+        basis[i] = c.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context;
         CHECK(c.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].owner.domain == LITRYN_FLOW_GENERATED);
     }
     CHECK(basis[0] != basis[1] && litryn_text_mapping_get(&items, 0).owner.occurrence !=
@@ -403,7 +402,7 @@ static bool references(void)
                   LITRYN_OK);
             litryn_typography_context c;
             CHECK(litryn_typography_get_context(view.typography, m.context, &c) == LITRYN_OK &&
-                  c.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+                  c.values.weight == LITRYN_TYPOGRAPHY_BOLD);
             if (m.owner.domain == LITRYN_FLOW_GENERATED)
             {
                 generated_seen = true;
@@ -536,12 +535,12 @@ static bool defaults(void)
             litryn_typography_context c;
             CHECK(litryn_typography_get_context(
                       view.typography, litryn_text_item_get(&view, i).context, &c) == LITRYN_OK &&
-                  c.values->font_size.absolute.numerator == 1 &&
-                  c.values->font_size.absolute.denominator == den[i]);
+                  c.values.font_size.absolute.numerator == 1 &&
+                  c.values.font_size.absolute.denominator == den[i]);
             const char *language;
-            CHECK(litryn_typography_get_text(view.typography, c.values->language, &language) ==
+            CHECK(litryn_typography_get_text(view.typography, c.values.language, &language) ==
                       LITRYN_OK &&
-                  c.values->language.length == 5 && memcmp(language, "en-gb", 5) == 0);
+                  c.values.language.length == 5 && memcmp(language, "en-gb", 5) == 0);
             CHECK(c.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
                   (i == 0 || i == 3 ? LITRYN_TYPOGRAPHY_DOCUMENT_DEFAULT
                                     : LITRYN_TYPOGRAPHY_LOCAL_OVERRIDE));
@@ -686,7 +685,7 @@ static bool locality(void)
 
 static bool source_updates(void)
 {
-    const char *sources[] = {"First.", "A\n\nB.", "\\strong{A}\n\n\\strong{B.}", "A\n-- [note]\nB.",
+    const char *sources[] = {"First.", "A\n\nB.", "\\strong{A\n\nB.}", "A\n-- [note]\nB.",
                              "Final."};
     const char *first[] = {"First.", "A", "A", "A B.", "Final."};
     const char *second[] = {NULL, "B.", "B.", NULL, NULL};
@@ -887,7 +886,7 @@ static bool chunks(void)
         litryn_typography_context context;
         CHECK(litryn_typography_get_context(view.typography, litryn_text_item_get(&view, i).context,
                                             &context) == LITRYN_OK);
-        CHECK(context.values->weight ==
+        CHECK(context.values.weight ==
               (i == 2 ? LITRYN_TYPOGRAPHY_BOLD : LITRYN_TYPOGRAPHY_NORMAL_WEIGHT));
     }
     litryn_content_realization_destroy(r.result);
@@ -964,16 +963,13 @@ static bool authored_flow(void)
         const char *source, *first, *second;
     } cases[] = {
         {"Before\n\\strong{important words}\nafter.", "Before important words after.", NULL},
-        {"Before \\strong{A.}\n\n\\strong{B.} after.", "Before A.", "B. after."},
-        {"Before \\emph{A.}\r\r\\emph{B.} after.", "Before A.", "B. after."},
-        {"Before \\strong{A.}\r\n\r\n\\strong{B.} after.", "Before A.", "B. after."},
-        {"Before \\format(font-weight: 700){A.}\n\n\\format(font-weight: 700){B.} after.",
-         "Before A.", "B. after."},
+        {"Before \\strong{A.\n\nB.} after.", "Before A.", "B. after."},
+        {"Before \\emph{A.\r\rB.} after.", "Before A.", "B. after."},
+        {"Before \\strong{A.\r\n\r\nB.} after.", "Before A.", "B. after."},
+        {"Before \\format(font-weight: 700){A.\n\nB.} after.", "Before A.", "B. after."},
         {"a \\format{ b} c", "a b c", NULL},
         {"a\n-- [note]\nb \\space{}\\space{}\\newline{}\\newline{} c", "a b   \n\nc", NULL},
-        {"\\strong{One \\format(italic: true){two.}}\n\n\\strong{\\format(italic: true){Three.} "
-         "Four.}",
-         "One two.", "Three. Four."},
+        {"\\strong{One \\format(italic: true){two.\n\nThree.} Four.}", "One two.", "Three. Four."},
         {"a\\{b\\} c", "a{b} c", NULL}};
 
     for (unsigned mode = 0; mode < 3; ++mode)
@@ -1103,8 +1099,8 @@ static bool escaped_property_budget(void)
                   litryn_typography_get_context(items.typography,
                                                 litryn_text_item_get(&items, 0).context,
                                                 &context) == LITRYN_OK &&
-                  context.values->font_family.length == 256 &&
-                  litryn_typography_get_text(items.typography, context.values->font_family,
+                  context.values.font_family.length == 256 &&
+                  litryn_typography_get_text(items.typography, context.values.font_family,
                                              &family) == LITRYN_OK);
             for (size_t i = 0; i < 256; ++i)
                 CHECK(family[i] == 'A');
@@ -1278,10 +1274,10 @@ static bool headings(void)
                 litryn_typography_context context;
                 CHECK(litryn_typography_get_context(items.typography, items.paragraphs[1].context,
                                                     &context) == LITRYN_OK);
-                CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+                CHECK(context.values.weight == LITRYN_TYPOGRAPHY_BOLD);
                 const litryn_u64 n[] = {5, 5, 25}, d[] = {18, 24, 144};
-                CHECK(context.values->font_size.absolute.numerator == n[level - 1] &&
-                      context.values->font_size.absolute.denominator == d[level - 1]);
+                CHECK(context.values.font_size.absolute.numerator == n[level - 1] &&
+                      context.values.font_size.absolute.denominator == d[level - 1]);
             }
             litryn_content_realization_destroy(r.result);
             CHECK(memory.live_count == 0);
@@ -1313,11 +1309,11 @@ static bool paragraph_scopes(void)
         CHECK(create(&f,
                      "\\style(s,font-size:18pt,leading:26pt,composer:line)\n"
                      "\\page(p,width:6in,height:8in,bleed:0in)\n"
-                     "\\story(body,through:[]){A\n\n\\block(s){B}}\n",
+                     "\\story(body,through:[]){A\\block(s){B}}\n",
                      mode));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK &&
               graph.result);
         litryn_publishing_view model;
         CHECK(litryn_publishing_get(graph.result, &model) == LITRYN_OK);
@@ -1346,11 +1342,12 @@ static bool paragraph_scopes(void)
                   LITRYN_OK &&
               v.paragraph_count == 3 && v.utf8_length == 4 && !memcmp(v.utf8, "XABY", 4));
         CHECK(v.paragraphs[0].logical_start == 0 && v.paragraphs[0].logical_length == 2 &&
-              !v.paragraphs[0].paragraph_defaults->specified);
+              !v.paragraphs[0].paragraph_defaults.specified);
         CHECK(v.paragraphs[1].logical_start == 2 && v.paragraphs[1].logical_length == 1 &&
-              v.paragraphs[1].paragraph_defaults->specified == 1);
+              v.paragraphs[1].paragraph_defaults.line_oriented &&
+              v.paragraphs[1].paragraph_defaults.specified == 9);
         CHECK(v.paragraphs[2].logical_start == 3 && v.paragraphs[2].logical_length == 1 &&
-              !v.paragraphs[2].paragraph_defaults->specified);
+              !v.paragraphs[2].paragraph_defaults.specified);
         litryn_content_realization_destroy(report.result);
         /* The nonexecuting authored adapter selects the same actual story and
          * must establish the same explicit scope edges without native events. */
@@ -1372,8 +1369,8 @@ static bool paragraph_scopes(void)
         CHECK(itemized == LITRYN_OK && ir.result);
         CHECK(litryn_text_itemization_get(ir.result, &v) == LITRYN_OK && v.paragraph_count == 2 &&
               v.utf8_length == 2 && !memcmp(v.utf8, "AB", 2) &&
-              !v.paragraphs[0].paragraph_defaults->specified &&
-              v.paragraphs[1].paragraph_defaults->specified == 1);
+              !v.paragraphs[0].paragraph_defaults.specified &&
+              v.paragraphs[1].paragraph_defaults.specified == 9);
         litryn_text_itemization_destroy(ir.result);
         if (!mode)
         {

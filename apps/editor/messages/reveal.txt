@@ -1,5 +1,0 @@
-# Show in Source and Show on Page.
-
-reveal.select-first Select text or an object on the page first.
-reveal.no-source This text has no single place in the source: the document makes it or repeats it.
-reveal.no-page This has no place on the page.

@@ -5,7 +5,6 @@
 #include "gradient.h"
 #include "ink.h"
 #include "page_box.h"
-#include "stop_table.h"
 
 /* Portable capture; no backend, VM, file or font-selection interfaces. */
 typedef struct litryn_text_display litryn_text_display;
@@ -17,12 +16,12 @@ typedef struct litryn_text_draw_style
     litryn_layout_unit materialized_size;
     litryn_u32 units_per_em;
     litryn_u32 color; /* COLOR_SET | 0xRRGGBB; zero paints black. */
-    litryn_ink ink;   /* What `color` prints as (LANGUAGE §5); zero with it zero. */
+    litryn_ink ink;   /* What `color` prints as (LANGUAGE_12 §5); zero with it zero. */
     /* A turned glyph (on a path, in a turned table cell): how it stands (litryn_glyph_turn: the
      * images of its inline and block axes, Q31.32, and where its cluster's anchor stands); all
      * zero for an upright glyph. Paint reads the axes; editing reads all three. */
     litryn_layout_unit axes[4], place[2], anchor[2];
-    /* A text-stroke (LANGUAGE §5): its outline stroked over its fill by a pen `stroke_width`
+    /* A text-stroke (LANGUAGE_12 §5): its outline stroked over its fill by a pen `stroke_width`
      * wide (materialized, positive; zero: no stroke) in page space, whatever the glyph's own scale
      * or turn, joined by `stroke_join` (LITRYN_LINE_JOIN_*, a miter limit of 4), in
      * `stroke_color` (COLOR_SET | 0xRRGGBB), printing as `stroke_ink` says. All zero without. */
@@ -30,15 +29,10 @@ typedef struct litryn_text_draw_style
     litryn_u32 stroke_color;
     litryn_ink stroke_ink;
     unsigned char stroke_join;
-    /* A gradient fill (LANGUAGE §5): its index plus one in the view's `gradients`, `color` and
+    /* A gradient fill (LANGUAGE_12 §5): its index plus one in the view's `gradients`, `color` and
      * `ink` its first stop; zero for a plain colour. Two styles of two displays are alike only
      * with the same index and equal gradients there. */
     litryn_u32 gradient;
-    /* A glyph's own lean (LANGUAGE §6 `vertical-scale` and `slant`, never a maths glyph's): the
-     * image (c, d) of its block axis before any turn, Q31.32, (-tan(slant) v, v) for a vertical
-     * scale v, its inline axis staying (1, 0); all zero for none. Paint reads it through
-     * litryn_text_draw_style_matrix; editing never does (its cells and carets stay upright). */
-    litryn_layout_unit lean[2];
 } litryn_text_draw_style;
 
 typedef struct litryn_text_draw
@@ -67,53 +61,21 @@ typedef struct litryn_text_rule
     litryn_text_rule_kind kind;
     litryn_u32 color; /* COLOR_SET | 0xRRGGBB; zero paints black. */
     litryn_ink ink;   /* What `color` prints as; zero with it zero. */
-    /* A gradient paint (LANGUAGE §5), the text's or the line's own: its index plus one in the
-     * view's `gradients`, spanning its line's frame as gradient text does, `color` and `ink` its
-     * first stop; zero for one colour. */
-    litryn_u32 gradient;
     /* A line's own width (line_set & 1) and offset from the baseline down to its centre
-     * (line_set & 2), materialized; the face's where not set (LANGUAGE §5). A dashed line is
+     * (line_set & 2), materialized; the face's where not set (LANGUAGE_12 §5). A dashed line is
      * one rule per dash. */
     unsigned line_set;
     litryn_layout_unit line_width, line_offset;
-    /* line_set & LITRYN_TEXT_RULE_WHOLE: an underline or overline the writers draw whole, written
-     * `skip: false` or over a Han, Hiragana, Katakana, Bopomofo or Hangul run; without it they
-     * cut it round each glyph's ink it crosses (LANGUAGE §5, litryn_text_svg_rule_keep). A
-     * strike is always whole. */
     /* A turned table cell's rule (litryn_glyph_geometry_line.turned): its line's turn
      * (litryn_glyph_turn), by which every point of its box above, unturned, stands at place +
      * axes(x - anchor x, y - anchor y) (litryn_turn_point), as its line's glyphs do: a whole
      * number of quarter turns, so the box stands turned as an exact rectangle. All zero upright. */
     litryn_layout_unit axes[4], place[2], anchor[2];
-    /* A piece of a rule on a line bent onto a path: its cluster's part of
-     * the rule, turned (axes, place, anchor) as that cluster's glyphs stand, whatever the path's
-     * effect. Consecutive pieces of one line and paint that meet (litryn_text_rule_joins) are
-     * drawn as one outline, each shared edge at the mean of its two images. */
-    bool bent;
 } litryn_text_rule;
 
-/* Whether rule b continues rule a's outline: both pieces on a bent line (litryn_text_rule.bent),
- * of one line, kind, face, size and paint, b starting where a ends. */
-static inline bool litryn_text_rule_joins(const litryn_text_rule *a, const litryn_text_rule *b)
-{
-    return a->bent && b->bent && a->page == b->page && a->line == b->line && a->kind == b->kind &&
-           a->face.value == b->face.value && a->materialized_size == b->materialized_size &&
-           a->units_per_em == b->units_per_em && a->baseline == b->baseline &&
-           a->color == b->color && a->gradient == b->gradient && a->line_set == b->line_set &&
-           a->line_width == b->line_width && a->line_offset == b->line_offset &&
-           a->inline_end == b->inline_start && a->ink.space == b->ink.space &&
-           a->ink.flags == b->ink.flags && a->ink.spot == b->ink.spot &&
-           a->ink.value[0] == b->ink.value[0] && a->ink.value[1] == b->ink.value[1] &&
-           a->ink.value[2] == b->ink.value[2] && a->ink.value[3] == b->ink.value[3];
-}
-
-/* Whether two rules stand turned alike (litryn_text_rule.axes, place, anchor, bent). */
+/* Whether two rules stand turned alike (litryn_text_rule.axes, place, anchor). */
 static inline bool litryn_text_rule_turn_equal(const litryn_text_rule *a, const litryn_text_rule *b)
 {
-    if (a->bent != b->bent)
-    {
-        return false;
-    }
     for (size_t i = 0; i < 4; ++i)
     {
         if (a->axes[i] != b->axes[i] ||
@@ -156,22 +118,20 @@ typedef struct litryn_text_display_color
 {
     size_t logical_start, logical_length;
     litryn_u32 color;
-    litryn_ink ink; /* What it prints as (LANGUAGE §5). */
-    /* A gradient colour (LANGUAGE §5): its index plus one in the request's `gradients`, `color`
+    litryn_ink ink; /* What it prints as (LANGUAGE_12 §5). */
+    /* A gradient colour (LANGUAGE_12 §5): its index plus one in the request's `gradients`, `color`
      * and `ink` its first stop; zero for a plain colour. */
     litryn_u32 gradient;
 } litryn_text_display_color;
 
 /* A text line (an underline, an overline or a strike) drawn as a line other than the face's in
- * the text's colour (LANGUAGE §5): result-global logical bytes, sorted and not overlapping;
+ * the text's colour (LANGUAGE_12 §5): result-global logical bytes, sorted and not overlapping;
  * adjacent spans differ. `color` is COLOR_SET | 0xRRGGBB, or zero for the text's; `width` (set &
  * 1) is the line's thickness and `offset` (set & 2) the distance from the baseline down to its
- * centre (negative above it), each the face's where not set; `dash` (set & 4) names
- * `dash_count` positive lengths in the request's `stops`, on and off alternately from each rule's
- * start, an odd list read twice: each dash is a rule of its own. */
-/* A text line's set bit for `skip: false` (LITRYN_TYPOGRAPHY_LINE_WHOLE), and a rule's
- * (litryn_text_rule.line_set) for an underline or overline drawn whole. */
-#define LITRYN_TEXT_RULE_WHOLE 16u
+ * centre (negative above it), each the face's where not set; `dash` (set & 4) `dash_count`
+ * positive lengths, on and off alternately from each rule's start, an odd list read twice: each
+ * dash is a rule of its own. */
+#define LITRYN_TEXT_DISPLAY_DASHES 8u
 
 typedef struct litryn_text_display_line
 {
@@ -180,18 +140,10 @@ typedef struct litryn_text_display_line
     litryn_ink ink;
     unsigned set;
     litryn_quantity_length width, offset;
-    size_t dash_count, dash;
+    size_t dash_count;
+    litryn_quantity_length dash[LITRYN_TEXT_DISPLAY_DASHES];
     unsigned char join; /* A text-stroke's (set & 8); zero for a text line. */
-    /* A text line's gradient paint (LANGUAGE §5): its index plus one in the request's
-     * `gradients`, `color` its first stop; zero for one colour. */
-    litryn_u32 gradient;
 } litryn_text_display_line;
-
-typedef struct litryn_text_display_local
-{
-    size_t paragraph;
-    litryn_u64 plan_generation;
-} litryn_text_display_local;
 
 typedef struct litryn_text_display_request
 {
@@ -210,18 +162,15 @@ typedef struct litryn_text_display_request
     size_t rule_line_counts[3];
     const litryn_text_display_color *colors;
     size_t color_count;
-    /* Optional: text-strokes (LANGUAGE §5) as lines, sorted and not overlapping, each its
+    /* Optional: text-strokes (LANGUAGE_12 §5) as lines, sorted and not overlapping, each its
      * colour resolved (never zero) and its ink how it prints; its width where set & 1, else 1pt,
      * and its join where set & 8. Capture puts each glyph's into its draw style. */
     const litryn_text_display_line *strokes;
     size_t stroke_count;
-    /* Optional, borrowed for the call: the gradients the colour spans and text lines name (their
-     * `gradient` less one); the display keeps a copy, its view's. */
+    /* Optional, borrowed for the call: the gradients the colour spans name (their `gradient` less
+     * one); the display keeps a copy, its view's. */
     const litryn_gradient *gradients;
     size_t gradient_count;
-    /* Borrowed for the call: the lists its lines' dashes and its gradients' stops name; NULL when
-     * none has one. */
-    const litryn_stop_table *stops;
     /* Optional, per input paragraph: litryn_paragraph_optimizer_paragraph.identity. A page whose
      * lines all have a nonzero identity has a signature (see the view). */
     const litryn_u64 *paragraph_identities;
@@ -240,15 +189,6 @@ typedef struct litryn_text_display_request
     /* Check every matched page's records against the composition even when the composition's
      * patch proves them (litryn_line_compose_patch); a difference refuses the capture. */
     bool verify;
-    /* The plan store's generation plus one (litryn_paragraph_reuse_generation) whose lines this
-     * display's are, zero for none: the view keeps it for the next display's `local`. */
-    litryn_u64 plan_generation;
-    /* Optional, with `previous`: every paragraph but `paragraph` composed and placed as the plan
-     * store's generation `plan_generation` (plus one) placed it (litryn_paragraph_splice taken).
-     * A page of no line of that paragraph, whose page and frame boxes are the previous display's
-     * page at its index, is then that page: the signer takes its signature unsigned (with
-     * `verify`, signs it and refuses a difference). */
-    const struct litryn_text_display_local *local;
 } litryn_text_display_request;
 
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
@@ -276,20 +216,19 @@ litryn_result litryn_text_display_sign_line(void *user, size_t line,
                                             size_t *previous_line,
                                             const litryn_glyph_geometry_line **previous);
 
-/* One page's clusters, draws and their styles, kept in a page chunk (PUBLISHING
- * "Proportionate updates"): immutable once built, freed with its last reference. The records keep
- * their types, but in a chunk their numbers are relative to the page: a cluster's source_cluster,
- * line, first_glyph, first_mapping, text_start and logical_start, and a draw's source_glyph,
+/* One page's clusters, draws and their styles, kept in a page chunk (LIVE_PUBLISHING, native
+ * records by page): immutable once built, freed with its last reference. The records keep their
+ * types, but in a chunk their numbers are relative to the page: a cluster's source_cluster, line,
+ * first_glyph, first_mapping, text_start and logical_start, and a draw's source_glyph,
  * source_cluster, line, cluster and style; page is zero. The page's entry here holds the bases
  * that make them global (litryn_text_display_page_cluster and _draw). The page's styles are the
  * range of the display's style numbers its draws use, from first_style. */
 typedef struct litryn_text_display_chunk litryn_text_display_chunk;
 
 /* A range of another page's chunk standing for records [first_cluster, + cluster_count) and
- * [first_draw, + draw_count) of a page whose lines moved (PUBLISHING
- * "Proportionate updates"): its records, each page-relative number moved by these differences
- * (modular) and its positions by x and y, are exactly what a chunk of this page's own would hold.
- */
+ * [first_draw, + draw_count) of a page whose lines moved (LIVE_PUBLISHING, line records by
+ * reference): its records, each page-relative number moved by these differences (modular) and
+ * its positions by x and y, are exactly what a chunk of this page's own would hold. */
 typedef struct litryn_text_display_piece
 {
     const litryn_text_display_chunk *source; /* Whose records these are; NULL: the page's own. */
@@ -346,11 +285,9 @@ typedef struct litryn_text_display_view
     size_t draw_style_count;       /* Consecutive draws of one run share one. */
     const litryn_text_rule *rules; /* Ordered by line, then visual position. */
     size_t rule_count;
-    /* The gradients draw styles fill with (litryn_text_draw_style.gradient), the request's, their
-     * stops held in `stops`, the display's own lists. */
+    /* The gradients draw styles fill with (litryn_text_draw_style.gradient), the request's. */
     const litryn_gradient *gradients;
     size_t gradient_count;
-    const litryn_stop_table *stops;
     const litryn_line_compose_mapping *mappings;
     size_t mapping_count;
     const unsigned char *display;
@@ -378,19 +315,15 @@ typedef struct litryn_text_display_view
      * SIZE_MAX. The numbers name that display's pages only while it lives. */
     const size_t *matches;
     size_t matched_pages;
-    size_t taken_pages;         /* Of them, pages taken unsigned by the request's `local`. */
-    litryn_u64 plan_generation; /* The request's. */
     /* Each line's signature, bytes [line_signature_ends[i-1], line_signature_ends[i]): what its
      * records follow from apart from its position, so a line moved to another place or page
      * matches. Lines taken, translated, from the previous display on pages that matched none of
-     * its pages, and lines built whose records equal taking one: matched_lines. */
+     * its pages: matched_lines. */
     const unsigned char *line_signatures;
     const size_t *line_signature_ends;
     size_t matched_lines;
     /* With matched lines: for each line, the previous display's line it was taken from (on a page
-     * that matched none), or whose records it was built with exactly as taking that line would
-     * give them (a line of a paragraph composed again, whose signature names its new plan), or
-     * SIZE_MAX. NULL when none was. */
+     * that matched none), or SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
 } litryn_text_display_view;
 
@@ -572,13 +505,6 @@ static inline bool litryn_text_draw_style_turned(const litryn_text_draw_style *s
     return s->axes[0] || s->axes[1];
 }
 
-/* The linear map a glyph of this style is painted through, as litryn_glyph_turn's axes (Q31.32,
- * the images (a, b) of its inline axis and (c, d) of its block axis): its turn's axes times its
- * lean, its turn's alone, or (1, 0, lean) upright. False, `out` untouched, for an upright glyph
- * without a lean, which is painted unmapped; LITRYN_ERROR_LIMIT in *status past Q31.32. */
-bool litryn_text_draw_style_matrix(const litryn_text_draw_style *s, int64_t out[4],
-                                   litryn_result *status);
-
 /* The part of a turned glyph's block axis that is not the rotation of its inline axis:
  * (c + b, d - a), zero for a rotation (rainbow, a turned table cell). Paint streams write it only
  * where it is not zero. */
@@ -635,8 +561,20 @@ litryn_result litryn_text_display_pages_equal(const litryn_text_display *a, size
 litryn_result litryn_text_display_equal(const litryn_text_display *, const litryn_text_display *,
                                         bool *equal);
 
+/* Ordered opaque-black draws. A failing sink aborts immediately and propagates
+ * its exact status. No callback other than the supplied sink is invoked. */
+typedef struct litryn_text_display_sink
+{
+    void *user;
+    litryn_result (*page)(void *, size_t, const litryn_glyph_geometry_page *,
+                          const litryn_page_box *);
+    litryn_result (*glyph)(void *, const litryn_text_draw *);
+} litryn_text_display_sink;
+
+litryn_result litryn_text_display_replay(const litryn_text_display *, litryn_u64 identity,
+                                         const litryn_text_display_sink *);
 /* Optional frame-construction check while the original itemization is alive.
- * A capture alone has no input lifetime requirement after it returns. */
+ * Capture/replay alone has no input lifetime requirement after capture returns. */
 litryn_result litryn_text_display_validate_input(const litryn_text_display *,
                                                  const litryn_text_itemization *);
 #endif

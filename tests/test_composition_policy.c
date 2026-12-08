@@ -164,12 +164,10 @@ static bool optical_table(void)
     {
         const char *text;
         int left, right;
-    } rows[] = {{"\"", 3, 3},     {"'", 3, 3},  {"(", 3, 0}, {"[", 3, 0}, {"{", 3, 0},
-                {"‘", 3, 0},      {"“", 3, 0},  {")", 0, 3}, {"]", 0, 3}, {"}", 0, 3},
-                {"’", 0, 3},      {"”", 0, 3},  {",", 0, 6}, {".", 0, 6}, {":", 0, 3},
-                {";", 0, 3},      {"!", 0, 3},  {"?", 0, 3}, {"-", 0, 6}, {"\u00ad", 0, 6},
-                {"\u2010", 0, 6}, {"–", 2, 2},  {"—", 1, 1}, {"a", 0, 0}, {"..", 0, 0},
-                {" ", 0, 0},      {"--", 0, 0}, {"“a", 0, 0}};
+    } rows[] = {{"\"", 3, 3}, {"'", 3, 3},  {"(", 3, 0}, {"[", 3, 0}, {"{", 3, 0}, {"‘", 3, 0},
+                {"“", 3, 0},  {")", 0, 3},  {"]", 0, 3}, {"}", 0, 3}, {"’", 0, 3}, {"”", 0, 3},
+                {",", 0, 6},  {".", 0, 6},  {":", 0, 3}, {";", 0, 3}, {"!", 0, 3}, {"?", 0, 3},
+                {"a", 0, 0},  {"..", 0, 0}, {" ", 0, 0}, {"—", 0, 0}, {"“a", 0, 0}};
 
     for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); ++i)
     {
@@ -197,7 +195,7 @@ static bool optical_table(void)
     return true;
 }
 
-/* Desired spacing (LANGUAGE §6): each run's word spacing less 100% and its letter spacing,
+/* Desired spacing (LANGUAGE_12 §6): each run's word spacing less 100% and its letter spacing,
  * rounded once from the face's rounded space; capacities are measured from the desired value. */
 static bool desired_amounts(void)
 {

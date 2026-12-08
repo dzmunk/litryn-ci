@@ -5,7 +5,7 @@ import { decodeProject, requireProjectProfile, PROJECT_LIMIT } from '../editor/h
 import { COMPOSITION_FIELD } from '../editor/host/protocol_constants.mjs';
 import { compositionWireValue } from '../editor/host/composition_values.mjs';
 export const SDK_VERSION = 1;
-// No byte, offset or count ceiling (DEVELOPMENT "No artificial limits"): shapes are checked, sizes only for safe integers.
+// No byte, offset or count ceiling (ROADMAP D11): shapes are checked, sizes only for safe integers.
 const MAX = Number.MAX_SAFE_INTEGER;
 const identity = (value) =>
     typeof value === 'string' &&
@@ -52,7 +52,7 @@ function state(reply, query = false) {
             // Only a refused openProject names one: the path of the file the engine refused.
             ...(reply.refusedFile ? { refusedFile: reply.refusedFile } : {}),
             // With it, when that file is an image the engine refused: its problem's code.
-            ...(reply.refusalProblem ? { refusalProblem: reply.refusalProblem } : {}),
+            ...(reply.imageRefusal ? { imageRefusal: reply.imageRefusal } : {}),
             // Only Fit and Extend report one: ready with no compositions means none ran.
             ...(reply.fit && (reply.fit.probes || reply.fit.outcome !== 'ready')
                 ? { fit: { ...reply.fit } }
@@ -87,8 +87,8 @@ const commandFields = {
     'frame-create': ['frame', 'pageId', 'story', 'after', 'values', 'columns'],
     'frame-auto': ['pageId', 'story', 'after', 'values', 'columns'],
     'page-create': ['pageId'],
-    'story-composition': ['story', 'field', 'inherit', 'value'],
-    'style-create': ['style', 'settings', 'composition'],
+    'story-composer': ['story', 'composer'],
+    'style-preset': ['style', 'preset'],
     'paragraph-style': ['style', 'target'],
     'paragraph-composition': ['target', 'field', 'inherit', 'value'],
     'style-composition': ['style', 'field', 'inherit', 'value'],
@@ -97,7 +97,7 @@ const commandFields = {
     'frame-fit': ['frame', 'action'],
     'value-set': ['value', 'expression'],
     'value-fix': ['starts'],
-    'font-add': ['paths'],
+    'font-add': ['family', 'face', 'path'],
     'story-style': ['story', 'style'],
     // Shapes are checked natively.
     'graphic-edit': ['operation', 'graphicId', 'pageId', 'shape', 'lengths', 'rgb'],
@@ -157,7 +157,7 @@ function command(value) {
         ].includes(value.operation)
     )
         fail();
-    // Bit k names document layer k (LANGUAGE §7); native admission checks the layers exist.
+    // Bit k names document layer k (LANGUAGE_12 §7); native admission checks the layers exist.
     if (
         value.kind === 'non-printing' &&
         (!Number.isInteger(value.value) || value.value < 0 || value.value >= 1 << 16)
@@ -176,13 +176,9 @@ function command(value) {
             : typeof value.imageId !== 'string' || !/^#[0-9]{1,6}$/.test(value.imageId))
     )
         fail();
-    // A new style's values and composition fields; the native owner checks each one.
     if (
-        value.kind === 'style-create' &&
-        (!value.settings ||
-            typeof value.settings !== 'object' ||
-            Array.isArray(value.settings) ||
-            !Array.isArray(value.composition))
+        value.kind === 'style-preset' &&
+        (!Number.isInteger(value.preset) || value.preset < 0 || value.preset > 2)
     )
         fail();
     if (
@@ -192,11 +188,7 @@ function command(value) {
             value.target.some((v) => !identity(v)))
     )
         fail();
-    if (
-        value.kind === 'style-composition' ||
-        value.kind === 'paragraph-composition' ||
-        value.kind === 'story-composition'
-    ) {
+    if (value.kind === 'style-composition' || value.kind === 'paragraph-composition') {
         // Fields are value-matrix paths ('scoring.auto-hyphen-penalty', 'word-spacing.min');
         // numbers refuse, and a range's part is its exact source value ('75%', '-0.4%').
         const field =
@@ -250,6 +242,7 @@ function command(value) {
         (!Array.isArray(value.order) || value.order.some((id) => !objectId(id)))
     )
         fail();
+    if (Object.hasOwn(value, 'composer') && !['paragraph', 'line'].includes(value.composer)) fail();
     // A declared page's or a flow's decorations: artwork names in paint order.
     if (
         value.kind === 'owner-decorations' &&
@@ -270,14 +263,8 @@ function command(value) {
             fail();
         for (const key of names) {
             const length = value.values[key];
-            // A frame's x and y may carry their sign.
-            const signed =
-                ['frame-geometry', 'frame-create', 'frame-auto'].includes(value.kind) &&
-                (key === 'x' || key === 'y') &&
-                record(length, ['numerator', 'denominator', 'negative']) &&
-                typeof length.negative === 'boolean';
             if (
-                (!signed && !record(length, ['numerator', 'denominator'])) ||
+                !record(length, ['numerator', 'denominator']) ||
                 !identity(length.numerator) ||
                 !identity(length.denominator)
             )
@@ -288,7 +275,7 @@ function command(value) {
         (value.kind === 'frame-create' ||
             value.kind === 'frame-auto' ||
             value.kind === 'frame-properties') &&
-        (!Number.isInteger(value.columns) || value.columns < 1 || value.columns > 4294967294)
+        (!Number.isInteger(value.columns) || value.columns < 1 || value.columns > 16)
     )
         fail();
     if (value.kind === 'frame-properties' && typeof value.columnBalance !== 'boolean') fail();
@@ -317,10 +304,7 @@ function command(value) {
     // Finite shapes/counts/strings are checked before copying. Native admission
     // still owns canonical rationals, source association and semantic validity.
     const copy = structuredClone(value);
-    if (
-        ['style-composition', 'paragraph-composition', 'story-composition'].includes(copy.kind) &&
-        copy.inherit
-    )
+    if (['style-composition', 'paragraph-composition'].includes(copy.kind) && copy.inherit)
         delete copy.value;
     return copy;
 }
@@ -412,15 +396,6 @@ export async function connectPublishing(adapter) {
                             path,
                             bytes: file.toString('base64'),
                         })),
-                        // The release's faces it carries, each with its family and version.
-                        catalogue: project.catalogue.map(
-                            ({ path, family, version, bytes: file }) => ({
-                                path,
-                                family,
-                                version,
-                                bytes: file.toString('base64'),
-                            }),
-                        ),
                         profile: current.projectProfile,
                         name,
                     }),
@@ -469,7 +444,6 @@ export async function connectPublishing(adapter) {
             const token = expected(association);
             if (
                 !(record(scope, ['style']) && objectId(scope.style)) &&
-                !(record(scope, ['story']) && objectId(scope.story)) &&
                 !(
                     record(scope, ['target']) &&
                     Array.isArray(scope.target) &&
@@ -477,15 +451,11 @@ export async function connectPublishing(adapter) {
                     scope.target.every(identity)
                 )
             )
-                throw Error('Expected a declared style, a story or current native selection');
+                throw Error('Expected a declared style or current native selection');
             const captured = structuredClone(scope);
             return run(async () => {
                 const reply = await post(
-                    'style' in captured
-                        ? 'style-settings'
-                        : 'story' in captured
-                          ? 'story-settings'
-                          : 'paragraph-settings',
+                    'style' in captured ? 'style-settings' : 'paragraph-settings',
                     { ...token, ...captured },
                 );
                 return {
@@ -493,20 +463,6 @@ export async function connectPublishing(adapter) {
                     settings: reply.status ? null : structuredClone(reply.composition),
                 };
             });
-        },
-        // The restricted fonts the caller holds an embedding licence for, by their files'
-        // SHA-256s (LANGUAGE "Fonts"): the whole list, replacing the last, for every document of
-        // this connection; never written into source or a project. --embedding-licensed's peer.
-        embeddingLicensed: (digests) => {
-            if (
-                !Array.isArray(digests) ||
-                digests.some((d) => typeof d !== 'string' || !/^[0-9a-fA-F]{64}$/.test(d))
-            )
-                throw Error("Expected font files' SHA-256s, 64 hexadecimal digits each");
-            const captured = digests.map((d) => d.toLowerCase());
-            return run(async () =>
-                state(await post('embedding-licensed', { digests: captured }), true),
-            );
         },
         compose: (association) => {
             const token = expected(association);
@@ -544,38 +500,29 @@ export async function connectPublishing(adapter) {
             const token = expected(association);
             if (!identity(publication) || publication === '0')
                 throw Error('Expected current publication');
-            // `problems: true` writes a document with problems as it composes, each standing in
-            // (LANGUAGE "Problems and their stand-ins"); without it such a document is refused.
-            const problems = options && typeof options === 'object' ? options.problems : undefined;
-            if (problems !== undefined && problems !== true)
-                throw Error('Expected PDF or zero-based SVG page options');
-            const { problems: _, ...form } = options ?? {};
             if (
-                !(record(form, ['format']) && form.format === 'pdf') &&
+                !(record(options, ['format']) && options.format === 'pdf') &&
                 !(
-                    record(form, ['format', 'page']) &&
-                    form.format === 'svg' &&
-                    Number.isInteger(form.page) &&
-                    form.page >= 0 &&
-                    form.page < 32
+                    record(options, ['format', 'page']) &&
+                    options.format === 'svg' &&
+                    Number.isInteger(options.page) &&
+                    options.page >= 0 &&
+                    options.page < 32
                 )
             )
                 throw Error('Expected PDF or zero-based SVG page options');
             const captured = {
                 ...token,
                 publication,
-                format: form.format,
-                ...(form.format === 'svg' ? { proofPage: form.page } : {}),
-                ...(problems ? { problems: true } : {}),
+                format: options.format,
+                ...(options.format === 'svg' ? { proofPage: options.page } : {}),
             };
             return run(async () => {
                 const reply = await post('proof-export', captured);
-                // A refused output has no bytes and its located reasons (proofRefusal).
                 return {
                     state: state(reply, true),
                     publication: reply.proofPublication,
-                    bytes: reply.status || !reply.proof ? null : Buffer.from(reply.proof, 'base64'),
-                    refusal: reply.proofRefusal ?? null,
+                    bytes: reply.status ? null : Buffer.from(reply.proof, 'base64'),
                 };
             });
         },
@@ -589,11 +536,9 @@ export async function connectPublishing(adapter) {
                     revision: checkpoint.revision,
                     snapshot: checkpoint.snapshot,
                 });
-                // warnings: 4065 at each carried font licensed for preview and print only.
                 return {
                     state: state(reply),
                     bytes: Buffer.from(reply.project, 'base64'),
-                    warnings: reply.projectWarnings ?? [],
                 };
             });
         },

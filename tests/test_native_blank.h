@@ -92,8 +92,8 @@ static int blank_queries(const char *filename)
         for (litryn_i64 x = 0; x < 100; ++x)
         {
             litryn_native_edit_hit hit;
-            CHECK(litryn_native_edit_frame_point(edit, identity, i, SIZE_MAX, cells[i].page, x,
-                                                 cells[i].top + 1, &hit) == LITRYN_OK &&
+            CHECK(litryn_native_edit_point(edit, identity, i, cells[i].page, x, cells[i].top + 1,
+                                           &hit) == LITRYN_OK &&
                   hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 2 * i &&
                   hit.stop.x == 0 && !hit.stop.after);
         }
@@ -125,7 +125,7 @@ static int blank_queries(const char *filename)
         identity,     3, 5,       0,
         &component,   1, regions, 5,
         contributors, 5, 3,       .page_boxes = d.page_boxes};
-    const litryn_inspection_limits il = {100, 100000, 10, 10000, 100, 100, false, false, 0};
+    const litryn_inspection_limits il = {100, 100000, 10, 10000, 100, 100, false, false};
     litryn_native_inspection *inspection = NULL;
     litryn_native_inspection *decoded = NULL;
     litryn_native_edit *de = NULL;

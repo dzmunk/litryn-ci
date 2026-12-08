@@ -1,5 +1,4 @@
 #include "text_svg.h"
-#include "deflate.h"
 #include "effect_raster.h"
 #include "font_opentype_internal.h"
 #include "icc.h"
@@ -48,21 +47,12 @@ typedef struct writer
     /* While a text-stroke's outline is drawn (glyph_stroke_path): its glyph's transform, by which
      * each outline point is written in page coordinates; NULL otherwise. */
     const double *outline_matrix;
-    /* While a form's outline is written (its /BBox, pdf_bbox): whether the points it writes are
-     * gathered, and their box, x0 y0 x1 y1. */
-    bool bounding;
-    double bounds[4];
     size_t proof_page; /* SIZE_MAX unless exporting one standalone SVG page. */
     litryn_text_svg_paging *paging;
     const litryn_text_svg_page_extent *bleed;
     const litryn_text_svg_line *order; /* Publications: each global line's owner. */
     /* Composition, per page: ordinals so a page's bytes stay its own in any publication. */
     size_t clip_ordinal, mask_ordinal, gradient_ordinal;
-    /* SVG: the page's masks' regions (scope_regions), mask_slots[n] the n-th mask's in
-     * mask_regions, while a page with masks is written (svg_mask_regions); NULL otherwise. */
-    double *mask_regions;
-    size_t *mask_slots;
-    size_t mask_region_count, mask_slot_count;
     /* PDF: transparency groups and mask groups are objects, written after the pages. */
     litryn_vector *forms;
     size_t form_count, form_base, next_form, next_state;
@@ -94,7 +84,7 @@ typedef struct writer
     unsigned char *tag_used;
     size_t struct_root, page_object_base, page_mcid, current_page, mask_depth;
     size_t info_object; /* The identity dictionary, zero when the document has none. */
-    /* Print colour (LANGUAGE §5): the document's inks, and what the PDF's paint uses of them,
+    /* Print colour (LANGUAGE_12 §5): the document's inks, and what the PDF's paint uses of them,
      * worked out before the pages; the profile's object, zero for device CMYK. */
     const litryn_text_svg_inks *inks;
     bool overprints, lab, registration;
@@ -112,7 +102,7 @@ typedef struct writer
     size_t *image_first;
     /* Sections paint: a file's picture is placed by <use> of its one definition (image_units). */
     bool image_refer;
-    /* PDF bookmarks (LANGUAGE §7): one per titled heading, in reading order, the outline
+    /* PDF bookmarks (LANGUAGE_12 §7): one per titled heading, in reading order, the outline
      * dictionary at outline_object (zero: none) and each item after it, after every other object.
      */
     struct pdf_mark *marks;
@@ -126,18 +116,11 @@ typedef struct writer
     litryn_pdf_page *placed;
     size_t *placed_graphic, *placed_first;
     size_t placed_count, placed_capacity, placed_bytes;
-    /* Text in a gradient (LANGUAGE §5): each gradient and frame box its glyphs fill with, once,
+    /* Text in a gradient (LANGUAGE_12 §5): each gradient and frame box its glyphs fill with, once,
      * in first-use order (text_shade_find); PDF names each /tg<n>, SVG defines each once a page. */
     struct text_shade *text_shades;
     size_t text_shade_count, text_shade_capacity;
     size_t text_shade_runs; /* Glyph runs (the editor's) that named a shade, numbering them. */
-    /* PDF: the compressor every generated stream and image's samples share (made at first use,
-     * for the longest stream yet; deflate_bytes its memory), a stream being generated (body, while
-     * body_open) and what it compresses to (deflated). */
-    litryn_deflate *deflate;
-    size_t deflate_bytes;
-    litryn_vector body, deflated;
-    bool body_open, staging;
 } writer;
 
 /* One gradient spanning one box, as a filled shape's would (a graphic record for the shading and
@@ -202,22 +185,21 @@ static litryn_result append(writer *w, const char *s, size_t n)
     {
         return w->status;
     }
-    /* A generated PDF stream being staged (body, deflated) is bounded by storage alone: output
-     * is judged on what is written into it. */
-    const size_t cap = w->staging ? SIZE_MAX : w->limits.output_bytes;
-    if (n > cap - w->bytes.length)
+    if (n > w->limits.output_bytes - w->bytes.length)
     {
         return w->status = LITRYN_ERROR_LIMIT;
     }
     size_t need = w->bytes.length + n;
     if (need > w->bytes.capacity)
     {
-        size_t capacity = w->bytes.capacity ? w->bytes.capacity : (cap < 256 ? cap : 256);
+        size_t capacity = w->bytes.capacity
+                              ? w->bytes.capacity
+                              : (w->limits.output_bytes < 256 ? w->limits.output_bytes : 256);
         while (capacity < need)
         {
-            if (capacity > cap / 2)
+            if (capacity > w->limits.output_bytes / 2)
             {
-                capacity = cap;
+                capacity = w->limits.output_bytes;
                 break;
             }
             capacity *= 2;
@@ -300,14 +282,11 @@ static litryn_result integer(writer *w, litryn_u64 n)
  * used earlier in the document cannot renumber later pages' references. */
 static litryn_result glyph_name(writer *w, const entry *e)
 {
-    TRY(integer(w, (litryn_font_face_id(e->face) << 32) | e->glyph));
-    /* A variable face's instance (font_resources.h) after its face and glyph. */
-    if (litryn_font_face_instance(e->face))
+    if (e->face > UINT32_MAX)
     {
-        TRY(literal(w, "v"));
-        TRY(integer(w, litryn_font_face_instance(e->face)));
+        return LITRYN_ERROR_LIMIT;
     }
-    return LITRYN_OK;
+    return integer(w, (e->face << 32) | e->glyph);
 }
 
 static litryn_result signed_integer(writer *w, int64_t n)
@@ -370,39 +349,6 @@ litryn_result litryn_text_svg_format_number(double n, litryn_text_svg_decimal *o
     return LITRYN_OK;
 }
 
-/* PDF's shortest form of a decimal with no exponent and no trailing zeros: without a whole part
- * of zero ("0.5" as ".5", "-0.5" as "-.5"; ISO 32000-1 7.3.3). */
-static size_t pdf_short(char *text, size_t length)
-{
-    const size_t sign = length && text[0] == '-';
-    if (length >= sign + 2 && text[sign] == '0' && text[sign + 1] == '.')
-    {
-        memmove(text + sign, text + sign + 1, length - sign - 1);
-        --length;
-    }
-    return length;
-}
-
-litryn_result litryn_text_svg_pdf_number(double n, litryn_text_svg_decimal *out)
-{
-    if (!out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_text_svg_decimal result;
-    TRY(litryn_text_svg_format_number(n, &result));
-    size_t length = result.length;
-    while (result.bytes[length - 1] == '0')
-    {
-        --length;
-    }
-    length -= result.bytes[length - 1] == '.';
-    result.length = pdf_short(result.bytes, length);
-    result.bytes[result.length] = '\0';
-    *out = result;
-    return LITRYN_OK;
-}
-
 static litryn_result number(writer *w, double n)
 {
     if (w->status != LITRYN_OK)
@@ -410,35 +356,12 @@ static litryn_result number(writer *w, double n)
         return w->status;
     }
     litryn_text_svg_decimal result;
-    w->status =
-        w->pdf ? litryn_text_svg_pdf_number(n, &result) : litryn_text_svg_format_number(n, &result);
+    w->status = litryn_text_svg_format_number(n, &result);
     if (w->status != LITRYN_OK)
     {
         return w->status;
     }
     return append(w, result.bytes, result.length);
-}
-
-/* Point (x, y), written in a form's outline, widens the box gathered for its /BBox. */
-static void bound(writer *w, double x, double y)
-{
-    if (!w->bounding)
-    {
-        return;
-    }
-    double *b = w->bounds;
-    b[0] = x < b[0] ? x : b[0];
-    b[1] = y < b[1] ? y : b[1];
-    b[2] = x > b[2] ? x : b[2];
-    b[3] = y > b[3] ? y : b[3];
-}
-
-/* Gathering the points a form's outline writes starts from the empty box. */
-static void bound_begin(writer *w)
-{
-    w->bounding = true;
-    w->bounds[0] = w->bounds[1] = INFINITY;
-    w->bounds[2] = w->bounds[3] = -INFINITY;
 }
 
 static void segment(writer *w, const char *op, const float *coords, size_t n)
@@ -466,10 +389,6 @@ static void segment(writer *w, const char *op, const float *coords, size_t n)
                         : (i & 1) == 0 ? m[0] * coords[i] + m[2] * coords[i + 1] + m[4]
                                        : m[1] * coords[i - 1] + m[3] * coords[i] + m[5]);
         (void)literal(w, " ");
-    }
-    for (size_t i = 0; !w->outline_matrix && i + 1 < n; i += 2)
-    {
-        bound(w, coords[i], coords[i + 1]);
     }
     if (w->pdf)
     {
@@ -539,10 +458,6 @@ static void quad(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float x, float
                                            : m[1] * c[i - 1] + m[3] * c[i] + m[5]);
             (void)literal(w, " ");
         }
-        for (size_t i = 0; !m && i < 6; i += 2)
-        {
-            bound(w, c[i], c[i + 1]);
-        }
         (void)literal(w, "c\n");
         if (w->status != LITRYN_OK)
         {
@@ -601,23 +516,15 @@ litryn_result litryn_text_svg_transform(const litryn_text_draw *draw,
     const double sy = (double)style->materialized_size / 4294967296.0 / style->units_per_em;
     const double sx =
         sy * (double)g->horizontal_scale_numerator / (double)g->horizontal_scale_denominator;
-    /* A turned glyph stands in its axes, the images (a, b) of its inline
+    /* A turned glyph (STATUS "Text on a path") stands in its axes, the images (a, b) of its inline
      * axis and (c, d) of its block axis: matrix(sx a, sx b, -sy c, -sy d, e, f), its outline's y
      * up; a rotation to t is matrix(sx tx, sx ty, sy ty, -sy tx, e, f). Upright: (1, 0, 0, 1).
-     * -c is negated whole first, so a rotation's third entry is sy ty to the bit. A leaning glyph
-     * (LANGUAGE §6) stands in its lean's axes, times its turn's (litryn_text_draw_style_matrix).
-     */
-    int64_t axes[4];
-    litryn_result mapped = LITRYN_OK;
-    const bool turned = litryn_text_draw_style_matrix(style, axes, &mapped);
-    if (mapped != LITRYN_OK)
-    {
-        return mapped;
-    }
-    const double a = turned ? (double)axes[0] / 4294967296.0 : 1;
-    const double b = turned ? (double)axes[1] / 4294967296.0 : 0;
-    const double c = turned ? (double)(-axes[2]) / 4294967296.0 : 0;
-    const double d = turned ? (double)axes[3] / 4294967296.0 : 1;
+     * -c is negated whole first, so a rotation's third entry is sy ty to the bit. */
+    const bool turned = litryn_text_draw_style_turned(style);
+    const double a = turned ? (double)style->axes[0] / 4294967296.0 : 1;
+    const double b = turned ? (double)style->axes[1] / 4294967296.0 : 0;
+    const double c = turned ? (double)(-style->axes[2]) / 4294967296.0 : 0;
+    const double d = turned ? (double)style->axes[3] / 4294967296.0 : 1;
     const double values[6] = {turned ? sx * a : sx,
                               turned ? sx * b : 0,
                               turned ? sy * c : 0,
@@ -664,21 +571,21 @@ static litryn_result image_base64(writer *w, const unsigned char *bytes, size_t 
 
 static litryn_result ordinal_id(writer *w, const char *prefix, size_t page, size_t ordinal);
 
+/* A gradient's geometry in the page's inches: a linear one's start and end across the box along
+ * its angle (counter-clockwise from pointing right, with y pointing down), so the box's corners
+ * lie between them; a radial one's centre and the radius reaching the corners. */
 /* A gradient's geometry spanning a box, in the box's own units: a linear one from side to side
- * along its angle (counter-clockwise from pointing right, with y pointing down), so the box's
- * corners lie between them; a radial one a circle from the centre to the corners, its radii
- * (r, 0) and (0, r) (litryn_text_svg_gradient.geometry). */
+ * along its angle, a radial one from the centre to the corners. */
 static void span_geometry(const litryn_text_svg_gradient *gradient, double left, double top,
-                          double right, double bottom, double out[6])
+                          double right, double bottom, double out[4])
 {
     const double cx = (left + right) / 2, cy = (top + bottom) / 2;
     const double width = right - left, height = bottom - top;
-    out[4] = out[5] = 0;
     if (gradient->radial)
     {
         out[0] = cx;
         out[1] = cy;
-        out[2] = out[5] = sqrt(width * width + height * height) / 2;
+        out[2] = sqrt(width * width + height * height) / 2;
         out[3] = 0;
         return;
     }
@@ -693,16 +600,7 @@ static void span_geometry(const litryn_text_svg_gradient *gradient, double left,
     out[3] = cy + dy * half;
 }
 
-/* Whether a radial gradient's geometry (gradient_geometry's) is a circle: its radii (r, 0) and
- * (0, r). Only a placed SVG's can be an ellipse; a circle is written without a map. */
-static bool radial_round(const double geometry[6])
-{
-    return geometry[3] == 0 && geometry[4] == 0 && geometry[2] == geometry[5];
-}
-
-/* A graphic's gradient geometry in the page's inches: a linear one's start and end; a radial
- * one's centre and the images of its unit circle's radii (litryn_text_svg_gradient.geometry). */
-static void gradient_geometry(const litryn_text_svg_graphic *g, double out[6])
+static void gradient_geometry(const litryn_text_svg_graphic *g, double out[4])
 {
     /* A shape's path is translated by left and top: its box is its own bounds, so translated. */
     int64_t box[4] = {0, 0, g->right - g->left, g->bottom - g->top};
@@ -712,16 +610,14 @@ static void gradient_geometry(const litryn_text_svg_graphic *g, double out[6])
     }
     if (g->gradient.placed)
     {
-        for (size_t k = 0; k < 6; ++k)
+        for (size_t k = 0; k < 4; ++k)
         {
-            /* A linear one's two points and a radial one's centre are positions; its radii,
-             * and a linear one's unused last two, are not moved. */
-            const bool position = k < (g->gradient.radial ? 2u : 4u);
-            out[k] = (double)(g->gradient.geometry[k] + (!position ? 0
-                                                         : k % 2   ? g->top
-                                                                   : g->left)) /
+            out[k] = (double)(g->gradient.geometry[k] + (k == 2 && g->gradient.radial ? 0
+                                                         : k % 2                      ? g->top
+                                                                                      : g->left)) /
                      4294967296.0;
         }
+        out[3] = g->gradient.radial ? 0 : out[3];
         return;
     }
     span_geometry(&g->gradient, (double)(g->left + box[0]) / 4294967296.0,
@@ -737,19 +633,19 @@ void litryn_text_svg_gradient_span(litryn_text_svg_gradient *gradient, const int
     {
         return;
     }
-    double out[6];
+    double out[4];
     span_geometry(gradient, (double)box[0] / 4294967296.0, (double)box[1] / 4294967296.0,
                   (double)box[2] / 4294967296.0, (double)box[3] / 4294967296.0, out);
     gradient->placed = true;
-    for (size_t k = 0; k < 6; ++k)
+    for (size_t k = 0; k < 4; ++k)
     {
-        const bool position = k < (gradient->radial ? 2u : 4u);
-        const int64_t origin = !position ? 0 : k % 2 ? top : left;
+        const int64_t origin = k == 2 && gradient->radial ? 0 : k % 2 ? top : left;
         gradient->geometry[k] = (int64_t)llround(out[k] * 4294967296.0) - origin;
     }
+    gradient->geometry[3] = gradient->radial ? 0 : gradient->geometry[3];
 }
 
-/* A stroke's gradient spans the box its line paints (LANGUAGE §5), as text_svg.h says. */
+/* A stroke's gradient spans the box its line paints (LANGUAGE_12 §5), as text_svg.h says. */
 void litryn_text_svg_stroke_span(litryn_text_svg_graphic *stroke)
 {
     if (!stroke || !stroke->gradient.count || stroke->gradient.placed)
@@ -806,13 +702,7 @@ void litryn_text_svg_stroke_span(litryn_text_svg_graphic *stroke)
 
 static double gradient_at(const litryn_text_svg_gradient *gradient, size_t i)
 {
-    return (double)gradient->stops[i].at.numerator / (double)gradient->stops[i].at.denominator;
-}
-
-/* Channel `c` (red, green, blue) of a stop's sRGB. */
-static unsigned stop_channel(const litryn_gradient_stop *stop, size_t c)
-{
-    return stop->rgb >> (16 - 8 * c) & 0xffu;
+    return (double)gradient->at_numerator[i] / (double)gradient->at_denominator[i];
 }
 
 static litryn_result svg_ink(writer *w, const litryn_ink *ink, bool overprint);
@@ -820,10 +710,10 @@ static litryn_result svg_ink(writer *w, const litryn_ink *ink, bool overprint);
 /* `<defs>` holding the gradient a shape's fill names, `litryn-gradient-PAGE-N`. */
 static litryn_result svg_gradient(writer *w, const litryn_text_svg_graphic *g)
 {
-    double geometry[6];
+    double geometry[4];
     gradient_geometry(g, geometry);
-    litryn_text_svg_decimal values[6];
-    for (size_t i = 0; i < 6; ++i)
+    litryn_text_svg_decimal values[4];
+    for (size_t i = 0; i < 4; ++i)
     {
         TRY(litryn_text_svg_format_number(geometry[i], &values[i]));
     }
@@ -833,34 +723,10 @@ static litryn_result svg_gradient(writer *w, const litryn_text_svg_graphic *g)
                                       : "<defs><linearGradient id=\""));
     TRY(ordinal_id(w, "litryn-gradient-", g->page, ++w->gradient_ordinal));
     TRY(literal(w, "\" gradientUnits=\"userSpaceOnUse\""));
-    if (g->gradient.radial && !radial_round(geometry))
+    for (size_t i = 0; i < (g->gradient.radial ? 3u : 4u); ++i)
     {
-        /* An ellipse: the unit circle at the origin, mapped by its radii and centre. */
-        litryn_text_svg_decimal unit[2];
-        TRY(litryn_text_svg_format_number(0, &unit[0]));
-        TRY(litryn_text_svg_format_number(1, &unit[1]));
-        static const char *const circle[] = {" cx=\"", "\" cy=\"", "\" r=\""};
-        for (size_t i = 0; i < 3; ++i)
-        {
-            TRY(literal(w, circle[i]));
-            TRY(append(w, unit[i == 2].bytes, unit[i == 2].length));
-        }
-        TRY(literal(w, "\" gradientTransform=\"matrix("));
-        static const size_t order[6] = {2, 3, 4, 5, 0, 1};
-        for (size_t i = 0; i < 6; ++i)
-        {
-            TRY(literal(w, i ? " " : ""));
-            TRY(append(w, values[order[i]].bytes, values[order[i]].length));
-        }
-        TRY(literal(w, ")"));
-    }
-    else
-    {
-        for (size_t i = 0; i < (g->gradient.radial ? 3u : 4u); ++i)
-        {
-            TRY(literal(w, g->gradient.radial ? radial[i] : linear[i]));
-            TRY(append(w, values[i].bytes, values[i].length));
-        }
+        TRY(literal(w, g->gradient.radial ? radial[i] : linear[i]));
+        TRY(append(w, values[i].bytes, values[i].length));
     }
     TRY(literal(w, "\">"));
     static const char hex[] = "0123456789abcdef";
@@ -873,12 +739,11 @@ static litryn_result svg_gradient(writer *w, const litryn_text_svg_graphic *g)
         TRY(literal(w, "\" stop-color=\"#"));
         for (size_t c = 0; c < 3; ++c)
         {
-            const unsigned channel = stop_channel(&g->gradient.stops[i], c);
-            const char pair[] = {hex[channel >> 4], hex[channel & 15]};
+            const char pair[] = {hex[g->gradient.rgb[i][c] >> 4], hex[g->gradient.rgb[i][c] & 15]};
             TRY(append(w, pair, 2));
         }
         TRY(literal(w, "\""));
-        TRY(svg_ink(w, &g->gradient.stops[i].ink, false));
+        TRY(svg_ink(w, &g->gradient.ink[i], false));
         TRY(literal(w, "/>"));
     }
     return literal(w, g->gradient.radial ? "</radialGradient></defs>" : "</linearGradient></defs>");
@@ -1184,147 +1049,6 @@ static bool scope_group(const litryn_text_svg_scope *scope)
     return scope->mask || scope->opacity != LITRYN_AFFINE_ONE || scope->blend || scope->isolated;
 }
 
-/* Room a form's /BBox or a mask's region leaves past what it bounds in page space, an inch
- * (pdf_bbox, scope_regions). */
-#define FORM_ROOM 1.0
-
-/* The transparency groups and masks among `graphics`: PDF's forms and graphics states, assigned in
- * stream order so object 3 can name them all, and scope_regions' regions. */
-static size_t scope_forms(const litryn_text_svg_graphic *graphics, size_t count)
-{
-    size_t forms = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_text_svg_graphic *g = &graphics[i];
-        forms += g->op == LITRYN_TEXT_SVG_MASK_OPEN ||
-                 (g->op == LITRYN_TEXT_SVG_OPEN && scope_group(&g->scope));
-    }
-    return forms;
-}
-
-/* Page `p`'s media box in inches, y down as the page is drawn (x0 y0 x1 y1): the PDF's MediaBox,
- * the standalone SVG's viewport, its paper where the writer has no bleed. */
-static void media_inches(const writer *w, const litryn_text_display_view *v, size_t p,
-                         double out[4])
-{
-    const double one = 4294967296.0;
-    static const litryn_layout_unit none[4] = {0};
-    const litryn_layout_unit *reach = w->bleed ? w->bleed[p].media : none; /* Top, right, ... */
-    out[0] = -(double)reach[3] / one;
-    out[1] = -(double)reach[0] / one;
-    out[2] = ((double)v->page_boxes[p].paper_width + (double)reach[1]) / one;
-    out[3] = ((double)v->page_boxes[p].paper_height + (double)reach[2]) / one;
-}
-
-/* Rectangle `r` (x0 y0 x1 y1) in the space map `m` (x' = a x + c y + e, y' = b x + d y + f)
- * takes to it: the box of its corners mapped back, within the numbers the writers write; empty
- * when the map is singular, since then nothing it maps shows. */
-static void unmapped_box(const double m[6], const double r[4], double out[4])
-{
-    const double det = m[0] * m[3] - m[1] * m[2];
-    out[0] = out[1] = INFINITY;
-    out[2] = out[3] = -INFINITY;
-    if (!(fabs(det) > 0) || !isfinite(det))
-    {
-        return;
-    }
-    for (size_t k = 0; k < 4; ++k)
-    {
-        const double x = r[k & 1 ? 2 : 0] - m[4], y = r[k & 2 ? 3 : 1] - m[5];
-        const double u = (m[3] * x - m[2] * y) / det, v = (m[0] * y - m[1] * x) / det;
-        out[0] = u < out[0] ? u : out[0];
-        out[1] = v < out[1] ? v : out[1];
-        out[2] = u > out[2] ? u : out[2];
-        out[3] = v > out[3] ? v : out[3];
-    }
-    for (size_t k = 0; k < 4; ++k)
-    {
-        out[k] = out[k] < -1000000 ? -1000000 : out[k] > 1000000 ? 1000000 : out[k];
-    }
-}
-
-/* The region each transparency group and each mask of graphics [first, end) bounds, in stream
- * order as PDF numbers their forms (regions[4 k] x0 y0 x1 y1 for the k-th): its page's media box
- * and FORM_ROOM around it in the space the group paints in, every enclosing scope's map undone,
- * since nothing beyond the media shows; a mask's, the union of those of the groups it masks,
- * whose space is its own, empty where none does. masks[n] is the region of the page's n-th mask.
- */
-static litryn_result scope_regions(const writer *w, const litryn_text_display_view *v, size_t first,
-                                   size_t end, size_t *masks, double *regions, size_t region_count)
-{
-    litryn_vector maps; /* The open scopes' maps to the page, innermost last. */
-    TRY(litryn_vector_init(&maps, w->bytes.allocator, 6 * sizeof(double), _Alignof(double)));
-    litryn_result status = LITRYN_OK;
-    double media[4] = {0};
-    size_t next = 0, page = SIZE_MAX, ordinal = 0;
-    for (size_t i = first; status == LITRYN_OK && i < end; ++i)
-    {
-        const litryn_text_svg_graphic *g = &w->graphics[i];
-        if (g->page != page)
-        {
-            page = g->page;
-            ordinal = 0;
-            media_inches(w, v, page, media);
-        }
-        const bool group = g->op == LITRYN_TEXT_SVG_OPEN && scope_group(&g->scope);
-        if ((g->op == LITRYN_TEXT_SVG_MASK_OPEN || group) && next == region_count)
-        {
-            status = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else if (g->op == LITRYN_TEXT_SVG_MASK_OPEN)
-        {
-            double *region = &regions[next * 4];
-            region[0] = region[1] = INFINITY;
-            region[2] = region[3] = -INFINITY;
-            masks[ordinal++] = next++;
-        }
-        else if (g->op == LITRYN_TEXT_SVG_CLOSE)
-        {
-            status = maps.length ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-            maps.length -= maps.length != 0;
-        }
-        else if (g->op == LITRYN_TEXT_SVG_OPEN)
-        {
-            static const double identity[6] = {1, 0, 0, 1, 0, 0};
-            const double *p =
-                maps.length ? (const double *)maps.data + (maps.length - 1) * 6 : identity;
-            const litryn_affine *a = &g->scope.matrix;
-            const double one = 4294967296.0;
-            const double m[6] = {(double)a->a / one, (double)a->b / one, (double)a->c / one,
-                                 (double)a->d / one, (double)a->e / one, (double)a->f / one};
-            const double map[6] = {
-                p[0] * m[0] + p[2] * m[1],        p[1] * m[0] + p[3] * m[1],
-                p[0] * m[2] + p[2] * m[3],        p[1] * m[2] + p[3] * m[3],
-                p[0] * m[4] + p[2] * m[5] + p[4], p[1] * m[4] + p[3] * m[5] + p[5]};
-            status = litryn_vector_append(&maps, map, 1);
-            if (status != LITRYN_OK || !group)
-            {
-                continue;
-            }
-            const double room[4] = {media[0] - FORM_ROOM, media[1] - FORM_ROOM,
-                                    media[2] + FORM_ROOM, media[3] + FORM_ROOM};
-            double *region = &regions[next++ * 4];
-            unmapped_box(map, room, region);
-            if (g->scope.mask > ordinal)
-            {
-                status = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            else if (g->scope.mask)
-            {
-                double *masked = &regions[masks[g->scope.mask - 1] * 4];
-                for (size_t k = 0; k < 2; ++k)
-                {
-                    masked[k] = region[k] < masked[k] ? region[k] : masked[k];
-                    masked[k + 2] = region[k + 2] > masked[k + 2] ? region[k + 2] : masked[k + 2];
-                }
-            }
-        }
-    }
-    litryn_vector_destroy(&maps);
-    TRY(status);
-    return next == region_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
 static litryn_result svg_open(writer *w, const litryn_text_svg_graphic *g)
 {
     const litryn_text_svg_scope *scope = &g->scope;
@@ -1394,7 +1118,7 @@ static litryn_result svg_open(writer *w, const litryn_text_svg_graphic *g)
     return literal(w, ">");
 }
 
-/* The rectangle an outside stroke's clip starts from (LANGUAGE §5): the outline's extent
+/* The rectangle an outside stroke's clip starts from (LANGUAGE_12 §5): the outline's extent
  * widened by four widths on every side, beyond the miter of a stroke twice as wide at limit 4. */
 static void stroke_room(const litryn_text_svg_graphic *g, litryn_path_segment out[5])
 {
@@ -1403,7 +1127,7 @@ static void stroke_room(const litryn_text_svg_graphic *g, litryn_path_segment ou
                                          g->bottom + room, out);
 }
 
-/* A stroke's line beyond its width (LANGUAGE §5), as SVG writes it: caps, joins and dashes
+/* A stroke's line beyond its width (LANGUAGE_12 §5), as SVG writes it: caps, joins and dashes
  * where not SVG's own defaults, and an aligned stroke's clip. */
 static litryn_result svg_stroke_style(writer *w, const litryn_text_svg_graphic *g, size_t clip)
 {
@@ -1462,66 +1186,6 @@ static litryn_result svg_stroke_clip(writer *w, const litryn_text_svg_graphic *g
     return literal(w, g->align == 2 ? "\" clip-rule=\"evenodd\"/></clipPath>" : "\"/></clipPath>");
 }
 
-/* A mask's region, the rest of its element (scope_regions): rounded outward to thousandths of an
- * inch, or nothing at all for an empty one, whose group shows nothing. */
-static litryn_result svg_mask_region(writer *w, const double region[4])
-{
-    static const char *const names[] = {" x=\"", "\" y=\"", "\" width=\"", "\" height=\""};
-    double values[4] = {0};
-    if (region[0] <= region[2] && region[1] <= region[3])
-    {
-        values[0] = floor(region[0] * 1000) / 1000;
-        values[1] = floor(region[1] * 1000) / 1000;
-        values[2] = ceil(region[2] * 1000) / 1000 - values[0];
-        values[3] = ceil(region[3] * 1000) / 1000 - values[1];
-    }
-    for (size_t k = 0; k < 4; ++k)
-    {
-        TRY(literal(w, names[k]));
-        TRY(number(w, values[k]));
-    }
-    return literal(w, "\">");
-}
-
-static void mask_regions_release(writer *w)
-{
-    litryn_deallocate(w->bytes.allocator, w->mask_regions,
-                      w->mask_region_count * 4 * sizeof(double), _Alignof(double));
-    litryn_deallocate(w->bytes.allocator, w->mask_slots, w->mask_slot_count * sizeof(size_t),
-                      _Alignof(size_t));
-    w->mask_regions = NULL;
-    w->mask_slots = NULL;
-    w->mask_region_count = w->mask_slot_count = 0;
-}
-
-/* Page `p`'s masks' regions, its graphics from `first`, for its <mask> elements to bound. */
-static litryn_result svg_mask_regions(writer *w, const litryn_text_display_view *v, size_t p,
-                                      size_t first)
-{
-    mask_regions_release(w);
-    size_t end = first, masks = 0;
-    while (end < w->graphic_count && w->graphics[end].page == p)
-    {
-        masks += w->graphics[end++].op == LITRYN_TEXT_SVG_MASK_OPEN;
-    }
-    if (!masks)
-    {
-        return LITRYN_OK;
-    }
-    const size_t regions = scope_forms(w->graphics + first, end - first);
-    if (regions > SIZE_MAX / (4 * sizeof(double)) || masks > SIZE_MAX / sizeof(size_t))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_allocate(w->bytes.allocator, regions * 4 * sizeof(double), _Alignof(double),
-                        (void **)&w->mask_regions));
-    w->mask_region_count = regions;
-    TRY(litryn_allocate(w->bytes.allocator, masks * sizeof(size_t), _Alignof(size_t),
-                        (void **)&w->mask_slots));
-    w->mask_slot_count = masks;
-    return scope_regions(w, v, first, end, w->mask_slots, w->mask_regions, regions);
-}
-
 static litryn_result graphic(writer *w, const litryn_text_svg_graphic *g)
 {
     switch (g->op)
@@ -1533,12 +1197,8 @@ static litryn_result graphic(writer *w, const litryn_text_svg_graphic *g)
         case LITRYN_TEXT_SVG_MASK_OPEN:
             TRY(literal(w, "<mask id=\""));
             TRY(ordinal_id(w, "litryn-mask-", g->page, ++w->mask_ordinal));
-            TRY(literal(w, "\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\""));
-            if (w->mask_ordinal > w->mask_slot_count)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            return svg_mask_region(w, &w->mask_regions[w->mask_slots[w->mask_ordinal - 1] * 4]);
+            return literal(w, "\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" x=\"-8192\" "
+                              "y=\"-8192\" width=\"16384\" height=\"16384\">");
         case LITRYN_TEXT_SVG_MASK_CLOSE:
             return literal(w, "</mask>");
         case LITRYN_TEXT_SVG_PAINT:
@@ -1550,7 +1210,7 @@ static litryn_result graphic(writer *w, const litryn_text_svg_graphic *g)
     }
     if (g->gradient.count)
     {
-        TRY(svg_gradient(w, g)); /* A fill's, or a stroke's (LANGUAGE §5). */
+        TRY(svg_gradient(w, g)); /* A fill's, or a stroke's (LANGUAGE_12 §5). */
     }
     const litryn_path_segment *path = g->path ? g->path : g->outline_count ? g->outline : NULL;
     if (path)
@@ -1702,11 +1362,9 @@ static litryn_result scale_metric(litryn_layout_unit size, litryn_u32 upem, hb_p
 }
 
 /* OS/2 yStrikeoutPosition is the stroke top above the baseline, yStrikeoutSize
- * its thickness, in design units (fonts are scaled to units per em); post
- * underlinePosition and underlineThickness the underline's likewise. Missing
- * or zero values use HarfBuzz's documented fallback: half the ascender (an
- * underline's top an eighteenth of an em below the baseline), and one
- * eighteenth of an em. Page coordinates point down. */
+ * its thickness, in design units (fonts are scaled to units per em). Missing
+ * or zero values use HarfBuzz's documented fallback: half the ascender, and
+ * one eighteenth of an em. Page coordinates point down. */
 static litryn_result rule_stroke(const litryn_text_rule *r, hb_font_t *font,
                                  litryn_layout_unit *top, litryn_layout_unit *bottom)
 {
@@ -1719,9 +1377,8 @@ static litryn_result rule_stroke(const litryn_text_rule *r, hb_font_t *font,
     }
     else
     {
-        /* post underlinePosition is the stroke's top above the baseline (OpenType `post`;
-         * negative below it), as OS/2 yStrikeoutPosition is the strikeout's. An overline has no
-         * metric of its own: it stands on the ascender, in the underline's thickness. */
+        /* post underlinePosition is the stroke's center below the baseline. An overline has no
+         * metric of its own: it sits at the ascender, in the underline's thickness. */
         hb_position_t position = 0;
         hb_ot_metrics_get_position_with_fallback(font, HB_OT_METRICS_TAG_UNDERLINE_SIZE, &size);
         hb_ot_metrics_get_position_with_fallback(font,
@@ -1729,7 +1386,7 @@ static litryn_result rule_stroke(const litryn_text_rule *r, hb_font_t *font,
                                                      ? HB_OT_METRICS_TAG_UNDERLINE_OFFSET
                                                      : HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER,
                                                  &position);
-        offset = r->kind == LITRYN_TEXT_RULE_UNDERLINE ? position : position + size;
+        offset = r->kind == LITRYN_TEXT_RULE_UNDERLINE ? position + size / 2 : position + size;
     }
     if (size <= 0)
     {
@@ -1752,7 +1409,7 @@ static litryn_result rule_stroke(const litryn_text_rule *r, hb_font_t *font,
     *bottom = *top + thickness;
     if (r->line_set)
     {
-        /* An underline drawn as a line (LANGUAGE §5): its own width about the face's centre,
+        /* An underline drawn as a line (LANGUAGE_12 §5): its own width about the face's centre,
          * or about its offset below the baseline; the half-unit rounds up. */
         const litryn_layout_unit bound = INT64_C(1) << 61;
         const litryn_layout_unit width = r->line_set & 1u ? r->line_width : thickness;
@@ -1798,7 +1455,7 @@ static litryn_result ink_decimal(writer *w, int64_t v, litryn_u64 one)
         memcpy(text + n, decimals, (size_t)kept);
         n += kept;
     }
-    return append(w, text, w->pdf ? pdf_short(text, (size_t)n) : (size_t)n);
+    return append(w, text, (size_t)n);
 }
 
 /* An ink's components as its PDF space reads them: grey's level (one less its share of black),
@@ -1922,7 +1579,7 @@ static litryn_result pdf_color(writer *w, litryn_u32 rgb, const litryn_ink *ink,
     return literal(w, stroke ? "SCN\n" : "scn\n");
 }
 
-/* The one colour space transparency blends in (OUTPUT, Print colour): DeviceCMYK, as
+/* The one colour space transparency blends in (LIVE_PUBLISHING, Print colour): DeviceCMYK, as
  * the output intent characterises it, when the document has a CMYK profile, so K100 text on a
  * page that blends stays K alone; otherwise DeviceRGB, as SVG and the preview blend. A page that
  * blends and every isolated group not left to its parent's space take it. */
@@ -1931,12 +1588,12 @@ static const char *pdf_blend_space(const writer *w)
     return w->profile_object ? "/DeviceCMYK" : "/DeviceRGB";
 }
 
-/* The built-in black (LANGUAGE §5): K100, what text with no colour is in. */
+/* The built-in black (LANGUAGE_12 §5): K100, what text with no colour is in. */
 static const litryn_ink black_ink = {.space = LITRYN_INK_CMYK,
                                      .flags = LITRYN_INK_BLACK,
                                      .value = {0, 0, 0, LITRYN_INK_ONE}};
 
-/* Whether text in a colour overprints its fill (LANGUAGE §5): as its `overprint` says where
+/* Whether text in a colour overprints its fill (LANGUAGE_12 §5): as its `overprint` says where
  * written (folded into its ink by typography), else in the built-in black, by default or named. */
 static bool text_overprints(litryn_u32 color, const litryn_ink *ink)
 {
@@ -1972,23 +1629,7 @@ static litryn_result pdf_fill(writer *w, litryn_u32 color, const litryn_ink *ink
     return pdf_color(w, color, ink, false);
 }
 
-/* Glyph `glyph` of face value `face` drawn through `draw`, a variable face's instance at its
- * coordinates (font_resources.h); *status is the instance's opening. */
-static bool draw_face_glyph(hb_font_t *const *fonts, litryn_u64 face, litryn_u32 glyph,
-                            hb_draw_funcs_t *draw, void *data, litryn_result *status)
-{
-    hb_font_t *base = fonts[litryn_font_face_id(face) - 1], *font = NULL;
-    *status = litryn_font_opentype_instance(base, face, &font);
-    if (*status != LITRYN_OK)
-    {
-        return false;
-    }
-    const bool ok = hb_font_draw_glyph_or_fail(font, glyph, draw, data);
-    litryn_font_opentype_release(base, font);
-    return ok;
-}
-
-/* Whether glyph d of style st is stroked (LANGUAGE §5, `text-stroke`): a pen, a size and an
+/* Whether glyph d of style st is stroked (LANGUAGE_12 §5, `text-stroke`): a pen, a size and an
  * outline. */
 static litryn_result glyph_stroked(hb_font_t **fonts, const litryn_text_draw *d,
                                    const litryn_text_draw_style *st, bool *stroked)
@@ -1999,25 +1640,22 @@ static litryn_result glyph_stroked(hb_font_t **fonts, const litryn_text_draw *d,
         return LITRYN_OK;
     }
     bool empty = false;
-    TRY(litryn_font_opentype_empty(fonts[litryn_font_face_id(d->geometry.face.value) - 1],
-                                   d->geometry.glyph, &empty));
+    TRY(litryn_font_opentype_empty(fonts[d->geometry.face.value - 1], d->geometry.glyph, &empty));
     *stroked = !empty;
     return LITRYN_OK;
 }
 
 /* A text-stroke's outline: glyph d's outline through its transform, written in page coordinates,
  * so the pen that strokes it is a page-space width whatever the glyph's own horizontal scale or
- * turn (the coordinator's decision). */
+ * turn (the coordinator's decision, STATUS "Paint round three (G4-3)"). */
 static litryn_result glyph_stroke_path(writer *w, hb_font_t **fonts, hb_draw_funcs_t *draw,
                                        const litryn_text_draw *d, const double transform[6])
 {
     const size_t before = w->work.segments;
     w->outline_matrix = transform;
-    litryn_result drawn = LITRYN_OK;
     const bool ok =
-        draw_face_glyph(fonts, d->geometry.face.value, d->geometry.glyph, draw, w, &drawn);
+        hb_font_draw_glyph_or_fail(fonts[d->geometry.face.value - 1], d->geometry.glyph, draw, w);
     w->outline_matrix = NULL;
-    TRY(drawn);
     if (w->status != LITRYN_OK)
     {
         return w->status;
@@ -2029,35 +1667,31 @@ static litryn_result glyph_stroke_path(writer *w, hb_font_t **fonts, hb_draw_fun
     return ok && w->work.segments != before ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-/* The shade gradient `index` (the view's, plus one) paints text or a text line on line `line` with
- * (LANGUAGE §5): its gradient spanning the box of the frame the line stands in
- * (litryn_text_svg_line.box), the text's object, as a filled shape's spans its own; found or added
- * in w->text_shades, *out its index. */
-static litryn_result text_shade_find(writer *w, const litryn_text_display_view *v, litryn_u32 index,
-                                     size_t line, size_t *out)
+/* The shade gradient text of style st on line `line` fills with (LANGUAGE_12 §5): its gradient
+ * spanning the box of the frame the line stands in (litryn_text_svg_line.box), the text's object,
+ * as a filled shape's spans its own; found or added in w->text_shades, *out its index. */
+static litryn_result text_shade_find(writer *w, const litryn_text_display_view *v,
+                                     const litryn_text_draw_style *st, size_t line, size_t *out)
 {
-    if (!index || index > v->gradient_count || !w->order)
+    if (!st->gradient || st->gradient > v->gradient_count || !w->order)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_gradient *gradient = &v->gradients[index - 1];
+    const litryn_gradient *gradient = &v->gradients[st->gradient - 1];
     const litryn_layout_unit *box = w->order[line].box;
     for (size_t k = w->text_shade_count; k-- > 0;)
     {
         const text_shade *t = &w->text_shades[k];
         if (!memcmp(t->box, box, sizeof(t->box)) &&
-            (t->gradient == index ||
+            (t->gradient == st->gradient ||
              litryn_gradient_equal(&v->gradients[t->gradient - 1], gradient)))
         {
             *out = k;
             return LITRYN_OK;
         }
     }
-    const litryn_gradient_stop *stops = NULL;
-    size_t count = 0;
-    if (box[0] >= box[2] || box[1] >= box[3] ||
-        !litryn_stop_table_gradient(v->stops, gradient->stops, &stops, &count) ||
-        count != gradient->count || count < 2)
+    if (box[0] >= box[2] || box[1] >= box[3] || !gradient->count ||
+        gradient->count > LITRYN_TEXT_SVG_GRADIENT_STOPS)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2091,21 +1725,25 @@ static litryn_result text_shade_find(writer *w, const litryn_text_display_view *
                             .top = box[1],
                             .right = box[2],
                             .bottom = box[3]},
-                      .gradient = index,
+                      .gradient = st->gradient,
                       .page = SIZE_MAX,
                       .run = SIZE_MAX};
     memcpy(t->box, box, sizeof(t->box));
     litryn_text_svg_gradient *gr = &t->g.gradient;
-    /* Its stops, the view's, which outlive the writer. */
-    gr->count = count;
-    gr->stops = stops;
+    gr->count = (unsigned)gradient->count;
     gr->radial = gradient->radial;
     gr->angle_negative = gradient->angle.negative;
     gr->angle_numerator = gradient->angle.numerator;
     gr->angle_denominator = gradient->angle.denominator;
-    for (size_t k = 0; k < count; ++k)
+    for (size_t k = 0; k < gradient->count; ++k)
     {
-        if (!stops[k].at.denominator || stops[k].at.numerator > stops[k].at.denominator)
+        gr->rgb[k][0] = gradient->rgb[k] >> 16 & 0xffu;
+        gr->rgb[k][1] = gradient->rgb[k] >> 8 & 0xffu;
+        gr->rgb[k][2] = gradient->rgb[k] & 0xffu;
+        gr->ink[k] = gradient->ink[k];
+        gr->at_numerator[k] = gradient->at[k].numerator;
+        gr->at_denominator[k] = gradient->at[k].denominator;
+        if (!gr->at_denominator[k] || gr->at_numerator[k] > gr->at_denominator[k])
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2127,8 +1765,7 @@ static void text_shades_release(writer *w)
 static litryn_result glyph_inked(hb_font_t **fonts, const litryn_text_draw *d, bool *inked)
 {
     bool empty = false;
-    TRY(litryn_font_opentype_empty(fonts[litryn_font_face_id(d->geometry.face.value) - 1],
-                                   d->geometry.glyph, &empty));
+    TRY(litryn_font_opentype_empty(fonts[d->geometry.face.value - 1], d->geometry.glyph, &empty));
     *inked = !empty;
     return LITRYN_OK;
 }
@@ -2169,7 +1806,7 @@ static litryn_result svg_text_stroke(writer *w, hb_font_t **fonts, hb_draw_funcs
     return literal(w, " pointer-events=\"none\"/>");
 }
 
-/* Gradient text in SVG (LANGUAGE §5): its shade's gradient, defined the first time page p
+/* Gradient text in SVG (LANGUAGE_12 §5): its shade's gradient, defined the first time page p
  * names it, then the glyph's outline in page coordinates filled with it. */
 static litryn_result svg_text_gradient(writer *w, const litryn_text_display_view *v,
                                        hb_font_t **fonts, hb_draw_funcs_t *draw,
@@ -2177,7 +1814,7 @@ static litryn_result svg_text_gradient(writer *w, const litryn_text_display_view
                                        const double transform[6], size_t p)
 {
     size_t k = 0;
-    TRY(text_shade_find(w, v, st->gradient, d->geometry.line, &k));
+    TRY(text_shade_find(w, v, st, d->geometry.line, &k));
     text_shade *t = &w->text_shades[k];
     if (t->page != p)
     {
@@ -2195,484 +1832,41 @@ static litryn_result svg_text_gradient(writer *w, const litryn_text_display_view
     return literal(w, " pointer-events=\"none\"/>");
 }
 
-/* A rule's corners on the page, (x, y) pairs: its stroke from inline_start to inline_end, its top
- * left, top right, bottom right and bottom left in line space, each turned (litryn_turn_point) as
- * its line's glyphs stand in a turned table cell, or its cluster's on a path
- * (litryn_text_rule.axes). */
-static litryn_result rule_corners(const litryn_text_rule *r, hb_font_t *font,
-                                  litryn_layout_unit corner[8])
+/* A rule's box, left, top, right and bottom: its stroke from inline_start to inline_end, turned
+ * with its line in a turned table cell (litryn_text_rule.axes), where by whole quarter turns its
+ * two opposite corners turned (litryn_turn_point) bound it exactly. */
+static litryn_result rule_box(const litryn_text_rule *r, hb_font_t *font, litryn_layout_unit box[4])
 {
     litryn_layout_unit top;
     litryn_layout_unit bottom;
     TRY(rule_stroke(r, font, &top, &bottom));
-    const litryn_layout_unit x[4] = {r->inline_start, r->inline_end, r->inline_end,
-                                     r->inline_start},
-                             y[4] = {top, top, bottom, bottom};
+    box[0] = r->inline_start;
+    box[1] = top;
+    box[2] = r->inline_end;
+    box[3] = bottom;
+    if (!r->axes[0] && !r->axes[1])
+    {
+        return LITRYN_OK;
+    }
+    int64_t from[2], to[2];
+    TRY(litryn_turn_point(r->axes, r->place, r->anchor, r->inline_start, top, from));
+    TRY(litryn_turn_point(r->axes, r->place, r->anchor, r->inline_end, bottom, to));
+    box[0] = from[0] < to[0] ? from[0] : to[0];
+    box[1] = from[1] < to[1] ? from[1] : to[1];
+    box[2] = from[0] < to[0] ? to[0] : from[0];
+    box[3] = from[1] < to[1] ? to[1] : from[1];
+    return LITRYN_OK;
+}
+
+static litryn_result svg_rule(writer *w, const litryn_text_rule *r, hb_font_t **fonts)
+{
+    litryn_layout_unit values[4];
+    TRY(rule_box(r, fonts[r->face.value - 1], values));
+    litryn_text_svg_decimal c[4];
     for (size_t i = 0; i < 4; ++i)
     {
-        if (!r->axes[0] && !r->axes[1])
-        {
-            corner[2 * i] = x[i];
-            corner[2 * i + 1] = y[i];
-        }
-        else
-        {
-            TRY(litryn_turn_point(r->axes, r->place, r->anchor, x[i], y[i], corner + 2 * i));
-        }
+        TRY(litryn_text_svg_format_number((double)values[i] / 4294967296.0, &c[i]));
     }
-    return LITRYN_OK;
-}
-
-/* A polynomial's value at `x`, a[0] + a[1] x + ... (degree at most 3). */
-static double band_poly(const double *a, size_t degree, double x)
-{
-    double v = a[degree];
-    for (size_t i = degree; i > 0; --i)
-    {
-        v = v * x + a[i - 1];
-    }
-    return v;
-}
-
-/* The roots in (0, 1) of a polynomial of degree at most 3, in order, into `out` (room for 3):
- * on each piece between the roots of its derivative it is monotone, and a sign change there is
- * bisected to the last bit. */
-static size_t band_poly_roots(const double *a, size_t degree, double *out)
-{
-    if (!degree)
-    {
-        return 0;
-    }
-    if (degree == 1)
-    {
-        const double x = a[1] != 0 ? -a[0] / a[1] : -1;
-        out[0] = x;
-        return x > 0 && x < 1;
-    }
-    double d[3], ends[5] = {0};
-    for (size_t i = 1; i <= degree; ++i)
-    {
-        d[i - 1] = (double)i * a[i];
-    }
-    const size_t turns = band_poly_roots(d, degree - 1, ends + 1);
-    ends[turns + 1] = 1;
-    size_t n = 0;
-    for (size_t k = 0; k <= turns; ++k)
-    {
-        double lo = ends[k], hi = ends[k + 1];
-        const double flo = band_poly(a, degree, lo), fhi = band_poly(a, degree, hi);
-        if ((flo < 0) == (fhi < 0) && flo != 0 && fhi != 0)
-        {
-            continue;
-        }
-        const bool rising = flo < fhi;
-        for (int step = 0; step < 64 && lo < hi; ++step)
-        {
-            const double mid = lo + (hi - lo) / 2;
-            if (mid <= lo || mid >= hi)
-            {
-                break;
-            }
-            *((band_poly(a, degree, mid) < 0) == rising ? &lo : &hi) = mid;
-        }
-        if (lo > 0 && lo < 1)
-        {
-            out[n++] = lo;
-        }
-    }
-    return n;
-}
-
-void litryn_text_svg_band_reach(const double (*p)[2], size_t degree, double low, double high,
-                                double *least, double *most)
-{
-    /* The power basis of u and v (coefficient i of t^i). */
-    static const double basis[4][4][4] = {
-        {{1}},
-        {{1, 0}, {-1, 1}},
-        {{1, 0, 0}, {-2, 2, 0}, {1, -2, 1}},
-        {{1, 0, 0, 0}, {-3, 3, 0, 0}, {3, -6, 3, 0}, {-1, 3, -3, 1}}};
-    double c[2][4] = {{0}};
-    for (size_t axis = 0; axis < 2; ++axis)
-    {
-        for (size_t i = 0; i <= degree; ++i)
-        {
-            for (size_t j = 0; j <= degree; ++j)
-            {
-                c[axis][i] += basis[degree][i][j] * p[j][axis];
-            }
-        }
-    }
-    double at[3 + 3 + 3 + 2];
-    size_t n = 0;
-    at[n++] = 0;
-    at[n++] = 1;
-    for (size_t bound = 0; bound < 2; ++bound)
-    {
-        double v[4];
-        memcpy(v, c[1], sizeof(v));
-        v[0] -= bound ? high : low;
-        n += band_poly_roots(v, degree, at + n);
-    }
-    double du[3];
-    for (size_t i = 1; i <= degree; ++i)
-    {
-        du[i - 1] = (double)i * c[0][i];
-    }
-    n += band_poly_roots(du, degree - 1, at + n);
-    /* A root bisected to the last bit may stand a rounding outside the band it bounds. */
-    const double slack = (high - low) * 1e-9;
-    for (size_t k = 0; k < n; ++k)
-    {
-        const double v = band_poly(c[1], degree, at[k]);
-        if (v >= low - slack && v <= high + slack)
-        {
-            const double u = band_poly(c[0], degree, at[k]);
-            *least = u < *least ? u : *least;
-            *most = u > *most ? u : *most;
-        }
-    }
-}
-
-static litryn_text_draw draw_on(const litryn_text_display_view *v, size_t p, size_t i);
-static litryn_text_draw_style style_on(const litryn_text_display_view *v, size_t p, size_t i);
-
-/* Where a glyph's outline meets a rule's band (rule_keep): the glyph's map from its design
- * units to line space in layout units over 2^32 (page space, or a turned cell's line before
- * its turn), the band across [low, high], and the least and greatest u met so far. */
-typedef struct band_sink
-{
-    double m[6];
-    double low, high, least, most;
-} band_sink;
-
-static void band_point(const band_sink *b, double x, double y, double out[2])
-{
-    out[0] = b->m[0] * x + b->m[2] * y + b->m[4];
-    out[1] = b->m[1] * x + b->m[3] * y + b->m[5];
-}
-
-static void band_segment(band_sink *b, const double (*p)[2], size_t degree)
-{
-    double q[4][2];
-    for (size_t i = 0; i <= degree; ++i)
-    {
-        band_point(b, p[i][0], p[i][1], q[i]);
-    }
-    litryn_text_svg_band_reach((const double (*)[2])q, degree, b->low, b->high, &b->least,
-                               &b->most);
-}
-
-static void band_line(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float x, float y, void *u)
-{
-    (void)f;
-    (void)u;
-    const double p[2][2] = {{s->current_x, s->current_y}, {x, y}};
-    band_segment(d, p, 1);
-}
-
-static void band_quad(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float a, float b, float x,
-                      float y, void *u)
-{
-    (void)f;
-    (void)u;
-    const double p[3][2] = {{s->current_x, s->current_y}, {a, b}, {x, y}};
-    band_segment(d, p, 2);
-}
-
-static void band_cubic(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float a, float b, float c,
-                       float e, float x, float y, void *u)
-{
-    (void)f;
-    (void)u;
-    const double p[4][2] = {{s->current_x, s->current_y}, {a, b}, {c, e}, {x, y}};
-    band_segment(d, p, 3);
-}
-
-/* Whether a rule skips ink (LANGUAGE §5): an underline or overline not written `skip: false`
- * nor over a CJK run (LITRYN_TEXT_RULE_WHOLE), on a line that is not bent onto a path. */
-static bool rule_skips(const litryn_text_rule *r)
-{
-    return r->kind != LITRYN_TEXT_RULE_STRIKE && !(r->line_set & LITRYN_TEXT_RULE_WHOLE) &&
-           !r->bent;
-}
-
-/* The parts of rule i an underline or overline keeps where it skips ink (rule_skips), as an SVG
- * decoration's are cut (cli/native_scene.c svg_band_keep): across each glyph of its line from the
- * least to the greatest u where the glyph's own outline meets the rule's band, widened by the
- * band's thickness on either side. Into `spans` (pairs of layout units, ascending and apart, within
- * the rule) the parts kept; *cut false, and `spans` empty, where no glyph meets the band. The
- * band is the rule's in line space, a turned cell's glyphs mapped back through its turn, so every
- * writer and the effect raster cut it alike. */
-static litryn_result rule_keep(const litryn_text_display_view *v, size_t i, hb_font_t *const *fonts,
-                               litryn_vector *spans, bool *cut)
-{
-    const litryn_text_rule *r = &v->rules[i];
-    *cut = false;
-    spans->length = 0;
-    if (!rule_skips(r))
-    {
-        return LITRYN_OK;
-    }
-    litryn_layout_unit top, bottom;
-    {
-        hb_font_t *base = fonts[litryn_font_face_id(r->face.value) - 1], *font = NULL;
-        TRY(litryn_font_opentype_instance(base, r->face.value, &font));
-        const litryn_result made = rule_stroke(r, font, &top, &bottom);
-        litryn_font_opentype_release(base, font);
-        TRY(made);
-    }
-    const double one = 4294967296.0, th = (double)(bottom - top) / one;
-    /* Its line's glyphs among its page's draws (a publication's view keeps no lines). */
-    const litryn_text_display_page_records *page = &v->page_records[r->page];
-    /* A turned cell's page point back into its line: anchor + axes^-1 (point - place). */
-    const bool turned = r->axes[0] || r->axes[1];
-    double inverse[6] = {1, 0, 0, 1, 0, 0};
-    if (turned)
-    {
-        const double a = (double)r->axes[0] / one, b = (double)r->axes[1] / one,
-                     c = (double)r->axes[2] / one, d = (double)r->axes[3] / one;
-        const double det = a * d - c * b;
-        if (!(det != 0))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const double px = (double)r->place[0] / one, py = (double)r->place[1] / one;
-        inverse[0] = d / det;
-        inverse[1] = -b / det;
-        inverse[2] = -c / det;
-        inverse[3] = a / det;
-        inverse[4] = (double)r->anchor[0] / one - (inverse[0] * px + inverse[2] * py);
-        inverse[5] = (double)r->anchor[1] / one - (inverse[1] * px + inverse[3] * py);
-    }
-    hb_draw_funcs_t *funcs = hb_draw_funcs_create();
-    if (!funcs || hb_draw_funcs_is_immutable(funcs))
-    {
-        hb_draw_funcs_destroy(funcs);
-        return LITRYN_ERROR_OUT_OF_MEMORY;
-    }
-    hb_draw_funcs_set_line_to_func(funcs, band_line, NULL, NULL);
-    hb_draw_funcs_set_quadratic_to_func(funcs, band_quad, NULL, NULL);
-    hb_draw_funcs_set_cubic_to_func(funcs, band_cubic, NULL, NULL);
-    hb_draw_funcs_make_immutable(funcs);
-    const double from = (double)r->inline_start / one, to = (double)r->inline_end / one;
-    litryn_result status = LITRYN_OK;
-    /* The gaps, in line order of their glyphs; merged below. */
-    for (size_t k = 0; status == LITRYN_OK && k < page->draw_count; ++k)
-    {
-        const litryn_text_draw d = draw_on(v, r->page, page->first_draw + k);
-        if (d.geometry.line != r->line)
-        {
-            continue;
-        }
-        const litryn_text_draw_style st = style_on(v, r->page, d.style);
-        double g[6];
-        status = litryn_text_svg_transform(&d, &st, g);
-        if (status != LITRYN_OK)
-        {
-            break;
-        }
-        band_sink sink = {.low = (double)top / one,
-                          .high = (double)bottom / one,
-                          .least = INFINITY,
-                          .most = -INFINITY};
-        /* The glyph's map, then (turned) back into its line. */
-        for (size_t c = 0; c < 3; ++c)
-        {
-            const double x = g[2 * c], y = g[2 * c + 1];
-            sink.m[2 * c] = inverse[0] * x + inverse[2] * y + (c == 2 ? inverse[4] : 0);
-            sink.m[2 * c + 1] = inverse[1] * x + inverse[3] * y + (c == 2 ? inverse[5] : 0);
-        }
-        litryn_result drawn = LITRYN_OK;
-        (void)draw_face_glyph(fonts, d.geometry.face.value, d.geometry.glyph, funcs, &sink, &drawn);
-        status = drawn;
-        if (status != LITRYN_OK || !(sink.least <= sink.most))
-        {
-            continue; /* No ink in the band. */
-        }
-        const double low = sink.least - th, high = sink.most + th;
-        if (high <= from || low >= to)
-        {
-            continue;
-        }
-        const litryn_layout_unit gap[2] = {
-            low <= from ? r->inline_start : (litryn_layout_unit)floor(low * one),
-            high >= to ? r->inline_end : (litryn_layout_unit)ceil(high * one)};
-        status = litryn_vector_append(spans, gap, 2);
-        *cut = true;
-    }
-    hb_draw_funcs_destroy(funcs);
-    TRY(status);
-    if (!*cut)
-    {
-        spans->length = 0;
-        return LITRYN_OK;
-    }
-    /* Sort the gaps by start (few per rule) and keep what lies between them. */
-    litryn_layout_unit *gaps = spans->data;
-    const size_t n = spans->length / 2;
-    for (size_t a = 1; a < n; ++a)
-    {
-        const litryn_layout_unit x0 = gaps[2 * a], x1 = gaps[2 * a + 1];
-        size_t b = a;
-        for (; b && gaps[2 * (b - 1)] > x0; --b)
-        {
-            gaps[2 * b] = gaps[2 * (b - 1)];
-            gaps[2 * b + 1] = gaps[2 * (b - 1) + 1];
-        }
-        gaps[2 * b] = x0;
-        gaps[2 * b + 1] = x1;
-    }
-    /* The kept parts after the gaps, then moved down over them. */
-    litryn_layout_unit at = r->inline_start;
-    for (size_t a = 0; a < n; ++a)
-    {
-        const litryn_layout_unit *gap = (const litryn_layout_unit *)spans->data + 2 * a;
-        if (gap[0] > at)
-        {
-            const litryn_layout_unit piece[2] = {at, gap[0]};
-            TRY(litryn_vector_append(spans, piece, 2));
-        }
-        gap = (const litryn_layout_unit *)spans->data + 2 * a;
-        at = gap[1] > at ? gap[1] : at;
-    }
-    if (at < r->inline_end)
-    {
-        const litryn_layout_unit piece[2] = {at, r->inline_end};
-        TRY(litryn_vector_append(spans, piece, 2));
-    }
-    const size_t kept = spans->length - 2 * n;
-    litryn_layout_unit *all = spans->data;
-    memmove(all, all + 2 * n, kept * sizeof(*all));
-    spans->length = kept;
-    return LITRYN_OK;
-}
-
-/* Whether rule i of a view continues the outline of rule i - 1 (litryn_text_rule_joins). */
-static bool rule_continues(const litryn_text_display_view *v, size_t i)
-{
-    return i && i < v->rule_count && litryn_text_rule_joins(&v->rules[i - 1], &v->rules[i]);
-}
-
-/* The outline the writers fill for rule i of a view, (x, y) pairs into `points` (int64_t): its four
- * corners (rule_corners), or for the first piece of a bent rule (litryn_text_rule.bent) the outline
- * of it and every piece that continues it: the top edge left to right and the bottom edge back,
- * each shared edge's two images giving way to their mean, so the pieces join without a gap or an
- * overlap on a curve. `box` its bounds, left, top, right and bottom; *square whether it is that box
- * exactly (upright, or turned by whole quarter turns), which the writers fill as a box. A piece
- * that continues another gives no points: its outline is the first piece's. */
-static litryn_result rule_outline(const litryn_text_display_view *v, size_t i, hb_font_t *font,
-                                  litryn_vector *points, litryn_layout_unit box[4], bool *square)
-{
-    const litryn_text_rule *r = &v->rules[i];
-    const int64_t one = INT64_C(1) << 32, a = r->axes[0], b = r->axes[1];
-    *square =
-        !r->bent && ((!a && !b) || (r->axes[2] == -b && r->axes[3] == a && (a == 0) != (b == 0) &&
-                                    (a == one || a == -one || b == one || b == -one)));
-    points->length = 0;
-    if (rule_continues(v, i))
-    {
-        return LITRYN_OK;
-    }
-    size_t end = i + 1;
-    while (rule_continues(v, end))
-    {
-        ++end;
-    }
-    /* Top edge left to right, then the bottom edge back. */
-    litryn_layout_unit corner[8], next[8];
-    TRY(rule_corners(r, font, corner));
-    TRY(litryn_vector_append(points, corner, 2));
-    for (size_t k = i; k < end; ++k)
-    {
-        if (k + 1 < end)
-        {
-            TRY(rule_corners(&v->rules[k + 1], font, next));
-            int64_t mean[2];
-            litryn_turn_mean(corner + 2, next, mean);
-            TRY(litryn_vector_append(points, mean, 2));
-            memcpy(corner, next, sizeof(corner));
-        }
-        else
-        {
-            TRY(litryn_vector_append(points, corner + 2, 4));
-        }
-    }
-    for (size_t k = end; k-- > i;)
-    {
-        if (k > i)
-        {
-            litryn_layout_unit before[8];
-            TRY(rule_corners(&v->rules[k - 1], font, before));
-            int64_t mean[2];
-            litryn_turn_mean(corner + 6, before + 4, mean);
-            TRY(litryn_vector_append(points, mean, 2));
-            memcpy(corner, before, sizeof(corner));
-        }
-        else
-        {
-            TRY(litryn_vector_append(points, corner + 6, 2));
-        }
-    }
-    const int64_t *p = points->data;
-    box[0] = box[2] = p[0];
-    box[1] = box[3] = p[1];
-    for (size_t k = 1; k < points->length / 2; ++k)
-    {
-        box[0] = p[2 * k] < box[0] ? p[2 * k] : box[0];
-        box[2] = p[2 * k] > box[2] ? p[2 * k] : box[2];
-        box[1] = p[2 * k + 1] < box[1] ? p[2 * k + 1] : box[1];
-        box[3] = p[2 * k + 1] > box[3] ? p[2 * k + 1] : box[3];
-    }
-    return LITRYN_OK;
-}
-
-/* rule_outline in the font of the rule's face value, a variable face's instance (its own
- * metrics). */
-static litryn_result face_rule_outline(const litryn_text_display_view *v, size_t i,
-                                       hb_font_t *const *fonts, litryn_vector *points,
-                                       litryn_layout_unit box[4], bool *square)
-{
-    const litryn_text_rule *r = &v->rules[i];
-    hb_font_t *base = fonts[litryn_font_face_id(r->face.value) - 1], *font = NULL;
-    TRY(litryn_font_opentype_instance(base, r->face.value, &font));
-    const litryn_result s = rule_outline(v, i, font, points, box, square);
-    litryn_font_opentype_release(base, font);
-    return s;
-}
-
-/* The box of part [from, to) of a rule that is not bent (rule_keep): its corners' bounds. */
-static litryn_result piece_box(const litryn_text_rule *r, litryn_layout_unit from,
-                               litryn_layout_unit to, hb_font_t *const *fonts,
-                               litryn_layout_unit box[4])
-{
-    litryn_text_rule piece = *r;
-    piece.inline_start = from;
-    piece.inline_end = to;
-    hb_font_t *base = fonts[litryn_font_face_id(r->face.value) - 1], *font = NULL;
-    TRY(litryn_font_opentype_instance(base, r->face.value, &font));
-    litryn_layout_unit corner[8];
-    const litryn_result s = rule_corners(&piece, font, corner);
-    litryn_font_opentype_release(base, font);
-    TRY(s);
-    box[0] = box[2] = corner[0];
-    box[1] = box[3] = corner[1];
-    for (size_t k = 1; k < 4; ++k)
-    {
-        box[0] = corner[2 * k] < box[0] ? corner[2 * k] : box[0];
-        box[2] = corner[2 * k] > box[2] ? corner[2 * k] : box[2];
-        box[1] = corner[2 * k + 1] < box[1] ? corner[2 * k + 1] : box[1];
-        box[3] = corner[2 * k + 1] > box[3] ? corner[2 * k + 1] : box[3];
-    }
-    return LITRYN_OK;
-}
-
-/* A rule's element up to its outline's end: its tuple (its line, face and bounds) and its box's
- * corners, or a bent rule's outline (`points`, (x, y) pairs) in page inches. */
-static litryn_result svg_rule_path(writer *w, const litryn_text_rule *r,
-                                   const litryn_layout_unit values[4],
-                                   const litryn_text_svg_decimal c[4], const litryn_vector *points)
-{
     TRY(literal(w, "<path data-rule=\"1 "));
     TRY(integer(w, r->line));
     TRY(literal(w, " "));
@@ -2683,24 +1877,6 @@ static litryn_result svg_rule_path(writer *w, const litryn_text_rule *r,
         TRY(signed_integer(w, values[i]));
     }
     TRY(literal(w, "\" d=\"M "));
-    if (points)
-    {
-        const int64_t *p = points->data;
-        for (size_t i = 0; i < points->length / 2; ++i)
-        {
-            litryn_text_svg_decimal x, y;
-            TRY(litryn_text_svg_format_number((double)p[2 * i] / 4294967296.0, &x));
-            TRY(litryn_text_svg_format_number((double)p[2 * i + 1] / 4294967296.0, &y));
-            if (i)
-            {
-                TRY(literal(w, " L "));
-            }
-            TRY(append(w, x.bytes, x.length));
-            TRY(literal(w, " "));
-            TRY(append(w, y.bytes, y.length));
-        }
-        return LITRYN_OK;
-    }
     const size_t corners[][2] = {{0, 1}, {2, 1}, {2, 3}, {0, 3}};
     for (size_t i = 0; i < 4; ++i)
     {
@@ -2712,160 +1888,26 @@ static litryn_result svg_rule_path(writer *w, const litryn_text_rule *r,
         TRY(literal(w, " "));
         TRY(append(w, c[corners[i][1]].bytes, c[corners[i][1]].length));
     }
-    return LITRYN_OK;
-}
-
-/* A rule in SVG; in a gradient (LANGUAGE §5), its line's shade, defined the first time page p
- * names it, as gradient text's is. */
-static litryn_result svg_rule(writer *w, const litryn_text_display_view *v, size_t index,
-                              hb_font_t **fonts, size_t p)
-{
-    const litryn_text_rule *r = &v->rules[index];
-    if (rule_continues(v, index))
-    {
-        return LITRYN_OK; /* Its outline is its first piece's. */
-    }
-    text_shade *t = NULL;
-    if (r->gradient)
-    {
-        size_t k = 0;
-        TRY(text_shade_find(w, v, r->gradient, r->line, &k));
-        t = &w->text_shades[k];
-        if (t->page != p)
-        {
-            t->g.page = p;
-            TRY(svg_gradient(w, &t->g));
-            t->page = p;
-            t->ordinal = w->gradient_ordinal;
-        }
-    }
-    litryn_layout_unit values[4];
-    bool square = true, cut = false;
-    litryn_vector points, kept;
-    TRY(litryn_vector_init(&points, w->bytes.allocator, sizeof(int64_t), _Alignof(int64_t)));
-    litryn_result made = litryn_vector_init(&kept, w->bytes.allocator, sizeof(litryn_layout_unit),
-                                            _Alignof(litryn_layout_unit));
-    made = made == LITRYN_OK ? rule_keep(v, index, fonts, &kept, &cut) : made;
-    /* One element for the rule, or for each part it keeps where it skips ink: an element of the
-     * preview's rule grammar each, a box. */
-    const size_t pieces = cut ? kept.length / 2 : 1;
-    for (size_t j = 0; made == LITRYN_OK && j < pieces; ++j)
-    {
-        const litryn_layout_unit *at = (const litryn_layout_unit *)kept.data + 2 * j;
-        made = cut ? piece_box(r, at[0], at[1], fonts, values)
-                   : face_rule_outline(v, index, fonts, &points, values, &square);
-        litryn_text_svg_decimal c[4];
-        for (size_t i = 0; made == LITRYN_OK && i < 4; ++i)
-        {
-            made = litryn_text_svg_format_number((double)values[i] / 4294967296.0, &c[i]);
-        }
-        made = made == LITRYN_OK ? svg_rule_path(w, r, values, c, square ? NULL : &points) : made;
-        made = made == LITRYN_OK ? literal(w, " Z\" pointer-events=\"none\"") : made;
-        if (made == LITRYN_OK && t)
-        {
-            made = literal(w, " fill=\"url(#");
-            made = made == LITRYN_OK ? ordinal_id(w, "litryn-gradient-", p, t->ordinal) : made;
-            made = made == LITRYN_OK ? literal(w, ")\"") : made;
-            made = made == LITRYN_OK ? svg_ink(w, &(const litryn_ink){0}, false) : made;
-        }
-        else if (made == LITRYN_OK)
-        {
-            made = svg_fill(w, r->color);
-            made = made == LITRYN_OK ? svg_ink(w, &r->ink, false) : made;
-        }
-        made = made == LITRYN_OK ? literal(w, "/>") : made;
-    }
-    litryn_vector_destroy(&kept);
-    litryn_vector_destroy(&points);
-    TRY(made);
+    TRY(literal(w, " Z\" pointer-events=\"none\""));
+    TRY(svg_fill(w, r->color));
+    TRY(svg_ink(w, &r->ink, false));
+    TRY(literal(w, "/>"));
     ++w->work.rules;
     return LITRYN_OK;
 }
 
-static litryn_result pdf_rule_path(writer *w, const litryn_text_display_view *v,
-                                   const litryn_text_rule *r, const litryn_layout_unit at[4],
-                                   const litryn_vector *points);
-
-/* A rule in PDF: its box filled, or in a gradient (LANGUAGE §5) clipping its line's shade,
- * which `sh` paints as gradient text's does. */
-static litryn_result pdf_rule(writer *w, const litryn_text_display_view *v, size_t index,
-                              hb_font_t **fonts)
+static litryn_result pdf_rule(writer *w, const litryn_text_rule *r, hb_font_t **fonts)
 {
-    const litryn_text_rule *r = &v->rules[index];
-    if (rule_continues(v, index))
-    {
-        return LITRYN_OK; /* Its outline is its first piece's. */
-    }
     litryn_layout_unit at[4];
-    bool square = true, cut = false;
-    litryn_vector points, kept;
-    TRY(litryn_vector_init(&points, w->bytes.allocator, sizeof(int64_t), _Alignof(int64_t)));
-    litryn_result made = litryn_vector_init(&kept, w->bytes.allocator, sizeof(litryn_layout_unit),
-                                            _Alignof(litryn_layout_unit));
-    made = made == LITRYN_OK ? rule_keep(v, index, fonts, &kept, &cut) : made;
-    /* The rule, or each part it keeps where it skips ink (as svg_rule). */
-    const size_t pieces = cut ? kept.length / 2 : 1;
-    for (size_t j = 0; made == LITRYN_OK && j < pieces; ++j)
-    {
-        const litryn_layout_unit *part = (const litryn_layout_unit *)kept.data + 2 * j;
-        made = cut ? piece_box(r, part[0], part[1], fonts, at)
-                   : face_rule_outline(v, index, fonts, &points, at, &square);
-        made = made == LITRYN_OK ? pdf_rule_path(w, v, r, at, square ? NULL : &points) : made;
-    }
-    litryn_vector_destroy(&kept);
-    litryn_vector_destroy(&points);
-    TRY(made);
-    ++w->work.rules;
-    return LITRYN_OK;
-}
-
-/* pdf_rule's marks: its paint, its box or a bent rule's outline (`points`), and the fill. */
-static litryn_result pdf_rule_path(writer *w, const litryn_text_display_view *v,
-                                   const litryn_text_rule *r, const litryn_layout_unit at[4],
-                                   const litryn_vector *points)
-{
+    TRY(rule_box(r, fonts[r->face.value - 1], at));
     const double box[] = {(double)at[0] / 4294967296.0, (double)at[1] / 4294967296.0,
                           (double)(at[2] - at[0]) / 4294967296.0,
                           (double)(at[3] - at[1]) / 4294967296.0};
-    size_t k = 0;
-    if (r->gradient)
-    {
-        TRY(text_shade_find(w, v, r->gradient, r->line, &k));
-        TRY(literal(w, "q "));
-    }
-    else
-    {
-        TRY(literal(w, "q\n"));
-        TRY(pdf_fill(w, r->color, &r->ink));
-    }
-    if (!points)
-    {
-        TRY(pdf_numbers(w, box, 4));
-        TRY(literal(w, "re"));
-    }
-    else
-    {
-        /* A bent rule: its outline's points. */
-        const int64_t *p = points->data;
-        for (size_t i = 0; i < points->length / 2; ++i)
-        {
-            const double point[] = {(double)p[2 * i] / 4294967296.0,
-                                    (double)p[2 * i + 1] / 4294967296.0};
-            TRY(pdf_numbers(w, point, 2));
-            TRY(literal(w, i ? "l " : "m "));
-        }
-        TRY(literal(w, "h"));
-    }
-    if (r->gradient)
-    {
-        TRY(literal(w, " W n /tg"));
-        TRY(integer(w, k));
-        TRY(literal(w, " sh Q\n"));
-    }
-    else
-    {
-        TRY(literal(w, " f\nQ\n"));
-    }
+    TRY(literal(w, "q\n"));
+    TRY(pdf_fill(w, r->color, &r->ink));
+    TRY(pdf_numbers(w, box, 4));
+    TRY(literal(w, "re f\nQ\n"));
+    ++w->work.rules;
     return LITRYN_OK;
 }
 
@@ -2876,7 +1918,7 @@ static litryn_result rules_through(writer *w, const litryn_text_display_view *v,
 {
     while (*next < v->rule_count && v->rules[*next].page == page && v->rules[*next].line <= line)
     {
-        TRY(w->pdf ? pdf_rule(w, v, *next, fonts) : svg_rule(w, v, *next, fonts, page));
+        TRY(w->pdf ? pdf_rule(w, &v->rules[*next], fonts) : svg_rule(w, &v->rules[*next], fonts));
         ++*next;
     }
     return LITRYN_OK;
@@ -2903,34 +1945,9 @@ static litryn_text_draw_style style_on(const litryn_text_display_view *v, size_t
 
 /* One `paint:glyphs:rules` run per frame painting on this page, in paint order. Lines are
  * ordered by their frame's paint, so a run is contiguous and these counts assign each painted
- * glyph and rule element (rule_elements) to its frame exactly, with no geometry. Only the editor's
- * page section has it: it is workspace data and no proof or page key depends on it. */
-/* The elements svg_rule writes for rule i: none for a bent rule's continuing piece, one for each
- * part it keeps where it skips ink, one otherwise. */
-static litryn_result rule_elements(writer *w, const litryn_text_display_view *v, size_t i,
-                                   hb_font_t **fonts, size_t *count)
-{
-    *count = 0;
-    if (rule_continues(v, i))
-    {
-        return LITRYN_OK;
-    }
-    if (!rule_skips(&v->rules[i]))
-    {
-        *count = 1;
-        return LITRYN_OK;
-    }
-    litryn_vector kept;
-    bool cut = false;
-    TRY(litryn_vector_init(&kept, w->bytes.allocator, sizeof(litryn_layout_unit),
-                           _Alignof(litryn_layout_unit)));
-    const litryn_result r = rule_keep(v, i, fonts, &kept, &cut);
-    *count = cut ? kept.length / 2 : 1;
-    litryn_vector_destroy(&kept);
-    return r;
-}
-
-static litryn_result frame_runs(writer *w, const litryn_text_display_view *v, hb_font_t **fonts,
+ * glyph and rule to its frame exactly, with no geometry. Only the editor's page section has
+ * it: it is workspace data and no proof or page key depends on it. */
+static litryn_result frame_runs(writer *w, const litryn_text_display_view *v,
                                 const litryn_glyph_geometry_page *page, size_t p, size_t rule)
 {
     size_t draw = page->first_glyph;
@@ -2944,12 +1961,9 @@ static litryn_result frame_runs(writer *w, const litryn_text_display_view *v, hb
         {
             ++glyphs;
         }
-        /* The rule elements the page writes, which Layers counts. */
         for (; rule < v->rule_count && v->rules[rule].page == p && v->rules[rule].line == l; ++rule)
         {
-            size_t elements = 0;
-            TRY(rule_elements(w, v, rule, fonts, &elements));
-            rules += elements;
+            ++rules;
         }
         const size_t next = l + 1;
         if (next < page->first_line + page->line_count && w->order[next].paint == w->order[l].paint)
@@ -3029,34 +2043,15 @@ static size_t run_bases(const litryn_text_display_view *v, const litryn_text_svg
     return i;
 }
 
-/* The axes a glyph's paint records carry (litryn_text_draw_style_matrix): its inline axis's image
- * and its block axis's shear (litryn_text_draw_style_shear's), a turned or leaning glyph's; all
- * zero for an upright glyph painted unmapped. */
-static litryn_result paint_axes(const litryn_text_draw_style *st, int64_t inline_axis[2],
-                                int64_t shear[2])
-{
-    int64_t axes[4];
-    litryn_result status = LITRYN_OK;
-    inline_axis[0] = inline_axis[1] = shear[0] = shear[1] = 0;
-    if (litryn_text_draw_style_matrix(st, axes, &status))
-    {
-        inline_axis[0] = axes[0];
-        inline_axis[1] = axes[1];
-        shear[0] = axes[2] + axes[1];
-        shear[1] = axes[3] - axes[0];
-    }
-    return status;
-}
-
 /* One glyph of a run: the fifteen draw fields in tuple-v3 order, then color, comma-separated, then
- * a turned glyph's inline axis x and y and its block axis's shear (litryn_text_draw_style_shear),
- * then a text-stroke's width (layout units), colour and join (litryn_text_draw_style), then a
- * gradient colour's place in its run's `data-gradients` (one based; zero for none, its colour then
- * the gradient's first stop). A field equal to the previous glyph's in the same run is left empty,
- * and trailing empty fields are omitted, so a glyph usually costs its glyph, x, cluster and logical
- * start. A line's first record writes the fifteen whole, the axis only when its glyph is turned,
- * the shear only when it has one and the stroke and the gradient only when it has one (zero
- * otherwise). */
+ * a turned glyph's inline axis x and y and its block axis's shear (litryn_text_draw_style_shear;
+ * STATUS "Text on a path"), then a text-stroke's width (layout units), colour and join
+ * (litryn_text_draw_style), then a gradient colour's place in its run's `data-gradients` (one
+ * based; zero for none, its colour then the gradient's first stop). A field equal to the previous
+ * glyph's in the same run is left empty, and trailing empty fields are omitted, so a glyph usually
+ * costs its glyph, x, cluster and logical start. A line's first record writes the fifteen whole,
+ * the axis only when its glyph is turned, the shear only when it has one and the stroke and the
+ * gradient only when it has one (zero otherwise). */
 enum
 {
     RUN_FIELDS = 23,
@@ -3164,35 +2159,11 @@ static litryn_result key_words(litryn_vector *key, const litryn_u64 *words, size
         TRY(key_words(key, values_, sizeof(values_) / sizeof(values_[0]))); \
     } while (0)
 
-/* An ink by its values (LANGUAGE §5): what data-ink writes. */
+/* An ink by its values (LANGUAGE_12 §5): what data-ink writes. */
 static litryn_result key_ink(litryn_vector *key, const litryn_ink *ink)
 {
     KEY(ink->space, ink->flags, ink->spot, ink->value[0], ink->value[1], ink->value[2],
         ink->value[3]);
-    return LITRYN_OK;
-}
-
-/* Gradient `index` (plus one) of the view by its form and stops, after `mark` unless zero. */
-static litryn_result key_gradient(litryn_vector *key, const litryn_text_display_view *v,
-                                  litryn_u32 index, litryn_u64 mark)
-{
-    const litryn_gradient *gr = &v->gradients[index - 1];
-    const litryn_gradient_stop *stop = NULL;
-    size_t count = 0;
-    if (!litryn_stop_table_gradient(v->stops, gr->stops, &stop, &count) || count != gr->count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (mark)
-    {
-        KEY(mark);
-    }
-    KEY(count, gr->radial, gr->angle.negative, gr->angle.numerator, gr->angle.denominator);
-    for (size_t k = 0; k < count; ++k)
-    {
-        KEY(stop[k].rgb, stop[k].at.numerator, stop[k].at.denominator);
-        TRY(key_ink(key, &stop[k].ink));
-    }
     return LITRYN_OK;
 }
 
@@ -3244,17 +2215,8 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
             r->color, r->line_set, (litryn_u64)r->line_width, (litryn_u64)r->line_offset,
             (litryn_u64)r->axes[0], (litryn_u64)r->axes[1], (litryn_u64)r->axes[2],
             (litryn_u64)r->axes[3], (litryn_u64)r->place[0], (litryn_u64)r->place[1],
-            (litryn_u64)r->anchor[0], (litryn_u64)r->anchor[1], r->bent);
+            (litryn_u64)r->anchor[0], (litryn_u64)r->anchor[1]);
         TRY(key_ink(key, &r->ink));
-        if (r->gradient)
-        {
-            /* A gradient line, by its form and stops; its frame's box is keyed with its line. */
-            if (r->gradient > v->gradient_count)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            TRY(key_gradient(key, v, r->gradient, 3));
-        }
     }
     /* Graphics hold figure paints as well as model objects; only their fields matter. */
     for (size_t i = next_graphic; i < graphic_count && graphics[i].page == p; ++i)
@@ -3281,14 +2243,12 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
         const litryn_text_svg_gradient *gr = &g->gradient;
         KEY(gr->count, gr->radial, gr->angle_negative, gr->angle_numerator, gr->angle_denominator);
         KEY(gr->placed, (litryn_u64)gr->geometry[0], (litryn_u64)gr->geometry[1],
-            (litryn_u64)gr->geometry[2], (litryn_u64)gr->geometry[3], (litryn_u64)gr->geometry[4],
-            (litryn_u64)gr->geometry[5]);
+            (litryn_u64)gr->geometry[2], (litryn_u64)gr->geometry[3]);
         for (size_t k = 0; k < gr->count; ++k)
         {
-            const litryn_gradient_stop *stop = &gr->stops[k];
-            KEY(stop_channel(stop, 0), stop_channel(stop, 1), stop_channel(stop, 2),
-                stop->at.numerator, stop->at.denominator);
-            TRY(key_ink(key, &stop->ink));
+            KEY(gr->rgb[k][0], gr->rgb[k][1], gr->rgb[k][2], gr->at_numerator[k],
+                gr->at_denominator[k]);
+            TRY(key_ink(key, &gr->ink[k]));
         }
         if (g->path)
         {
@@ -3387,9 +2347,9 @@ static litryn_result page_key_glyphs(const litryn_text_display_view *v,
                 const litryn_glyph_geometry_glyph *g = &d.geometry;
                 const litryn_text_display_cluster c = cluster_on(v, p, g->cluster);
                 const litryn_text_draw_style st = style_on(v, p, d.style);
-                int64_t axis[2], shear[2];
-                TRY(paint_axes(&st, axis, shear));
-                const bool turned = axis[0] || axis[1];
+                const bool turned = litryn_text_draw_style_turned(&st);
+                int64_t shear[2];
+                litryn_text_draw_style_shear(&st, shear);
                 const bool sheared = turned && (shear[0] || shear[1]);
                 KEY(g->face.value, g->glyph, (litryn_u64)(g->inline_origin - x),
                     (litryn_u64)(g->block_origin - y), (litryn_u64)st.materialized_size,
@@ -3404,7 +2364,7 @@ static litryn_result page_key_glyphs(const litryn_text_display_view *v,
                 {
                     /* A turned glyph's inline axis, marked in its colour's top bit, and the
                      * shear of its block axis where it has one, marked in the next. */
-                    KEY((litryn_u64)axis[0], (litryn_u64)axis[1]);
+                    KEY((litryn_u64)st.axes[0], (litryn_u64)st.axes[1]);
                 }
                 if (sheared)
                 {
@@ -3422,7 +2382,14 @@ static litryn_result page_key_glyphs(const litryn_text_display_view *v,
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
-                    TRY(key_gradient(key, v, st.gradient, 0));
+                    const litryn_gradient *gr = &v->gradients[st.gradient - 1];
+                    KEY(gr->count, gr->radial, gr->angle.negative, gr->angle.numerator,
+                        gr->angle.denominator);
+                    for (size_t stop = 0; stop < gr->count && stop < LITRYN_GRADIENT_STOPS; ++stop)
+                    {
+                        KEY(gr->rgb[stop], gr->at[stop].numerator, gr->at[stop].denominator);
+                        TRY(key_ink(key, &gr->ink[stop]));
+                    }
                 }
             }
             if (copy && copy->key && paging->verify_copies &&
@@ -3546,7 +2513,7 @@ static litryn_result line_done(writer *w, size_t line, size_t started, bool shad
     return w->status;
 }
 
-/* The shades a glyph run's gradient text fills with (LANGUAGE §5), when it has any:
+/* The shades a glyph run's gradient text fills with (LANGUAGE_12 §5), when it has any:
  * ` data-gradients="…"`, each shade once in first-use order, `;` between them, a shade being its
  * form (0 linear, 1 radial), its geometry in page inches as the SVG gradient's (x1 y1 x2 y2, or
  * cx cy r), its stop count and each stop's offset and #rrggbb, space-separated. A glyph names
@@ -3565,7 +2532,7 @@ static litryn_result run_gradients(writer *w, const litryn_text_display_view *v,
             continue;
         }
         size_t at = 0;
-        TRY(text_shade_find(w, v, st.gradient, d.geometry.line, &at));
+        TRY(text_shade_find(w, v, &st, d.geometry.line, &at));
         text_shade *t = &w->text_shades[at];
         if (t->run == run)
         {
@@ -3574,8 +2541,8 @@ static litryn_result run_gradients(writer *w, const litryn_text_display_view *v,
         t->run = run;
         t->position = ++count;
         TRY(literal(w, count == 1 ? "\" data-gradients=\"" : ";"));
-        double geometry[6];
-        gradient_geometry(&t->g, geometry); /* The text's own: a circle, if radial. */
+        double geometry[4];
+        gradient_geometry(&t->g, geometry);
         const bool radial = t->g.gradient.radial;
         TRY(literal(w, radial ? "1" : "0"));
         for (size_t i = 0; i < (radial ? 3u : 4u); ++i)
@@ -3593,9 +2560,8 @@ static litryn_result run_gradients(writer *w, const litryn_text_display_view *v,
             char color[8] = {' ', '#'};
             for (size_t c = 0; c < 3; ++c)
             {
-                const unsigned channel = stop_channel(&t->g.gradient.stops[i], c);
-                color[2 + 2 * c] = hex[channel >> 4];
-                color[3 + 2 * c] = hex[channel & 15];
+                color[2 + 2 * c] = hex[t->g.gradient.rgb[i][c] >> 4];
+                color[3 + 2 * c] = hex[t->g.gradient.rgb[i][c] & 15];
             }
             TRY(append(w, color, 8));
         }
@@ -3604,7 +2570,7 @@ static litryn_result run_gradients(writer *w, const litryn_text_display_view *v,
     return LITRYN_OK;
 }
 
-/* One glyph run of the editor's paint (OUTPUT, Glyph runs) from draw `first`, its lines
+/* One glyph run of the editor's paint (TEXT_DISPLAY, Glyph runs) from draw `first`, its lines
  * whole: `<g data-lines="headers" data-glyphs="lines"/>`. A line's header is its line, smallest
  * cluster and logical start relative to its frame run's bases and its smallest x and y; its records
  * are relative to its header, each field equal to the previous record's in the line left empty,
@@ -3698,8 +2664,8 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
         const litryn_glyph_geometry_glyph *g = &d.geometry;
         const litryn_text_draw_style st = style_on(v, p, d.style);
         const litryn_text_display_cluster c = cluster_on(v, p, g->cluster);
-        int64_t axis[2], shear[2];
-        TRY(paint_axes(&st, axis, shear));
+        int64_t shear[2];
+        litryn_text_draw_style_shear(&st, shear);
         double transform[6];
         TRY(litryn_text_svg_transform(&d, &st, transform));
         const bool starts = g->line != current;
@@ -3775,8 +2741,8 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
                                          c.logical_start - logical,
                                          c.logical_length,
                                          st.color,
-                                         (litryn_u64)axis[0],
-                                         (litryn_u64)axis[1],
+                                         (litryn_u64)st.axes[0],
+                                         (litryn_u64)st.axes[1],
                                          (litryn_u64)shear[0],
                                          (litryn_u64)shear[1],
                                          (litryn_u64)st.stroke_width,
@@ -3786,7 +2752,7 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
         size_t shade = 0;
         if (st.gradient)
         {
-            TRY(text_shade_find(w, v, st.gradient, g->line, &shade));
+            TRY(text_shade_find(w, v, &st, g->line, &shade));
             fields[RUN_STROKED_FIELDS] = w->text_shades[shade].position;
         }
         TRY(run_record(w, fields, previous, starts));
@@ -3869,8 +2835,26 @@ static litryn_result image_definitions(writer *w, litryn_vector *units)
 }
 
 static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_t **fonts,
-                          hb_draw_funcs_t *draw, entry *entries, size_t slots)
+                          hb_draw_funcs_t *draw, entry *entries, size_t slots, bool document)
 {
+    if (document)
+    {
+        TRY(literal(
+            w,
+            "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" "
+            "content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri "
+            "'none'; form-action "
+            "'none'\"><title>Native-layout "
+            "preview</title><style>body{background:#ddd;color:#111;font:16px "
+            "sans-serif}section{background:white;margin:24px "
+            "auto;padding:24px;width:max-content}section[data-source-page=\"1\"]{background:"
+            "transparent}svg.page{overflow:visible;display:block}h1{font-size:"
+            "20px}<"
+            "/style><h1>Native-layout preview — read-only — SVG outline painting</h1><p>Logical "
+            "content pages; no native hit testing, editing or physical-paper design. Source "
+            "excerpts "
+            "unavailable.</p>"));
+    }
     const bool proof = w->proof_page != SIZE_MAX;
     if (proof)
     {
@@ -3975,12 +2959,10 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
             TRY(proof ? integer(w, entries[at].id) : glyph_name(w, &entries[at]));
             TRY(literal(w, "\" d=\""));
             bool empty = false;
-            TRY(litryn_font_opentype_empty(fonts[litryn_font_face_id(face) - 1], glyph, &empty));
+            TRY(litryn_font_opentype_empty(fonts[face - 1], glyph, &empty));
             size_t before = w->work.segments;
 
-            litryn_result drawn = LITRYN_OK;
-            bool ok = draw_face_glyph(fonts, face, glyph, draw, w, &drawn);
-            TRY(drawn);
+            bool ok = hb_font_draw_glyph_or_fail(fonts[face - 1], glyph, draw, w);
             if (w->status != LITRYN_OK)
             {
                 return w->status;
@@ -4042,16 +3024,40 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
         }
         if (!proof)
         {
-            /* The page's key first: a page painted as its retained one writes that one's frame
-             * attributes too. */
-            bool same = false;
-            bool refer = false;
-            const litryn_text_svg_page_retained *old =
-                w->paging && w->paging->retained ? &w->paging->retained[p] : NULL;
+            TRY(literal(w, "<section data-page=\""));
+            TRY(integer(w, p));
+            TRY(literal(w, "\" data-publication=\""));
+            TRY(integer(w, v->publication));
+            TRY(literal(w, "\" data-resource=\""));
+            TRY(integer(w, v->resource_namespace));
+            TRY(literal(w, "\" data-source-page=\""));
+            TRY(integer(w, v->page_boxes[p].source_page ? 1 : 0));
+            TRY(literal(w, "\" data-lines=\""));
+            TRY(integer(w, page->line_count));
+            TRY(literal(w, "\" data-measure=\""));
+            TRY(signed_integer(w, v->page_boxes[p].paper_width));
+            TRY(literal(w, "\" data-extent=\""));
+            TRY(signed_integer(w, v->page_boxes[p].paper_height));
+            TRY(literal(w, "\" data-overfull=\""));
+            TRY(integer(w, page->overfull ? 1 : 0));
+            TRY(literal(w, "\""));
+            TRY(spread_attributes(w, p));
+            if (w->order)
+            {
+                TRY(frame_runs(w, v, page, p, next_rule));
+                TRY(frame_paints(w, p, next_graphic));
+            }
+            TRY(literal(w, ">"));
+            if (w->paging)
+            {
+                w->paging->spans[2 * p] = w->bytes.length;
+            }
             if (w->paging)
             {
                 litryn_vector *keys = w->paging->keys;
                 const size_t key_start = keys->length;
+                const litryn_text_svg_page_retained *old =
+                    w->paging->retained ? &w->paging->retained[p] : NULL;
                 TRY(page_key_rest(v, w->order, p, next_graphic, next_rule, w->graphics,
                                   w->graphic_count, keys));
                 if (p < w->limits.spread_count && w->limits.spreads[p].kind)
@@ -4075,7 +3081,8 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
                 /* A page whose glyph records are the retained page's has its glyph key too: when
                  * the rest is the same, the whole key is the retained one. */
                 const size_t rest = keys->length - key_start;
-                refer = w->paging->refer && w->paging->reused;
+                const bool refer = w->paging->refer && w->paging->reused;
+                bool same = false;
                 if (old && old->key && w->paging->same && w->paging->same[p] &&
                     old->key_length >= rest &&
                     !memcmp(old->key, (const unsigned char *)keys->data + key_start, rest))
@@ -4101,47 +3108,6 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
                     keys->length = key_start;
                 }
                 w->paging->key_ends[p] = keys->length;
-            }
-            TRY(literal(w, "<section data-page=\""));
-            TRY(integer(w, p));
-            TRY(literal(w, "\" data-resource=\""));
-            TRY(integer(w, v->resource_namespace));
-            TRY(literal(w, "\" data-source-page=\""));
-            TRY(integer(w, v->page_boxes[p].source_page ? 1 : 0));
-            TRY(literal(w, "\" data-lines=\""));
-            TRY(integer(w, page->line_count));
-            TRY(literal(w, "\" data-measure=\""));
-            TRY(signed_integer(w, v->page_boxes[p].paper_width));
-            TRY(literal(w, "\" data-extent=\""));
-            TRY(signed_integer(w, v->page_boxes[p].paper_height));
-            TRY(literal(w, "\" data-overfull=\""));
-            TRY(integer(w, page->overfull ? 1 : 0));
-            TRY(literal(w, "\""));
-            TRY(spread_attributes(w, p));
-            if (w->order && same && old->frames)
-            {
-                TRY(append(w, (const char *)old->frames, old->frames_length));
-            }
-            else if (w->order)
-            {
-                const size_t frames_start = w->bytes.length;
-                TRY(frame_runs(w, v, fonts, page, p, next_rule));
-                TRY(frame_paints(w, p, next_graphic));
-                if (w->paging && w->paging->frames)
-                {
-                    TRY(litryn_vector_append(w->paging->frames,
-                                             (const unsigned char *)w->bytes.data + frames_start,
-                                             w->bytes.length - frames_start));
-                }
-            }
-            if (w->paging && w->paging->frames_ends)
-            {
-                w->paging->frames_ends[p] = w->paging->frames->length;
-            }
-            TRY(literal(w, ">"));
-            if (w->paging)
-            {
-                w->paging->spans[2 * p] = w->bytes.length;
                 if (same)
                 {
                     if (!refer)
@@ -4186,7 +3152,6 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
         size_t run_end = page->first_glyph;
         const bool runs = w->limits.glyph_runs && !proof;
         w->clip_ordinal = w->mask_ordinal = w->gradient_ordinal = 0;
-        TRY(svg_mask_regions(w, v, p, next_graphic));
         if (v->page_boxes[p].source_page)
         {
             TRY(literal(w, "<rect class=\"paper\" x=\"0\" y=\"0\" width=\""));
@@ -4266,17 +3231,17 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
             TRY(integer(w, cluster.logical_start - bases[2]));
             TRY(literal(w, " "));
             TRY(integer(w, cluster.logical_length));
-            int64_t axis[2], shear[2];
-            TRY(paint_axes(&st, axis, shear));
-            const bool turned = axis[0] || axis[1];
+            const bool turned = litryn_text_draw_style_turned(&st);
             if (turned)
             {
-                /* A turned or leaning glyph's inline axis, and its block axis's shear where it has
-                 * one (LANGUAGE §6). */
+                /* A turned glyph's inline axis, and its block axis's shear where it has one
+                 * (STATUS "Text on a path"). */
+                int64_t shear[2];
+                litryn_text_draw_style_shear(&st, shear);
                 TRY(literal(w, " "));
-                TRY(signed_integer(w, axis[0]));
+                TRY(signed_integer(w, st.axes[0]));
                 TRY(literal(w, " "));
-                TRY(signed_integer(w, axis[1]));
+                TRY(signed_integer(w, st.axes[1]));
                 if (shear[0] || shear[1])
                 {
                     TRY(literal(w, " "));
@@ -4312,7 +3277,7 @@ static litryn_result emit(writer *w, const litryn_text_display_view *v, hb_font_
             }
             if (st.gradient)
             {
-                /* Gradient text (LANGUAGE §5): the glyph's place, unfilled, then its outline in
+                /* Gradient text (LANGUAGE_12 §5): the glyph's place, unfilled, then its outline in
                  * page coordinates filled with its frame's span of the gradient, defined once a
                  * page (a gradient in user space under the glyph's own matrix would be the
                  * glyph's). */
@@ -4383,7 +3348,7 @@ static litryn_result pdf_object(writer *w, size_t *offsets, size_t id)
 
 static litryn_result pdf_text_string(writer *w, const unsigned char *text, size_t length);
 
-/* /PageLabels (LANGUAGE §7): a range wherever the style or prefix changes or the count does not
+/* /PageLabels (LANGUAGE_12 §7): a range wherever the style or prefix changes or the count does not
  * go on by one; nothing when every page is numbered 1, 2, 3, ... */
 static litryn_result page_labels(writer *w, const litryn_text_svg_page_label *labels, size_t count)
 {
@@ -4417,7 +3382,9 @@ static litryn_result page_labels(writer *w, const litryn_text_svg_page_label *la
             const char style[] = {'/', 'S', ' ', '/', l->style, ' ', 0};
             TRY(literal(w, style));
         }
-        const size_t prefix = l->style == 'P' ? l->length : l->prefix_length;
+        const char *end = memchr(l->label, 0, sizeof(l->label));
+        const size_t whole = end ? (size_t)(end - l->label) : sizeof(l->label);
+        const size_t prefix = l->style == 'P' ? whole : l->prefix_length;
         if (prefix)
         {
             TRY(literal(w, "/P "));
@@ -4468,212 +3435,101 @@ static litryn_result pdf_stream_end(writer *w, size_t *offsets, size_t length_id
     return literal(w, "\nendobj\n");
 }
 
-/* ---- Generated streams (OUTPUT, "PDF output size") ----
- * Each stream the writer makes itself (page contents, forms, glyph outlines, the text layer's
- * procedure and ToUnicode maps, embedded profiles, MathML) is written whole into the body, then
- * compressed by the in-tree deflate (deflate.h) and written with /FlateDecode when that is
- * smaller, as it is otherwise; image samples stream through the same compressor. What is already
- * compressed (a JPEG, a PNG's zlib stream or iCCP, a placed PDF page's streams) is never
- * recompressed. limits.uncompressed writes each generated stream as it is, and image samples in
- * stored blocks. */
-
-static void pdf_deflater_release(writer *w)
+/* The stored compressor (litryn_text_svg_stored): blocks of 65,535 bytes, the last shorter. */
+typedef struct stored_stream
 {
-    if (w->deflate)
-    {
-        w->temporary_bytes -= w->deflate_bytes;
-        litryn_deflate_destroy(w->deflate);
-        w->deflate = NULL;
-        w->deflate_bytes = 0;
-    }
+    litryn_allocator allocator;
+    bool started;
+    uint32_t sum[2]; /* Adler-32's two sums. */
+    size_t fill;
+    unsigned char block[5 + 65535]; /* Its header, then its bytes. */
+} stored_stream;
+
+static litryn_result stored_begin(void *context, litryn_allocator allocator, void **stream)
+{
+    (void)context;
+    stored_stream *z = NULL;
+    TRY(litryn_allocate(allocator, sizeof(*z), _Alignof(stored_stream), (void **)&z));
+    z->allocator = allocator;
+    z->started = false;
+    z->sum[0] = 1;
+    z->sum[1] = 0;
+    z->fill = 0;
+    *stream = z;
+    return LITRYN_OK;
 }
 
-/* The shared compressor for a stream of `length` bytes, charged to the storage budget: made at
- * first use for that stream, and made again, larger, between streams when one is longer than it
- * takes (what it makes does not depend on its size, deflate.h). */
-static litryn_result pdf_deflater(writer *w, litryn_u64 length)
+static litryn_result stored_block(stored_stream *z, bool last, litryn_text_svg_sink sink,
+                                  void *context)
 {
-    const size_t longest = length < SIZE_MAX ? (size_t)length : SIZE_MAX;
-    if (w->deflate && litryn_deflate_longest(w->deflate) >= longest)
+    const unsigned length = (unsigned)z->fill;
+    z->block[0] = last ? 1 : 0;
+    z->block[1] = (unsigned char)(length & 0xff);
+    z->block[2] = (unsigned char)(length >> 8);
+    z->block[3] = (unsigned char)(~length & 0xff);
+    z->block[4] = (unsigned char)((~length >> 8) & 0xff);
+    z->fill = 0;
+    return sink(context, z->block, 5 + length);
+}
+
+static litryn_result stored_write(void *stream, const unsigned char *bytes, size_t count, bool last,
+                                  litryn_text_svg_sink sink, void *context)
+{
+    stored_stream *z = stream;
+    if (!z->started)
+    {
+        /* CMF 0x78 (deflate, a 32 KiB window), FLG 0x01 (fastest, no dictionary, check bits). */
+        static const unsigned char header[2] = {0x78, 0x01};
+        TRY(sink(context, header, 2));
+        z->started = true;
+    }
+    while (count)
+    {
+        if (z->fill == 65535)
+        {
+            TRY(stored_block(z, false, sink, context));
+        }
+        const size_t take = count < 65535 - z->fill ? count : 65535 - z->fill;
+        memcpy(z->block + 5 + z->fill, bytes, take);
+        for (size_t i = 0; i < take; ++i)
+        {
+            z->sum[0] = (z->sum[0] + bytes[i]) % 65521u;
+            z->sum[1] = (z->sum[1] + z->sum[0]) % 65521u;
+        }
+        z->fill += take;
+        bytes += take;
+        count -= take;
+    }
+    if (!last)
     {
         return LITRYN_OK;
     }
-    pdf_deflater_release(w);
-    const litryn_deflate_mode mode =
-        w->limits.uncompressed ? LITRYN_DEFLATE_STORE : LITRYN_DEFLATE_COMPRESS;
-    const size_t bytes = litryn_deflate_bytes(mode, longest);
-    if (w->temporary_bytes > w->limits.storage_bytes ||
-        w->bytes.capacity > w->limits.storage_bytes - w->temporary_bytes ||
-        bytes > w->limits.storage_bytes - w->temporary_bytes - w->bytes.capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_deflate_create(w->bytes.allocator, mode, longest, &w->deflate));
-    w->deflate_bytes = bytes;
-    w->temporary_bytes += bytes;
-    if (w->temporary_bytes + w->bytes.capacity > w->work.peak_bytes)
-    {
-        w->work.peak_bytes = w->temporary_bytes + w->bytes.capacity;
-    }
-    return LITRYN_OK;
+    TRY(stored_block(z, true, sink, context));
+    const uint32_t adler = z->sum[1] << 16 | z->sum[0];
+    const unsigned char check[4] = {(unsigned char)(adler >> 24), (unsigned char)(adler >> 16),
+                                    (unsigned char)(adler >> 8), (unsigned char)adler};
+    return sink(context, check, 4);
 }
 
-/* A parked vector takes the writer's place, its capacity charged as pdf_swap_stream's is. */
-static void pdf_swap_vector(writer *w, litryn_vector *parked)
+static void stored_end(void *stream)
 {
-    const litryn_vector held = w->bytes;
-    w->bytes = *parked;
-    *parked = held;
-    w->temporary_bytes += held.capacity;
-    w->temporary_bytes -= w->bytes.capacity;
+    stored_stream *z = stream;
+    if (z)
+    {
+        litryn_deallocate(z->allocator, z, sizeof(*z), _Alignof(stored_stream));
+    }
 }
 
-static void pdf_streams_release(writer *w)
-{
-    if (w->body_open)
-    {
-        pdf_swap_vector(w, &w->body);
-        w->body_open = false;
-    }
-    w->staging = false;
-    w->temporary_bytes -= w->body.capacity + w->deflated.capacity;
-    litryn_vector_destroy(&w->body);
-    litryn_vector_destroy(&w->deflated);
-    pdf_deflater_release(w);
-}
-
-/* Compressed bytes into the deflated vector, until they would be no smaller than the stream. */
-typedef struct pdf_squeeze
-{
-    writer *w;
-    size_t limit;
-    bool larger;
-} pdf_squeeze;
-
-static litryn_result pdf_squeeze_sink(void *context, const unsigned char *bytes, size_t count)
-{
-    pdf_squeeze *q = context;
-    if (count >= q->limit - q->w->bytes.length)
-    {
-        q->larger = true;
-        return LITRYN_ERROR_LIMIT;
-    }
-    return append(q->w, (const char *)bytes, count);
-}
-
-/* A generated stream's data, after its dictionary's other entries: /Filter when it compresses,
- * /Length (a reference to object length_id, or written in place when length_id is zero), the
- * data, and its length object. */
-static litryn_result pdf_generated(writer *w, size_t *offsets, size_t length_id,
-                                   const unsigned char *data, size_t count)
-{
-    static const char filter[] = "/Filter /FlateDecode ";
-    bool compressed = false;
-    if (!w->limits.uncompressed && count > sizeof(filter) - 1)
-    {
-        TRY(pdf_deflater(w, count));
-        w->deflated.length = 0;
-        pdf_swap_vector(w, &w->deflated);
-        w->staging = true;
-        pdf_squeeze q = {w, count - (sizeof(filter) - 1), false};
-        const litryn_result made =
-            litryn_deflate_write(w->deflate, data, count, true, pdf_squeeze_sink, &q);
-        w->staging = false;
-        pdf_swap_vector(w, &w->deflated);
-        if (made != LITRYN_OK && !q.larger)
-        {
-            return made;
-        }
-        compressed = made == LITRYN_OK;
-    }
-    const unsigned char *bytes = compressed ? w->deflated.data : data;
-    const size_t length = compressed ? w->deflated.length : count;
-    TRY(literal(w, compressed ? filter : ""));
-    TRY(literal(w, "/Length "));
-    if (length_id)
-    {
-        TRY(pdf_reference(w, length_id));
-    }
-    else
-    {
-        TRY(integer(w, length));
-        TRY(literal(w, " "));
-    }
-    TRY(literal(w, ">>\nstream\n"));
-    TRY(append(w, (const char *)bytes, length));
-    TRY(literal(w, "\nendstream\nendobj\n"));
-    if (length_id)
-    {
-        TRY(pdf_object(w, offsets, length_id));
-        TRY(integer(w, length));
-        TRY(literal(w, "\nendobj\n"));
-    }
-    return LITRYN_OK;
-}
-
-/* A generated stream's data is written into the body from here until pdf_body_end, which writes
- * it at the end of the dictionary written so far (pdf_generated). */
-static litryn_result pdf_body_begin(writer *w)
-{
-    if (w->body_open)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    w->body.length = 0;
-    pdf_swap_vector(w, &w->body);
-    w->body_open = w->staging = true;
-    return LITRYN_OK;
-}
-
-/* The generated stream set aside in w->body, for a dictionary that depends on it (a form's
- * /BBox) to be written before pdf_generated writes it. */
-static litryn_result pdf_body_hold(writer *w)
-{
-    if (!w->body_open || w->stream_depth)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    pdf_swap_vector(w, &w->body);
-    w->body_open = w->staging = false;
-    return LITRYN_OK;
-}
-
-static litryn_result pdf_body_end(writer *w, size_t *offsets, size_t length_id)
-{
-    TRY(pdf_body_hold(w));
-    return pdf_generated(w, offsets, length_id, w->body.data, w->body.length);
-}
-
-/* A form's /BBox: `box` (x0 y0 x1 y1) grown by `reach` on every side and rounded outward to whole
- * multiples of 1/grid; [0 0 0 0] for the empty box, which paints nothing. A reader clips to it in
- * device space (pdf.js does), so it stays near the form's own size at any zoom; `reach` holds
- * room past the ink, an em around a glyph and FORM_ROOM around page-space paint, so that an
- * antialiased clip edge shares no pixel with ink at any legible size and the clip changes no
- * pixel. */
-static litryn_result pdf_bbox(writer *w, const double box[4], double reach, double grid)
-{
-    TRY(literal(w, "/BBox ["));
-    if (!(box[0] <= box[2] && box[1] <= box[3]))
-    {
-        return literal(w, "0 0 0 0] ");
-    }
-    const double edges[] = {
-        floor((box[0] - reach) * grid) / grid, floor((box[1] - reach) * grid) / grid,
-        ceil((box[2] + reach) * grid) / grid, ceil((box[3] + reach) * grid) / grid};
-    for (size_t k = 0; k < 4; ++k)
-    {
-        TRY(number(w, edges[k]));
-        TRY(literal(w, k < 3 ? " " : "] "));
-    }
-    return LITRYN_OK;
-}
+const litryn_text_svg_deflate litryn_text_svg_stored = {stored_begin, stored_write, stored_end,
+                                                        NULL};
 
 /* One zlib stream of a PDF image's samples (/FlateDecode), written into the output as it is
- * made by the shared compressor. */
+ * made: by the compressor the caller lends (limits.deflate), or else stored. */
 typedef struct pdf_zstream
 {
     writer *w;
-    bool finished;
+    const litryn_text_svg_deflate *d;
+    void *state;
 } pdf_zstream;
 
 static litryn_result pdf_sink(void *context, const unsigned char *bytes, size_t count)
@@ -4681,35 +3537,71 @@ static litryn_result pdf_sink(void *context, const unsigned char *bytes, size_t 
     return append(context, (const char *)bytes, count);
 }
 
-/* `length`: the stream's bytes in all. */
-static litryn_result pdf_zstream_begin(writer *w, pdf_zstream *z, litryn_u64 length)
+static litryn_result pdf_zstream_begin(writer *w, pdf_zstream *z)
 {
-    *z = (pdf_zstream){w, false};
-    return pdf_deflater(w, length);
+    *z = (pdf_zstream){w, w->limits.deflate ? w->limits.deflate : &litryn_text_svg_stored, NULL};
+    return z->d->begin(z->d->context, w->bytes.allocator, &z->state);
 }
 
 static litryn_result pdf_zstream_write(pdf_zstream *z, const unsigned char *bytes, size_t count,
                                        bool last)
 {
-    const litryn_result r = litryn_deflate_write(z->w->deflate, bytes, count, last, pdf_sink, z->w);
-    z->finished = last || r != LITRYN_OK;
-    return r;
+    return z->d->write(z->state, bytes, count, last, pdf_sink, z->w);
 }
 
-/* A stream left unfinished (its rows failed) is abandoned, so the next begins afresh. */
 static void pdf_zstream_end(pdf_zstream *z)
 {
-    if (!z->finished && z->w->deflate)
+    if (z->state)
     {
-        litryn_deflate_abandon(z->w->deflate);
+        z->d->end(z->state);
+    }
+    z->state = NULL;
+}
+
+/* PNG's five row filters (PNG 9.2) on `row` against the row above, `bpp` bytes a pixel: the one
+ * whose bytes, read as signed, sum smallest in magnitude (PNG's own heuristic), written to `out`
+ * after its type byte. */
+static unsigned char paeth(unsigned char a, unsigned char b, unsigned char c)
+{
+    const int p = (int)a + b - c;
+    const int pa = p > a ? p - a : a - p, pb = p > b ? p - b : b - p, pc = p > c ? p - c : c - p;
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+static void filter_row(const unsigned char *row, const unsigned char *above, size_t length,
+                       size_t bpp, unsigned char *trial, unsigned char *out)
+{
+    uint64_t best = UINT64_MAX;
+    for (unsigned type = 0; type < 5; ++type)
+    {
+        uint64_t sum = 0;
+        trial[0] = (unsigned char)type;
+        for (size_t i = 0; i < length; ++i)
+        {
+            const unsigned char a = i >= bpp ? row[i - bpp] : 0;
+            const unsigned char b = above[i];
+            const unsigned char c = i >= bpp ? above[i - bpp] : 0;
+            const unsigned char predicted = type == 0   ? 0
+                                            : type == 1 ? a
+                                            : type == 2 ? b
+                                            : type == 3 ? (unsigned char)((a + b) / 2)
+                                                        : paeth(a, b, c);
+            const unsigned char v = (unsigned char)(row[i] - predicted);
+            trial[i + 1] = v;
+            sum += v < 128 ? v : 256u - v;
+        }
+        if (sum < best)
+        {
+            best = sum;
+            memcpy(out, trial, length + 1);
+        }
     }
 }
 
 /* One plane of a decoded picture as a zlib stream of filtered rows (/Predictor 15): its colour,
- * `channels` (1 or 3) of each RGBA pixel's first, or its alpha; or, with `paint`, that colour in
- * every pixel (an effect's, whose pixels are not decoded). Rows are made one at a time. */
+ * `channels` (1 or 3) of each RGBA pixel's first, or its alpha. Rows are made one at a time. */
 static litryn_result pdf_plane(writer *w, const litryn_text_svg_image *im, size_t channels,
-                               bool alpha, const unsigned char *paint)
+                               bool alpha)
 {
     if (!im->width || channels > (SIZE_MAX / 4 - 4) / im->width)
     {
@@ -4732,17 +3624,13 @@ static litryn_result pdf_plane(writer *w, const litryn_text_svg_image *im, size_
                   *out = trial + length + 1;
     memset(above, 0, length);
     pdf_zstream z;
-    litryn_result r = pdf_zstream_begin(w, &z, ((litryn_u64)length + 1) * im->height);
+    litryn_result r = pdf_zstream_begin(w, &z);
     for (size_t y = 0; r == LITRYN_OK && y < im->height; ++y)
     {
-        const unsigned char *pixel = paint ? NULL : im->rgba + y * (size_t)im->width * 4;
+        const unsigned char *pixel = im->rgba + y * (size_t)im->width * 4;
         for (size_t x = 0; x < im->width; ++x)
         {
-            if (paint)
-            {
-                memcpy(row + x * channels, paint, channels);
-            }
-            else if (alpha)
+            if (alpha)
             {
                 row[x] = pixel[x * 4 + 3];
             }
@@ -4751,7 +3639,7 @@ static litryn_result pdf_plane(writer *w, const litryn_text_svg_image *im, size_
                 memcpy(row + x * channels, pixel + x * 4, channels);
             }
         }
-        litryn_png_filter_row(row, above, length, channels, trial, out);
+        filter_row(row, above, length, channels, trial, out);
         r = pdf_zstream_write(&z, out, length + 1, y + 1 == im->height);
         unsigned char *swap = above;
         above = row;
@@ -4809,7 +3697,7 @@ static litryn_result tiff_plane_row(void *user, uint32_t y, const unsigned char 
             }
         }
     }
-    litryn_png_filter_row(p->row, p->above, p->length, p->bpp, p->trial, p->out);
+    filter_row(p->row, p->above, p->length, p->bpp, p->trial, p->out);
     unsigned char *swap = p->above;
     p->above = p->row;
     p->row = swap;
@@ -4840,7 +3728,7 @@ static litryn_result pdf_tiff_plane(writer *w, const litryn_text_svg_image *im,
     p.trial = p.row + p.length + 1;
     p.out = p.trial + p.length + 1;
     memset(p.above, 0, p.length);
-    litryn_result r = pdf_zstream_begin(w, &p.z, ((litryn_u64)p.length + 1) * h->height);
+    litryn_result r = pdf_zstream_begin(w, &p.z);
     size_t peak = 0;
     if (r == LITRYN_OK)
     {
@@ -4972,51 +3860,45 @@ static litryn_result pdf_image_space(writer *w, const litryn_image_colour *colou
 }
 
 /* An image's embedded ICC profile as a stream at object `id`, its length at id + 1: a JPEG's APP2
- * parts joined and a TIFF's tag, generated streams; a PNG's iCCP zlib stream as it is
- * (/FlateDecode); N its samples' components. */
+ * parts joined, a PNG's iCCP zlib stream as it is (/FlateDecode), a TIFF's tag as it is; N its
+ * samples' components. */
 static litryn_result pdf_image_profile(writer *w, size_t *offsets, size_t id,
                                        const litryn_text_svg_image *im)
 {
     TRY(pdf_object(w, offsets, id));
     TRY(literal(w, "<< /N "));
     TRY(integer(w, im->colour.components));
+    TRY(literal(w, im->colour.deflated ? " /Filter /FlateDecode /Length " : " /Length "));
+    TRY(pdf_reference(w, id + 1));
+    TRY(literal(w, ">>\nstream\n"));
+    const size_t start = w->bytes.length;
     if (im->colour.deflated || im->format == LITRYN_TEXT_SVG_TIFF)
     {
         if (im->colour.offset > im->bytes || im->colour.length > im->bytes - im->colour.offset)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (!im->colour.deflated)
-        {
-            TRY(literal(w, " "));
-            return pdf_generated(w, offsets, id + 1, im->encoded + im->colour.offset,
-                                 im->colour.length);
-        }
-        TRY(literal(w, " /Filter /FlateDecode /Length "));
-        TRY(pdf_reference(w, id + 1));
-        TRY(literal(w, ">>\nstream\n"));
-        const size_t start = w->bytes.length;
         TRY(append(w, (const char *)im->encoded + im->colour.offset, im->colour.length));
-        return pdf_stream_end(w, offsets, id + 1, start);
     }
-    /* The parts joined, through the size the profile's header states (a part's padding after it
-     * is not the profile's). */
-    litryn_icc_parts parts;
-    TRY(litryn_jpeg_profile_parts(im->encoded, im->bytes, &parts));
-    TRY(literal(w, " "));
-    TRY(pdf_body_begin(w));
-    size_t left = im->colour.profile_bytes;
-    for (unsigned k = 0; k < parts.count && left; ++k)
+    else
     {
-        const size_t take = parts.lengths[k] < left ? parts.lengths[k] : left;
-        TRY(append(w, (const char *)parts.bytes[k], take));
-        left -= take;
+        /* The parts joined, through the size the profile's header states (a part's padding
+         * after it is not the profile's). */
+        litryn_icc_parts parts;
+        TRY(litryn_jpeg_profile_parts(im->encoded, im->bytes, &parts));
+        size_t left = im->colour.profile_bytes;
+        for (unsigned k = 0; k < parts.count && left; ++k)
+        {
+            const size_t take = parts.lengths[k] < left ? parts.lengths[k] : left;
+            TRY(append(w, (const char *)parts.bytes[k], take));
+            left -= take;
+        }
+        if (left)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
-    if (left)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    return pdf_body_end(w, offsets, id + 1);
+    return pdf_stream_end(w, offsets, id + 1, start);
 }
 
 /* A PNG's gAMA (and cHRM) as a /CalGray or /CalRGB space: its white point, its decoding exponent
@@ -5080,16 +3962,6 @@ static litryn_result pdf_numbers(writer *w, const double *values, size_t count)
     return LITRYN_OK;
 }
 
-/* A path's points, x y pairs, each widening a form's gathered box (bound). */
-static litryn_result pdf_points(writer *w, const double *values, size_t count)
-{
-    for (size_t i = 0; i + 1 < count; i += 2)
-    {
-        bound(w, values[i], values[i + 1]);
-    }
-    return pdf_numbers(w, values, count);
-}
-
 static litryn_result pdf_path(writer *w, const litryn_path_segment *path, size_t count, int64_t dx,
                               int64_t dy)
 {
@@ -5111,7 +3983,7 @@ static litryn_result pdf_path(writer *w, const litryn_path_segment *path, size_t
             case LITRYN_PATH_LINE:
             {
                 const double point[] = {xs[0], ys[0]};
-                TRY(pdf_points(w, point, 2));
+                TRY(pdf_numbers(w, point, 2));
                 TRY(literal(w, s->verb == LITRYN_PATH_MOVE ? "m " : "l "));
                 x = xs[0];
                 y = ys[0];
@@ -5126,7 +3998,7 @@ static litryn_result pdf_path(writer *w, const litryn_path_segment *path, size_t
                                         ys[1] + 2.0 / 3.0 * (ys[0] - ys[1]),
                                         xs[1],
                                         ys[1]};
-                TRY(pdf_points(w, curve, 6));
+                TRY(pdf_numbers(w, curve, 6));
                 TRY(literal(w, "c "));
                 x = xs[1];
                 y = ys[1];
@@ -5135,7 +4007,7 @@ static litryn_result pdf_path(writer *w, const litryn_path_segment *path, size_t
             case LITRYN_PATH_CUBIC:
             {
                 const double curve[] = {xs[0], ys[0], xs[1], ys[1], xs[2], ys[2]};
-                TRY(pdf_points(w, curve, 6));
+                TRY(pdf_numbers(w, curve, 6));
                 TRY(literal(w, "c "));
                 x = xs[2];
                 y = ys[2];
@@ -5233,19 +4105,7 @@ static litryn_result pdf_operation(writer *w, const litryn_text_svg_graphic *g, 
 
 static size_t pdf_mark_of(const writer *w, size_t tag);
 
-static size_t pdf_span_at(const writer *w, size_t display, size_t logical);
-
 static bool pdf_scope_hidden(const writer *w, size_t scope);
-
-/* An element whose own content is text: a Figure inside one is an object in its line, read
- * among its text by its key. */
-static bool pdf_text_role(litryn_text_svg_role role)
-{
-    return role == LITRYN_TEXT_SVG_ROLE_P || role == LITRYN_TEXT_SVG_ROLE_H ||
-           role == LITRYN_TEXT_SVG_ROLE_CAPTION || role == LITRYN_TEXT_SVG_ROLE_CODE ||
-           role == LITRYN_TEXT_SVG_ROLE_LINK || role == LITRYN_TEXT_SVG_ROLE_SPAN ||
-           role == LITRYN_TEXT_SVG_ROLE_LBL;
-}
 
 static const char *const pdf_roles[] = {
     "P",       "H",    "L",    "LI",         "Lbl",     "LBody", "Figure",
@@ -5296,15 +4156,9 @@ static litryn_result pdf_mark_content(writer *w, size_t tag, size_t key)
 }
 
 /* Fill the current path with graphic `index`'s shading, `/shN` in the shared resources. */
-static litryn_result pdf_shading_map(writer *w, const litryn_text_svg_graphic *g,
-                                     const char *before, const char *after);
-
-static litryn_result pdf_shade(writer *w, const litryn_text_svg_graphic *g, size_t index,
-                               bool even_odd)
+static litryn_result pdf_shade(writer *w, size_t index, bool even_odd)
 {
-    TRY(literal(w, even_odd ? "W* n " : "W n "));
-    TRY(pdf_shading_map(w, g, "", "cm "));
-    TRY(literal(w, "/sh"));
+    TRY(literal(w, even_odd ? "W* n /sh" : "W n /sh"));
     TRY(integer(w, index));
     return literal(w, " sh\n");
 }
@@ -5312,38 +4166,35 @@ static litryn_result pdf_shade(writer *w, const litryn_text_svg_graphic *g, size
 /* A gradient's colour function over [0, 1]: its stops' segments, the colour held before the
  * first stop and after the last, a segment of no width left out; one segment is a FunctionType 2,
  * more a FunctionType 3 stitching them. */
-/* Point `i` of a gradient's colour function (pdf_gradient_function): its stops, the first held
- * from 0 when it starts later (`lead`) and the last held to 1 when it ends sooner; *at where. */
-static const litryn_gradient_stop *function_stop(const litryn_text_svg_gradient *g, bool lead,
-                                                 size_t i, double *at)
-{
-    if (lead && i == 0)
-    {
-        *at = 0;
-        return &g->stops[0];
-    }
-    i -= lead;
-    if (i == g->count)
-    {
-        *at = 1;
-        return &g->stops[g->count - 1];
-    }
-    *at = gradient_at(g, i);
-    return &g->stops[i];
-}
-
 static litryn_result pdf_gradient_function(writer *w, const litryn_text_svg_gradient *gradient)
 {
-    const bool lead = gradient_at(gradient, 0) > 0;
-    const size_t count = gradient->count + lead + (gradient_at(gradient, gradient->count - 1) < 1);
-    size_t segments = 0;
-    double before = 0;
-    double at = 0;
-    (void)function_stop(gradient, lead, 0, &before);
-    for (size_t i = 1; i < count; ++i, before = at)
+    double at[LITRYN_TEXT_SVG_GRADIENT_STOPS + 2];
+    const unsigned *rgb[LITRYN_TEXT_SVG_GRADIENT_STOPS + 2];
+    const litryn_ink *ink[LITRYN_TEXT_SVG_GRADIENT_STOPS + 2];
+    size_t count = 0;
+    if (gradient_at(gradient, 0) > 0)
     {
-        (void)function_stop(gradient, lead, i, &at);
-        segments += at > before;
+        at[count] = 0;
+        ink[count] = &gradient->ink[0];
+        rgb[count++] = gradient->rgb[0];
+    }
+    for (size_t i = 0; i < gradient->count; ++i)
+    {
+        at[count] = gradient_at(gradient, i);
+        ink[count] = &gradient->ink[i];
+        rgb[count++] = gradient->rgb[i];
+    }
+    if (at[count - 1] < 1)
+    {
+        at[count] = 1;
+        ink[count] = ink[count - 1];
+        rgb[count] = rgb[count - 1];
+        ++count;
+    }
+    size_t segments = 0;
+    for (size_t i = 1; i < count; ++i)
+    {
+        segments += at[i] > at[i - 1];
     }
     if (segments > 1)
     {
@@ -5351,20 +4202,16 @@ static litryn_result pdf_gradient_function(writer *w, const litryn_text_svg_grad
     }
     for (size_t i = 1; i < count; ++i)
     {
-        const litryn_gradient_stop *a = function_stop(gradient, lead, i - 1, &before);
-        const litryn_gradient_stop *b = function_stop(gradient, lead, i, &at);
-        if (!(at > before))
+        if (!(at[i] > at[i - 1]))
         {
             continue;
         }
-        const double from[] = {stop_channel(a, 0) / 255.0, stop_channel(a, 1) / 255.0,
-                               stop_channel(a, 2) / 255.0};
-        const double to[] = {stop_channel(b, 0) / 255.0, stop_channel(b, 1) / 255.0,
-                             stop_channel(b, 2) / 255.0};
+        const double from[] = {rgb[i - 1][0] / 255.0, rgb[i - 1][1] / 255.0, rgb[i - 1][2] / 255.0};
+        const double to[] = {rgb[i][0] / 255.0, rgb[i][1] / 255.0, rgb[i][2] / 255.0};
         TRY(literal(w, "<< /FunctionType 2 /Domain [0 1] /C0 ["));
-        TRY(b->ink.space ? ink_components(w, &a->ink) : pdf_numbers(w, from, 3));
+        TRY(ink[i]->space ? ink_components(w, ink[i - 1]) : pdf_numbers(w, from, 3));
         TRY(literal(w, "] /C1 ["));
-        TRY(b->ink.space ? ink_components(w, &b->ink) : pdf_numbers(w, to, 3));
+        TRY(ink[i]->space ? ink_components(w, ink[i]) : pdf_numbers(w, to, 3));
         TRY(literal(w, "] /N 1 >> "));
     }
     if (segments > 1)
@@ -5373,11 +4220,9 @@ static litryn_result pdf_gradient_function(writer *w, const litryn_text_svg_grad
         size_t seen = 0;
         for (size_t i = 1; i < count; ++i)
         {
-            (void)function_stop(gradient, lead, i - 1, &before);
-            (void)function_stop(gradient, lead, i, &at);
-            if (at > before && ++seen < segments)
+            if (at[i] > at[i - 1] && ++seen < segments)
             {
-                TRY(number(w, at));
+                TRY(number(w, at[i]));
                 TRY(literal(w, " "));
             }
         }
@@ -5393,49 +4238,17 @@ static litryn_result pdf_gradient_function(writer *w, const litryn_text_svg_grad
 
 static litryn_result pdf_color_space(writer *w, const litryn_ink *ink);
 
-/* Whether a graphic's shading is an ellipse: a radial one written about the unit circle, which
- * the map (pdf_shading_map) takes onto it, since a radial shading's circles stay circles. */
-static bool pdf_elliptic(const litryn_text_svg_graphic *g)
-{
-    double geometry[6];
-    gradient_geometry(g, geometry);
-    return g->gradient.radial && !radial_round(geometry);
-}
-
-/* An elliptic shading's map between `before` and `after` (`cm`, or a pattern's /Matrix), nothing
- * for any other. */
-static litryn_result pdf_shading_map(writer *w, const litryn_text_svg_graphic *g,
-                                     const char *before, const char *after)
-{
-    if (!pdf_elliptic(g))
-    {
-        return LITRYN_OK;
-    }
-    double geometry[6];
-    gradient_geometry(g, geometry);
-    const double map[6] = {geometry[2], geometry[3], geometry[4],
-                           geometry[5], geometry[0], geometry[1]};
-    TRY(literal(w, before));
-    TRY(pdf_numbers(w, map, 6));
-    return literal(w, after);
-}
-
 /* A graphic's shading dictionary, in the page's inches: axial along its angle, or radial from its
- * centre, extended past both ends; an ellipse about the unit circle, mapped where it paints. */
+ * centre, extended past both ends. */
 static litryn_result pdf_shading_dictionary(writer *w, const litryn_text_svg_graphic *g)
 {
-    double geometry[6];
+    double geometry[4];
     gradient_geometry(g, geometry);
     TRY(literal(w, g->gradient.radial ? "<< /ShadingType 3 /ColorSpace "
                                       : "<< /ShadingType 2 /ColorSpace "));
-    TRY(pdf_color_space(w, &g->gradient.stops[0].ink));
+    TRY(pdf_color_space(w, &g->gradient.ink[0]));
     TRY(literal(w, " /Coords ["));
-    if (g->gradient.radial && !radial_round(geometry))
-    {
-        static const double unit[] = {0, 0, 0, 0, 0, 1};
-        TRY(pdf_numbers(w, unit, 6));
-    }
-    else if (g->gradient.radial)
+    if (g->gradient.radial)
     {
         const double coords[] = {geometry[0], geometry[1], 0,
                                  geometry[0], geometry[1], geometry[2]};
@@ -5459,7 +4272,7 @@ static litryn_result pdf_shading(writer *w, const litryn_text_svg_graphic *g, si
     return pdf_shading_dictionary(w, g);
 }
 
-/* Whether a record strokes in a gradient (LANGUAGE §5): a line's, or an outline's stroke. */
+/* Whether a record strokes in a gradient (LANGUAGE_12 §5): a line's, or an outline's stroke. */
 static bool gradient_stroke(const litryn_text_svg_graphic *g)
 {
     return g->op == LITRYN_TEXT_SVG_PAINT && g->gradient.count && (g->line || g->outlined) &&
@@ -5468,60 +4281,38 @@ static bool gradient_stroke(const litryn_text_svg_graphic *g)
 
 static litryn_result pdf_stroke(writer *w, const litryn_text_svg_graphic *g, bool outline);
 
-/* How far a stroke's paint reaches past its path (pdf_stroke): half its width, times the miter
- * limit where an outline's joins are mitred and the square root of two at a square cap's
- * corners; no dash reaches farther. */
-static double stroke_reach(const litryn_text_svg_graphic *g)
-{
-    const double half = (double)(g->align ? 2 * g->stroke : g->stroke) / 4294967296.0 / 2;
-    double times = g->cap == 2 ? sqrt(2.0) : 1;
-    if (!g->line && !g->join)
-    {
-        const double limit = g->miter ? (double)g->miter / 4294967296.0 : 4;
-        times = limit > times ? limit : times;
-    }
-    return half * times;
-}
-
 /* A gradient stroke's form, object `id` and its length `id + 1`: its stroke painted in a shading
- * pattern, its box the path's control box widened by the stroke's reach and FORM_ROOM
- * (pdf_bbox). A pattern's space is its content stream's, and a form's is the user space where it
- * is drawn, so the pattern paints the stroke exactly where a fill's shading would paint that box,
+ * pattern. A pattern's space is its content stream's, and a form's is the user space where it is
+ * drawn, so the pattern paints the stroke exactly where a fill's shading would paint that box,
  * inside any scope, group or mask. */
 static litryn_result pdf_stroke_form(writer *w, size_t *offsets, size_t id,
                                      const litryn_text_svg_graphic *g)
 {
-    TRY(pdf_body_begin(w));
+    TRY(pdf_object(w, offsets, id));
+    TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 /BBox [-1000000 -1000000 "
+                   "1000000 1000000] /Resources << /Pattern << /p << /PatternType 2 /Shading "));
+    TRY(pdf_shading_dictionary(w, g));
+    TRY(literal(w, ">> >> >> /Length "));
+    TRY(pdf_reference(w, id + 1));
+    TRY(literal(w, ">>\nstream\n"));
+    const size_t start = w->bytes.length;
     TRY(literal(w, "/Pattern CS /p SCN\n"));
-    bound_begin(w);
-    litryn_result drawn = LITRYN_OK;
     if (g->line)
     {
         const double ends[] = {(double)g->left / 4294967296.0, (double)g->top / 4294967296.0,
                                (double)g->right / 4294967296.0, (double)g->bottom / 4294967296.0};
-        drawn = pdf_points(w, ends, 2);
-        drawn = drawn == LITRYN_OK ? literal(w, "m ") : drawn;
-        drawn = drawn == LITRYN_OK ? pdf_points(w, ends + 2, 2) : drawn;
-        drawn = drawn == LITRYN_OK ? literal(w, "l ") : drawn;
+        TRY(pdf_numbers(w, ends, 2));
+        TRY(literal(w, "m "));
+        TRY(pdf_numbers(w, ends + 2, 2));
+        TRY(literal(w, "l "));
     }
     else
     {
-        drawn = pdf_path(w, g->path ? g->path : g->outline,
-                         g->path ? g->path_count : g->outline_count, g->left, g->top);
+        TRY(pdf_path(w, g->path ? g->path : g->outline, g->path ? g->path_count : g->outline_count,
+                     g->left, g->top));
     }
-    w->bounding = false;
-    TRY(drawn);
     TRY(pdf_stroke(w, g, !g->line));
-    TRY(pdf_body_hold(w));
-    TRY(pdf_object(w, offsets, id));
-    TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 "));
-    TRY(pdf_bbox(w, w->bounds, stroke_reach(g) + FORM_ROOM, 1000));
-    TRY(literal(w, "/Resources << /Pattern << /p << /PatternType 2 "));
-    TRY(pdf_shading_map(w, g, "/Matrix [", "] "));
-    TRY(literal(w, "/Shading "));
-    TRY(pdf_shading_dictionary(w, g));
-    TRY(literal(w, ">> >> >> "));
-    TRY(pdf_generated(w, offsets, id + 1, w->body.data, w->body.length));
+    TRY(pdf_stream_end(w, offsets, id + 1, start));
     for (size_t k = 2; k < 4; ++k)
     {
         TRY(pdf_object(w, offsets, id + k));
@@ -5538,7 +4329,7 @@ static litryn_result pdf_stroke_do(writer *w, size_t index)
     return literal(w, " Do\n");
 }
 
-/* A stroke's width and line, then S (LANGUAGE §5): caps and joins as written (butt and mitred
+/* A stroke's width and line, then S (LANGUAGE_12 §5): caps and joins as written (butt and mitred
  * unless written), an outline's miter limit SVG's 4, and its dashes; an aligned stroke twice as
  * wide. */
 static litryn_result pdf_stroke(writer *w, const litryn_text_svg_graphic *g, bool outline)
@@ -5607,7 +4398,7 @@ static litryn_result pdf_color_space(writer *w, const litryn_ink *ink)
         case LITRYN_INK_CMYK:
             return pdf_cmyk_space(w);
         case LITRYN_INK_LAB:
-            return literal(w, "[/Lab << /WhitePoint [.9642 1 .8249] /Range [-128 127 -128 127] "
+            return literal(w, "[/Lab << /WhitePoint [0.9642 1 0.8249] /Range [-128 127 -128 127] "
                               ">>]");
         case LITRYN_INK_SPOT:
             if (!w->inks || ink->spot >= w->inks->spot_count)
@@ -5623,7 +4414,7 @@ static litryn_result pdf_color_space(writer *w, const litryn_ink *ink)
     }
 }
 
-/* The named colour spaces paint selects with cs (LANGUAGE §5): each spot ink, registration,
+/* The named colour spaces paint selects with cs (LANGUAGE_12 §5): each spot ink, registration,
  * Lab and the profile's CMYK, those the document has. */
 static litryn_result pdf_color_spaces(writer *w)
 {
@@ -5667,6 +4458,7 @@ static litryn_result pdf_color_spaces(writer *w)
  * paint record, text style and rule before any is written. */
 static litryn_result pdf_ink_use(writer *w, const litryn_text_display_view *v)
 {
+    const litryn_ink *seen[2 + LITRYN_TEXT_SVG_GRADIENT_STOPS];
     for (size_t i = 0; i < w->graphic_count; ++i)
     {
         const litryn_text_svg_graphic *g = &w->graphics[i];
@@ -5675,11 +4467,16 @@ static litryn_result pdf_ink_use(writer *w, const litryn_text_display_view *v)
             continue;
         }
         w->overprints = w->overprints || g->overprint;
-        for (size_t k = 0; k <= g->gradient.count; ++k)
+        size_t count = 0;
+        seen[count++] = &g->ink;
+        for (size_t k = 0; k < g->gradient.count; ++k)
         {
-            const litryn_ink *ink = k ? &g->gradient.stops[k - 1].ink : &g->ink;
-            w->lab = w->lab || ink->space == LITRYN_INK_LAB;
-            w->registration = w->registration || ink->space == LITRYN_INK_REGISTRATION;
+            seen[count++] = &g->gradient.ink[k];
+        }
+        for (size_t k = 0; k < count; ++k)
+        {
+            w->lab = w->lab || seen[k]->space == LITRYN_INK_LAB;
+            w->registration = w->registration || seen[k]->space == LITRYN_INK_REGISTRATION;
         }
     }
     for (size_t i = 0; i < v->rule_count; ++i)
@@ -5706,25 +4503,10 @@ static litryn_result pdf_ink_use(writer *w, const litryn_text_display_view *v)
         {
             /* Each shade its text fills with, named by first use before the pages name it. */
             size_t k = 0;
-            TRY(text_shade_find(w, v, st->gradient, d.geometry.line, &k));
+            TRY(text_shade_find(w, v, st, d.geometry.line, &k));
             for (size_t stop = 0; stop < w->text_shades[k].g.gradient.count; ++stop)
             {
-                const litryn_ink *ink = &w->text_shades[k].g.gradient.stops[stop].ink;
-                w->lab = w->lab || ink->space == LITRYN_INK_LAB;
-                w->registration = w->registration || ink->space == LITRYN_INK_REGISTRATION;
-            }
-        }
-    }
-    for (size_t i = 0; i < v->rule_count; ++i)
-    {
-        if (v->rules[i].gradient)
-        {
-            /* A text line's shade, after every glyph's. */
-            size_t k = 0;
-            TRY(text_shade_find(w, v, v->rules[i].gradient, v->rules[i].line, &k));
-            for (size_t stop = 0; stop < w->text_shades[k].g.gradient.count; ++stop)
-            {
-                const litryn_ink *ink = &w->text_shades[k].g.gradient.stops[stop].ink;
+                const litryn_ink *ink = &w->text_shades[k].g.gradient.ink[stop];
                 w->lab = w->lab || ink->space == LITRYN_INK_LAB;
                 w->registration = w->registration || ink->space == LITRYN_INK_REGISTRATION;
             }
@@ -5753,21 +4535,11 @@ static litryn_result pdf_graphic(writer *w, const litryn_text_svg_graphic *g, si
         return pdf_operation(w, g, index);
     }
     /* A figure is content; every other shape or image, and whatever defines a mask, decoration. */
-    size_t figure_tag = g->figure && !w->mask_depth && w->structure && w->structure->line_tags &&
-                                !pdf_scope_hidden(w, w->line_scope[g->before_line])
-                            ? w->structure->line_tags[g->before_line]
-                            : SIZE_MAX;
-    if (figure_tag != SIZE_MAX && g->in_text && !w->order[g->before_line].repeated)
-    {
-        /* An object in its line with alternative text: its own Figure, as its U+FFFC is. */
-        const size_t span = pdf_span_at(w, w->order[g->before_line].display, g->in_text_logical);
-        const size_t tag = span != SIZE_MAX ? w->structure->spans[span].tag : SIZE_MAX;
-        if (tag != SIZE_MAX && w->structure->tags[tag].role == LITRYN_TEXT_SVG_ROLE_FIGURE &&
-            w->structure->spans[span].logical_start == g->in_text_logical)
-        {
-            figure_tag = tag;
-        }
-    }
+    const size_t figure_tag = g->figure && !w->mask_depth && w->structure &&
+                                      w->structure->line_tags &&
+                                      !pdf_scope_hidden(w, w->line_scope[g->before_line])
+                                  ? w->structure->line_tags[g->before_line]
+                                  : SIZE_MAX;
     if (figure_tag != SIZE_MAX)
     {
         TRY(pdf_mark_content(w, figure_tag, w->structure->tags[figure_tag].key));
@@ -5812,7 +4584,7 @@ static litryn_result pdf_graphic(writer *w, const litryn_text_svg_graphic *g, si
         else
         {
             TRY(pdf_path(w, path, count, g->left, g->top));
-            TRY(g->gradient.count ? pdf_shade(w, g, index, g->even_odd)
+            TRY(g->gradient.count ? pdf_shade(w, index, g->even_odd)
                                   : literal(w, g->even_odd ? "f*\n" : "f\n"));
         }
     }
@@ -5894,7 +4666,7 @@ static litryn_result pdf_graphic(writer *w, const litryn_text_svg_graphic *g, si
             TRY(literal(w, g->gradient.count ? "re " : "re f\n"));
             if (g->gradient.count)
             {
-                TRY(pdf_shade(w, g, index, g->even_odd));
+                TRY(pdf_shade(w, index, g->even_odd));
             }
         }
     }
@@ -5938,54 +4710,29 @@ static litryn_result pdf_operation(writer *w, const litryn_text_svg_graphic *g, 
     return LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-static litryn_result pdf_scope_entries(writer *, const litryn_text_svg_graphic *, size_t, size_t *);
-
-/* The most masks any page holds: the size of a table of a page's masks. */
-static size_t page_masks(const litryn_text_svg_graphic *graphics, size_t count)
+/* Forms and graphics states, assigned in stream order so object 3 can name them all. */
+static size_t pdf_scope_forms(const litryn_text_svg_graphic *graphics, size_t count)
 {
-    size_t most = 0, held = 0, page = SIZE_MAX;
+    size_t forms = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        held = graphics[i].page == page ? held : 0;
-        page = graphics[i].page;
-        held += graphics[i].op == LITRYN_TEXT_SVG_MASK_OPEN;
-        most = held > most ? held : most;
+        const litryn_text_svg_graphic *g = &graphics[i];
+        forms += g->op == LITRYN_TEXT_SVG_MASK_OPEN ||
+                 (g->op == LITRYN_TEXT_SVG_OPEN && scope_group(&g->scope));
     }
-    return most;
+    return forms;
 }
 
 /* The resource entries of every transparency group, by a dry pass over the same stream order. */
 static litryn_result pdf_scope_resources(writer *w, const litryn_text_svg_graphic *graphics,
                                          size_t count)
 {
-    const size_t most = page_masks(graphics, count);
-    size_t *masks = NULL;
-    if (most)
-    {
-        if (most > SIZE_MAX / sizeof(*masks))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        TRY(litryn_allocate(w->bytes.allocator, most * sizeof(*masks), _Alignof(size_t),
-                            (void **)&masks));
-    }
-    const litryn_result r = pdf_scope_entries(w, graphics, count, masks);
-    if (masks)
-    {
-        litryn_deallocate(w->bytes.allocator, masks, most * sizeof(*masks), _Alignof(size_t));
-    }
-    return r;
-}
-
-/* pdf_scope_resources's pass, `masks` holding each of a page's masks' form. */
-static litryn_result pdf_scope_entries(writer *w, const litryn_text_svg_graphic *graphics,
-                                       size_t count, size_t *masks)
-{
     /* Mask ordinals restart per page; their forms are found the same way pdf_operation does. */
     size_t next_form = 0;
     size_t next_state = 0;
     size_t page = SIZE_MAX;
     size_t ordinal = 0;
+    size_t masks[64];
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_text_svg_graphic *g = &graphics[i];
@@ -5996,6 +4743,10 @@ static litryn_result pdf_scope_entries(writer *w, const litryn_text_svg_graphic 
         }
         if (g->op == LITRYN_TEXT_SVG_MASK_OPEN)
         {
+            if (ordinal == 64)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
             masks[ordinal++] = next_form++;
         }
         else if (g->op == LITRYN_TEXT_SVG_OPEN && scope_group(&g->scope))
@@ -6242,7 +4993,7 @@ static litryn_result pdf_line_text(writer *w, const litryn_text_display_view *v,
                               (double)d->geometry.block_origin / 4294967296.0};
         if (litryn_text_draw_style_turned(&dst))
         {
-            /* On a path: from its first glyph's place, in its axes as
+            /* On a path (STATUS "Text on a path"): from its first glyph's place, in its axes as
              * litryn_text_svg_transform's matrix (-c negated whole: a rotation's size ty). */
             const double a = (double)dst.axes[0] / 4294967296.0,
                          b = (double)dst.axes[1] / 4294967296.0,
@@ -6345,10 +5096,12 @@ static litryn_result pdf_text_objects(writer *w, size_t *offsets)
         return LITRYN_OK;
     }
     TRY(pdf_object(w, offsets, w->text_procedure));
-    TRY(literal(w, "<< "));
-    TRY(pdf_body_begin(w));
+    TRY(literal(w, "<< /Length "));
+    TRY(pdf_reference(w, w->text_procedure + 1));
+    TRY(literal(w, ">>\nstream\n"));
+    size_t start = w->bytes.length;
     TRY(literal(w, "0 0 d0\n"));
-    TRY(pdf_body_end(w, offsets, w->text_procedure + 1));
+    TRY(pdf_stream_end(w, offsets, w->text_procedure + 1, start));
     for (size_t font = 0; font * PDF_TEXT_CODES < w->text_entry_count; ++font)
     {
         const size_t first = font * PDF_TEXT_CODES;
@@ -6358,8 +5111,8 @@ static litryn_result pdf_text_objects(writer *w, size_t *offsets)
         const size_t id = w->text_font_base + font * 3;
         TRY(pdf_object(w, offsets, id));
         TRY(literal(
-            w, "<< /Type /Font /Subtype /Type3 /FontBBox [0 -220 1000 800] /FontMatrix [.001 0 0 "
-               ".001 0 0] /CharProcs << /c "));
+            w, "<< /Type /Font /Subtype /Type3 /FontBBox [0 -220 1000 800] /FontMatrix [0.001 0 0 "
+               "0.001 0 0] /CharProcs << /c "));
         TRY(pdf_reference(w, w->text_procedure));
         TRY(literal(w, ">> /Encoding << /Type /Encoding /Differences [0 /c"));
         for (size_t i = 0; i < count; ++i)
@@ -6378,8 +5131,10 @@ static litryn_result pdf_text_objects(writer *w, size_t *offsets)
         TRY(pdf_reference(w, id + 1));
         TRY(literal(w, ">>\nendobj\n"));
         TRY(pdf_object(w, offsets, id + 1));
-        TRY(literal(w, "<< "));
-        TRY(pdf_body_begin(w));
+        TRY(literal(w, "<< /Length "));
+        TRY(pdf_reference(w, id + 2));
+        TRY(literal(w, ">>\nstream\n"));
+        start = w->bytes.length;
         TRY(literal(w, "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
                        "/CMapName /Litryn def /CMapType 2 def\n1 begincodespacerange\n"
                        "<00> <FF>\nendcodespacerange\n"));
@@ -6413,7 +5168,7 @@ static litryn_result pdf_text_objects(writer *w, size_t *offsets)
             TRY(literal(w, ">\n"));
         }
         TRY(literal(w, "endbfchar\nendcmap\nend end\n"));
-        TRY(pdf_body_end(w, offsets, id + 2));
+        TRY(pdf_stream_end(w, offsets, id + 2, start));
     }
     return LITRYN_OK;
 }
@@ -7053,15 +5808,14 @@ static litryn_result pdf_structure_objects(writer *w, const litryn_text_display_
                 /* Blocks read in array order, after any content of their own; a figure's
                  * caption before or after its picture, as written. */
                 const litryn_text_svg_role role = q->tags[c].role;
-                const size_t key =
-                    role == LITRYN_TEXT_SVG_ROLE_LINK || role == LITRYN_TEXT_SVG_ROLE_FORMULA ||
-                            role == LITRYN_TEXT_SVG_ROLE_SPAN ||
-                            role == LITRYN_TEXT_SVG_ROLE_NOTE ||
-                            (role == LITRYN_TEXT_SVG_ROLE_FIGURE && pdf_text_role(tag->role)) ||
-                            (role == LITRYN_TEXT_SVG_ROLE_CAPTION &&
-                             tag->role == LITRYN_TEXT_SVG_ROLE_FIGURE)
-                        ? q->tags[c].key
-                        : SIZE_MAX / 2 + c;
+                const size_t key = role == LITRYN_TEXT_SVG_ROLE_LINK ||
+                                           role == LITRYN_TEXT_SVG_ROLE_FORMULA ||
+                                           role == LITRYN_TEXT_SVG_ROLE_SPAN ||
+                                           role == LITRYN_TEXT_SVG_ROLE_NOTE ||
+                                           (role == LITRYN_TEXT_SVG_ROLE_CAPTION &&
+                                            tag->role == LITRYN_TEXT_SVG_ROLE_FIGURE)
+                                       ? q->tags[c].key
+                                       : SIZE_MAX / 2 + c;
                 w->kids[kids++] = (pdf_kid){key, c, 1};
             }
         }
@@ -7144,7 +5898,7 @@ static litryn_result pdf_structure_objects(writer *w, const litryn_text_display_
         }
         if (tag->continues)
         {
-            /* It continues the paragraph before the block it follows (LANGUAGE §12): a user
+            /* It continues the paragraph before the block it follows (LANGUAGE_12 §12): a user
              * property, which no standard attribute says (PDF 32000-1 14.8.5.8). */
             TRY(literal(w, "/A << /O /UserProperties /P [ << /N (Continues) /V true >> ] >> "));
         }
@@ -7226,33 +5980,13 @@ static litryn_result pdf_destination_objects(writer *w, const litryn_text_displa
     for (size_t i = 0; q && i < q->destination_count; ++i)
     {
         const litryn_text_svg_destination *d = &q->destinations[i];
+        const litryn_glyph_geometry_line *line = &v->lines[d->line];
         double at[2];
-        size_t page = d->page;
-        if (d->line != SIZE_MAX)
-        {
-            const litryn_glyph_geometry_line *line = &v->lines[d->line];
-            pdf_user_point(w, v, d->line, (double)line->inline_origin / 4294967296.0,
-                           (double)line->block_start / 4294967296.0, at);
-            page = line->page;
-        }
-        else if (page < v->page_count)
-        {
-            /* A page, whole, or a frame's top left on it (LANGUAGE §12). */
-            at[0] = (double)d->left / 4294967296.0 * 72;
-            at[1] = ((double)v->page_boxes[page].paper_height - (double)d->top) / 4294967296.0 * 72;
-        }
-        else
-        {
-            continue;
-        }
+        pdf_user_point(w, v, d->line, (double)line->inline_origin / 4294967296.0,
+                       (double)line->block_start / 4294967296.0, at);
         TRY(pdf_name(w, d->name));
         TRY(literal(w, " ["));
-        TRY(pdf_reference(w, page_base + page * 3));
-        if (d->line == SIZE_MAX && d->fit)
-        {
-            TRY(literal(w, " /Fit] "));
-            continue;
-        }
+        TRY(pdf_reference(w, page_base + line->page * 3));
         TRY(literal(w, " /XYZ "));
         TRY(pdf_numbers(w, at, 2));
         TRY(literal(w, "null] "));
@@ -7260,7 +5994,7 @@ static litryn_result pdf_destination_objects(writer *w, const litryn_text_displa
     return literal(w, ">>\nendobj\n");
 }
 
-/* PDF bookmarks (LANGUAGE §7): each heading read in the structure tree, in reading order, at
+/* PDF bookmarks (LANGUAGE_12 §7): each heading read in the structure tree, in reading order, at
  * the start of the first line it is read on, titled with its plain text. A heading nests under the
  * nearest one before it of a lower level, whatever levels lie between; every item is open. A
  * heading that is never read (overset, non-printing, hidden) is a null object. */
@@ -7367,7 +6101,7 @@ static litryn_result pdf_outline_objects(writer *w, const litryn_text_display_vi
     return LITRYN_OK;
 }
 
-/* Each Formula's MathML (LANGUAGE §12) as its associated file: a file specification marked a
+/* Each Formula's MathML (LANGUAGE_12 §12) as its associated file: a file specification marked a
  * supplement and the MathML as an embedded file of type application/mathml+xml; a formula with no
  * element in the tree (overset, non-printing, hidden) leaves two null objects. */
 static litryn_result pdf_mathml_objects(writer *w, size_t *offsets)
@@ -7404,94 +6138,17 @@ static litryn_result pdf_mathml_objects(writer *w, size_t *offsets)
         TRY(pdf_object(w, offsets, id + 1));
         TRY(literal(w, "<< /Type /EmbeddedFile /Subtype "));
         TRY(pdf_name(w, "application/mathml+xml"));
-        TRY(literal(w, " "));
-        TRY(pdf_generated(w, offsets, 0, (const unsigned char *)tag->mathml, tag->mathml_length));
-    }
-    return LITRYN_OK;
-}
-
-/* Whether a line's clusters stand by more than one map (text bent onto a path), not one block
- * (upright, or a turned table cell's). */
-static bool pdf_line_bent(const litryn_text_display_view *v, size_t line)
-{
-    const litryn_glyph_geometry_line *l = &v->lines[line];
-    bool first = true;
-    litryn_glyph_turn a;
-    int64_t origin[2] = {0, 0};
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
-    {
-        const litryn_text_display_cluster cluster = cluster_on(v, l->page, c);
-        litryn_glyph_turn t;
-        int64_t at[2];
-        if (!litryn_text_display_cluster_turn(&v->page_records[l->page], &cluster, &t))
-        {
-            continue;
-        }
-        if (litryn_turn_point(t.axes, t.place, t.anchor, 0, 0, at) != LITRYN_OK)
-        {
-            return true;
-        }
-        if (first)
-        {
-            a = t;
-            origin[0] = at[0];
-            origin[1] = at[1];
-            first = false;
-        }
-        else if (memcmp(t.axes, a.axes, sizeof(a.axes)) || at[0] != origin[0] || at[1] != origin[1])
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* A link fragment on a bent line: each of its clusters' boxes (its extent and the line's box),
- * turned as the cluster stands, in page points; `rect` grows to bound them, and with `write` their
- * corners are written as QuadPoints' numbers. */
-static litryn_result pdf_bent_quads(writer *w, const litryn_text_display_view *v,
-                                    const pdf_fragment *f, double rect[4], bool write)
-{
-    const litryn_glyph_geometry_line *l = &v->lines[f->line];
-    for (size_t c = l->first_cluster; c < l->first_cluster + l->cluster_count; ++c)
-    {
-        const litryn_text_display_cluster cluster = cluster_on(v, l->page, c);
-        const litryn_layout_unit a = cluster.geometry.inline_start, b = cluster.geometry.inline_end;
-        const litryn_layout_unit left = a < b ? a : b, right = a < b ? b : a;
-        litryn_glyph_turn t;
-        if (w->text_codes[c] == UINT32_MAX || left < f->left || right > f->right ||
-            w->order[f->line].repeated ||
-            pdf_link_at(w, w->order[f->line].display, cluster.logical_start) != f->link ||
-            !litryn_text_display_cluster_turn(&v->page_records[l->page], &cluster, &t))
-        {
-            continue;
-        }
-        const litryn_layout_unit xs[2] = {left, right};
-        const litryn_layout_unit ys[2] = {l->block_start, l->block_end};
-        double corners[4][2];
-        for (unsigned k = 0; k < 4; ++k)
-        {
-            litryn_layout_unit at[2];
-            TRY(litryn_turn_point(t.axes, t.place, t.anchor, xs[k & 1u], ys[k >> 1], at));
-            pdf_user_point(w, v, f->line, (double)at[0] / 4294967296.0,
-                           (double)at[1] / 4294967296.0, corners[k]);
-            rect[0] = corners[k][0] < rect[0] ? corners[k][0] : rect[0];
-            rect[1] = corners[k][1] < rect[1] ? corners[k][1] : rect[1];
-            rect[2] = corners[k][0] > rect[2] ? corners[k][0] : rect[2];
-            rect[3] = corners[k][1] > rect[3] ? corners[k][1] : rect[3];
-        }
-        if (write)
-        {
-            TRY(pdf_numbers(w, &corners[0][0], 8));
-            TRY(literal(w, " "));
-        }
+        TRY(literal(w, " /Length "));
+        TRY(integer(w, tag->mathml_length));
+        TRY(literal(w, " >>\nstream\n"));
+        TRY(append(w, (const char *)tag->mathml, tag->mathml_length));
+        TRY(literal(w, "\nendstream\nendobj\n"));
     }
     return LITRYN_OK;
 }
 
 /* One annotation over a fragment's extent and its line's box. Rect is the axis-aligned bound; a
- * frame under a turn also gets the real corners in QuadPoints, for readers that honour them, and
- * a link on text bent onto a path one quad for each of its clusters, standing as it does. */
+ * frame under a turn also gets the real corners in QuadPoints, for readers that honour them. */
 static litryn_result pdf_annotation_objects(writer *w, const litryn_text_display_view *v,
                                             size_t *offsets)
 {
@@ -7524,18 +6181,7 @@ static litryn_result pdf_annotation_objects(writer *w, const litryn_text_display
                            (double)at[1] / 4294967296.0, corners[k]);
         }
         double rect[4] = {corners[0][0], corners[0][1], corners[0][0], corners[0][1]};
-        const bool bent = f->turned && pdf_line_bent(v, f->line);
-        if (bent)
-        {
-            rect[0] = rect[1] = INFINITY;
-            rect[2] = rect[3] = -INFINITY;
-            TRY(pdf_bent_quads(w, v, f, rect, false));
-            if (!(rect[0] <= rect[2]))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        for (size_t k = 1; k < 4 && !bent; ++k)
+        for (size_t k = 1; k < 4; ++k)
         {
             rect[0] = corners[k][0] < rect[0] ? corners[k][0] : rect[0];
             rect[1] = corners[k][1] < rect[1] ? corners[k][1] : rect[1];
@@ -7563,13 +6209,7 @@ static litryn_result pdf_annotation_objects(writer *w, const litryn_text_display
         TRY(literal(w, " /Rect ["));
         TRY(pdf_numbers(w, rect, 4));
         TRY(literal(w, "] "));
-        if (bent)
-        {
-            TRY(literal(w, "/QuadPoints ["));
-            TRY(pdf_bent_quads(w, v, f, rect, true));
-            TRY(literal(w, "] "));
-        }
-        else if (w->line_scope[f->line] != SIZE_MAX)
+        if (w->line_scope[f->line] != SIZE_MAX)
         {
             TRY(literal(w, "/QuadPoints ["));
             TRY(pdf_numbers(w, &corners[0][0], 8));
@@ -7605,7 +6245,7 @@ static litryn_result pdf_nano(writer *w, int64_t value)
             --n;
         }
     }
-    return append(w, text, pdf_short(text, (size_t)n));
+    return append(w, text, (size_t)n);
 }
 
 /* A part of a placed page's text, each reference to a copied object renumbered from `first`. */
@@ -7692,7 +6332,7 @@ static litryn_result pdf_form(writer *w, size_t *offsets, size_t id, const litry
     return LITRYN_OK;
 }
 
-/* PDF/X-4 (OUTPUT "PDF/X-4"). */
+/* PDF/X-4 (LIVE_PUBLISHING "PDF/X-4"). */
 
 static uint32_t icc_word(const unsigned char *b)
 {
@@ -7942,125 +6582,15 @@ static litryn_result pdf_metadata(writer *w, size_t *offsets, const unsigned cha
 static litryn_result pdf_x4_objects(writer *w, size_t *offsets, unsigned char id[16])
 {
     TRY(pdf_object(w, offsets, w->srgb_object));
-    TRY(literal(w, "<< /N 3 "));
-    TRY(pdf_generated(w, offsets, 0, litryn_srgb_profile, sizeof(litryn_srgb_profile)));
+    TRY(literal(w, "<< /N 3 /Length "));
+    TRY(integer(w, sizeof(litryn_srgb_profile)));
+    TRY(literal(w, " >>\nstream\n"));
+    TRY(append(w, (const char *)litryn_srgb_profile, sizeof(litryn_srgb_profile)));
+    TRY(literal(w, "\nendstream\nendobj\n"));
     unsigned char digest[32];
     TRY(litryn_resource_digest(w->bytes.data, w->bytes.length, digest));
     memcpy(id, digest, 16);
     return pdf_metadata(w, offsets, digest);
-}
-
-/* An effect's raster at object `id`, its length at id + 1, its soft mask at id + 2 and that one's
- * length at id + 3, from its PNG alone, nothing decoded. The mask is the PNG's own zlib stream,
- * whose rows read as grey are the pixels' alpha (litryn_effect_pixels_paint). The image is the
- * paint alone, one pixel of its three samples in the image's space (DeviceRGB, PDF/X-4's sRGB):
- * an image and its soft mask each fill the unit square whatever their sizes (PDF 32000-1 11.6.5.3),
- * so a reader paints that one colour under the mask's alpha, the decoded pixels exactly. It is not
- * smoothed (one pixel is the same colour either way), unfiltered (three bytes) and every effect
- * image has its mask, an opaque one too (it paints the same). */
-static litryn_result pdf_effect_image(writer *w, size_t *offsets, size_t id,
-                                      const litryn_text_svg_image *im, size_t profile)
-{
-    const litryn_effect_pixels png = {.png = (unsigned char *)im->encoded, .png_bytes = im->bytes};
-    unsigned rgb[3];
-    litryn_png_look look;
-    TRY(litryn_effect_pixels_paint(&png, im->width, im->height, rgb));
-    TRY(litryn_png_look_read(im->encoded, im->bytes, &look));
-    const char paint[3] = {(char)rgb[0], (char)rgb[1], (char)rgb[2]};
-    TRY(pdf_object(w, offsets, id));
-    TRY(literal(w, "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace "));
-    TRY(pdf_image_space(w, &im->colour, false, profile));
-    TRY(literal(w, " /BitsPerComponent 8 /SMask "));
-    TRY(pdf_reference(w, id + 2));
-    TRY(literal(w, "/Length "));
-    TRY(pdf_reference(w, id + 1));
-    TRY(literal(w, ">>\nstream\n"));
-    size_t start = w->bytes.length;
-    TRY(append(w, paint, sizeof(paint)));
-    TRY(pdf_stream_end(w, offsets, id + 1, start));
-    TRY(pdf_object(w, offsets, id + 2));
-    TRY(literal(w, "<< /Type /XObject /Subtype /Image /Width "));
-    TRY(integer(w, im->width));
-    TRY(literal(w, " /Height "));
-    TRY(integer(w, im->height));
-    TRY(literal(w, " /ColorSpace /DeviceGray /BitsPerComponent 8"));
-    TRY(pdf_flate_parameters(w, 1, 8, im->width));
-    TRY(literal(w, pdf_interpolate(w, true)));
-    TRY(pdf_reference(w, id + 3));
-    TRY(literal(w, ">>\nstream\n"));
-    start = w->bytes.length;
-    TRY(litryn_png_data_each(im->encoded, im->bytes, &look, pdf_sink, w));
-    return pdf_stream_end(w, offsets, id + 3, start);
-}
-
-/* pdf_form_objects's writing, each form's box in `boxes`. */
-static litryn_result pdf_form_write(writer *w, const litryn_text_display_view *v, size_t *offsets,
-                                    const double *boxes)
-{
-    size_t scan = 0; /* Forms are numbered in stream order: the record each one is. */
-    for (size_t i = 0; i < w->form_count; ++i)
-    {
-        while (scan < w->graphic_count && w->graphics[scan].op != LITRYN_TEXT_SVG_MASK_OPEN &&
-               !(w->graphics[scan].op == LITRYN_TEXT_SVG_OPEN &&
-                 scope_group(&w->graphics[scan].scope)))
-        {
-            ++scan;
-        }
-        const bool inked = scan < w->graphic_count &&
-                           w->graphics[scan].op == LITRYN_TEXT_SVG_OPEN &&
-                           w->graphics[scan].scope.ink_group;
-        ++scan;
-        const size_t id = w->form_base + i * 2;
-        TRY(pdf_object(w, offsets, id));
-        TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 "));
-        TRY(pdf_bbox(w, &boxes[i * 4], 0, 1000));
-        TRY(literal(w, "/Group << /S /Transparency /I true "));
-        if (!inked)
-        {
-            TRY(literal(w, "/CS "));
-            TRY(literal(w, pdf_blend_space(w)));
-            TRY(literal(w, " "));
-        }
-        TRY(literal(w, ">> /Resources 3 0 R "));
-        if (w->form_mcids[i])
-        {
-            TRY(literal(w, "/StructParents "));
-            TRY(integer(w, v->page_count + i));
-            TRY(literal(w, " "));
-        }
-        TRY(pdf_generated(w, offsets, id + 1, w->forms[i].data, w->forms[i].length));
-    }
-    return LITRYN_OK;
-}
-
-/* The transparency groups' and masks' forms, each with its box (scope_regions). */
-static litryn_result pdf_form_objects(writer *w, const litryn_text_display_view *v, size_t *offsets)
-{
-    if (!w->form_count)
-    {
-        return LITRYN_OK;
-    }
-    const size_t most = page_masks(w->graphics, w->graphic_count);
-    if (w->form_count > SIZE_MAX / (4 * sizeof(double)) || most > SIZE_MAX / sizeof(size_t))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const litryn_allocator allocator = w->bytes.allocator;
-    double *boxes = NULL;
-    size_t *masks = NULL;
-    TRY(litryn_allocate(allocator, w->form_count * 4 * sizeof(double), _Alignof(double),
-                        (void **)&boxes));
-    litryn_result r =
-        most ? litryn_allocate(allocator, most * sizeof(size_t), _Alignof(size_t), (void **)&masks)
-             : LITRYN_OK;
-    r = r == LITRYN_OK ? scope_regions(w, v, 0, w->graphic_count, masks, boxes, w->form_count) : r;
-    r = r == LITRYN_OK ? pdf_form_write(w, v, offsets, boxes) : r;
-    if (masks)
-    {
-        litryn_deallocate(allocator, masks, most * sizeof(size_t), _Alignof(size_t));
-    }
-    litryn_deallocate(allocator, boxes, w->form_count * 4 * sizeof(double), _Alignof(double));
-    return r;
 }
 
 static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, hb_font_t **fonts,
@@ -8098,7 +6628,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
     }
     if (w->profile_object)
     {
-        /* The CMYK profile (LANGUAGE §5) characterises DeviceCMYK: the output intent. */
+        /* The CMYK profile (LANGUAGE_12 §5) characterises DeviceCMYK: the output intent. */
         TRY(literal(w, "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX "
                        "/OutputConditionIdentifier (Custom) /DestOutputProfile "));
         TRY(pdf_reference(w, w->profile_object));
@@ -8131,7 +6661,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
     TRY(literal(w, "<< "));
     if (w->form_count || w->overprints)
     {
-        /* Overprinting paint's state (LANGUAGE §5), then groups' opacity and masks. */
+        /* Overprinting paint's state (LANGUAGE_12 §5), then groups' opacity and masks. */
         TRY(literal(w, "/ExtGState << "));
         TRY(literal(w,
                     w->overprints ? "/ov << /Type /ExtGState /OP true /op true /OPM 1 >> " : ""));
@@ -8188,7 +6718,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
     }
     for (size_t k = 0; k < w->text_shade_count; ++k)
     {
-        /* Gradient text's shades (LANGUAGE §5), each gradient and frame box once. */
+        /* Gradient text's shades (LANGUAGE_12 §5), each gradient and frame box once. */
         TRY(literal(w, shaded ? "/tg" : "/Shading << /tg"));
         shaded = true;
         TRY(integer(w, k));
@@ -8221,19 +6751,18 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         {
             continue;
         }
-        /* The outline in font units, its form's box the outline's control box and an em around
-         * it (pdf_bbox). */
-        TRY(pdf_body_begin(w));
+        TRY(pdf_object(w, offsets, id));
+        TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 /BBox [-1000000 -1000000 "
+                       "1000000 1000000] /Resources << >> /Length "));
+        TRY(pdf_reference(w, id + 1));
+        TRY(literal(w, ">>\nstream\n"));
+        const size_t start = w->bytes.length;
         const size_t before = w->work.segments;
         bool empty = false;
-        TRY(litryn_font_opentype_empty(fonts[litryn_font_face_id(d->geometry.face.value) - 1],
-                                       d->geometry.glyph, &empty));
-        litryn_result opened = LITRYN_OK;
-        bound_begin(w);
-        const bool ok =
-            draw_face_glyph(fonts, d->geometry.face.value, d->geometry.glyph, draw, w, &opened);
-        w->bounding = false;
-        TRY(opened);
+        TRY(litryn_font_opentype_empty(fonts[d->geometry.face.value - 1], d->geometry.glyph,
+                                       &empty));
+        const bool ok = hb_font_draw_glyph_or_fail(fonts[d->geometry.face.value - 1],
+                                                   d->geometry.glyph, draw, w);
         if (w->status != LITRYN_OK)
         {
             return w->status;
@@ -8246,25 +6775,12 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        /* An empty glyph's form paints nothing and holds nothing: a fill with no path is no
-         * operation, yet pdf.js zoomed in then drops the paint after it up to the next Q. */
         if (before == w->work.segments)
         {
             ++w->work.empty_outlines;
         }
-        else
-        {
-            TRY(literal(w, "f\n"));
-        }
-        TRY(pdf_body_hold(w));
-        TRY(pdf_object(w, offsets, id));
-        TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 "));
-        TRY(pdf_bbox(w, w->bounds,
-                     hb_face_get_upem(
-                         hb_font_get_face(fonts[litryn_font_face_id(d->geometry.face.value) - 1])),
-                     1));
-        TRY(literal(w, "/Resources << >> "));
-        TRY(pdf_generated(w, offsets, id + 1, w->body.data, w->body.length));
+        TRY(literal(w, "f\n"));
+        TRY(pdf_stream_end(w, offsets, id + 1, start));
     }
     for (size_t i = 0; i < w->graphic_count; ++i)
     {
@@ -8372,11 +6888,6 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             profile = w->image_profile_base + 2 * w->image_profile_next++;
             TRY(pdf_image_profile(w, offsets, profile, im));
         }
-        if (im->interpolate)
-        {
-            TRY(pdf_effect_image(w, offsets, id, im, profile));
-            continue;
-        }
         bool opaque = true;
         for (size_t pixel = 3; !direct && opaque && pixel < im->pixel_bytes; pixel += 4)
         {
@@ -8426,7 +6937,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         TRY(literal(w, ">>\nstream\n"));
         size_t start = w->bytes.length;
         TRY(direct ? litryn_png_data_each(im->encoded, im->bytes, &look, pdf_sink, w)
-                   : pdf_plane(w, im, colours, false, NULL));
+                   : pdf_plane(w, im, colours, false));
         TRY(pdf_stream_end(w, offsets, id + 1, start));
         if (opaque)
         {
@@ -8448,7 +6959,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         TRY(pdf_reference(w, id + 3));
         TRY(literal(w, ">>\nstream\n"));
         start = w->bytes.length;
-        TRY(pdf_plane(w, im, 1, true, NULL));
+        TRY(pdf_plane(w, im, 1, true));
         TRY(pdf_stream_end(w, offsets, id + 3, start));
     }
     size_t next_graphic = 0;
@@ -8508,8 +7019,10 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         }
         TRY(literal(w, ">>\nendobj\n"));
         TRY(pdf_object(w, offsets, id + 1));
-        TRY(literal(w, "<< "));
-        TRY(pdf_body_begin(w));
+        TRY(literal(w, "<< /Length "));
+        TRY(pdf_reference(w, id + 2));
+        TRY(literal(w, ">>\nstream\n"));
+        const size_t start = w->bytes.length;
         TRY(literal(w, "q 72 0 0 -72 0 "));
         TRY(number(w, height));
         TRY(literal(w, " cm\n"));
@@ -8547,7 +7060,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             {
                 TRY(literal(w, "/Artifact BMC\n"));
             }
-            /* Text in the built-in black overprints (LANGUAGE §5): a run of such glyphs in
+            /* Text in the built-in black overprints (LANGUAGE_12 §5): a run of such glyphs in
              * one line shares a state, closed before the line's rules. */
             const bool overprint = text_overprints(st.color, &st.ink);
             if (overprint != overprinting)
@@ -8564,11 +7077,11 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             }
             if (st.gradient && inked)
             {
-                /* Gradient text (LANGUAGE §5): its outline in page coordinates clips its
+                /* Gradient text (LANGUAGE_12 §5): its outline in page coordinates clips its
                  * shade, which `sh` paints in the space a filled shape's does, any group's
                  * transform included. */
                 size_t k = 0;
-                TRY(text_shade_find(w, v, st.gradient, d->geometry.line, &k));
+                TRY(text_shade_find(w, v, &st, d->geometry.line, &k));
                 TRY(literal(w, "q "));
                 TRY(glyph_stroke_path(w, fonts, draw, d, transform));
                 TRY(literal(w, "W n /tg"));
@@ -8590,7 +7103,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             TRY(glyph_stroked(fonts, d, &st, &stroked));
             if (stroked)
             {
-                /* Its text-stroke over its fill (LANGUAGE §5), overprinting as its ink says. */
+                /* Its text-stroke over its fill (LANGUAGE_12 §5), overprinting as its ink says. */
                 const bool over = text_overprints(st.stroke_color, &st.stroke_ink);
                 if (over != overprinting)
                 {
@@ -8620,9 +7133,45 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         }
         TRY(pdf_page_text(w, v, p));
         TRY(literal(w, "Q\n"));
-        TRY(pdf_body_end(w, offsets, id + 2));
+        TRY(pdf_stream_end(w, offsets, id + 2, start));
     }
-    TRY(pdf_form_objects(w, v, offsets));
+    size_t scan = 0; /* Forms are numbered in stream order: the record each one is. */
+    for (size_t i = 0; i < w->form_count; ++i)
+    {
+        while (scan < w->graphic_count && w->graphics[scan].op != LITRYN_TEXT_SVG_MASK_OPEN &&
+               !(w->graphics[scan].op == LITRYN_TEXT_SVG_OPEN &&
+                 scope_group(&w->graphics[scan].scope)))
+        {
+            ++scan;
+        }
+        const bool inked = scan < w->graphic_count &&
+                           w->graphics[scan].op == LITRYN_TEXT_SVG_OPEN &&
+                           w->graphics[scan].scope.ink_group;
+        ++scan;
+        const size_t id = w->form_base + i * 2;
+        TRY(pdf_object(w, offsets, id));
+        TRY(literal(w, "<< /Type /XObject /Subtype /Form /FormType 1 /BBox [-100000 -100000 "
+                       "100000 100000] /Group << /S /Transparency /I true "));
+        if (!inked)
+        {
+            TRY(literal(w, "/CS "));
+            TRY(literal(w, pdf_blend_space(w)));
+            TRY(literal(w, " "));
+        }
+        TRY(literal(w, ">> /Resources 3 0 R "));
+        if (w->form_mcids[i])
+        {
+            TRY(literal(w, "/StructParents "));
+            TRY(integer(w, v->page_count + i));
+            TRY(literal(w, " "));
+        }
+        TRY(literal(w, "/Length "));
+        TRY(pdf_reference(w, id + 1));
+        TRY(literal(w, ">>\nstream\n"));
+        const size_t start = w->bytes.length;
+        TRY(append(w, w->forms[i].data, w->forms[i].length));
+        TRY(pdf_stream_end(w, offsets, id + 1, start));
+    }
     TRY(pdf_text_objects(w, offsets));
     TRY(pdf_destination_objects(w, v, offsets, page_base));
     TRY(pdf_annotation_objects(w, v, offsets));
@@ -8659,9 +7208,12 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
     {
         /* The profile's bytes as they are: an ICC stream of four components. */
         TRY(pdf_object(w, offsets, w->profile_object));
-        TRY(literal(w, "<< /N 4 /Alternate /DeviceCMYK "));
-        TRY(pdf_generated(w, offsets, w->profile_object + 1, w->inks->cmyk_profile,
-                          w->inks->cmyk_profile_length));
+        TRY(literal(w, "<< /N 4 /Alternate /DeviceCMYK /Length "));
+        TRY(pdf_reference(w, w->profile_object + 1));
+        TRY(literal(w, ">>\nstream\n"));
+        const size_t start = w->bytes.length;
+        TRY(append(w, (const char *)w->inks->cmyk_profile, w->inks->cmyk_profile_length));
+        TRY(pdf_stream_end(w, offsets, w->profile_object + 1, start));
     }
     if (w->outline_object)
     {
@@ -8948,13 +7500,9 @@ static litryn_result emit_pdf_body(writer *w, const litryn_text_display_view *v,
             : im->format == LITRYN_TEXT_SVG_TIFF
                 ? !tiff_record(im, &(litryn_tiff_header){0})
                 : !im->width || !im->height || im->height > SIZE_MAX / 4 / im->width ||
-                      (im->interpolate
-                           ? litryn_effect_pixels_paint(
-                                 &(litryn_effect_pixels){.png = (unsigned char *)im->encoded,
-                                                         .png_bytes = im->bytes},
-                                 im->width, im->height, (unsigned[3]){0}) != LITRYN_OK
-                       : !im->rgba ? !png_direct(im, &(litryn_png_look){0})
-                                   : im->pixel_bytes != (size_t)im->width * im->height * 4))
+                      (!im->rgba && !png_direct(im, &(litryn_png_look){0})) ||
+                      (im->rgba && im->pixel_bytes != (size_t)im->width * im->height * 4) ||
+                      (im->interpolate && im->format != LITRYN_TEXT_SVG_PNG))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -8978,7 +7526,7 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
     {
         return LITRYN_ERROR_LIMIT;
     }
-    w->form_count = scope_forms(w->graphics, w->graphic_count);
+    w->form_count = pdf_scope_forms(w->graphics, w->graphic_count);
     TRY(pdf_text_index(w, v));
     const size_t text_fonts = (w->text_entry_count + PDF_TEXT_CODES - 1) / PDF_TEXT_CODES;
     const size_t painted =
@@ -9000,7 +7548,7 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
         w->info_object = w->structure->identity_length[i] ? objects + 1 : w->info_object;
     }
     objects += w->info_object ? 1 : 0;
-    /* The CMYK profile (LANGUAGE §5), when the document has one, after it. */
+    /* The CMYK profile (LANGUAGE_12 §5), when the document has one, after it. */
     w->profile_object = w->inks && w->inks->cmyk_profile ? objects + 1 : 0;
     objects += w->profile_object ? 2 : 0;
     /* The PNGs' and TIFFs' ICC profiles, two objects each, after it (JPEGs' sit in their own
@@ -9030,7 +7578,7 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
         w->placed_first[k] = objects + 1;
         objects += w->placed[k].object_count;
     }
-    /* Bookmarks (LANGUAGE §7), when a heading has a title, last of all. */
+    /* Bookmarks (LANGUAGE_12 §7), when a heading has a title, last of all. */
     w->outline_object = 0;
     if (w->mark_count)
     {
@@ -9153,11 +7701,7 @@ static litryn_result emit_pdf(writer *w, const litryn_text_display_view *v, hb_f
                               hb_draw_funcs_t *draw, entry *entries, size_t slots,
                               const litryn_text_svg_page_extent *bleed)
 {
-    litryn_result result = litryn_vector_init(&w->body, w->bytes.allocator, 1, 1);
-    result =
-        result == LITRYN_OK ? litryn_vector_init(&w->deflated, w->bytes.allocator, 1, 1) : result;
-    result = result == LITRYN_OK ? emit_pdf_body(w, v, fonts, draw, entries, slots, bleed) : result;
-    pdf_streams_release(w);
+    const litryn_result result = emit_pdf_body(w, v, fonts, draw, entries, slots, bleed);
     pdf_text_release(w);
     return result;
 }
@@ -9174,15 +7718,14 @@ static bool ink_valid(const litryn_ink *ink)
 
 /* Internal paint projection only. A scene never becomes a render_frame or a
  * synthetic semantic/itemization owner. Both callers provide checked native draws. */
-static litryn_result render_view(litryn_allocator a, const litryn_text_display_view *input,
-                                 litryn_text_svg_limits limits, litryn_vector *out,
-                                 litryn_text_svg_work *work, litryn_text_svg_observe_fn observe,
-                                 void *observer, size_t staged_bytes,
-                                 const litryn_text_svg_graphic *graphics, size_t graphic_count,
-                                 const litryn_text_svg_page_extent *bleed, size_t proof_page,
-                                 litryn_text_svg_paging *paging, const litryn_text_svg_line *order,
-                                 const litryn_text_svg_structure *structure,
-                                 const litryn_text_svg_inks *inks)
+static litryn_result
+render_view(litryn_allocator a, const litryn_text_display_view *input,
+            litryn_text_svg_limits limits, litryn_vector *out, litryn_text_svg_work *work,
+            bool document, litryn_text_svg_observe_fn observe, void *observer, size_t staged_bytes,
+            const litryn_text_svg_graphic *graphics, size_t graphic_count,
+            const litryn_text_svg_page_extent *bleed, size_t proof_page,
+            litryn_text_svg_paging *paging, const litryn_text_svg_line *order,
+            const litryn_text_svg_structure *structure, const litryn_text_svg_inks *inks)
 {
     const litryn_u64 segment_count = limits.segments;
     if (!out || !work || !limits.outlines || !limits.segments || segment_count > INT64_MAX ||
@@ -9229,8 +7772,7 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    /* Any number of paint records (DEVELOPMENT "No artificial limits"); PDF object numbering takes
-     * four per record. */
+    /* Any number of paint records (ROADMAP D11); PDF object numbering takes four per record. */
     if (graphic_count && !graphics)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -9277,11 +7819,12 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
             }
             continue;
         }
-        /* A gradient fills a shape or paints a stroke or its arrowhead: two or more stops, each in
+        /* A gradient fills a shape or paints a stroke or its arrowhead: two to eight stops, each in
          * range and never going back. */
         const litryn_text_svg_gradient *gr = &g->gradient;
-        bool gradient_valid = !gr->count || (gr->count >= 2 && gr->stops && !g->image.encoded &&
-                                             gr->angle_denominator);
+        bool gradient_valid =
+            !gr->count || (gr->count >= 2 && gr->count <= LITRYN_TEXT_SVG_GRADIENT_STOPS &&
+                           !g->image.encoded && gr->angle_denominator);
         /* An outline held here is a whole closed one; a stroked outline is a shape's or a path's,
          * stroked. */
         if (g->outline_count > LITRYN_TEXT_SVG_OUTLINE ||
@@ -9297,7 +7840,7 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
          * number of positive dashes, and an aligned stroke's room within range. */
         bool line_valid =
             (!g->head || (g->outline_count && !g->outlined)) && g->cap <= 2 && g->join <= 2 &&
-            g->align <= 2 && (!g->dash_count || g->dash) && !(g->dash_count & 1u) &&
+            g->align <= 2 && g->dash_count <= LITRYN_TEXT_SVG_DASHES && !(g->dash_count & 1u) &&
             (g->line || g->outlined || (!g->cap && !g->join && !g->dash_count)) &&
             (g->outlined || !g->align) &&
             (!g->miter ||
@@ -9320,11 +7863,10 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
         for (size_t k = 0; gradient_valid && k < gr->count; ++k)
         {
             /* One colour space for every stop, as a shading has. */
-            const litryn_gradient_stop *stop = &gr->stops[k];
-            gradient_valid = ink_valid(&stop->ink) && stop->ink.space == gr->stops[0].ink.space &&
-                             stop->ink.spot == gr->stops[0].ink.spot && stop->at.denominator &&
-                             !stop->at.negative && stop->at.numerator <= stop->at.denominator &&
-                             stop->rgb <= 0xffffffu &&
+            gradient_valid = ink_valid(&gr->ink[k]) && gr->ink[k].space == gr->ink[0].space &&
+                             gr->ink[k].spot == gr->ink[0].spot && gr->at_denominator[k] &&
+                             gr->at_numerator[k] <= gr->at_denominator[k] && gr->rgb[k][0] <= 255 &&
+                             gr->rgb[k][1] <= 255 && gr->rgb[k][2] <= 255 &&
                              (!k || gradient_at(gr, k - 1) <= gradient_at(gr, k));
         }
         if (!gradient_valid || !ink_valid(&g->ink) || g->rgb[0] > 255 || g->rgb[1] > 255 ||
@@ -9391,36 +7933,14 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
         const litryn_text_rule *r = &v.rules[i];
         if (r->page >= v.page_count || r->line < v.pages[r->page].first_line ||
             r->line - v.pages[r->page].first_line >= v.pages[r->page].line_count ||
-            !litryn_font_face_id(r->face.value) || litryn_font_face_id(r->face.value) > faces ||
-            r->inline_start >= r->inline_end || r->materialized_size <= 0 || !r->units_per_em ||
-            r->gradient > v.gradient_count ||
+            !r->face.value || r->face.value > faces || r->inline_start >= r->inline_end ||
+            r->materialized_size <= 0 || !r->units_per_em ||
             (i && (r->page < v.rules[i - 1].page || r->line < v.rules[i - 1].line)))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    /* The distinct outlines are at most the pages' glyph lists together (a page's draws where it
-     * has none): the table is sized by the glyphs a document uses, not by every glyph it draws
-     * (a long word of one letter drew 262,144 glyphs into a 24 MB table for two outlines). */
-    size_t used = 0;
-    size_t expected = 0;
-    bool by_draw = false;
-    for (size_t p = 0; p < v.page_count && !by_draw; ++p)
-    {
-        const litryn_text_display_page_records *r = &v.page_records[p];
-        const litryn_u64 *uses;
-        size_t count;
-        by_draw = r->first_draw != expected || r->draw_count > v.draw_count - expected;
-        expected += by_draw ? 0 : r->draw_count;
-        used += by_draw                                             ? 0
-                : litryn_text_display_page_glyphs(r, &uses, &count) ? count
-                                                                    : r->draw_count;
-    }
-    if (by_draw || expected != v.draw_count || used > v.draw_count)
-    {
-        used = v.draw_count;
-    }
-    size_t maximum = used < limits.outlines ? used : limits.outlines;
+    size_t maximum = v.draw_count < limits.outlines ? v.draw_count : limits.outlines;
     size_t slots = 2;
     while (slots / 2 < maximum)
     {
@@ -9519,9 +8039,8 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
                 observe(observer, 1);
             }
             s = w.pdf ? emit_pdf(&w, &v, fonts, draw, entries, slots, bleed)
-                      : emit(&w, &v, fonts, draw, entries, slots);
+                      : emit(&w, &v, fonts, draw, entries, slots, document);
             text_shades_release(&w);
-            mask_regions_release(&w);
         }
     }
     if (observe)
@@ -9552,8 +8071,8 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
 
 static litryn_result render(litryn_allocator a, const litryn_text_display *input,
                             litryn_text_svg_limits limits, litryn_vector *out,
-                            litryn_text_svg_work *work, litryn_text_svg_observe_fn observe,
-                            void *observer)
+                            litryn_text_svg_work *work, bool document,
+                            litryn_text_svg_observe_fn observe, void *observer)
 {
     if (observe)
     {
@@ -9561,8 +8080,22 @@ static litryn_result render(litryn_allocator a, const litryn_text_display *input
     }
     litryn_text_display_view view;
     TRY(litryn_text_display_get(input, &view));
-    return render_view(a, &view, limits, out, work, observe, observer, 0, NULL, 0, NULL, SIZE_MAX,
-                       NULL, NULL, NULL, NULL);
+    return render_view(a, &view, limits, out, work, document, observe, observer, 0, NULL, 0, NULL,
+                       SIZE_MAX, NULL, NULL, NULL, NULL);
+}
+
+litryn_result litryn_text_svg(litryn_allocator a, const litryn_text_display *d,
+                              litryn_text_svg_limits l, litryn_vector *out,
+                              litryn_text_svg_work *work)
+{
+    return render(a, d, l, out, work, true, NULL, NULL);
+}
+
+litryn_result litryn_text_svg_fragment(litryn_allocator a, const litryn_text_display *d,
+                                       litryn_text_svg_limits l, litryn_vector *out,
+                                       litryn_text_svg_work *work)
+{
+    return render(a, d, l, out, work, false, NULL, NULL);
 }
 
 litryn_result litryn_text_svg_fragment_observe(litryn_allocator a, const litryn_text_display *d,
@@ -9570,7 +8103,7 @@ litryn_result litryn_text_svg_fragment_observe(litryn_allocator a, const litryn_
                                                litryn_text_svg_work *work,
                                                litryn_text_svg_observe_fn observe, void *observer)
 {
-    return render(a, d, limits, out, work, observe, observer);
+    return render(a, d, limits, out, work, false, observe, observer);
 }
 
 typedef struct publication_paint
@@ -9586,7 +8119,6 @@ typedef struct publication_paint
      * parts'. Part 0's own when borrowed. */
     litryn_gradient *gradients;
     size_t gradient_count;
-    litryn_stop_table stops; /* The gradients' stops, every part's held again; unused borrowed. */
     litryn_text_rule *rules;
     litryn_glyph_geometry_line *lines; /* Global, in paint order; like the bytes, a PDF's only. */
     unsigned char *seen, *display;
@@ -9629,7 +8161,6 @@ static void publication_destroy(publication_paint *p)
     }
     FREE(seen, line_count, unsigned char);
     FREE(kept, kept_count, litryn_text_svg_graphic);
-    litryn_stop_table_destroy(&p->stops);
 #undef FREE
 }
 
@@ -9816,7 +8347,6 @@ static litryn_result publication_borrow(publication_paint *p, litryn_text_svg_li
                                       .draw_style_count = p->style_count,
                                       .gradients = v->gradients,
                                       .gradient_count = v->gradient_count,
-                                      .stops = v->stops,
                                       .rules = p->rules,
                                       .rule_count = p->rule_count,
                                       .cluster_count = p->cluster_count,
@@ -9855,7 +8385,7 @@ static litryn_result publication_collect(publication_paint *p,
     TRY(paint_count(count, &records, &p->parts_count));
     TRY(reserve_paint(p, count, sizeof(*p->parts), _Alignof(litryn_text_display_view),
                       limits.storage_bytes, (void **)&p->parts));
-    /* Sized to the parts (DEVELOPMENT "No artificial limits"): no part table. */
+    /* Sized to the parts (ROADMAP D11): no part table. */
     if (count > SIZE_MAX / (3 * sizeof(size_t)))
     {
         return LITRYN_ERROR_OVERFLOW;
@@ -9997,25 +8527,8 @@ static litryn_result publication_collect(publication_paint *p,
             memcpy(p->gradients + gradient_base, p->parts[i].gradients,
                    p->parts[i].gradient_count * sizeof(*p->gradients));
         }
-        /* Each part's stops held again in the publication's own lists. */
-        if (!i)
-        {
-            TRY(litryn_stop_table_init(&p->stops, p->allocator));
-        }
-        for (size_t k = 0; k < p->parts[i].gradient_count; ++k)
-        {
-            litryn_gradient *g = &p->gradients[gradient_base + k];
-            TRY(litryn_stop_table_translate_gradient(&p->stops, p->parts[i].stops, g->stops,
-                                                     &g->stops));
-        }
         gradient_base += p->parts[i].gradient_count;
     }
-    const size_t held = litryn_stop_table_bytes(&p->stops);
-    if (held > limits.storage_bytes - p->storage)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    p->storage += held;
     for (size_t i = 0; keep_text && i < count; ++i)
     {
         if (p->parts[i].display_length)
@@ -10156,18 +8669,6 @@ static litryn_result publication_collect(publication_paint *p,
                 continue;
             }
             p->rules[rule] = v->rules[lo];
-            if (p->rules[rule].gradient)
-            {
-                /* Its gradient's index moved past the earlier parts', as a style's is. */
-                if (p->rules[rule].gradient > v->gradient_count)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                for (size_t k = 0; k < ref.display; ++k)
-                {
-                    p->rules[rule].gradient += (litryn_u32)p->parts[k].gradient_count;
-                }
-            }
             if (moved)
             {
                 p->rules[rule].page = at;
@@ -10222,33 +8723,30 @@ static litryn_result publication_collect(publication_paint *p,
             .first_cluster = g->first_cluster,
             .first_draw = g->first_glyph};
     }
-    /* No story holds no face: the publication names its pages' resources
-     * (litryn_text_svg_publication_blank). */
-    const litryn_u64 publication =
-        blank || limits.publication ? limits.publication : p->parts[0].publication;
-    const litryn_u64 resources = blank ? publication : p->parts[0].resource_namespace;
     /* Only fields used by the paint backend are projected. This view never
      * escapes as a text display, and has no semantic or editable-source owner. */
-    *out = (litryn_text_display_view){.publication = publication,
-                                      .resource_namespace = resources,
-                                      .resources = blank ? NULL : p->parts[0].resources,
-                                      .pages = p->pages,
-                                      .page_boxes = p->boxes,
-                                      .page_count = p->page_count,
-                                      .page_records = p->records,
-                                      .draw_count = glyph,
-                                      .draw_style_count = p->style_count,
-                                      .gradients = p->gradients,
-                                      .gradient_count = p->gradient_count,
-                                      .stops = &p->stops,
-                                      .rules = p->rules,
-                                      .rule_count = rule,
-                                      .cluster_count = cluster,
-                                      .display = p->display,
-                                      .display_length = p->display_length,
-                                      .lines = p->lines,
-                                      .line_count = line_count,
-                                      .framed = true};
+    *out =
+        (litryn_text_display_view){.publication = blank                ? 0
+                                                  : limits.publication ? limits.publication
+                                                                       : p->parts[0].publication,
+                                   .resource_namespace = blank ? 0 : p->parts[0].resource_namespace,
+                                   .resources = blank ? NULL : p->parts[0].resources,
+                                   .pages = p->pages,
+                                   .page_boxes = p->boxes,
+                                   .page_count = p->page_count,
+                                   .page_records = p->records,
+                                   .draw_count = glyph,
+                                   .draw_style_count = p->style_count,
+                                   .gradients = p->gradients,
+                                   .gradient_count = p->gradient_count,
+                                   .rules = p->rules,
+                                   .rule_count = rule,
+                                   .cluster_count = cluster,
+                                   .display = p->display,
+                                   .display_length = p->display_length,
+                                   .lines = p->lines,
+                                   .line_count = line_count,
+                                   .framed = true};
     return LITRYN_OK;
 }
 
@@ -10274,18 +8772,11 @@ static litryn_result publication_keep(publication_paint *p, const litryn_text_sv
                           (void **)&p->kept));
     }
     p->kept_count = kept;
-    const size_t most = page_masks(graphics, count);
-    size_t *renumbered = NULL;
-    if (most)
-    {
-        TRY(reserve_paint(p, most, sizeof(*renumbered), _Alignof(size_t), limits.storage_bytes,
-                          (void **)&renumbered));
-    }
-    litryn_result r = LITRYN_OK;
-    size_t seen = 0, written = 0;
+    unsigned renumbered[64] = {0};
+    unsigned seen = 0, written = 0;
     size_t page = SIZE_MAX;
     size_t at = 0;
-    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
         const litryn_text_svg_graphic *g = &graphics[i];
         if (g->page != page)
@@ -10295,7 +8786,10 @@ static litryn_result publication_keep(publication_paint *p, const litryn_text_sv
         }
         if (g->op == LITRYN_TEXT_SVG_MASK_OPEN)
         {
-            r = written < (unsigned)-1 ? LITRYN_OK : LITRYN_ERROR_LIMIT;
+            if (seen == 64)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
             renumbered[seen++] = g->omitted ? 0 : ++written;
         }
         if (g->omitted)
@@ -10305,20 +8799,15 @@ static litryn_result publication_keep(publication_paint *p, const litryn_text_sv
         p->kept[at] = *g;
         if (g->op == LITRYN_TEXT_SVG_OPEN && g->scope.mask)
         {
-            /* A kept scope names an omitted mask, or none. */
-            r = g->scope.mask <= seen && renumbered[g->scope.mask - 1]
-                    ? r
-                    : LITRYN_ERROR_INVALID_ARGUMENT;
-            p->kept[at].scope.mask = r == LITRYN_OK ? (unsigned)renumbered[g->scope.mask - 1] : 0;
+            if (g->scope.mask > seen || !renumbered[g->scope.mask - 1])
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT; /* A kept scope names an omitted mask. */
+            }
+            p->kept[at].scope.mask = renumbered[g->scope.mask - 1];
         }
         ++at;
     }
-    if (renumbered)
-    {
-        litryn_deallocate(p->allocator, renumbered, most * sizeof(*renumbered), _Alignof(size_t));
-        p->storage -= most * sizeof(*renumbered);
-    }
-    return r;
+    return LITRYN_OK;
 }
 
 static litryn_result publication_output(
@@ -10355,9 +8844,9 @@ static litryn_result publication_output(
     }
     if (status == LITRYN_OK)
     {
-        status = render_view(a, &v, limits, out, work, observe, observe ? paging->observer : NULL,
-                             p.storage, graphics, graphic_count, bleed, proof_page, paging, order,
-                             structure, inks);
+        status = render_view(a, &v, limits, out, work, false, observe,
+                             observe ? paging->observer : NULL, p.storage, graphics, graphic_count,
+                             bleed, proof_page, paging, order, structure, inks);
     }
     publication_destroy(&p);
     return status;
@@ -10434,7 +8923,6 @@ litryn_result litryn_text_svg_publication_page(
 struct litryn_text_svg_outlines
 {
     litryn_allocator allocator;
-    const litryn_text_display_view *view; /* Borrowed: a bent rule joins the pieces after it. */
     hb_font_t **fonts;
     size_t faces;
     hb_draw_funcs_t *draw;
@@ -10555,7 +9043,7 @@ litryn_result litryn_text_svg_outlines_open(litryn_allocator a, const litryn_tex
     }
     litryn_text_svg_outlines *o = NULL;
     TRY(litryn_allocate(a, sizeof(*o), _Alignof(litryn_text_svg_outlines), (void **)&o));
-    *o = (litryn_text_svg_outlines){.allocator = a, .view = v};
+    *o = (litryn_text_svg_outlines){.allocator = a};
     const size_t faces = v->resources ? litryn_font_resources_count(v->resources) : 0;
     litryn_result s = LITRYN_OK;
     if (faces)
@@ -10606,15 +9094,14 @@ litryn_result litryn_text_svg_outlines_open(litryn_allocator a, const litryn_tex
 litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *o, litryn_u64 face,
                                             litryn_u32 glyph, litryn_vector *out)
 {
-    if (!o || !out || !litryn_font_face_id(face) || litryn_font_face_id(face) > o->faces)
+    if (!o || !out || !face || face > o->faces)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t before = out->length;
     outline_sink sink = {.out = out, .budget = INT64_C(1) << 24, .status = LITRYN_OK};
-    litryn_result drawn = LITRYN_OK;
-    const bool ok = draw_face_glyph(o->fonts, face, glyph, o->draw, &sink, &drawn);
-    litryn_result s = drawn != LITRYN_OK ? drawn : sink.status;
+    const bool ok = hb_font_draw_glyph_or_fail(o->fonts[face - 1], glyph, o->draw, &sink);
+    litryn_result s = sink.status;
     s = s == LITRYN_OK && sink.budget < 0 ? LITRYN_ERROR_LIMIT : s;
     /* As the writers: a provider's false is never an empty glyph, and no outline is one only when
      * the font says so. */
@@ -10622,7 +9109,7 @@ litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *o, litryn_
     if (s == LITRYN_OK && sink.segments == 0)
     {
         bool empty = false;
-        s = litryn_font_opentype_empty(o->fonts[litryn_font_face_id(face) - 1], glyph, &empty);
+        s = litryn_font_opentype_empty(o->fonts[face - 1], glyph, &empty);
         s = s == LITRYN_OK && !empty ? LITRYN_ERROR_INVALID_ARGUMENT : s;
     }
     if (s != LITRYN_OK)
@@ -10632,80 +9119,12 @@ litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *o, litryn_
     return s;
 }
 
-litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *o, const litryn_text_rule *r,
-                                           litryn_vector *out)
+litryn_result litryn_text_svg_rule_box(litryn_text_svg_outlines *o, const litryn_text_rule *r,
+                                       int64_t box[4])
 {
-    if (!o || !r || !out || !o->view || !o->view->rules || r < o->view->rules ||
-        r >= o->view->rules + o->view->rule_count || !litryn_font_face_id(r->face.value) ||
-        litryn_font_face_id(r->face.value) > o->faces)
+    if (!o || !r || !box || !r->face.value || r->face.value > o->faces)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_vector points, kept;
-    TRY(litryn_vector_init(&points, o->allocator, sizeof(int64_t), _Alignof(int64_t)));
-    litryn_layout_unit box[4];
-    bool square = true, cut = false;
-    const size_t index = (size_t)(r - o->view->rules);
-    litryn_result s = litryn_vector_init(&kept, o->allocator, sizeof(litryn_layout_unit),
-                                         _Alignof(litryn_layout_unit));
-    s = s == LITRYN_OK ? rule_keep(o->view, index, o->fonts, &kept, &cut) : s;
-    s = s == LITRYN_OK && !cut ? face_rule_outline(o->view, index, o->fonts, &points, box, &square)
-                               : s;
-    const size_t before = out->length;
-    /* Where it skips ink, a box for each part it keeps, as the writers fill them. */
-    for (size_t j = 0; s == LITRYN_OK && cut && j < kept.length / 2; ++j)
-    {
-        const litryn_layout_unit *part = (const litryn_layout_unit *)kept.data + 2 * j;
-        litryn_path_segment rect[5];
-        s = piece_box(r, part[0], part[1], o->fonts, box);
-        s = s == LITRYN_OK ? litryn_path_rectangle_segments(box[0], box[1], box[2], box[3], rect)
-                           : s;
-        s = s == LITRYN_OK ? litryn_vector_append(out, rect, 5) : s;
-    }
-    litryn_vector_destroy(&kept);
-    if (s == LITRYN_OK && !cut && square && points.length)
-    {
-        litryn_path_segment rect[5];
-        s = litryn_path_rectangle_segments(box[0], box[1], box[2], box[3], rect);
-        s = s == LITRYN_OK ? litryn_vector_append(out, rect, 5) : s;
-    }
-    const int64_t *q = points.data;
-    for (size_t i = 0; s == LITRYN_OK && !cut && !square && points.length && i <= points.length / 2;
-         ++i)
-    {
-        const litryn_path_segment seg =
-            i == points.length / 2
-                ? (litryn_path_segment){.verb = LITRYN_PATH_CLOSE}
-                : (litryn_path_segment){.verb = i ? LITRYN_PATH_LINE : LITRYN_PATH_MOVE,
-                                        .x = {q[2 * i]},
-                                        .y = {q[2 * i + 1]}};
-        s = litryn_vector_append(out, &seg, 1);
-    }
-    if (s != LITRYN_OK)
-    {
-        out->length = before;
-    }
-    litryn_vector_destroy(&points);
-    return s;
-}
-
-litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *o, const litryn_text_rule *r,
-                                            size_t *count)
-{
-    if (!o || !r || !count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (!r->bent && !rule_skips(r))
-    {
-        *count = 5;
-        return LITRYN_OK;
-    }
-    litryn_vector segments;
-    TRY(litryn_vector_init(&segments, o->allocator, sizeof(litryn_path_segment),
-                           _Alignof(litryn_path_segment)));
-    const litryn_result s = litryn_text_svg_rule_outline(o, r, &segments);
-    *count = segments.length;
-    litryn_vector_destroy(&segments);
-    return s;
+    return rule_box(r, o->fonts[r->face.value - 1], box);
 }

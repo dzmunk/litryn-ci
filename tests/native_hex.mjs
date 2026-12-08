@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const source = await fs.readFile('cli/evaluated_preview.js', 'utf8');
 const begin = source.indexOf('    const unhex = (s) => {');
 const end = source.indexOf('    const decoder', begin);
@@ -154,7 +153,7 @@ if (supplied || process.argv[2]) {
         const path = await import('node:path'),
             os = await import('node:os'),
             { execFileSync } = await import('node:child_process');
-        temporary = temporaryDirectory('litryn-scene-snapshot-');
+        temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-scene-snapshot-'));
         filename = path.join(temporary, 'scene.html');
         const producer = path.join(
             path.dirname(path.resolve(process.argv[2])),
@@ -201,7 +200,7 @@ if (supplied || process.argv[2]) {
     );
     const { packetOracle } = await import('./native_packet_oracle.mjs');
     const packet = packetOracle(serialized.native);
-    assert.equal(packet[3], 16, 'Actual current native packet version');
+    assert.equal(packet[3], 15, 'Actual current native packet version');
     // Independent v12 field offsets, never generated from the producer schema.
     assert.equal(Number(packet.readBigUInt64LE(88)), observed.components.length);
     assert.equal(Number(packet.readBigUInt64LE(112)), observed.native.edits.length);

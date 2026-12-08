@@ -9,7 +9,7 @@ vm.runInNewContext(await fs.readFile('cli/native_presentation_reuse.js', 'utf8')
 const g12 = 'g4294967298';
 const defs = `<svg width="0"><defs><path id="${g12}" d="M1 2L3 4"/></defs></svg>`;
 const page = (n, body) =>
-    `<section data-page="${n}" data-resource="1"><svg class="page" width="576">${body}</svg></section>`;
+    `<section data-page="${n}" data-publication="1"><svg class="page" width="576">${body}</svg></section>`;
 // line face glyph x y size size-n size-d upem expansion-n expansion-d cluster start length color
 const fields0 = ['0', '1', '2', '-3', '4', '5', '1', '6', '2048', '1', '1', '0', '0', '1', '0'];
 // One line of records under a header of zeros: its relative fields are then the absolute ones.
@@ -33,40 +33,6 @@ assert.notEqual(
     paths.get(g12),
     'Glyph ID alone never proves outline identity',
 );
-// The same partition from the producer's units: the page's svg element is one unit, keyed.
-{
-    const head = '<header>h</header><main><article id="document" class="x">',
-        tail = '</article></main><aside>a</aside>';
-    const svg = (n) => page(n, use).slice(page(n, use).indexOf('<svg'), -'</section>'.length);
-    const units = [
-        { key: '', text: head },
-        { key: 'd', text: defs },
-        { key: '', text: '<section data-page="0" data-resource="1">' },
-        { key: 'p0', text: svg(0) },
-        { key: '', text: '</section><section data-page="1" data-resource="1">' },
-        { key: 'p1', text: svg(1) },
-        { key: '', text: '</section>' + tail },
-    ];
-    const fromUnits = window.litrynPaintUnits(units);
-    assert.equal(fromUnits.head, head);
-    assert.equal(fromUnits.tail, tail);
-    assert.equal(fromUnits.definitions, defs);
-    assert.equal(fromUnits.definitionsKey, 'd');
-    assert.equal(
-        JSON.stringify(fromUnits.pages.map(({ before, paint, after }) => [before, paint, after])),
-        JSON.stringify(parts.pages.map(({ before, paint, after }) => [before, paint, after])),
-    );
-    assert.equal(fromUnits.pages.map((p) => p.key).join(), 'p0,p1');
-    // Anything else is read whole: no page unit, pages out of order, text past the last page.
-    for (const bad of [
-        units.filter((u) => !u.key.startsWith('p')),
-        [units[0], units[1], units[4], units[5], units[2], units[3], units[6]],
-        [...units.slice(0, -1), { key: '', text: '</section><p></p>' + tail }],
-        [...units.slice(0, 3), { key: 'p0', text: svg(0) + ' ' }, ...units.slice(4)],
-        null,
-    ])
-        assert.equal(window.litrynPaintUnits(bad), null);
-}
 assert.equal(window.litrynPaintParts(defs).pages.length, 0);
 assert.equal(
     window.litrynPaintParts(defs + Array.from({ length: 1001 }, (_, i) => page(i, '')).join(''))
@@ -89,7 +55,7 @@ assert.deepEqual(
 assert.equal(window.litrynPaintResources(defs.replace(g12, 'g01')).size, 0);
 console.log('PASS exact paint partitions, resource identity, malformed and size controls');
 
-// Independent decoding of a run (OUTPUT, Glyph runs): fifteen decimal fields per glyph,
+// Independent decoding of a run (TEXT_DISPLAY, Glyph runs): fifteen decimal fields per glyph,
 // then a turned glyph's inline axis (two more, zero when not written on a line's first glyph) and
 // its block axis's shear from the rotation (two more again, zero likewise; a shear needs an axis),
 // then a text-stroke's width, colour and join (three more, zero likewise: no stroke), then a
@@ -99,7 +65,7 @@ console.log('PASS exact paint partitions, resource identity, malformed and size 
 // expansion nonzero; color at most COLOR_SET | 0xffffff; a stroke's colour likewise and its join
 // at most 2, both zero without a width; a gradient's place within the table; the glyph matrix
 // within 10^6. The table: `;` between shades, each 0 (linear) and x1 y1 x2 y2, or 1 (radial) and
-// cx cy r, in page inches, then two or more stops, each an offset from 0 to 1 and #rrggbb.
+// cx cy r, in page inches, then two to eight stops, each an offset from 0 to 1 and #rrggbb.
 const shades = (table) => {
     if (table === undefined) return [];
     const scalar = /^-?(?:0|[1-9][0-9]{0,6})\.[0-9]{9}$/;
@@ -109,7 +75,8 @@ const shades = (table) => {
         if (p[0] !== '0' && p[0] !== '1') return null;
         const size = p[0] === '1' ? 3 : 4,
             count = Number(p[size + 1]);
-        if (!Number.isInteger(count) || count < 2 || p.length !== size + 2 + 2 * count) return null;
+        if (!Number.isInteger(count) || count < 2 || count > 8 || p.length !== size + 2 + 2 * count)
+            return null;
         if (!p.slice(1, size + 1).every((v) => scalar.test(v))) return null;
         const stops = [];
         for (let k = 0; k < count; k++) {
@@ -284,19 +251,6 @@ checkRun(
     dusk + ';' + disc,
 );
 checkRun(fields0.join(',') + ',0,0,0,0,29826162,16777216,1,1', true, dusk);
-// Any number of stops from two: twelve, and a shade of one refused.
-const band =
-    '0 1.000000000 1.000000000 2.000000000 1.000000000 12 ' +
-    Array.from(
-        { length: 12 },
-        (_, k) => `${(k / 11).toFixed(9)} #${(255 - 20 * k).toString(16).padStart(2, '0')}0000`,
-    ).join(' ');
-checkRun(fields0.join(',') + ',0,0,0,0,0,0,0,1', true, band);
-checkRun(
-    fields0.join(',') + ',0,0,0,0,0,0,0,1',
-    false,
-    '0 1.000000000 1.000000000 2.000000000 1.000000000 1 0.000000000 #ff0000',
-);
 checkRun(fields0.join(',') + ',0,0,0,0,0,0,0,2', false, dusk);
 checkRun(fields0.join(',') + ',0,0,0,0,0,0,0,1', false);
 checkRun(fields0.join(',') + ',0,0,0,0,0,0,0,1,0', false, dusk);
@@ -396,45 +350,6 @@ for (const [i, v] of [
 const g13 = 'g4294967299';
 const other = new Map([[g13, `<path id="${g13}" d="M1 2L3 4"/>`]]);
 assert(!same(visual, withField(2, '3', other), paths, other), 'another glyph is another paint');
-// A variable face's instance: face value 1 + 600 * 2^32 (weight 600) names g<1 * 2^32 + 2>v600, as
-// text_svg's glyph_name does; another instance is another outline. Bits 56 and up are the face's
-// role in its text (a face standing in, a region default), which names no other outline; a face
-// index of zero, or a value past 64 bits, refuses.
-const instance = window.litrynPaintResources(
-    `<svg width="0"><defs><path id="g4294967298v600" d="M1 2L3 9"/></defs></svg>`,
-);
-assert.equal(instance.size, 1);
-assert.equal(
-    window.litrynPaintResources('<path id="g4294967298v0" d="M1"/><path id="g1v01" d="M1"/>').size,
-    0,
-);
-const heavy = window.litrynVisualPaint(
-    paintPage(run(fields0.with(1, '2576980377601').join(','))),
-    instance,
-);
-assert.equal(heavy.draws[0].id, 'g4294967298v600');
-assert(!same(visual, heavy, paths, instance), 'another instance is another paint');
-for (const role of [2n ** 56n, 2n ** 57n, 2n ** 56n + 2n ** 57n]) {
-    const standsIn = window.litrynVisualPaint(
-        paintPage(run(fields0.with(1, String(role + 1n)).join(','))),
-        paths,
-    );
-    assert.equal(standsIn.draws[0].id, 'g4294967298');
-    const heavyStandsIn = window.litrynVisualPaint(
-        paintPage(run(fields0.with(1, String(role + 2576980377601n)).join(','))),
-        instance,
-    );
-    assert.equal(heavyStandsIn.draws[0].id, 'g4294967298v600');
-}
-for (const face of [2n ** 56n, 600n * 2n ** 32n, 2n ** 64n + 1n])
-    assert.throws(
-        () =>
-            window.litrynVisualPaint(
-                paintPage(run(fields0.with(1, String(face)).join(','))),
-                instance,
-            ),
-        /Invalid native glyph resource/,
-    );
 const moved = new Map([[g12, `<path id="${g12}" d="M1 2L3 5"/>`]]);
 assert(!same(visual, window.litrynVisualPaint(parts.pages[0], moved), paths, moved));
 assert(!same(visual, window.litrynVisualPaint(paintPage(use + use), paths)));
@@ -465,8 +380,6 @@ console.log('PASS visual/diagnostic split, outline identity and inert body extra
 // ends and band, against an independent expectation over the same draws.
 const canvasOwner = {
     window: {},
-    // The script redraws the tiles in view on scroll and resize; nothing scrolls here.
-    addEventListener() {},
     Path2D: class {
         constructor(d) {
             this.d = d;
@@ -537,76 +450,7 @@ for (const bad of [
     use + rectangle + '<path/>',
 ])
     assert.throws(() => mixed(bad));
-// A text line in a gradient (LANGUAGE §5): its rule names a definition the page holds before
-// it, with or without drawn shapes; its gradient is part of the key, and a rule naming a
-// definition the page does not hold is refused.
-const lineShade = (id, to) =>
-    `<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="1.000000000" y1="1.000000000" x2="${to}" y2="1.000000000"><stop offset="0.000000000" stop-color="#ff0000"/><stop offset="1.000000000" stop-color="#0000ff"/></linearGradient></defs>`;
-const gradientRule = (id) =>
-    `<path data-rule="1 0 1 4294967296 4294967296 8589934592 4402341478" d="M 1.000000000 1.000000000 L 2.000000000 1.000000000 L 2.000000000 1.025000000 L 1.000000000 1.025000000 Z" pointer-events="none" fill="url(#${id})"/>`;
-const gradientText =
-    lineShade('litryn-gradient-0_0', '2.000000000') + gradientRule('litryn-gradient-0_0');
-assert(
-    same(mixed(use + gradientText), mixed(use + gradientText)),
-    'a gradient rule has exact identity',
-);
-assert(same(mixed(rectangle + use + gradientText), mixed(rectangle + use + gradientText)));
-// A shade of any number of stops from two: twelve, and one of one refused.
-const twelve = Array.from(
-    { length: 12 },
-    (_, k) =>
-        `<stop offset="${(k / 11).toFixed(9)}" stop-color="#${(255 - 20 * k).toString(16).padStart(2, '0')}0000"/>`,
-).join('');
-const twelveText = gradientText.replace(/(<stop [^>]*>)+/, twelve);
-assert(same(mixed(use + twelveText), mixed(use + twelveText)), 'twelve stops are a shade');
-assert.throws(() =>
-    mixed(use + gradientText.replace('<stop offset="1.000000000" stop-color="#0000ff"/>', '')),
-);
-assert(
-    !same(
-        mixed(use + gradientText),
-        mixed(
-            use +
-                lineShade('litryn-gradient-0_0', '3.000000000') +
-                gradientRule('litryn-gradient-0_0'),
-        ),
-    ),
-    "a rule's gradient is part of the key",
-);
-for (const bad of [
-    use + gradientRule('litryn-gradient-0_0'),
-    use + lineShade('litryn-gradient-0_0', '2.000000000') + gradientRule('litryn-gradient-0_1'),
-    rectangle + use + gradientRule('litryn-gradient-0_0'),
-    use + gradientText.replace('fill="url(#', 'fill="url(https://example.test/#'),
-])
-    assert.throws(() => mixed(bad));
-// A rule on text bent onto a path (OUTPUT, Strike rules): one outline of its pieces, its
-// top edge and then its bottom edge back, at least four points, its tuple holding its bounds.
-const bentRule = (d) =>
-    `<path data-rule="1 0 1 4294967296 4294967296 8589934592 4402341478" d="${d}" pointer-events="none" fill="url(#litryn-gradient-0_0)"/>`;
-const bent = bentRule(
-    'M 1.000000000 1.000000000 L 1.500000000 0.980000000 L 2.000000000 1.000000000 L 2.000000000 1.025000000 L 1.500000000 1.005000000 L 1.000000000 1.025000000 Z',
-);
-const bentText = lineShade('litryn-gradient-0_0', '2.000000000') + bent;
-assert(same(mixed(use + bentText), mixed(use + bentText)), 'a bent rule has exact identity');
-assert(
-    !same(mixed(use + bentText), mixed(use + gradientText)),
-    "a bent rule's outline is part of the key",
-);
-for (const bad of [
-    bentRule('M 1.000000000 1.000000000 L 2.000000000 1.000000000 L 2.000000000 1.025000000 Z'),
-    bentRule(
-        'M 1.000000000 1.000000000 L 2.000000000 1.000000000 L 2.000000000 1.025000000 L 1.0 1.025000000 Z',
-    ),
-    bentRule(
-        'M 1.000000000 1.000000000 C 1.500000000 0.980000000 2.000000000 1.000000000 2.000000000 1.025000000 L 1.500000000 1.005000000 L 1.000000000 1.025000000 Z',
-    ),
-    bentRule(
-        'M 1.000000000 1.000000000 L 1.500000000 0.980000000 L 2.000000000 1.000000000 L 2.000000000 1.025000000 L 1.000000000 1.025000000',
-    ),
-])
-    assert.throws(() => mixed(lineShade('litryn-gradient-0_0', '2.000000000') + use + bad));
-// Drawn shapes (LANGUAGE §3, §5): an ellipse fills its own four cubics, kind 2; a rectangle's
+// Drawn shapes (LANGUAGE_12 §3, §5): an ellipse fills its own four cubics, kind 2; a rectangle's
 // or an ellipse's stroke is one more record of the same source, kind 3, a closed outline stroked
 // over its fill; a stroke alone is that record.
 const ellipse =
@@ -629,7 +473,7 @@ for (const bad of [
     ellipse.replace('fill="#b45028"', 'fill="none" stroke="#b45028" stroke-width="1"'),
 ])
     assert.throws(() => mixed(bad));
-// A path (LANGUAGE §3): its outlines, curves and open ones too, filled as kind 2 and stroked as
+// A path (LANGUAGE_12 §3): its outlines, curves and open ones too, filled as kind 2 and stroked as
 // kind 3, translated by its origin; its extent is the origin plus its points' furthest corner, so
 // an outline above or left of the origin, or a straight one, is no box.
 const path =
@@ -647,7 +491,7 @@ for (const bad of [
     path + path,
 ])
     assert.throws(() => mixed(bad));
-// Corners and a frame's own paint (LANGUAGE §5): a rounded rectangle is an outline of
+// Corners and a frame's own paint (LANGUAGE_12 §5): a rounded rectangle is an outline of
 // lines and quarter-circle cubics, filled as kind 2 and stroked as kind 3; a frame's fill and
 // stroke (here aligned inside, so clipped) are the same records under a source of their own,
 // before its text. Records exactly as the producer writes them.
@@ -674,7 +518,7 @@ for (const bad of [
     roundedFill.replace(' C 1.638075127 0.250000000 ', ' C 1.638075127 '),
 ])
     assert.throws(() => mixed(bad + use));
-// A box stroked by edge (LANGUAGE §12): each run of alike edges is one more kind 3 record of
+// A box stroked by edge (LANGUAGE_12 §12): each run of alike edges is one more kind 3 record of
 // the box's source, an open outline along the edges' own lines within the box's extent, exactly
 // as the producer writes it (the edges proof scene's inside run and its dashed left edge).
 const edgeRun =
@@ -701,7 +545,7 @@ assert.throws(() =>
             use,
     ),
 );
-// The paragraph box (LANGUAGE §6): a rule above (one open run); a rounded callout broken
+// The paragraph box (LANGUAGE_12 §6): a rule above (one open run); a rounded callout broken
 // across two frames, each part filled rounded where it closes and stroked by its outline open
 // where it breaks, clipped to its part (the open edge implied); a box one inch wide. Records
 // exactly as the producer writes them (the paragraphs proof scene).
@@ -741,7 +585,7 @@ assert(
 );
 // An open stroke clipped to its part needs that clip before it.
 assert.throws(() => mixed(calloutFill + calloutStroke + use));
-// A gradient fill: one closed definition, named by the shape after it (LANGUAGE §5).
+// A gradient fill: one closed definition, named by the shape after it (LANGUAGE_12 §5).
 const gradient =
     '<defs><linearGradient id="litryn-gradient-0_1" gradientUnits="userSpaceOnUse" x1="0.500000000" y1="1.000000000" x2="4.500000000" y2="1.000000000"><stop offset="0.000000000" stop-color="#ff0000"/><stop offset="1.000000000" stop-color="#0000ff"/></linearGradient></defs>';
 const shaded = gradient + rectangle.replace('fill="#ff8000"', 'fill="url(#litryn-gradient-0_1)"');
@@ -758,33 +602,6 @@ for (const bad of [
     gradient + shaded,
 ])
     assert.throws(() => mixed(bad + use));
-// A radial one: a circle, or an ellipse as the unit circle under its map (a placed SVG's
-// radial gradient whose map keeps no circle); a map that is not six numbers is refused.
-const roundShade = shaded
-    .replace(/linearGradient/g, 'radialGradient')
-    .replace(
-        / x1="[^"]*" y1="[^"]*" x2="[^"]*" y2="[^"]*"/,
-        ' cx="2.500000000" cy="1.000000000" r="2.000000000"',
-    );
-const ellipseShade = roundShade.replace(
-    ' cx="2.500000000" cy="1.000000000" r="2.000000000"',
-    ' cx="0.000000000" cy="0.000000000" r="1.000000000" gradientTransform="matrix(2.000000000 0.000000000 0.000000000 0.500000000 2.500000000 1.000000000)"',
-);
-assert(same(mixed(roundShade + use), mixed(roundShade + use)));
-assert(same(mixed(ellipseShade + use), mixed(ellipseShade + use)));
-assert(
-    !same(mixed(ellipseShade + use), mixed(roundShade + use)),
-    "an ellipse's map is part of the key",
-);
-assert.throws(() => mixed(ellipseShade.replace(' 1.000000000)', ')') + use));
-assert.throws(() =>
-    mixed(
-        shaded.replace(
-            '" y2="1.000000000"',
-            '" y2="1.000000000" gradientTransform="matrix(1.000000000 0.000000000 0.000000000 1.000000000 0.000000000 0.000000000)"',
-        ) + use,
-    ),
-);
 // A stroke paints in a gradient as a fill does, its definition right before it.
 const shadedLine =
     gradient +
@@ -800,7 +617,7 @@ assert(
     ),
 );
 assert.throws(() => mixed(shadedLine.slice(gradient.length) + use));
-// Lines (LANGUAGE §5): a dashed round-capped line and its arrowhead, kind 4 after it; a stroke
+// Lines (LANGUAGE_12 §5): a dashed round-capped line and its arrowhead, kind 4 after it; a stroke
 // aligned inside after its fill, clipped non-zero; one aligned outside before its fill, clipped
 // even-odd. Records exactly as the producer writes them.
 const dashedLine =
@@ -1021,7 +838,7 @@ const emptyClip = '<clipPath id="litryn-clip-0_2"></clipPath>';
 const filterDefinition = (slope = '1.300000000') =>
     `<filter id="litryn-adjust-0_1" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1"><feComponentTransfer><feFuncR type="linear" slope="${slope}" intercept="0.100000000"/><feFuncG type="linear" slope="${slope}" intercept="0.100000000"/><feFuncB type="linear" slope="${slope}" intercept="0.100000000"/></feComponentTransfer></filter>`;
 const maskOpen =
-    '<mask id="litryn-mask-0_1" mask-type="alpha" maskUnits="userSpaceOnUse" x="-1.000000000" y="-1.000000000" width="10.500000000" height="13.000000000">';
+    '<mask id="litryn-mask-0_1" mask-type="alpha" maskUnits="userSpaceOnUse" x="-8192" y="-8192" width="16384" height="16384">';
 const matrix = 'matrix(0.990268069 0.139173101 -0.139173101 0.990268069 3.250000000 0.500000000)';
 const composed =
     clipDefinition +
@@ -1108,11 +925,8 @@ for (const bad of [
     maskOpen + offPageImage,
     offPageImage + '</mask>',
     maskOpen.replace('mask-type="alpha"', 'mask-type="luminance"') + offPageImage + '</mask>',
-    // A mask's region is its page and an inch around it: four numbers, a size never negative.
-    maskOpen.replace('width="10.500000000"', 'width="-10.500000000"') + offPageImage + '</mask>',
-    maskOpen.replace(' x="-1.000000000"', '') + offPageImage + '</mask>',
     '<script>bad()</script>' + clipDefinition,
-    // The fill rule is non-zero, never written (LANGUAGE §5).
+    // The fill rule is non-zero, never written (LANGUAGE_12 §5).
     filled.replace(' fill=', ' fill-rule="evenodd" fill='),
     clipDefinition.replace('"/></clipPath>', '" clip-rule="evenodd"/></clipPath>'),
     filled.replace(' Q 1.500000000 0.500000000', ' Q 1.500000000'),
@@ -1359,65 +1173,54 @@ console.log(
     console.log('PASS line headers: moved lines translate exactly, malformed headers refuse');
 }
 
-// A kept page keeps its section at commit but takes its new place in a spread (LANGUAGE §7): its
-// section tag is read from the page's text as the HTML parser reads it, and binding writes the
-// attributes that differ and drops those the tag lacks (the actual code, run on minimal attribute
-// owners). A page moving into a spread takes `data-spread` and its place, one leaving it drops
-// both, and an unchanged one is not written.
+// A kept page keeps its section at commit but takes its new place in a spread (LANGUAGE_12 §7):
+// the actual block of the shell, run on minimal attribute owners. A page moving into a spread
+// takes `data-spread` and its place, one leaving it drops both, and an unchanged one is not
+// written.
 {
-    const tagStart = shell.indexOf('const litrynSectionTag = ');
-    const sectionTag = new Function(
-        shell.slice(tagStart, shell.indexOf('\n};\n', tagStart) + 3) + 'return litrynSectionTag;',
-    )();
-    const geometry = await fs.readFile('cli/native_geometry.js', 'utf8');
-    const bindStart = geometry.indexOf('for (const a of [...section.attributes])');
-    assert(bindStart >= 0);
-    const bindEnd = geometry.indexOf('for (const [name, value] of viewport)', bindStart);
-    const bind = new Function('section', 'attributes', geometry.slice(bindStart, bindEnd));
-    // An attribute owner: its values, the writes made to it, and `attributes` as a section has them.
-    const owner = (values) => ({
-        values: { ...values },
+    const start = shell.indexOf("for (const name of ['data-spread', 'style']) {");
+    assert(
+        start >= 0 && shell.indexOf("for (const name of ['data-spread', 'style'])", start + 1) < 0,
+    );
+    let end = shell.indexOf('{', start),
+        depth = 0;
+    do {
+        if (shell[end] === '{') depth++;
+        else if (shell[end] === '}') depth--;
+        end++;
+    } while (depth);
+    const keepPlace = new Function('section', 'oldSections', 'i', shell.slice(start, end));
+    const owner = (attributes) => ({
+        attributes: { ...attributes },
         writes: 0,
-        get attributes() {
-            return Object.keys(this.values).map((name) => ({ name }));
-        },
         getAttribute(name) {
-            return Object.hasOwn(this.values, name) ? this.values[name] : null;
+            return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
         },
         setAttribute(name, value) {
             this.writes++;
-            this.values[name] = String(value);
+            this.attributes[name] = String(value);
         },
         removeAttribute(name) {
             this.writes++;
-            delete this.values[name];
+            delete this.attributes[name];
         },
     });
-    const keep = (section, before) => {
-        const tag = sectionTag(before + '<s' + 'vg class="page" width="1">');
-        assert(tag, before);
-        bind(section, tag);
-    };
     const place = '--spread-left:612px;--spread-rise:0px';
     const alone = owner({ 'data-page': '2' });
-    keep(alone, `<section data-page="2" data-spread="first" style="${place}">`);
-    assert.deepEqual(alone.values, { 'data-page': '2', 'data-spread': 'first', style: place });
+    keepPlace(
+        owner({ 'data-page': '2', 'data-spread': 'first', style: place }),
+        [null, null, alone],
+        2,
+    );
+    assert.deepEqual(alone.attributes, { 'data-page': '2', 'data-spread': 'first', style: place });
     const writes = alone.writes;
-    keep(alone, `<section data-page="2" data-spread="first" style="${place}">`);
+    keepPlace(owner({ 'data-spread': 'first', style: place }), [null, null, alone], 2);
     assert.equal(alone.writes, writes, 'an unchanged place is not written');
-    keep(alone, `<section data-page="2" data-spread="last" style="${place}">`);
-    assert.equal(alone.values['data-spread'], 'last');
-    keep(alone, '<section data-page="2">');
-    assert.deepEqual(alone.values, { 'data-page': '2' });
-    // A tag the parser could read otherwise is not read: the page is parsed again.
-    for (const before of [
-        '<section data-page="2" title="a&amp;b">',
-        '<section data-page="2" data-page="3">',
-        '<section data-page="2" hidden>',
-        "<section data-page='2'>",
-        '<section  data-page="2">',
-        '<div data-page="2">',
-    ])
-        assert.equal(sectionTag(before), null, before);
+    keepPlace(owner({ 'data-spread': 'last', style: place }), [null, null, alone], 2);
+    assert.equal(alone.attributes['data-spread'], 'last');
+    keepPlace(owner({ 'data-page': '2' }), [null, null, alone], 2);
+    assert.deepEqual(alone.attributes, { 'data-page': '2' });
+    // No section kept at that index: nothing to write and nothing thrown.
+    keepPlace(owner({ 'data-spread': 'first' }), [], 0);
     console.log('PASS a kept page takes its new place in a spread, and leaves one');
 }

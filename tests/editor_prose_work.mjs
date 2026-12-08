@@ -7,17 +7,19 @@ import { fixtures } from './editor_prose_fixtures.mjs';
 const executable = path.resolve(
     process.argv[2] || 'build-editor-prose-native/litryn_editor_worker',
 );
-const samples = Number(process.env.LITRYN_PROSE_SAMPLES || 3);
+const policy = Number(process.env.LITRYN_PROSE_POLICY || 2),
+    samples = Number(process.env.LITRYN_PROSE_SAMPLES || 3);
 const filter = process.env.LITRYN_PROSE_CASE || '';
-assert(Number.isInteger(samples) && samples > 0 && samples <= 20);
-const rows = fixtures().filter((r) => !filter || r.name.includes(filter));
+assert([1, 2].includes(policy) && Number.isInteger(samples) && samples > 0 && samples <= 20);
+const rows = fixtures(policy).filter((r) => !filter || r.name.includes(filter));
 assert(rows.length > 0, 'No native work fixtures selected');
 for (const row of rows)
     for (let sample = 0; sample < samples; sample++) {
         const worker = new EditorWorker(executable, [
+            '--evaluate',
             'Tinos',
             ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
             ),
         ]);
         try {
@@ -40,6 +42,7 @@ for (const row of rows)
                     ...row,
                     source: undefined,
                     body: undefined,
+                    policy,
                     sample,
                     openMs,
                     renderMs,

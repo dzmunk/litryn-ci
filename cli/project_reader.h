@@ -6,8 +6,7 @@
  * exactly what apps/editor/host/project.mjs writes: canonical JSON with fixed fields, closed
  * entry paths and canonical base64, checked by exact spelling rather than re-serialization,
  * so anything noncanonical refuses. No filesystem access, evaluation or layout. */
-/* No size or entry ceiling (DEVELOPMENT "No artificial limits"); the four faces are the format's.
- */
+/* No size or entry ceiling (ROADMAP D11); the four faces and one license are the format's. */
 #define LITRYN_PROJECT_BYTES SIZE_MAX
 #define LITRYN_PROJECT_FONT_FACES 4u
 
@@ -33,16 +32,6 @@ typedef struct litryn_project_library
     const litryn_project_entry *entry;
 } litryn_project_library;
 
-/* A release face the project carries (LANGUAGE "Font catalogue"): its path under the release, as
- * the catalogue names it (`DIRECTORY/FILE`; the maths face's `stix-two-math/…`), its family and
- * that family's version. Whether it is this release's face is the host's question. */
-typedef struct litryn_project_release
-{
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
-    char family[65], version[65];
-    const litryn_project_entry *entry;
-} litryn_project_release;
-
 typedef struct litryn_project
 {
     litryn_allocator allocator;
@@ -54,8 +43,6 @@ typedef struct litryn_project
     size_t library_count;
     litryn_project_library *assets; /* The paths declarations name; at most one per entry, owned. */
     size_t asset_count;
-    litryn_project_release *catalogue; /* At most one per entry, owned. */
-    size_t catalogue_count;
 } litryn_project;
 
 typedef struct litryn_project_report

@@ -1,6 +1,6 @@
 // The standalone command and the interactive session are one publication route:
 // the same source and resources give byte-identical canonical facts and proofs,
-// and the same blocking documents refuse in both.
+// and the same blocking or exhausted documents refuse in both.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -10,27 +10,24 @@ import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import { storySource } from './story_fixture.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
-const fontDir = path.resolve('dependencies/fonts/tinos');
+const fontDir = path.resolve('tests/fonts/tinos');
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
     path.join(fontDir, `Tinos-${f}.ttf`),
 );
-// The build's own maths face, which `litryn compile` uses by default: the session is given it too.
-const mathFont = path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf');
 const number = (n) => {
     const b = Buffer.alloc(8);
     b.writeBigUInt64BE(BigInt(n));
     return b;
 };
-const directory = temporaryDirectory('litryn-composition-hosts-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-composition-hosts-'));
 const compile = (input, ...extra) =>
     spawnSync(litryn, ['compile', input, '--font-dir', fontDir, '--evaluate', '--json', ...extra], {
         encoding: 'utf8',
     });
 // Exit status separates a refusal from a passing document; the session must agree.
 async function session(source, files) {
-    const worker = new EditorWorker(executable, ['Tinos', ...faces, mathFont]);
+    const worker = new EditorWorker(executable, ['--evaluate', 'Tinos', ...faces]);
     try {
         let r = await worker.request(OP.open, 1, 0, 0, source);
         assert.equal(r.status, 0);
@@ -54,11 +51,10 @@ async function session(source, files) {
         const token = number(r.publication),
             facts = await worker.request(44, 1, 0, 1, token),
             preflight = await worker.request(45, 1, 0, 1, token),
-            // Each export's last word: 0, a document with problems is refused.
-            proof = await worker.request(46, 1, 0, 1, Buffer.concat([token, number(0)]));
+            proof = await worker.request(46, 1, 0, 1, token);
         assert.equal(facts.status, 0);
         assert.equal(preflight.status, 0);
-        const svg = await worker.request(47, 1, 0, 1, Buffer.concat([token, number(0), number(0)]));
+        const svg = await worker.request(47, 1, 0, 1, Buffer.concat([token, number(0)]));
         return {
             renderStatus: 0,
             facts: facts.facts,
@@ -72,6 +68,8 @@ async function session(source, files) {
 }
 // Relative to the example's own directory, as `litryn compile` reads it.
 const river = 'resources/river.png';
+// These bundled typography demonstrations deliberately overfill a line.
+const blocking = new Set(['optical', 'fit-comparison']);
 try {
     const inputs = [
         'typography',
@@ -86,6 +84,7 @@ try {
     ].map((name) => ({
         name,
         input: `examples/editor-${name}.litryn`,
+        exit: blocking.has(name) ? 7 : 0,
     }));
     inputs.push(
         { name: 'field-notes', input: 'examples/field-notes.litryn', files: [river] },
@@ -105,20 +104,15 @@ try {
         storySource('', 'A document that is only prose.\n\nIt has two paragraphs.'),
     );
     await write('empty', '');
-    // One word wider than the measure overfills its line in every composition.
+    // Exhausts the same bounded search in both hosts.
     await write(
-        'overfull-word',
-        storySource(
-            '\\style(basic, align: justify, hyphenate: false)\n\\document(style: basic)\n',
-            `A ${'overfull'.repeat(16)} word.`,
+        'exhausted-score-only',
+        (await fs.readFile('tests/fixtures/flow/automatic-paragraph.litryn', 'utf8')).replace(
+            'objective:fit-first',
+            'objective:score-only',
         ),
     );
-    inputs.at(-1).exit = 7;
-    // The formatting-leaf stress body composes to the same bytes in both hosts.
-    await write(
-        'formatting-leaves',
-        fixtures().find((row) => row.name === 'formatting-leaves').source,
-    );
+    inputs.at(-1).exit = 6;
     for (const row of fixtures().filter(
         (r) => r.name.includes('prose-100') && r.name !== 'repeated-prose-100',
     ))

@@ -11,17 +11,17 @@ export function packetOracle(native) {
     const out = Buffer.from(native.packet, 'base64');
     assert.equal(out.toString('base64'), native.packet);
     assert.equal(out.length, native.packetLength);
-    return out[3] === 18 ? Buffer.from(flatPacket(out)) : out;
+    return out[3] === 17 ? Buffer.from(flatPacket(out)) : out;
 }
-// Independent reconstruction of the flat v16 records from line units (packet v18), never
+// Independent reconstruction of the flat v15 records from line units (packet v17), never
 // generated from the producer: every field is rebound here by its documented rule
-// (OUTPUT). A pure function of a Uint8Array, so browser tests can also evaluate it in
+// (NATIVE_INSPECTION). A pure function of a Uint8Array, so browser tests can also evaluate it in
 // the page.
 export function flatPacket(wire) {
     const fail = (message) => {
         throw Error(message);
     };
-    if (wire[3] !== 18) fail('Not a packet v18');
+    if (wire[3] !== 17) fail('Not a packet v17');
     const view = new DataView(wire.buffer, wire.byteOffset, wire.byteLength),
         u64 = (at) => view.getBigUint64(at, true),
         u32 = (at) => view.getUint32(at, true),
@@ -42,7 +42,7 @@ export function flatPacket(wire) {
     const runs = number(144),
         bent = number(152),
         cells = number(120);
-    out.set([76, 78, 73, 16, 76, 69, 0, 0]);
+    out.set([76, 78, 73, 15, 76, 69, 0, 0]);
     write(8, flat);
     out.set(wire.subarray(16, 136), 16);
     const componentsAt = 160 + pages * 24 + runs * 48;

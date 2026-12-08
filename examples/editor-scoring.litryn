@@ -1,5 +1,6 @@
-\document(align: justify, scoring: (line-penalty: 10, auto-hyphen-penalty: 0))
-\paginate(text, width: 2.5in, height: 5in, margin: (top: 0.5in, bottom: 0.5in)){
+\style(basic, align:justify, hyphenate:true, scoring:(line-penalty:10,auto-hyphen-penalty:0))
+\document(style: basic)
+\paginate(text,width:2.5in,height:5in,margin:(top:0.5in,bottom:0.5in)){
 Some hyphenation
 
 Some hyphenation

@@ -9,16 +9,10 @@ are separate from upstream's broader codec capabilities.
 [libpng](https://www.libpng.org/pub/png/libpng.html) and
 [zlib](https://zlib.net/) publish the archive checksums recorded in each
 `manifest.json`. The retained source/license files are byte-identical to those
-archives. No upstream build system, tests, tools, zlib gzip/file-I/O helpers,
-CPU-specific assembly or libpng write sources (`pngw*.c`) is imported. The provider
-decodes only: `cmake/PNG.cmake` writes the upstream prebuilt `pnglibconf.h` into the
-build directory with each of its 54 write options (`WRITE`, every `WRITE_` and
-`SIMPLIFIED_WRITE_` option, `CONVERT_tIME`, `SAVE_INT_32`) turned off as libpng's own
-option scripts write a disabled one, and refuses a header with any other count. zlib's
-`deflate.c` and `trees.c` build only `litryn_zlib_deflate_oracle`, which tests alone
-link; core's `src/deflate.c` writes every PNG and stream. The header retains upstream
-libpng stdio read APIs; the image adapter must use explicit bounded memory callbacks,
-never those file APIs. Dependency warning settings are isolated;
+archives. No upstream build system, tests, tools, zlib gzip/file-I/O helpers or
+CPU-specific assembly is imported. The upstream prebuilt `pnglibconf.h` is copied
+unchanged into the build directory. It retains upstream libpng stdio APIs; the
+image adapter must use explicit bounded memory callbacks, never those file APIs. Dependency warning settings are isolated;
 project code remains under strict warnings. Sanitizer builds instrument these
 provider objects too. Configuration and building are offline.
 

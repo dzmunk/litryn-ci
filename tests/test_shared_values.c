@@ -1,7 +1,6 @@
 /* Shared values and geometric relationships: exact resolution, located refusals, and planners
  * that keep an authored relationship unless the author chooses to replace it. */
 #include "command_binding.h"
-#include "graph_problems.h"
 #include "library.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
@@ -48,7 +47,6 @@ static bool doc_open_bank(doc *d, const char *text, const litryn_library_bank *b
     CHECK(litryn_authored_lower_full(a, d->source, d->syntax, ID, &d->authored) == LITRYN_OK);
     CHECK(litryn_publishing_build_libraries(a, d->source, ID, d->authored, NULL, bank,
                                             &d->report) == LITRYN_OK);
-    graph_first_problem(&d->report);
     if (d->report.result)
     {
         CHECK(litryn_publishing_get(d->report.result, &d->view) == LITRYN_OK);
@@ -95,13 +93,13 @@ static bool same_inches(litryn_quantity_length q, litryn_u64 numerator, litryn_u
 static bool resolves_relationships(void)
 {
     doc d;
-    CHECK(doc_open(&d, "\\let(measure:(sheet - 2 * margin - gutter) / 3)\n"
-                       "\\let(sheet:8.5in)\n"
+    CHECK(doc_open(&d, "\\let(column:(page - 2 * margin - gutter) / 3)\n"
+                       "\\let(page:8.5in)\n"
                        "\\let(margin:0.75in)\n"
                        "\\let(gutter:1in / 3)\n"
                        "\\story(s,through:[f]){x}\n"
-                       "\\page(p,width:sheet,height:11in){\n"
-                       "\\frame(f,x:margin + measure,y:margin,width:measure,height:2in)\n"
+                       "\\page(p,width:page,height:11in){\n"
+                       "\\frame(f,x:margin + column,y:margin,width:column,height:2in)\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
     CHECK(d.view.value_count == 4 && d.view.value_binding_count == 4);
@@ -111,7 +109,7 @@ static bool resolves_relationships(void)
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_X], 107, 36));
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_Y], 3, 4));
     CHECK(same_inches(d.view.pages[0].width, 17, 2));
-    /* measure, margin twice... every read is an edge of the graph, at its own bytes. */
+    /* column, margin twice... every read is an edge of the graph, at its own bytes. */
     CHECK(d.view.value_use_count == 8);
     doc_close(&d);
     puts("PASS values resolve exactly, in any order, through a dependency graph");
@@ -139,7 +137,7 @@ static bool reads_by_kind(void)
     return true;
 }
 
-/* A record's field holds any value (LANGUAGE §12 "Names"): a colour, a line or a string as well
+/* A record's field holds any value (LANGUAGE_12 §12 "Names"): a colour, a line or a string as well
  * as a number, read by its name in any order of declaration. */
 static bool fields_hold_every_kind(void)
 {
@@ -171,93 +169,6 @@ static bool fields_hold_every_kind(void)
     return true;
 }
 
-/* A string holds as many bytes as it is written with (LANGUAGE §12 "Limits"): a `\\let` string, an
- * artwork's string input's default and the string a use gives it, each kilobytes long, are held
- * whole, and every allocation of the build failing in turn fails it cleanly, leaking nothing. */
-static bool long_strings(void)
-{
-    enum
-    {
-        LONG = 5000
-    };
-
-    char *long_text = malloc(LONG + 1), *given = malloc(LONG + 1), *text = malloc(4 * LONG);
-    CHECK(long_text && given && text);
-    for (size_t i = 0; i < LONG; ++i)
-    {
-        long_text[i] = (char)('a' + i % 26);
-        given[i] = (char)('A' + i % 26);
-    }
-    long_text[LONG] = given[LONG] = 0;
-    snprintf(text, 4 * LONG,
-             "\\let(note: \"%s\")\n"
-             "\\artwork(tag, inputs: (words: \"%s\")){\\frame(x: 0mm, y: 4mm, width: 30mm, "
-             "height: 10mm){\\words}}\n"
-             "\\page(p, width: 8in, height: 9in){\\tag(x: 1in, y: 1in, words: \"%s\")}\n",
-             long_text, long_text, given);
-    doc d;
-    CHECK(doc_open(&d, text));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    const litryn_publishing_value *note = NULL;
-    for (size_t i = 0; i < d.view.value_count; ++i)
-    {
-        note = strcmp(d.view.values[i].id, "note") ? note : &d.view.values[i];
-    }
-    CHECK(note && note->kind == LITRYN_PUBLISHING_VALUE_STRING &&
-          !strcmp(d.view.strings + note->string, long_text));
-    CHECK(d.view.input_count == 1 && !strcmp(d.view.strings + d.view.inputs[0].string, long_text));
-    CHECK(d.view.input_string_count == 1 &&
-          !strcmp(d.view.strings + d.view.input_strings[0].string, given));
-    size_t failure = 1;
-    for (;; ++failure)
-    {
-        test_allocator_state memory = {.fail_on_attempt = failure};
-        litryn_publishing_report report = {0};
-        const litryn_result r = litryn_publishing_build_libraries(
-            test_allocator_make(&memory), d.source, ID, d.authored, NULL, NULL, &report);
-        const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
-        if (built)
-        {
-            litryn_publishing_view view;
-            CHECK(litryn_publishing_get(report.result, &view) == LITRYN_OK &&
-                  view.input_string_count == 1 &&
-                  !strcmp(view.strings + view.input_strings[0].string, given));
-        }
-        litryn_publishing_destroy(report.result);
-        CHECK(!memory.live_count && !memory.metadata_error);
-        if (memory.attempts < failure)
-        {
-            CHECK(built);
-            break;
-        }
-        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY);
-    }
-    doc_close(&d);
-    free(long_text);
-    free(given);
-    free(text);
-    printf("PASS 5000-byte strings are held whole, and survive each of %zu allocation failures\n",
-           failure - 1);
-    return true;
-}
-
-/* An empty string is a value like any other: decoded to no bytes, which has no storage, it is
- * held and listed as a string (the decoded copy reads none of it). */
-static bool empty_string_value(void)
-{
-    doc d;
-    CHECK(doc_open(&d, "\\let(blank:\"\", word:\"w\")\n"
-                       "\\page(p,width:8in,height:9in){}\n"));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.value_count == 2);
-    for (size_t i = 0; i < d.view.value_count; ++i)
-    {
-        CHECK(d.view.values[i].kind == LITRYN_PUBLISHING_VALUE_STRING);
-    }
-    doc_close(&d);
-    puts("PASS an empty string is a shared value as any string is");
-    return true;
-}
-
 /* Every refusal is located at the bytes that own the problem and says why. */
 static bool refusals_are_located(void)
 {
@@ -274,7 +185,7 @@ static bool refusals_are_located(void)
         {"\\let(a:b + 1in)\n\\let(b:a * 2)\n", "a:b", LITRYN_PUBLISHING_CYCLE,
          LITRYN_PUBLISHING_HINT_VALUE_CYCLE},
         {"\\let(a:a)\n", "a:a", LITRYN_PUBLISHING_CYCLE, LITRYN_PUBLISHING_HINT_VALUE_CYCLE},
-        /* Strings, records and lists are values (LANGUAGE §3), but no number. */
+        /* Strings, records and lists are values (LANGUAGE_12 §3), but no number. */
         {"\\let(a:\"text\")\n" BODY("a"), "a,y:", LITRYN_PUBLISHING_UNSUPPORTED,
          LITRYN_PUBLISHING_HINT_VALUE_KIND},
         {"\\let(a:[1in, 2in])\n" BODY("a"), "a,y:", LITRYN_PUBLISHING_UNSUPPORTED,
@@ -300,14 +211,12 @@ static bool refusals_are_located(void)
          LITRYN_PUBLISHING_HINT_VALUE_CONTEXT},
         {"\\let(a:2)\n" BODY("a"), "a,y:", LITRYN_PUBLISHING_GEOMETRY,
          LITRYN_PUBLISHING_HINT_VALUE_KIND},
-        /* A frame's x may be negative; its width may not. */
-        {"\\let(a:0in - 1in)\n\\story(s,through:[f]){x}\n"
-         "\\page(p,width:8in,height:9in){\\frame(f,x:a,y:1in,width:a,height:2in)}\n",
-         "a,height", LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_VALUE_KIND},
+        {"\\let(a:0in - 1in)\n" BODY("a"), "a,y:", LITRYN_PUBLISHING_GEOMETRY,
+         LITRYN_PUBLISHING_HINT_VALUE_KIND},
         {"\\let(a:1in, a:2in)\n", "a:2in", LITRYN_PUBLISHING_DUPLICATE,
-         LITRYN_PUBLISHING_HINT_DECLARATION_NAME},
+         LITRYN_PUBLISHING_HINT_NONE},
         {"\\let(a:1in)\n\\let(a:2in)\n", "a:2in", LITRYN_PUBLISHING_DUPLICATE,
-         LITRYN_PUBLISHING_HINT_DECLARATION_NAME},
+         LITRYN_PUBLISHING_HINT_NONE},
         /* \\lua{} is the root's helpers: in a field it is located, never run (in story text,
          * content assembly locates it: litryn.library_commands). */
         {BODY("\\lua{return 1}"), "\\lua{return 1}", LITRYN_PUBLISHING_UNSUPPORTED,
@@ -327,7 +236,8 @@ static bool refusals_are_located(void)
                     (int)d.report.hint, d.report.origin.start);
             return false;
         }
-        CHECK(litryn_publishing_hint_message(cases[i].hint));
+        CHECK(litryn_publishing_hint_message(cases[i].hint) ||
+              cases[i].hint == LITRYN_PUBLISHING_HINT_NONE);
         doc_close(&d);
     }
     puts("PASS unknown names, cycles, kinds, overflow, missing context and misplaced Lua are "
@@ -378,10 +288,8 @@ static bool value_functions(void)
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
           same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 405, 508));
     doc_close(&d);
-    /* Calls nest in arguments with no limit of the language (LANGUAGE "Limits"): nine and
-     * fourteen deep are read; deeper, the source's nesting meets the parser's bound, a syntax
-     * error at the bracket that goes past. */
-    for (unsigned depth = 9; depth <= 15; ++depth)
+    /* Calls nest 8 deep in arguments and no deeper, refused at the call that goes past. */
+    for (unsigned depth = 8; depth <= 9; ++depth)
     {
         char field[1024] = {0}, source[2048];
         for (unsigned i = 0; i < depth; ++i)
@@ -394,11 +302,15 @@ static bool value_functions(void)
                  "\\page(p,width:8in,height:9in){\\frame(f,x:%s,y:1in,width:2in,height:2in)}\n",
                  "\\command(gutter, inputs: (n: 1), subject: n, value: n * 1mm)\n", field);
         CHECK(doc_open(&d, source));
-        if (depth < 15)
-            CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-                  same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 5, 127));
+        if (d.report.outcome != (depth == 8 ? LITRYN_PUBLISHING_READY : LITRYN_PUBLISHING_GEOMETRY))
+            fprintf(stderr, "depth %u: outcome %d hint %d at %zu\n", depth, d.report.outcome,
+                    d.report.hint, d.report.origin.start);
+        if (depth == 8)
+            CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
         else
-            CHECK(d.report.outcome != LITRYN_PUBLISHING_READY);
+            CHECK(d.report.outcome == LITRYN_PUBLISHING_GEOMETRY &&
+                  d.report.hint == LITRYN_PUBLISHING_HINT_COMMAND_DEPTH &&
+                  d.report.origin.start == (size_t)(strstr(source, field) - source) + 8 * 8);
         doc_close(&d);
     }
     /* Named arguments override the defaults. */
@@ -444,8 +356,8 @@ static bool value_functions(void)
     return true;
 }
 
-/* No value ceiling (DEVELOPMENT "No artificial limits"): 300 values admit, and a 300-link chain
- * resolves without recursing. */
+/* No value ceiling (ROADMAP D11): 300 values admit, and a 300-link chain resolves without
+ * recursing. */
 enum
 {
     MANY_VALUES = 300
@@ -469,8 +381,7 @@ static bool bounded(void)
     CHECK(litryn_token_stream_lex(d.tokens, d.source, d.revision) == LITRYN_OK);
     CHECK(litryn_syntax_tree_parse(d.syntax, d.source, d.tokens, d.revision) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, d.source, d.syntax, ID, &d.authored) == LITRYN_OK);
-    CHECK(litryn_publishing_build_libraries(a, d.source, ID, d.authored, NULL, NULL, &d.report) ==
-              LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, d.source, ID, d.authored, &d.report) == LITRYN_OK &&
           d.report.outcome == LITRYN_PUBLISHING_READY);
     doc_close(&d);
     /* A long chain resolves, each link through the one before it. */
@@ -544,7 +455,7 @@ static bool planners_keep_relationships(void)
 
     /* A move in Layers states the reason, for each thing that moves by a field it reads: the
      * shapes, the image and the group have no id, so they are `#N`. A line's `to:` reads the
-     * margin here, but it is in the line's own coordinates (LANGUAGE §12): moving the line
+     * margin here, but it is in the line's own coordinates (LANGUAGE_12 §12): moving the line
      * changes only its x and y, which read nothing, so it moves. */
     char image[24] = {0}, group[24] = {0}, rectangle[24] = {0}, line[24] = {0};
     for (size_t i = 0; i < d.view.node_count; ++i)
@@ -573,7 +484,9 @@ static bool planners_keep_relationships(void)
     for (size_t i = 0; i < 5; ++i)
     {
         const bool movable = moved[i] == line;
-        const char *const id = moved[i];
+        const litryn_publishing_object_id subject = {0};
+        litryn_publishing_object_id id = subject;
+        memcpy(id.bytes, moved[i], strlen(moved[i]) + 1);
         const litryn_publishing_tree_request request = {.action = LITRYN_PUBLISHING_TREE_TRANSLATE,
                                                         .ids = &id,
                                                         .count = 1,
@@ -594,7 +507,7 @@ static bool planners_keep_relationships(void)
             for (size_t k = 0; k < plan.edits.length; ++k)
             {
                 CHECK(edits[k].start + edits[k].delete_length < (size_t)(to - related));
-                CHECK(edits[k].insert_length == 4 && !memcmp(edits[k].insert, "90pt", 4));
+                CHECK(edits[k].insert_length == 6 && !memcmp(edits[k].insert, "1.25in", 6));
             }
             litryn_publishing_arrange_plan_destroy(&plan);
             continue;
@@ -666,8 +579,7 @@ static bool choices(void)
     CHECK(applied(&d, &edit, "\\let(gutter: margin / 3)"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.value_count == 2);
 
-    /* An expression has no length ceiling (DEVELOPMENT "No artificial limits"): 300 terms, past the
-     * former 512 bytes. */
+    /* An expression has no length ceiling (ROADMAP D11): 300 terms, past the former 512 bytes. */
     {
         char longer[300 * 9 + 1];
         size_t n = 0;
@@ -687,7 +599,7 @@ static bool choices(void)
     CHECK(litryn_publishing_value_fix(d.report.result, d.source, ID, d.revision,
                                       first.origins[LITRYN_PUBLISHING_X].start, bytes,
                                       sizeof(bytes), &edit) == LITRYN_OK);
-    CHECK(applied(&d, &edit, "\\frame(f,x:108pt,y:margin / 2"));
+    CHECK(applied(&d, &edit, "\\frame(f,x:1.5in,y:margin / 2"));
     CHECK(same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 3, 2));
     CHECK(!litryn_publishing_reads_value(d.report.result,
                                          d.view.frames[0].origins[LITRYN_PUBLISHING_X]));
@@ -739,18 +651,18 @@ static bool image_files(void)
          LITRYN_PUBLISHING_DEPENDENCY_NONE},
         {PLACED("\"a\\\\r.png\""), LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_IMAGE_PATH,
          LITRYN_PUBLISHING_DEPENDENCY_NONE},
-        {PLACED("\"none.png\""), LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_FILE_MISSING,
+        {PLACED("\"none.png\""), LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_IMAGE_MISSING,
          LITRYN_PUBLISHING_DEPENDENCY_MISSING},
         {PLACED("\"s.png\",sha256:\"" X_DIGEST "\""), LITRYN_PUBLISHING_DEPENDENCY,
-         LITRYN_PUBLISHING_HINT_FILE_PIN, LITRYN_PUBLISHING_DEPENDENCY_PIN},
+         LITRYN_PUBLISHING_HINT_IMAGE_PIN, LITRYN_PUBLISHING_DEPENDENCY_PIN},
         /* A figure's picture is located the same way, at the picture. */
         {"\\paginate(s){\\figure{\\group(width:1in,height:1in){\\image(\"none.png\")}}}\n",
-         LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_FILE_MISSING,
+         LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_IMAGE_MISSING,
          LITRYN_PUBLISHING_DEPENDENCY_MISSING},
         {"\\paginate(s){\\figure{\\group(width:1in,height:1in){\\image(\"r.png\",sha256:\"" X_DIGEST
          "0\")}}\n\n\\figure{\\group(width:1in,height:1in){\\image(\"s.png\",sha256:\"" X_DIGEST
          "\")}}}\n",
-         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_PIN_FORM,
+         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_NONE,
          LITRYN_PUBLISHING_DEPENDENCY_NONE},
     };
 
@@ -758,20 +670,19 @@ static bool image_files(void)
     {
         doc d;
         CHECK(doc_open_bank(&d, cases[i].source, bank));
-        /* A digest that is not one is located at the digest. */
-        const char *at = cases[i].hint == LITRYN_PUBLISHING_HINT_PIN_FORM
-                             ? strstr(cases[i].source, "sha256:") + strlen("sha256:")
-                             : strstr(cases[i].source, "\\image");
+        const char *at = strstr(cases[i].source, "\\image");
         const size_t expected = (size_t)(at - cases[i].source);
         if (d.report.outcome != cases[i].outcome || d.report.hint != cases[i].hint ||
-            d.report.origin.start != expected || d.report.dependency.kind != cases[i].dependency ||
+            (cases[i].hint != LITRYN_PUBLISHING_HINT_NONE && d.report.origin.start != expected) ||
+            d.report.dependency.kind != cases[i].dependency ||
             (cases[i].dependency && !d.report.dependency.asset))
         {
             fprintf(stderr, "case %zu: outcome %d hint %d at %zu\n", i, (int)d.report.outcome,
                     (int)d.report.hint, d.report.origin.start);
             return false;
         }
-        CHECK(litryn_publishing_hint_message(cases[i].hint));
+        CHECK(cases[i].hint == LITRYN_PUBLISHING_HINT_NONE ||
+              litryn_publishing_hint_message(cases[i].hint));
         doc_close(&d);
     }
 
@@ -802,7 +713,7 @@ static bool image_files(void)
                         "x:1in,y:0in,width:1in)}\n";
     CHECK(doc_open_bank(&d, twice, bank));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_DEPENDENCY &&
-          d.report.hint == LITRYN_PUBLISHING_HINT_FILE_PIN &&
+          d.report.hint == LITRYN_PUBLISHING_HINT_IMAGE_PIN &&
           d.report.dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_PIN &&
           d.report.origin.start ==
               (size_t)(strstr(twice, "\\image(\"r.png\",sha256:\"a2") - twice));
@@ -859,9 +770,8 @@ static bool doc_open_values(doc *d, const char *text, litryn_publishing_lua_valu
     CHECK(litryn_token_stream_lex(d->tokens, d->source, d->revision) == LITRYN_OK);
     CHECK(litryn_syntax_tree_parse(d->syntax, d->source, d->tokens, d->revision) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, d->source, d->syntax, ID, &d->authored) == LITRYN_OK);
-    CHECK(litryn_publishing_build_values(a, d->source, ID, d->authored, NULL, NULL, values, NULL,
+    CHECK(litryn_publishing_build_values(a, d->source, ID, d->authored, NULL, NULL, values,
                                          &d->report) == LITRYN_OK);
-    graph_first_problem(&d->report);
     if (d->report.result)
     {
         CHECK(litryn_publishing_get(d->report.result, &d->view) == LITRYN_OK);
@@ -882,96 +792,11 @@ static bool refused_at(const doc *d, const char *text, const char *at, litryn_pu
     return true;
 }
 
-/* A `returns: visual` call (LANGUAGE §9) is a miss marked visual, answered with its visual's
- * source spelling, which the build reads where the call stands: every row it adds is generated and
- * located at the call. A spelling the readers refuse is refused at the call; every allocation of
- * the build failing in turn fails it cleanly, leaking nothing, and the last attempt builds it. */
-static bool lua_visuals(void)
-{
-    const litryn_allocator a = litryn_allocator_system();
-    static const char text[] = "\\command(drawn, returns: visual){ return 1 }\n"
-                               "\\page(p,width:4in,height:4in){\n  \\drawn{}\n}\n";
-    const size_t call = (size_t)(strstr(text, "\\drawn{}") - text);
-    litryn_publishing_lua_values *values = NULL;
-    CHECK(litryn_publishing_lua_values_create(a, &values) == LITRYN_OK);
-    doc d;
-    CHECK(doc_open_values(&d, text, values));
-    CHECK(refused_at(&d, text, "\\drawn{}", LITRYN_PUBLISHING_HINT_LUA_TRUST));
-    litryn_publishing_lua_miss miss;
-    CHECK(litryn_publishing_lua_values_misses(values) == 1 &&
-          litryn_publishing_lua_values_miss(values, 0, &miss) == LITRYN_OK && miss.visual &&
-          !strcmp(miss.command, "drawn") && miss.origin.start == call);
-    doc_close(&d);
-    static const char drawn[] = "\\group{\\rectangle(x: 1mm, y: 1mm, width: 2mm, height: 2mm, "
-                                "fill: (r: 1, g: 2, b: 3)) \\ellipse(x: 4mm, y: 1mm, width: 2mm, "
-                                "height: 2mm)}";
-    CHECK(litryn_publishing_lua_values_draw(values, 0, LITRYN_PUBLISHING_LUA_VALUE,
-                                            (const unsigned char *)drawn,
-                                            sizeof(drawn) - 1) == LITRYN_OK);
-    CHECK(doc_open_values(&d, text, values));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.node_count == 4 &&
-          d.view.graphic_count == 2);
-    for (size_t i = 0; i < d.view.node_count; ++i)
-    {
-        CHECK(d.view.nodes[i].generated);
-    }
-    for (size_t i = 0; i < d.view.graphic_count; ++i)
-    {
-        CHECK(d.view.graphics[i].whole.start == call &&
-              d.view.graphics[i].whole.length == strlen("\\drawn{}"));
-    }
-
-    /* Each allocation of the build failing in turn. */
-    size_t failure = 1;
-    for (;; ++failure)
-    {
-        test_allocator_state memory = {.fail_on_attempt = failure};
-        litryn_publishing_report report = {0};
-        const litryn_result r =
-            litryn_publishing_build_values(test_allocator_make(&memory), d.source, ID, d.authored,
-                                           NULL, NULL, values, NULL, &report);
-        const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
-        if (built)
-        {
-            litryn_publishing_view view;
-            CHECK(litryn_publishing_get(report.result, &view) == LITRYN_OK &&
-                  view.node_count == 4 && view.graphic_count == 2);
-        }
-        litryn_publishing_destroy(report.result);
-        CHECK(!memory.live_count && !memory.metadata_error);
-        if (memory.attempts < failure)
-        {
-            CHECK(built); /* No attempt failed: the complete build. */
-            break;
-        }
-        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY); /* Never a refusal, nor a partial graph. */
-    }
-    doc_close(&d);
-    litryn_publishing_lua_values_destroy(values);
-
-    /* A spelling the readers refuse (no width) is refused at the call. */
-    CHECK(litryn_publishing_lua_values_create(a, &values) == LITRYN_OK);
-    CHECK(doc_open_values(&d, text, values));
-    doc_close(&d);
-    static const char partial[] = "\\rectangle(x: 1mm, y: 1mm, height: 2mm)";
-    CHECK(litryn_publishing_lua_values_draw(values, 0, LITRYN_PUBLISHING_LUA_VALUE,
-                                            (const unsigned char *)partial,
-                                            sizeof(partial) - 1) == LITRYN_OK);
-    CHECK(doc_open_values(&d, text, values));
-    CHECK(d.report.outcome != LITRYN_PUBLISHING_READY && d.report.origin.start == call);
-    doc_close(&d);
-    litryn_publishing_lua_values_destroy(values);
-    printf("PASS a Lua-drawn visual reads its spelling at the call, generated, and survives each "
-           "of %zu allocation failures\n",
-           failure - 1);
-    return true;
-}
-
 #define WIDTH \
     "\\command(column-width, inputs: (count: 2), subject: count, returns: length){ (180 - " \
     "(count - 1) * 5) / count * mm }\n"
 
-/* Lua-valued calls in options (LANGUAGE §9): the build runs no Lua, reads each call's value
+/* Lua-valued calls in options (LANGUAGE_12 §9a): the build runs no Lua, reads each call's value
  * from its caller's table by the exact bound call, and reports every call without one; with no
  * table, or with misses, the graph is refused where the first call stands. No Lua runs here: the
  * answers are this test's. */
@@ -1112,90 +937,12 @@ static bool lua_valued_options(void)
     return true;
 }
 
-/* Shapes written in text and as a figure's picture (LANGUAGE §5, §8): each is drawn as an
- * unnamed artwork holding it alone, keyed by its spelling (two spelled alike are one owner), with
- * no name any listing shows, its natural size its bounds; the build survives each of its
- * allocations failing in turn, never a refusal nor a partial graph, leaking nothing. */
-static bool drawn_pictures(void)
-{
-    static const char text[] =
-        "\\let(rust: (r: 180, g: 80, b: 40))\n"
-        "\\paginate(t){A \\rectangle(width: 2mm, height: 3mm, fill: rust) and "
-        "\\rectangle(width: 2mm, height: 3mm, fill: rust) and \\group{\\ellipse(x: 1mm, width: "
-        "4mm, "
-        "height: 2mm, fill: rust)}.\n\n\\figure(f){\\line(to: (x: 5mm, y: 6mm))}}\n";
-    doc d;
-    CHECK(doc_open_values(&d, text, NULL));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    static const double sizes[3][2] = {{2, 3}, {5, 2}, {5, 6}};
-    bool seen[3] = {false, false, false};
-    size_t drawn = 0;
-    for (size_t i = 0; i < d.view.owner_count; ++i)
-    {
-        const litryn_publishing_owner *o = &d.view.owners[i];
-        if (!o->drawn[0])
-        {
-            continue;
-        }
-        CHECK(drawn < 3 && o->kind == LITRYN_PUBLISHING_OWNER_ARTWORK && !o->id[0] &&
-              o->drawn[0] == '*' && strlen(o->drawn) == 1 + 62 && o->sized &&
-              o->end == o->first + 1);
-        /* In millimetres (inches times 25.4); the walk meets them in node order. */
-        double mm[2];
-        for (size_t axis = 0; axis < 2; ++axis)
-        {
-            const litryn_quantity_rational r = o->natural[axis].absolute;
-            CHECK(!r.negative);
-            mm[axis] = (double)r.numerator / (double)r.denominator * 25.4;
-        }
-        size_t k = 0;
-        while (k < 3 && (seen[k] || mm[0] < sizes[k][0] - 1e-9 || mm[0] > sizes[k][0] + 1e-9 ||
-                         mm[1] < sizes[k][1] - 1e-9 || mm[1] > sizes[k][1] + 1e-9))
-        {
-            ++k;
-        }
-        if (k == 3)
-        {
-            fprintf(stderr, "drawn picture %zu: %g x %g mm\n", drawn, mm[0], mm[1]);
-        }
-        CHECK(k < 3);
-        seen[k] = true;
-        CHECK(litryn_publishing_artwork_is(o, o->drawn) && !litryn_publishing_artwork_is(o, ""));
-        ++drawn;
-    }
-    CHECK(drawn == 3);
-    size_t failure = 1;
-    for (;; ++failure)
-    {
-        test_allocator_state memory = {.fail_on_attempt = failure};
-        litryn_publishing_report report = {0};
-        const litryn_result r =
-            litryn_publishing_build_values(test_allocator_make(&memory), d.source, ID, d.authored,
-                                           NULL, NULL, NULL, NULL, &report);
-        const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
-        litryn_publishing_destroy(report.result);
-        CHECK(!memory.live_count && !memory.metadata_error);
-        if (memory.attempts < failure)
-        {
-            CHECK(built);
-            break;
-        }
-        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY);
-    }
-    doc_close(&d);
-    printf("PASS shapes in text and figures are drawn as unnamed artworks keyed by spelling, and "
-           "survive each of %zu allocation failures\n",
-           failure - 1);
-    return true;
-}
-
 int main(void)
 {
     return resolves_relationships() && reads_by_kind() && fields_hold_every_kind() &&
-                   empty_string_value() && long_strings() && refusals_are_located() && bounded() &&
-                   planners_keep_relationships() && choices() && image_files() &&
-                   resource_is_unknown() && value_functions() && lua_valued_options() &&
-                   lua_visuals() && drawn_pictures()
+                   refusals_are_located() && bounded() && planners_keep_relationships() &&
+                   choices() && image_files() && resource_is_unknown() && value_functions() &&
+                   lua_valued_options()
                ? 0
                : 1;
 }

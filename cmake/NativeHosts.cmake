@@ -2,21 +2,6 @@ if(LITRYN_BUILD_EDITOR)
     include(cmake/EditorHost.cmake)
 endif()
 
-# The release fallback's faces (LANGUAGE "Selection"), the separately pinned font bundle that
-# tools/font_catalogue.py fetch puts in a local directory; the build reads it offline from there.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/fallback.json")
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/fallback.json" litryn_fallback_json)
-string(JSON litryn_fallback_bundle GET "${litryn_fallback_json}" bundle)
-# LITRYN_FONT_BUNDLE in the environment names it as for apps/editor/build.mjs and the fetch.
-if(DEFINED ENV{LITRYN_FONT_BUNDLE})
-    set(litryn_font_bundle "$ENV{LITRYN_FONT_BUNDLE}")
-else()
-    set(litryn_font_bundle "$ENV{HOME}/.cache/litryn/font-bundle-${litryn_fallback_bundle}")
-endif()
-set(LITRYN_FONT_BUNDLE "${litryn_font_bundle}"
-    CACHE PATH "The font bundle's directory (tools/font_catalogue.py fetch)")
-
 include(cmake/TextDisplay.cmake)
 
 if(LITRYN_BUILD_EDITOR)
@@ -36,14 +21,6 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_editor_worker PRIVATE src)
     target_link_libraries(litryn_editor_worker PRIVATE litryn_editor_transport)
     target_compile_definitions(litryn_editor_worker PRIVATE _POSIX_C_SOURCE=200809L)
-    if(NOT EMSCRIPTEN)
-        # The release's hyphenation packs and font catalogue the worker reads when its host
-        # names none.
-        target_compile_definitions(litryn_editor_worker PRIVATE
-            LITRYN_HYPHENATION_PACKS="${CMAKE_CURRENT_SOURCE_DIR}/dependencies/hyphenation/packs"
-            LITRYN_FONT_CATALOGUE="${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts"
-            LITRYN_FONT_BUNDLE="${LITRYN_FONT_BUNDLE}")
-    endif()
     litryn_configure_target(litryn_editor_worker)
     if(EMSCRIPTEN)
         if(NOT LITRYN_LUA_PROVIDER STREQUAL "lua51")
@@ -55,10 +32,8 @@ if(LITRYN_BUILD_EDITOR)
             "-sENVIRONMENT=worker" "-sDYNAMIC_EXECUTION=0"
             "-sALLOW_MEMORY_GROWTH=1" "-sMAXIMUM_MEMORY=4GB"
             "-sSTACK_SIZE=2097152" "-sABORTING_MALLOC=0"
-            # The faces and hyphenation packs are served files the engine's host writes into the
-            # module's file system (apps/editor/browser/engine.mjs): the base family before main,
-            # the maths face and each pack when a document first needs it.
-            "-sFORCE_FILESYSTEM=1" "-sEXPORTED_RUNTIME_METHODS=FS")
+            "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/tinos@/fonts"
+            "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf@/fonts/STIXTwoMath-Regular.otf")
     endif()
 
     if(NOT LITRYN_BUILD_CLI)
@@ -66,12 +41,10 @@ if(LITRYN_BUILD_EDITOR)
     endif()
     # The standalone publisher: the shared route without a session. Static linking
     # leaves the session object out, since nothing here refers to it.
-    target_sources(litryn PRIVATE cli/compile_command.c cli/compatibility.c cli/project_reader.c cli/host_publication.c
-        cli/source_excerpt.c cli/scope_names.c cli/watch.c cli/new_command.c)
+    target_sources(litryn PRIVATE cli/compile_command.c cli/compatibility.c cli/project_reader.c cli/host_publication.c)
     target_include_directories(litryn PRIVATE src)
     target_compile_definitions(litryn PRIVATE LITRYN_COMPILE_COMMAND _POSIX_C_SOURCE=200809L)
-    # A problem's source line is shown with its marks under it at each character's display width.
-    target_link_libraries(litryn PRIVATE litryn_live_session litryn_utf8proc)
+    target_link_libraries(litryn PRIVATE litryn_live_session)
 
     # Conservative layout compatibility: exact first-party engine/host sources,
     # provider pins and generated Unicode/hyphenation data. Runtime/backend and
@@ -80,7 +53,7 @@ if(LITRYN_BUILD_EDITOR)
         RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
         "src/*.c" "src/*.h" "src/*.inc" "include/*.h" "cli/*.c" "cli/*.h"
         "dependencies/*manifest*.json" "dependencies/*MANIFEST*.json"
-        "dependencies/*.inc" "dependencies/*.c" "dependencies/*.h" "dependencies/*.hyph"
+        "dependencies/*.inc" "dependencies/*.c" "dependencies/*.h"
         "dependencies/*.cc" "dependencies/*.hh")
     list(SORT litryn_layout_inputs)
     set(litryn_layout_material "litryn-layout-inputs-v1\n")
@@ -91,14 +64,8 @@ if(LITRYN_BUILD_EDITOR)
     endforeach()
     string(SHA256 LITRYN_LAYOUT_INPUT_SHA256 "${litryn_layout_material}")
     # Only the reporting file sees it, so a source edit rebuilds nothing else.
-    # The release's hyphenation packs, font catalogue, font bundle, default family and maths face
-    # `litryn compile` reads unless given --hyphenation, --font-catalogue, --font-bundle,
-    # --font-dir and --math-font.
     set_source_files_properties(cli/compile_command.c PROPERTIES COMPILE_DEFINITIONS
-        "LITRYN_BUILD_INPUTS=\"${LITRYN_LAYOUT_INPUT_SHA256}\";LITRYN_HYPHENATION_PACKS=\"${CMAKE_CURRENT_SOURCE_DIR}/dependencies/hyphenation/packs\";LITRYN_FONT_CATALOGUE=\"${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts\";LITRYN_FONT_BUNDLE=\"${LITRYN_FONT_BUNDLE}\";LITRYN_DEFAULT_FAMILY=\"${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos\";LITRYN_MATH_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf\"")
-    # The editor's starters `litryn new` copies (cli/starter_catalogue.h), each in examples/starters.
-    set_source_files_properties(cli/new_command.c PROPERTIES COMPILE_DEFINITIONS
-        "LITRYN_STARTERS=\"${CMAKE_CURRENT_SOURCE_DIR}/examples/starters\"")
+        "LITRYN_BUILD_INPUTS=\"${LITRYN_LAYOUT_INPUT_SHA256}\"")
     configure_file(cmake/editor-build.json.in editor-build.json.in @ONLY)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/editor-build-$<CONFIG>.json"
         INPUT "${CMAKE_CURRENT_BINARY_DIR}/editor-build.json.in")
@@ -111,7 +78,6 @@ if(LITRYN_BUILD_EDITOR)
         VERBATIM)
     if(LITRYN_BUILD_TESTS)
         add_executable(litryn_editor_response_tests tests/test_editor_response.c tests/test_allocator.c)
-        litryn_test_hyphenation_packs(litryn_editor_response_tests)
         target_include_directories(litryn_editor_response_tests PRIVATE src cli)
         target_link_libraries(litryn_editor_response_tests PRIVATE litryn_editor_transport)
         target_compile_definitions(litryn_editor_response_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -177,12 +143,6 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_reuse_oracle PROPERTIES LABELS "editor;runtime;integration"
             TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-        add_test(NAME litryn.editor_paragraph_edits COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_paragraph_edits.mjs"
-            "$<TARGET_FILE:litryn_editor_worker>")
-        set_tests_properties(litryn.editor_paragraph_edits PROPERTIES
-            LABELS "editor;runtime;integration"
-            TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
     endif()
     if(LITRYN_BUILD_TESTS AND LITRYN_BUILD_HYPHENATION_LIANG AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND NOT EMSCRIPTEN)
@@ -209,36 +169,6 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn>" "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.explicit_ownership PROPERTIES LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.adjustment_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/adjustment_capacity.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/adjustment-capacity")
-        set_tests_properties(litryn.adjustment_capacity PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.direction_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/direction_capacity.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/direction-capacity")
-        set_tests_properties(litryn.direction_capacity PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.unequal_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unequal_capacity.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/unequal-capacity")
-        set_tests_properties(litryn.unequal_capacity PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.kerned_space_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/kerned_space_capacity.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/kerned-space-capacity")
-        set_tests_properties(litryn.kerned_space_capacity PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.optical_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/optical_capacity.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/optical-capacity")
-        set_tests_properties(litryn.optical_capacity PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
-        add_test(NAME litryn.reshaping_memory COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/reshaping_memory.mjs" "$<TARGET_FILE:litryn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/reshaping-memory")
-        set_tests_properties(litryn.reshaping_memory PROPERTIES LABELS "integration;paragraph_optimizer"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
         add_test(NAME litryn.report_capacity COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/report_capacity.mjs" "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.report_capacity PROPERTIES LABELS "editor;integration" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
@@ -249,10 +179,6 @@ if(LITRYN_BUILD_EDITOR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/compile_refusals.mjs"
             "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.compile_refusals PROPERTIES LABELS "text_display;editor;integration"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
-        add_test(NAME litryn.litryn_cli COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/litryn_cli.mjs" "$<TARGET_FILE:litryn>")
-        set_tests_properties(litryn.litryn_cli PROPERTIES LABELS "editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         add_test(NAME litryn.library_hosts COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/library_hosts.mjs"

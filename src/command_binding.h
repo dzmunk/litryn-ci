@@ -23,7 +23,7 @@ typedef enum litryn_command_type
     LITRYN_COMMAND_ANGLE, /* SCALAR + LITRYN_QUANTITY_ANGLE, as LENGTH and RATIO are. */
     LITRYN_COMMAND_CONTENT,
     LITRYN_COMMAND_SYMBOL, /* A bare name from `enum` or free, never a quoted String. */
-    /* A colour, a paint (a colour or a gradient) or an outline (LANGUAGE §12 "Inputs"): the
+    /* A colour, a paint (a colour or a gradient) or an outline (LANGUAGE_12 §12 "Inputs"): the
      * calling document's name for it, as written (`rust`, `house.rust`, a built-in colour), or,
      * for a colour or paint written as an RGB colour, empty bytes and `rgb`. */
     LITRYN_COMMAND_COLOR,
@@ -75,8 +75,6 @@ typedef struct litryn_command_field
      * reduced denominator is 1. A default must satisfy them. */
     const litryn_command_bytes *choices;
     size_t choice_count;
-    /* Where its `\\choice` is written, for a problem with its entries (LANGUAGE §12 "Names"). */
-    litryn_authored_origin choice_at;
     bool integer;
 } litryn_command_field;
 

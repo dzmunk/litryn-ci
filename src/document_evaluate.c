@@ -1,20 +1,9 @@
 #include "document_evaluate.h"
-#include "evaluated_view.h"
 #include "library.h"
 #include "litryn/vector.h"
-#include "problem_text.h"
 #include <limits.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
-
-/* How a call assembly met was answered (litryn_document_result.answers). */
-enum
-{
-    ANSWER_RAN,
-    ANSWER_STAND_IN,
-    ANSWER_PROBLEM
-};
 
 struct litryn_document_result
 {
@@ -32,22 +21,10 @@ struct litryn_document_result
     litryn_luajit_result **library_prepared; /* One per graph use, allocated on first need. */
     size_t library_prepared_count;
     litryn_u32 page_number;
-    const char *page_label; /* Held whole in `names`, however long; "" for none. */
+    char page_label[64];
     litryn_vector calls;
-    /* Each problem's marked bytes and, untrusted, each call's needs-trust Content, owned here. */
-    litryn_vector stand_ins;
-    size_t problems; /* How many of the stand-ins are problems'. */
-    size_t left_out; /* Options outside the text read as not written (litryn_document_left_out). */
-    /* An answer per call assembly met, in its order: a call that ran, a needs-trust stand-in or a
-     * problem's. A trusted document's problems stand in among the calls that ran. */
-    litryn_vector answers;
-    litryn_vector unknown;  /* litryn_semantic_issue: each call to no command, in order met. */
-    litryn_held_text names; /* The names those issues hold. */
+    litryn_vector stand_ins; /* Untrusted: each call's needs-trust Content, owned here. */
     litryn_content_realization *realized;
-    bool spliced; /* litryn_document_spliced */
-    /* The view whose realization it took: its identity and story (litryn_document_spliced_from). */
-    litryn_evaluated_identity spliced_from;
-    litryn_authored_handle spliced_story;
 };
 
 /* Filling an evaluated index, one story at a time. */
@@ -59,19 +36,7 @@ typedef struct semantic_pass
     size_t story;
     bool reading, non_printing;
     size_t calls;
-    /* What Lua in text made (litryn_document_semantics_pictures): each visual's spelling, its
-     * bytes in `spelled`, as offsets until the collection ends. */
-    litryn_vector *pictures, *spelled;
-    litryn_content_handle figure_picture; /* The last generated figure's, which is no text's. */
 } semantic_pass;
-
-/* A picture while collecting: its spelling at `offset` in the pass's bytes. */
-typedef struct picture_record
-{
-    size_t offset, length;
-    litryn_authored_origin call;
-    bool in_text;
-} picture_record;
 
 typedef struct coordinator
 {
@@ -86,7 +51,6 @@ typedef struct coordinator
     litryn_command_returns returns;    /* What the call being evaluated declares it returns. */
     const litryn_publishing_use *use;  /* The library owning the current call, else NULL. */
     size_t use_index;
-    bool qualified; /* That call names its library; false in the library's artwork. */
     /* The document's shared values, read by call arguments; NULL without a publishing graph. */
     litryn_publishing_names scope;
     /* A library's list an argument names: its items read the library's own values. */
@@ -228,22 +192,18 @@ static bool operation_remaining(coordinator *c, litryn_luajit_command_request *o
         litryn_publishing_view values;
         if (litryn_publishing_get(library.graph, &values) == LITRYN_OK)
         {
-            target.library_values[0].first = values.value_count ? &values.values[0].id : NULL;
+            target.library_values[0].first = values.value_count ? values.values[0].id : NULL;
             target.library_values[0].stride = sizeof(*values.values);
             target.library_values[0].count = values.value_count;
-            target.library_values[1].first = values.field_count ? &values.fields[0].id : NULL;
+            target.library_values[1].first = values.field_count ? values.fields[0].id : NULL;
             target.library_values[1].stride = sizeof(*values.fields);
             target.library_values[1].count = values.field_count;
-            target.library_artworks.first = values.owner_count ? &values.owners[0].id : NULL;
-            target.library_artworks.stride = sizeof(*values.owners);
-            target.library_artworks.count = values.owner_count;
         }
         call = (litryn_luajit_call_source){.source = r->document.source,
                                            .authored = r->document.authored,
                                            .source_id = r->document.source_id,
                                            .revision = r->revision,
-                                           .source_length = r->source_length,
-                                           .qualified = c->qualified};
+                                           .source_length = r->source_length};
     }
     *out = (litryn_luajit_command_request){
         .setup = {.source = target.source,
@@ -254,12 +214,11 @@ static bool operation_remaining(coordinator *c, litryn_luajit_command_request *o
                   .site = target.site,
                   .style_qualifier = target.style_qualifier,
                   .library_values = {target.library_values[0], target.library_values[1]},
-                  .library_artworks = target.library_artworks,
                   .page_number = c->result->page_number,
                   .mode = LITRYN_LUAJIT_EVALUATE,
                   .limits = r->operation},
         .invocation = c->report.invocation,
-        .identity = c->result->answers.length + 1,
+        .identity = c->result->calls.length + 1,
         .registrations = r->registrations,
         .registry = r->registry,
         .binding = r->binding,
@@ -267,8 +226,7 @@ static bool operation_remaining(coordinator *c, litryn_luajit_command_request *o
         .call = call,
         .names = c->names,
         .values = c->names ? &c->values : NULL};
-    out->setup.page_label = c->result->page_label;
-    out->setup.page_label_length = strlen(c->result->page_label);
+    memcpy(out->setup.page_label, c->result->page_label, sizeof(out->setup.page_label));
 #define CAP(field, target, cause) \
     do \
     { \
@@ -319,14 +277,12 @@ static void account(coordinator *c, const litryn_luajit_view *v)
     w->callbacks += v->work.callback_executions;
 }
 
-static void located(coordinator *c, litryn_authored_origin origin, litryn_publishing_hint hint);
-
 static void runtime_refusal(coordinator *c, const litryn_luajit_view *v, bool preparation)
 {
     c->report.outcome = preparation ? LITRYN_DOCUMENT_SETUP : LITRYN_DOCUMENT_CALL;
     if (c->use && preparation)
     {
-        c->report.library = c->use_index + 1;
+        memcpy(c->report.library, c->use->library, sizeof(c->report.library));
     }
     c->report.runtime = *v;
     litryn_luajit_view *copy = &c->report.runtime;
@@ -346,26 +302,6 @@ static void runtime_refusal(coordinator *c, const litryn_luajit_view *v, bool pr
     copy->invocation.registrations = NULL;
     copy->invocation.manifest = NULL;
     copy->invocation.binding.result = NULL;
-    /* An option the called command does not take is located at it, as a built-in command's is
-     * (problem 3018). */
-    litryn_authored_node_info n;
-    litryn_authored_origin o;
-    if (!preparation && v->invocation.binding.outcome == LITRYN_COMMAND_UNKNOWN_INPUT &&
-        litryn_authored_handle_is_valid(v->invocation.binding.subject) &&
-        litryn_authored_result_node(c->request->document.authored, v->invocation.binding.subject,
-                                    &n) == LITRYN_OK)
-    {
-        for (size_t i = 0; i < n.origin_count; ++i)
-        {
-            if (litryn_authored_result_origin(c->request->document.authored,
-                                              v->invocation.binding.subject, i, &o) == LITRYN_OK &&
-                o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-            {
-                located(c, o, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION);
-                break;
-            }
-        }
-    }
 }
 
 /* Declarations are data: refused before setup runs. */
@@ -417,170 +353,60 @@ static bool lua_below(const litryn_authored_result *authored, litryn_authored_ha
     return false;
 }
 
-/* The problem a typography refusal is: a cause a declaration shares has the declaration's. */
-static litryn_publishing_hint typography_hint(litryn_typography_outcome t)
-{
-    switch (t)
-    {
-        case LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE:
-        case LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR:
-        case LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE:
-            return LITRYN_PUBLISHING_HINT_VALUE_KIND;
-        case LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION:
-            return LITRYN_PUBLISHING_HINT_OPTION_TWICE;
-        case LITRYN_TYPOGRAPHY_QUANTITY_CONTEXT_ERROR:
-            return LITRYN_PUBLISHING_HINT_VALUE_CONTEXT;
-        case LITRYN_TYPOGRAPHY_OVERFLOW:
-            return LITRYN_PUBLISHING_HINT_VALUE_OVERFLOW;
-        case LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE:
-            return LITRYN_PUBLISHING_HINT_MISPLACED;
-        case LITRYN_TYPOGRAPHY_UNKNOWN_STYLE:
-            return LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN;
-        case LITRYN_TYPOGRAPHY_INDENT_PAST_EDGE:
-            return LITRYN_PUBLISHING_HINT_INDENT_EDGE;
-        case LITRYN_TYPOGRAPHY_ANCHOR_UNPLACED:
-            return LITRYN_PUBLISHING_HINT_ANCHOR_PLACE;
-        case LITRYN_TYPOGRAPHY_ANCHOR_SIZE:
-            return LITRYN_PUBLISHING_HINT_ANCHOR_POSITION;
-        case LITRYN_TYPOGRAPHY_ANCHOR_EDGE_SITE:
-            return LITRYN_PUBLISHING_HINT_ANCHOR_SITE;
-        case LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE:
-            return LITRYN_PUBLISHING_HINT_ANCHOR_CELL;
-        case LITRYN_TYPOGRAPHY_ANCHOR_MARGIN_CAPTION:
-            return LITRYN_PUBLISHING_HINT_MARGIN_CAPTION;
-        case LITRYN_TYPOGRAPHY_MATH_SITE:
-            return LITRYN_PUBLISHING_HINT_MATH_SITE;
-        case LITRYN_TYPOGRAPHY_ANCHOR_WRAP:
-            return LITRYN_PUBLISHING_HINT_TEXT_WRAP;
-        case LITRYN_TYPOGRAPHY_FIGURE_WRAP:
-            return LITRYN_PUBLISHING_HINT_FIGURE_WRAP;
-        case LITRYN_TYPOGRAPHY_WRAP_FORM:
-            return LITRYN_PUBLISHING_HINT_WRAP_FORM;
-        case LITRYN_TYPOGRAPHY_WRAP_OUTLINE:
-            return LITRYN_PUBLISHING_HINT_WRAP_OUTLINE;
-        case LITRYN_TYPOGRAPHY_GRADIENT_LINE:
-            return LITRYN_PUBLISHING_HINT_GRADIENT_STROKE;
-        case LITRYN_TYPOGRAPHY_PICTURE_SCALE:
-            return LITRYN_PUBLISHING_HINT_PICTURE_SCALE;
-        case LITRYN_TYPOGRAPHY_OBJECT_BOX:
-        case LITRYN_TYPOGRAPHY_OBJECT_HALF_BOX:
-            return LITRYN_PUBLISHING_HINT_GROUP_BOX;
-        case LITRYN_TYPOGRAPHY_OBJECT_EXTENT:
-        case LITRYN_TYPOGRAPHY_DRAWN_EXTENT:
-            return LITRYN_PUBLISHING_HINT_PICTURE_SIZE;
-        case LITRYN_TYPOGRAPHY_OWNED_FEATURE:
-            return LITRYN_PUBLISHING_HINT_FEATURES;
-        case LITRYN_TYPOGRAPHY_GENERATED_UNDRAWN:
-            return LITRYN_PUBLISHING_HINT_LUA_VISUAL_CHANGED;
-        case LITRYN_TYPOGRAPHY_EQUATION_END:
-            return LITRYN_PUBLISHING_HINT_EQUATION_END;
-        case LITRYN_TYPOGRAPHY_LIST_COUNTER:
-            return LITRYN_PUBLISHING_HINT_LIST_COUNTER;
-        case LITRYN_TYPOGRAPHY_LIST_MARKER:
-            return LITRYN_PUBLISHING_HINT_LIST_MARKER;
-        case LITRYN_TYPOGRAPHY_LIST_DEPTH:
-            return LITRYN_PUBLISHING_HINT_MISPLACED; /* Listed as 2002 where it stands in. */
-        case LITRYN_TYPOGRAPHY_NOTE_BOX:
-            return LITRYN_PUBLISHING_HINT_NOTE_BOX;
-        case LITRYN_TYPOGRAPHY_RESOLVED:
-            break;
-    }
-    return LITRYN_PUBLISHING_HINT_CONTENT;
-}
-
-/* A located refusal: its problem, and that problem's text as the diagnostic. */
-static void located(coordinator *c, litryn_authored_origin origin, litryn_publishing_hint hint)
-{
-    const char *message = litryn_publishing_hint_message(hint);
-    const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
-    c->report.origin = origin;
-    c->report.has_origin = true;
-    c->report.hint = hint;
-    memcpy(c->report.diagnostic, message, length);
-    c->report.runtime.diagnostic_length = length;
-}
-
-/* A refusal at a call to no command, whose stand-in cannot stand where it is written (a figure's
- * picture is no text): the problem is that no command has its name, which it names. */
-static void unknown_refused(coordinator *c, litryn_authored_origin at)
-{
-    const litryn_semantic_issue *unknown = c->result->unknown.data;
-    for (size_t i = 0; i < c->result->unknown.length; ++i)
-    {
-        if (unknown[i].origin.source_entry == at.source_entry &&
-            unknown[i].origin.start == at.start && unknown[i].origin.length == at.length)
-        {
-            located(c, at, LITRYN_PUBLISHING_HINT_COMMAND_UNKNOWN);
-            const size_t name = strlen(unknown[i].label);
-            size_t length = c->report.runtime.diagnostic_length;
-            if (name && length + name + 3 <= sizeof(c->report.diagnostic))
-            {
-                memcpy(c->report.diagnostic + length, " (", 2);
-                memcpy(c->report.diagnostic + length + 2, unknown[i].label, name);
-                length += name + 2;
-                c->report.diagnostic[length++] = ')';
-                c->report.runtime.diagnostic_length = length;
-            }
-            return;
-        }
-    }
-}
-
-/* The problem (LANGUAGE "Problems and their stand-ins") for which graph `p` left out what lies
- * within the bytes `o`, a call written in text or one it holds (a figure's picture), which text
- * reads as not drawn; LITRYN_PUBLISHING_HINT_NONE when it left out nothing there. */
-static litryn_publishing_hint left_out_within(const litryn_publishing *p, litryn_authored_origin o)
-{
-    litryn_publishing_view graph;
-    if (!p || litryn_publishing_get(p, &graph) != LITRYN_OK)
-    {
-        return LITRYN_PUBLISHING_HINT_NONE;
-    }
-    for (size_t i = 0; i < graph.problem_count; ++i)
-    {
-        const litryn_authored_origin out = graph.problems[i].left_out;
-        if (graph.problems[i].hint != LITRYN_PUBLISHING_HINT_NONE &&
-            out.source_entry == o.source_entry && out.start >= o.start &&
-            out.start - o.start <= o.length && out.length <= o.length - (out.start - o.start))
-        {
-            return graph.problems[i].hint;
-        }
-    }
-    return LITRYN_PUBLISHING_HINT_NONE;
-}
-
-/* A call refused for what the graph left out of it is that problem, which the graph lists:
- * `otherwise` when the graph left out nothing there. */
-static litryn_publishing_hint left_out_hint(const coordinator *c, litryn_authored_origin o,
-                                            litryn_publishing_hint otherwise)
-{
-    const litryn_publishing_hint hint = left_out_within(c->request->document.publishing, o);
-    return hint != LITRYN_PUBLISHING_HINT_NONE ? hint : otherwise;
-}
-
-/* A realization refusal at an option or value: located there, as the problem its cause is. */
+/* A realization refusal at an option or value: located there, with a sentence for its cause and
+ * no spelling of any other name. */
 static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
 {
-    if (c->report.outcome != LITRYN_DOCUMENT_REALIZATION &&
-        c->report.outcome != LITRYN_DOCUMENT_CONTEXT)
+    if (c->report.outcome != LITRYN_DOCUMENT_REALIZATION)
     {
         return LITRYN_OK;
     }
+    static const char *const typography[] = {
+        NULL,
+        "this value is out of range for its option",
+        "this value has the wrong type for its option",
+        "this option is given twice",
+        "this command does not take this value for this option",
+        "this value needs a font size or measure that is not available here",
+        "this value leaves the exact number range",
+        "this does not belong here",
+        "no style has this name",
+        "this paragraph's first line would start before its start edge: its first-indent is "
+        "more negative than its start-indent",
+        "this anchor is not placed yet: a figure or group stands on its own lines (anchor: "
+        "above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: "
+        "outside, inside), a group also in its line (anchor: inline), and a table above",
+        "a shape written in text is not placed yet: draw it in an \\artwork and write a "
+        "\\group holding the artwork's name in the text",
+        "an object in its line is not placed in a heading, caption, note or a table's header or "
+        "footer row yet: write it in a paragraph or a body row's cell, or on its own lines with "
+        "anchor: above",
+        "an object at its column's top or bottom, or in a page margin, is not placed from a list, "
+        "note, table, heading, caption or paragraph box yet: write it in the story's own text, or "
+        "anchor it above",
+        "a figure in a page margin has no caption yet: remove the caption, or anchor the figure "
+        "above",
+        "a superscript or subscript holds no other one",
+        "maths is not set here yet: inline maths in a prose script, and an equation in a "
+        "heading, caption or prose script; write it in a paragraph",
+        "an object written in text does not wrap text yet: its place follows the text's layout; "
+        "place it on a page with x and y to wrap it, or leave the wrap out",
+        "a line or a text-stroke has one colour, so text in a gradient gives its underline, "
+        "overline, strike or text-stroke a paint of its own: underline: (paint: rust)",
+        "an image takes width or height, not both: the other follows its proportions; to fill a "
+        "box, hold it in a \\group(width:, height:, fit:)",
+        "fit, content-align and clip fit a picture to its group's box: write the group's width "
+        "and height",
+        "this picture has no natural size: its artwork shows nothing with an exact size right of "
+        "and below its origin; write the group's width and height",
+        "a group's box is its width and its height: write both, or neither for its picture's "
+        "natural size",
+        "an artwork's use written in text is placed in its line only yet: hold it in a \\group "
+        "for another anchor"};
     const litryn_typography_outcome t = c->report.realization.typography_outcome;
-    litryn_publishing_hint hint = typography_hint(t);
-    if (!litryn_authored_handle_is_valid(at))
-    {
-        /* What a call's Lua made, refused where its spelling was read: at the call. */
-        litryn_assembly_call entry;
-        if (!t || !c->report.realization.has_occurrence || !c->assembly ||
-            litryn_content_assembly_call(c->assembly, c->report.realization.subject.call, &entry) !=
-                LITRYN_OK)
-        {
-            return LITRYN_OK;
-        }
-        located(c, entry.whole, hint);
-        return LITRYN_OK;
-    }
+    const char *message = (size_t)t < sizeof(typography) / sizeof(typography[0]) && typography[t]
+                              ? typography[t]
+                              : "this content is refused here";
     litryn_authored_node_info n;
     const litryn_authored_result *authored = c->request->document.authored;
     if (litryn_authored_result_node(authored, at, &n) != LITRYN_OK)
@@ -589,11 +415,11 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
     }
     if (n.kind == LITRYN_AUTHORED_BINDING && t == LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE)
     {
-        hint = LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION;
+        message = "this command has no option of this name";
     }
     else if (n.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT)
     {
-        hint = LITRYN_PUBLISHING_HINT_POSITIONAL;
+        message = "this command takes no value written first, without a name";
     }
     for (size_t i = 0; i < n.origin_count; ++i)
     {
@@ -605,8 +431,11 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
         }
         if (o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
         {
-            located(c, o, left_out_hint(c, o, hint));
-            unknown_refused(c, o);
+            c->report.origin = o;
+            c->report.has_origin = true;
+            const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
+            memcpy(c->report.diagnostic, message, length);
+            c->report.runtime.diagnostic_length = length;
             break;
         }
     }
@@ -625,8 +454,7 @@ static litryn_result misplaced_lua(coordinator *c)
     {
         from = c->report.assembly.subject;
     }
-    else if (c->report.outcome == LITRYN_DOCUMENT_REALIZATION ||
-             c->report.outcome == LITRYN_DOCUMENT_CONTEXT)
+    else if (c->report.outcome == LITRYN_DOCUMENT_REALIZATION)
     {
         from = c->report.realization.authored_subject;
     }
@@ -635,7 +463,7 @@ static litryn_result misplaced_lua(coordinator *c)
     litryn_authored_node_info n;
     if (!litryn_authored_handle_is_valid(from))
     {
-        return located_refusal(c, from);
+        return LITRYN_OK;
     }
     if (!lua_below(r->document.authored, from, 0, &visits, &island))
     {
@@ -656,7 +484,12 @@ static litryn_result misplaced_lua(coordinator *c)
         }
         if (o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
         {
-            located(c, o, LITRYN_PUBLISHING_HINT_NESTED_LUA);
+            const char *message = litryn_publishing_hint_message(LITRYN_PUBLISHING_HINT_NESTED_LUA);
+            c->report.origin = o;
+            c->report.has_origin = true;
+            const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
+            memcpy(c->report.diagnostic, message, length);
+            c->report.runtime.diagnostic_length = length;
             break;
         }
     }
@@ -695,79 +528,6 @@ static litryn_result prepare(coordinator *c, litryn_luajit_result **slot)
     return LITRYN_OK;
 }
 
-/* Whether a visual's canonical spelling (SCRIPTING "Visual results") writes its own `anchor:`
- * above, top or bottom: on lines of its own, a block, as one written so in text is. Only its own
- * options are read, not a body's; a quoted string is skipped whole. */
-static bool block_anchored(const unsigned char *spelling, size_t length)
-{
-    size_t at = spelling && length && spelling[0] == '\\' ? 1 : length;
-    while (at < length && spelling[at] != '(' && spelling[at] != '{')
-    {
-        ++at;
-    }
-    if (at == length || spelling[at] != '(')
-    {
-        return false;
-    }
-    size_t depth = 0;
-    bool start = true;
-    for (; at < length; ++at)
-    {
-        const unsigned char b = spelling[at];
-        if (b == '"')
-        {
-            for (++at; at < length && spelling[at] != '"'; ++at)
-            {
-                at += spelling[at] == '\\';
-            }
-            start = false;
-            continue;
-        }
-        if (b == '(' || b == '[')
-        {
-            start = ++depth == 1;
-            continue;
-        }
-        if (b == ')' || b == ']')
-        {
-            if (--depth == 0)
-            {
-                return false;
-            }
-            continue;
-        }
-        if (depth == 1 && b == ',')
-        {
-            start = true;
-            continue;
-        }
-        if (b == ' ')
-        {
-            continue;
-        }
-        if (depth == 1 && start && length - at > 7 && !memcmp(spelling + at, "anchor:", 7))
-        {
-            size_t word = at + 7;
-            while (word < length && spelling[word] == ' ')
-            {
-                ++word;
-            }
-            static const char *const blocks[] = {"above", "top", "bottom"};
-            for (size_t k = 0; k < 3; ++k)
-            {
-                const size_t n = strlen(blocks[k]);
-                if (length - word > n && !memcmp(spelling + word, blocks[k], n) &&
-                    (spelling[word + n] == ',' || spelling[word + n] == ')'))
-                {
-                    return true;
-                }
-            }
-        }
-        start = false;
-    }
-    return false;
-}
-
 /* Whether a call's result holds a block: a heading, list, figure or paragraph-scope style. Every
  * node of a finished value is reachable and unique, so this reads each once, in index order. */
 static litryn_result holds_blocks(coordinator *c, const litryn_content_value *value, bool *out)
@@ -788,34 +548,10 @@ static litryn_result holds_blocks(coordinator *c, const litryn_content_value *va
         {
             return LITRYN_OK; /* Past the last node. */
         }
-        /* A figure in a page margin stands in its line, as a group there does (LANGUAGE §5). */
-        litryn_content_setting anchor;
-        const bool margin_figure =
-            node.kind == LITRYN_CONTENT_FIGURE &&
-            litryn_content_setting_find(value,
-                                        (litryn_content_handle){.owner = root.owner, .index = i},
-                                        "anchor", &anchor) &&
-            ((anchor.text_length == 7 && !memcmp(anchor.text, "outside", 7)) ||
-             (anchor.text_length == 6 && !memcmp(anchor.text, "inside", 6)));
         if (node.kind == LITRYN_CONTENT_HEADING || node.kind == LITRYN_CONTENT_LIST ||
-            (node.kind == LITRYN_CONTENT_FIGURE && !margin_figure) ||
-            node.kind == LITRYN_CONTENT_TABLE || node.kind == LITRYN_CONTENT_VERBATIM ||
-            node.kind == LITRYN_CONTENT_EQUATION || node.kind == LITRYN_CONTENT_QUOTE ||
-            node.kind == LITRYN_CONTENT_CONTENTS || node.kind == LITRYN_CONTENT_ENDNOTES ||
+            node.kind == LITRYN_CONTENT_FIGURE || node.kind == LITRYN_CONTENT_TABLE ||
+            node.kind == LITRYN_CONTENT_VERBATIM || node.kind == LITRYN_CONTENT_EQUATION ||
             (node.kind == LITRYN_CONTENT_STYLE && node.paragraph_style))
-        {
-            *out = true;
-            return LITRYN_OK;
-        }
-        /* A visual anchored on lines of its own (a figure's picture is its figure's). */
-        litryn_content_handle text;
-        const unsigned char *spelling = NULL;
-        size_t length = 0;
-        if (node.kind == LITRYN_CONTENT_VISUAL &&
-            litryn_content_child(value, (litryn_content_handle){.owner = root.owner, .index = i}, 0,
-                                 &text) == LITRYN_OK &&
-            litryn_content_bytes(value, text, &spelling, &length) == LITRYN_OK &&
-            block_anchored(spelling, length))
         {
             *out = true;
             return LITRYN_OK;
@@ -833,17 +569,11 @@ static litryn_result evaluate_call(coordinator *c)
     /* Reserve the owner slot before entering Lua: no callback-local allocation
      * owns an exported result across a later failing vector growth. */
     litryn_luajit_result *empty = NULL;
-    static const unsigned char ran = ANSWER_RAN;
-    litryn_result s = litryn_vector_reserve(&c->result->answers, c->result->answers.length + 1);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_append(&c->result->calls, &empty, 1);
-    }
+    litryn_result s = litryn_vector_append(&c->result->calls, &empty, 1);
     if (s != LITRYN_OK)
     {
         return s;
     }
-    (void)litryn_vector_append(&c->result->answers, &ran, 1); /* Reserved above. */
     litryn_luajit_result **slot =
         (litryn_luajit_result **)c->result->calls.data + c->result->calls.length - 1;
     ++c->result->work.replays;
@@ -879,8 +609,7 @@ static litryn_result evaluate_call(coordinator *c)
             /* A result of another kind than declared is an error at the call (§9a). */
             static const char message[] =
                 "This command returns inline text, but its result holds a heading, list, "
-                "figure, \\block or an object anchored above, top or bottom; declare returns: "
-                "blocks";
+                "figure or \\block; declare returns: blocks";
             c->report.outcome = LITRYN_DOCUMENT_CALL;
             const size_t length = minimum(sizeof(message) - 1, sizeof(c->report.diagnostic));
             memcpy(c->report.diagnostic, message, length);
@@ -921,24 +650,7 @@ static litryn_result evaluate_call(coordinator *c)
                                           c->bindings.data, c->bindings.length);
 }
 
-/* Keeps a stand-in answering the call assembly asks for, owned by the result, in call order: a
- * problem's (`problem`) or a needs-trust one. */
-static litryn_result keep_stand_in(coordinator *c, litryn_content_value *value, bool problem)
-{
-    const unsigned char stand_in = problem ? ANSWER_PROBLEM : ANSWER_STAND_IN;
-    litryn_result s = litryn_vector_reserve(&c->result->answers, c->result->answers.length + 1);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_append(&c->result->stand_ins, &value, 1);
-    }
-    if (s == LITRYN_OK)
-    {
-        (void)litryn_vector_append(&c->result->answers, &stand_in, 1); /* Reserved above. */
-    }
-    return s;
-}
-
-/* Untrusted (LANGUAGE §9): the call shows as generated Content marked as needing trust, with
+/* Untrusted (LANGUAGE_12 §9a): the call shows as generated Content marked as needing trust, with
  * its source exactly as written, of the kind it declares: inline, a strong "Needs trust" and the
  * call as `\\verb`; blocks, that label's paragraph and the call as `\\verbatim`. Built natively:
  * generated text, so nothing in it takes a caret, and no input is forwarded. */
@@ -989,7 +701,7 @@ static litryn_result stand_in(coordinator *c)
     {
         s = LITRYN_ERROR_INVALID_ARGUMENT; /* A call's name lies inside the call. */
     }
-    const size_t identity = c->result->answers.length + 1;
+    const size_t identity = c->result->stand_ins.length + 1;
     const litryn_content_definition definition = {
         .name = s == LITRYN_OK ? bytes + (name.start - whole.start) : NULL,
         .name_length = name.length,
@@ -1040,7 +752,7 @@ static litryn_result stand_in(coordinator *c)
         if (BUILT(litryn_content_sequence(builder, parts, blocks ? 2 : 3, &outcome, &root)) &&
             BUILT(litryn_content_finish(builder, root, &outcome, &value)))
         {
-            s = keep_stand_in(c, value, false);
+            s = litryn_vector_append(&c->result->stand_ins, &value, 1);
             if (s != LITRYN_OK)
             {
                 litryn_content_destroy(value);
@@ -1057,152 +769,6 @@ static litryn_result stand_in(coordinator *c)
     if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
     {
         /* The stand-in met a Content limit the call's own result would have met too. */
-        (void)limit(c, LITRYN_DOCUMENT_LIMIT_GRAPH);
-    }
-    return s;
-}
-
-/* A problem in text (LANGUAGE "Problems and their stand-ins"): an invalid region, a construct
- * carrying an issue of its own, or a call to no command. It stands as its source bytes, a line
- * break or tab read as a space, set as `\\verb` text in a problem mark (the problem colour,
- * underlined). Built natively as a needs-trust stand-in is: generated text, so nothing in it takes
- * a caret, and its provenance names the problem's whole source. */
-static litryn_result problem_stand_in(coordinator *c)
-{
-    const litryn_document_request *r = c->request;
-    const litryn_authored_result *authored = r->document.authored;
-    litryn_authored_node_info info;
-    litryn_result s = litryn_authored_result_node(authored, c->report.invocation, &info);
-    litryn_authored_origin whole = {0};
-    bool found = false;
-    for (size_t i = 0; s == LITRYN_OK && i < info.origin_count && !found; ++i)
-    {
-        s = litryn_authored_result_origin(authored, c->report.invocation, i, &whole);
-        found = s == LITRYN_OK && whole.role == LITRYN_AUTHORED_ORIGIN_WHOLE;
-    }
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    if (!found)
-    {
-        whole = (litryn_authored_origin){.role = LITRYN_AUTHORED_ORIGIN_WHOLE};
-    }
-    /* A missing node owns no bytes: it stands as nothing, its problem marked by its syntax. */
-    const size_t length = whole.length;
-    unsigned char *bytes = NULL;
-    if (length)
-    {
-        s = litryn_allocate(c->allocator, length, 1, (void **)&bytes);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_authored_result_copy_origin(authored, &whole, r->document.source_id,
-                                                   r->document.source, bytes);
-        }
-        for (size_t i = 0; s == LITRYN_OK && i < length; ++i)
-        {
-            if (bytes[i] == '\n' || bytes[i] == '\r' || bytes[i] == '\t')
-            {
-                bytes[i] = ' ';
-            }
-        }
-    }
-    const bool standing =
-        r->document.stand_in && c->report.invocation.index < r->document.stand_in_count &&
-        (r->document.stand_in[c->report.invocation.index] & LITRYN_CONTENT_STAND_IN_CALL);
-    if (s == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
-        !(info.flags & LITRYN_AUTHORED_NODE_HAS_ISSUES) && !standing)
-    {
-        /* A call to no command is found here, by evaluation alone: the document's meaning lists
-         * it, as it lists a reference with no target, and so does the result, for text no
-         * story's index reaches. Syntax and lowering name the rest. The label is its name. */
-        litryn_semantic_issue issue = {.kind = LITRYN_SEMANTIC_UNKNOWN_COMMAND, .origin = whole};
-        size_t name = length && bytes[0] == '\\' ? 1 : 0;
-        while (name < length &&
-               (bytes[name] == '-' || bytes[name] == '_' || bytes[name] == '.' ||
-                bytes[name] >= 0x80 || (bytes[name] >= '0' && bytes[name] <= '9') ||
-                ((bytes[name] | 0x20) >= 'a' && (bytes[name] | 0x20) <= 'z')))
-        {
-            ++name;
-        }
-        s = litryn_held_text_hold(&c->result->names, bytes, name, &issue.label);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_append(&c->result->unknown, &issue, 1);
-        }
-        if (s == LITRYN_OK && c->pass)
-        {
-            s = litryn_semantic_index_hold(c->pass->out, issue.label, name, &issue.label);
-        }
-        if (s == LITRYN_OK && c->pass)
-        {
-            s = litryn_vector_append(&c->pass->out->issues, &issue, 1);
-        }
-    }
-    /* Its provenance names the problem as a call's names its command (whole, name, one
-     * definition), so the editor shows its source; it reads no input. */
-    static const unsigned char unnamed[] = "problem";
-    const size_t identity = c->result->answers.length + 1;
-    const litryn_content_definition definition = {.name = length ? bytes : unnamed,
-                                                  .name_length =
-                                                      length ? length : sizeof(unnamed) - 1,
-                                                  .ordinal = 0};
-    const litryn_content_command provenance = {.identity = identity,
-                                               .invocation = c->report.invocation,
-                                               .whole = whole,
-                                               .name = whole,
-                                               .header = whole,
-                                               .definitions = &definition,
-                                               .definition_count = 1};
-    litryn_content_builder *builder = NULL;
-    const litryn_content_generator generator = {.identity = r->identity,
-                                                .source_id = r->document.source_id,
-                                                .revision = r->revision,
-                                                .source_length = r->source_length,
-                                                .site = c->report.invocation,
-                                                .whole = whole,
-                                                .payload = whole};
-    if (s == LITRYN_OK)
-    {
-        s = litryn_content_builder_create(c->allocator, r->operation.content, generator, &builder);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_content_builder_command(builder, &provenance);
-    }
-    litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
-    litryn_content_handle text, root;
-    litryn_content_value *value = NULL;
-#define BUILT(call) \
-    (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
-    if (length ? BUILT(litryn_content_text(builder, bytes, length, &outcome, &text)) &&
-                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, NULL, 0,
-                                                 &outcome, &root))
-               : BUILT(litryn_content_sequence(builder, NULL, 0, &outcome, &root)))
-    {
-        if (BUILT(litryn_content_finish(builder, root, &outcome, &value)))
-        {
-            s = keep_stand_in(c, value, true);
-            c->result->problems += s == LITRYN_OK;
-            if (s != LITRYN_OK)
-            {
-                litryn_content_destroy(value);
-            }
-            else
-            {
-                s = litryn_content_assembly_supply(c->assembly, value, identity, NULL, 0);
-            }
-        }
-    }
-#undef BUILT
-    litryn_content_builder_destroy(builder);
-    if (bytes)
-    {
-        litryn_deallocate(c->allocator, bytes, length, 1);
-    }
-    if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
-    {
-        /* The stand-in met a Content limit its bytes as text would have met too. */
         (void)limit(c, LITRYN_DOCUMENT_LIMIT_GRAPH);
     }
     return s;
@@ -1347,25 +913,17 @@ static litryn_result value_command(const coordinator *c, const litryn_command_ma
     litryn_authored_origin last;
     litryn_result s =
         litryn_authored_result_name_segment(r->document.authored, name, segments - 1, &last);
-    if (s != LITRYN_OK)
+    unsigned char spelled[64];
+    if (s != LITRYN_OK || last.length > sizeof(spelled))
     {
         return s;
     }
-    litryn_spelling spelled;
-    litryn_spelling_init(&spelled, c->result->allocator);
-    char *bytes = NULL;
-    s = litryn_spelling_extend(&spelled, last.length, &bytes);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_authored_result_copy_origin(r->document.authored, &last, r->document.source_id,
-                                               r->document.source, bytes);
-    }
+    s = litryn_authored_result_copy_origin(r->document.authored, &last, r->document.source_id,
+                                           r->document.source, spelled);
     const size_t at =
-        s == LITRYN_OK ? litryn_command_manifest_find(
-                             manifest, (litryn_command_bytes){(const unsigned char *)spelled.bytes,
-                                                              spelled.length})
-                       : SIZE_MAX;
-    litryn_spelling_destroy(&spelled);
+        s == LITRYN_OK
+            ? litryn_command_manifest_find(manifest, (litryn_command_bytes){spelled, last.length})
+            : SIZE_MAX;
     litryn_command_manifest_entry entry;
     if (at != SIZE_MAX && litryn_command_manifest_entry_at(manifest, at, &entry) == LITRYN_OK)
     {
@@ -1399,29 +957,16 @@ static litryn_result route_call(coordinator *c, bool *known, bool *value,
         return s;
     }
     bool found = false;
-    /* `\\note` in a library's artwork is that library's, as `\\house.note` is (LANGUAGE §7). */
-    litryn_authored_origin qualifier = {0};
-    s = segments ? litryn_authored_result_name_segment(r->document.authored, construct.name, 0,
-                                                       &qualifier)
-                 : LITRYN_OK;
-    const char *in_library = s == LITRYN_OK && segments == 1 && r->document.publishing
-                                 ? litryn_publishing_library_at(r->document.publishing, qualifier)
-                                 : NULL;
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    if (segments == 1 && !in_library)
+    if (segments == 1)
     {
         s = value_command(c, c->declared, construct.name, segments, value, returns, takes, &found);
-        /* A call is known by its declaration alone (untrusted, nothing is prepared): a name no
-         * \\command declares is an unknown command, decided before any Lua runs. */
-        *known = found && (r->untrusted || *known);
+        /* Untrusted nothing is prepared: a call is known by its declaration alone. */
+        *known = r->untrusted ? found : *known;
         return s;
     }
     *known = false;
     litryn_publishing_view graph = {0};
-    if ((segments != 2 && !in_library) || !r->document.publishing)
+    if (segments != 2 || !r->document.publishing)
     {
         return LITRYN_OK;
     }
@@ -1430,40 +975,25 @@ static litryn_result route_call(coordinator *c, bool *known, bool *value,
     {
         return s;
     }
-    c->qualified = !in_library;
-    /* The library's name whole, however long: the qualifier written, else the artwork's. */
-    size_t named = SIZE_MAX;
-    for (size_t i = 0; i < graph.use_count && named == SIZE_MAX; ++i)
+    litryn_authored_origin qualifier;
+    s = litryn_authored_result_name_segment(r->document.authored, construct.name, 0, &qualifier);
+    if (s != LITRYN_OK)
     {
-        const size_t length = strlen(graph.uses[i].library);
-        bool same = false;
-        if (in_library)
-        {
-            same = !strcmp(graph.uses[i].library, in_library);
-        }
-        else if (length == qualifier.length)
-        {
-            litryn_spelling spelled;
-            litryn_spelling_init(&spelled, c->result->allocator);
-            char *at = NULL;
-            s = litryn_spelling_extend(&spelled, length, &at);
-            s = s == LITRYN_OK
-                    ? litryn_authored_result_copy_origin(r->document.authored, &qualifier,
-                                                         r->document.source_id, r->document.source,
-                                                         at)
-                    : s;
-            same = s == LITRYN_OK && !memcmp(spelled.bytes, graph.uses[i].library, length);
-            litryn_spelling_destroy(&spelled);
-            if (s != LITRYN_OK)
-            {
-                return s;
-            }
-        }
-        named = same ? i : named;
+        return s;
     }
-    if (named < graph.use_count)
+    char name[LITRYN_PUBLISHING_ID_BYTES] = {0};
+    if (qualifier.length >= sizeof(name))
     {
-        const size_t i = named;
+        return LITRYN_OK;
+    }
+    s = litryn_authored_result_copy_origin(r->document.authored, &qualifier, r->document.source_id,
+                                           r->document.source, name);
+    for (size_t i = 0; s == LITRYN_OK && i < graph.use_count; ++i)
+    {
+        if (strcmp(graph.uses[i].library, name))
+        {
+            continue;
+        }
         const litryn_library_view library = litryn_library_module_view(graph.uses[i].module);
         s = value_command(c, library.manifest, construct.name, segments, value, returns, takes,
                           &found);
@@ -1479,10 +1009,9 @@ static litryn_result route_call(coordinator *c, bool *known, bool *value,
             *known = found;
             return LITRYN_OK;
         }
-        /* A library with neither helpers nor Lua commands has nothing to call, and a name its
-         * `\\command`s do not declare is an unknown command, before any of its Lua runs. */
-        if (!found || (!litryn_authored_handle_is_valid(library.setup) &&
-                       !litryn_command_manifest_has_lua(library.manifest)))
+        /* A library with neither helpers nor Lua commands has nothing to call. */
+        if (!litryn_authored_handle_is_valid(library.setup) &&
+            !litryn_command_manifest_has_lua(library.manifest))
         {
             return LITRYN_OK;
         }
@@ -1522,8 +1051,8 @@ static litryn_result route_call(coordinator *c, bool *known, bool *value,
 
 /* Literal text under a generated node, for title references only. */
 static litryn_result native_title(coordinator *c, const litryn_content_value *value,
-                                  litryn_content_handle handle, unsigned depth,
-                                  litryn_vector *title, litryn_authored_origin *first)
+                                  litryn_content_handle handle, unsigned depth, char *title,
+                                  size_t *length, litryn_authored_origin *first)
 {
     litryn_content_node node;
     litryn_result s = litryn_content_inspect(value, handle, &node);
@@ -1538,28 +1067,8 @@ static litryn_result native_title(coordinator *c, const litryn_content_value *va
         s = litryn_content_bytes(value, handle, &bytes, &count);
         if (s == LITRYN_OK)
         {
-            s = litryn_semantic_title_append(title, (const char *)bytes, count);
-        }
-        return s;
-    }
-    if (node.kind == LITRYN_CONTENT_VISUAL)
-    {
-        return s; /* A figure's picture: its spelling is no title. */
-    }
-    if (node.kind == LITRYN_CONTENT_MATH && node.child_count == 1)
-    {
-        /* Its notation, marked, as an authored title holds `\\( … \\)` (LANGUAGE §12). */
-        litryn_content_handle text;
-        const unsigned char *bytes;
-        size_t count;
-        s = litryn_content_child(value, handle, 0, &text);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_content_bytes(value, text, &bytes, &count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_semantic_title_append_math(title, (const char *)bytes, count);
+            litryn_semantic_title_append(title, length, (const char *)bytes,
+                                         minimum(count, LITRYN_SEMANTIC_TITLE_BYTES - 1));
         }
         return s;
     }
@@ -1567,7 +1076,7 @@ static litryn_result native_title(coordinator *c, const litryn_content_value *va
     {
         const litryn_content_document_context *d = &c->request->document;
         return litryn_semantic_title(d->source, d->source_id, d->authored, node.reference.content,
-                                     title, first);
+                                     title, length, first);
     }
     for (size_t i = 0; s == LITRYN_OK && i < node.child_count; ++i)
     {
@@ -1575,7 +1084,7 @@ static litryn_result native_title(coordinator *c, const litryn_content_value *va
         s = litryn_content_child(value, handle, i, &child);
         if (s == LITRYN_OK)
         {
-            s = native_title(c, value, child, depth + 1, title, first);
+            s = native_title(c, value, child, depth + 1, title, length, first);
         }
     }
     return s;
@@ -1584,10 +1093,6 @@ static litryn_result native_title(coordinator *c, const litryn_content_value *va
 static litryn_result collect_generated(coordinator *c, const litryn_assembly_event *e)
 {
     semantic_pass *pass = c->pass;
-    if (e->collected)
-    {
-        return LITRYN_OK; /* A note's body, entered again: its entry is its mark's. */
-    }
     litryn_assembly_call value_call, calling;
     litryn_result s = litryn_content_assembly_call(c->assembly, e->value, &value_call);
     if (s == LITRYN_OK)
@@ -1605,44 +1110,6 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
     }
     litryn_content_setting found;
     const litryn_content_value *v = value_call.value;
-    if (node.kind == LITRYN_CONTENT_VISUAL)
-    {
-        /* A visual Lua made, which the graph draws (LANGUAGE §5, §9): in text, or as the
-         * figure's picture just entered. */
-        litryn_content_handle text;
-        const unsigned char *bytes = NULL;
-        size_t length = 0;
-        s = litryn_content_child(v, e->native, 0, &text);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_content_bytes(v, text, &bytes, &length);
-        }
-        const picture_record record = {.offset = pass->spelled->length,
-                                       .length = length,
-                                       .call = calling.whole,
-                                       .in_text = pass->figure_picture.owner != e->native.owner ||
-                                                  pass->figure_picture.index != e->native.index};
-        if (s == LITRYN_OK && length)
-        {
-            s = litryn_vector_append(pass->spelled, bytes, length);
-        }
-        return s == LITRYN_OK ? litryn_vector_append(pass->pictures, &record, 1) : s;
-    }
-    for (size_t i = 0; node.kind == LITRYN_CONTENT_FIGURE && s == LITRYN_OK && i < node.child_count;
-         ++i)
-    {
-        litryn_content_handle child;
-        litryn_content_node part;
-        s = litryn_content_child(v, e->native, i, &child);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_content_inspect(v, child, &part);
-        }
-        if (s == LITRYN_OK && part.kind == LITRYN_CONTENT_VISUAL)
-        {
-            pass->figure_picture = child;
-        }
-    }
     if (node.kind == LITRYN_CONTENT_REF || node.kind == LITRYN_CONTENT_LINK)
     {
         litryn_semantic_reference r = {.origin = calling.whole,
@@ -1654,48 +1121,17 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
         if (litryn_content_setting_find(v, e->native, "to", &found) &&
             found.kind != LITRYN_CONTENT_SETTING_STRING)
         {
-            const litryn_result held = litryn_semantic_index_hold(
-                pass->out, (const char *)found.text, found.text_length, &r.label);
-            if (held != LITRYN_OK)
-            {
-                return held;
-            }
+            memcpy(r.label, found.text, found.text_length);
         }
         else
         {
             r.url = true;
-            r.label = "";
-        }
-        /* A generated `\\ref` reads what a written one does: its target's number for a label,
-         * number or label-title, its title for a title or label-title (LANGUAGE §8 "\ref"). */
-        if (node.kind == LITRYN_CONTENT_REF)
-        {
-            const bool shown = litryn_content_setting_find(v, e->native, "show", &found);
-            const bool both =
-                shown && found.text_length == 11 && !memcmp(found.text, "label-title", 11);
-            r.numbered = !shown || both ||
-                         (found.text_length == 5 && !memcmp(found.text, "label", 5)) ||
-                         (found.text_length == 6 && !memcmp(found.text, "number", 6));
-            r.titled = both || (shown && found.text_length == 5 && !memcmp(found.text, "title", 5));
         }
         return litryn_vector_append(&pass->out->references, &r, 1);
     }
-    if (node.kind == LITRYN_CONTENT_ENDNOTES)
-    {
-        const litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_ENDNOTES,
-                                             .node = litryn_authored_handle_null(),
-                                             .origin = calling.whole,
-                                             .story = pass->story,
-                                             .reading = pass->reading,
-                                             .non_printing = pass->non_printing,
-                                             .generated = true,
-                                             .occurrence = e->occurrence};
-        return litryn_semantic_index_add(pass->out, &entry);
-    }
-    const bool note = node.kind == LITRYN_CONTENT_FOOTNOTE || node.kind == LITRYN_CONTENT_ENDNOTE;
     if (node.kind != LITRYN_CONTENT_HEADING && node.kind != LITRYN_CONTENT_FIGURE &&
         node.kind != LITRYN_CONTENT_CAPTION && node.kind != LITRYN_CONTENT_TABLE &&
-        node.kind != LITRYN_CONTENT_EQUATION && !note)
+        node.kind != LITRYN_CONTENT_EQUATION)
     {
         return LITRYN_OK;
     }
@@ -1703,38 +1139,29 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
     const bool table = node.kind == LITRYN_CONTENT_TABLE;
     /* An equation counts among the authored ones, in logical order, and has no title. */
     const bool equation = node.kind == LITRYN_CONTENT_EQUATION;
-    litryn_semantic_entry entry = {
-        .kind = heading                              ? LITRYN_SEMANTIC_HEADING
-                : table                              ? LITRYN_SEMANTIC_TABLE
-                : equation                           ? LITRYN_SEMANTIC_EQUATION
-                : note                               ? LITRYN_SEMANTIC_NOTE
-                : node.kind == LITRYN_CONTENT_FIGURE ? LITRYN_SEMANTIC_FIGURE
-                                                     : LITRYN_SEMANTIC_CAPTION,
-        /* Generated headings, tables and figures are listed, as in source. */
-        .listed = heading || table || node.kind == LITRYN_CONTENT_FIGURE,
-        .node = litryn_authored_handle_null(),
-        .origin = calling.whole,
-        .story = pass->story,
-        /* A note's level is its kind: 1 a footnote, 2 an endnote. */
-        .level = note ? (node.kind == LITRYN_CONTENT_FOOTNOTE ? 1u : 2u) : node.heading_level,
-        .reading = pass->reading,
-        .non_printing = pass->non_printing,
-        .generated = true,
-        .occurrence = e->occurrence};
-    /* Its own `numbering:` and `start:`; the finishing pass numbers it (LANGUAGE §8). */
+    litryn_semantic_entry entry = {.kind = heading    ? LITRYN_SEMANTIC_HEADING
+                                           : table    ? LITRYN_SEMANTIC_TABLE
+                                           : equation ? LITRYN_SEMANTIC_EQUATION
+                                           : node.kind == LITRYN_CONTENT_FIGURE
+                                               ? LITRYN_SEMANTIC_FIGURE
+                                               : LITRYN_SEMANTIC_CAPTION,
+                                   /* Generated headings and tables are listed, as in source. */
+                                   .listed = heading || table,
+                                   .node = litryn_authored_handle_null(),
+                                   .origin = calling.whole,
+                                   .story = pass->story,
+                                   .level = node.heading_level,
+                                   .reading = pass->reading,
+                                   .non_printing = pass->non_printing,
+                                   .generated = true,
+                                   .occurrence = e->occurrence};
+    /* Its own `numbering:` and `start:`; the finishing pass numbers it (LANGUAGE_12 §8). */
     if (litryn_content_setting_find(v, e->native, "numbering", &found) &&
         !litryn_semantic_numbering_read((const char *)found.text, found.text_length,
                                         found.kind == LITRYN_CONTENT_SETTING_STRING,
                                         &entry.numbering))
     {
         entry.numbering = (litryn_semantic_numbering){0};
-    }
-    /* A format is held whole in the index's text, however long. */
-    s = litryn_semantic_index_hold(pass->out, entry.numbering.format, entry.numbering.length,
-                                   &entry.numbering.format);
-    if (s != LITRYN_OK)
-    {
-        return s;
     }
     if (litryn_content_setting_find(v, e->native, "start", &found) &&
         found.quantity.kind == LITRYN_QUANTITY_SCALAR && !found.quantity.as.scalar.negative &&
@@ -1743,38 +1170,18 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
     {
         entry.start = (unsigned)found.quantity.as.scalar.numerator;
     }
-    entry.label = entry.style = entry.figure_kind = "";
     if (litryn_content_setting_find(v, e->native, "id", &found))
     {
-        s = litryn_semantic_index_hold(pass->out, (const char *)found.text, found.text_length,
-                                       &entry.label);
+        memcpy(entry.label, found.text, found.text_length);
     }
-    const bool figure = node.kind == LITRYN_CONTENT_FIGURE;
-    if (s == LITRYN_OK && (table || equation || note || figure) &&
-        litryn_content_setting_find(v, e->native, "style", &found))
+    if ((table || equation) && litryn_content_setting_find(v, e->native, "style", &found) &&
+        found.text_length < sizeof(entry.style))
     {
-        /* For its `for: \\table`, `for: \\equation` or `for: \\figure` counter. */
-        s = litryn_semantic_index_hold(pass->out, (const char *)found.text, found.text_length,
-                                       &entry.style);
+        /* For its `for: \\table` or `for: \\equation` counter. */
+        memcpy(entry.style, found.text, found.text_length);
     }
-    if (s == LITRYN_OK && figure && litryn_content_setting_find(v, e->native, "kind", &found) &&
-        !(found.text_length == 6 && !memcmp(found.text, "figure", 6)))
-    {
-        /* Its kind counts apart (LANGUAGE §8); `figure` is the default kind written out. */
-        s = litryn_semantic_index_hold(pass->out, (const char *)found.text, found.text_length,
-                                       &entry.figure_kind);
-    }
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    litryn_vector title;
-    s = litryn_vector_init(&title, c->allocator, 1, 1);
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    /* A table's title is its caption's (LANGUAGE §8). */
+    size_t length = 0;
+    /* A table's title is its caption's (LANGUAGE_12 §8). */
     for (size_t i = 0; table && s == LITRYN_OK && i < node.child_count; ++i)
     {
         litryn_content_handle child;
@@ -1786,19 +1193,13 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
         }
         if (s == LITRYN_OK && caption.kind == LITRYN_CONTENT_CAPTION)
         {
-            s = native_title(c, v, child, 0, &title, &entry.text_origin);
+            s = native_title(c, v, child, 0, entry.title, &length, &entry.text_origin);
         }
     }
-    if (!table && !equation && !note && node.kind != LITRYN_CONTENT_CAPTION)
+    if (!table && !equation && node.kind != LITRYN_CONTENT_CAPTION)
     {
-        s = native_title(c, v, e->native, 0, &title, &entry.text_origin);
+        s = native_title(c, v, e->native, 0, entry.title, &length, &entry.text_origin);
     }
-    litryn_semantic_title_trim(&title);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_semantic_index_hold(pass->out, title.data, title.length, &entry.title);
-    }
-    litryn_vector_destroy(&title);
     return s == LITRYN_OK ? litryn_vector_append(&pass->out->entries, &entry, 1) : s;
 }
 
@@ -1850,8 +1251,8 @@ static litryn_result collect_story(coordinator *c)
             {
                 bool present = false;
                 litryn_semantic_reference r;
-                s = litryn_semantic_read_reference(pass->out, d->source, d->source_id, d->authored,
-                                                   e.node, pass->story, &present, &r);
+                s = litryn_semantic_read_reference(d->source, d->source_id, d->authored, e.node,
+                                                   pass->story, &present, &r);
                 if (s == LITRYN_OK && present)
                 {
                     s = litryn_vector_append(&pass->out->references, &r, 1);
@@ -1871,7 +1272,7 @@ static litryn_result collect_story(coordinator *c)
                 if (entry && !pass->seen[(size_t)(entry - entries)])
                 {
                     pass->seen[(size_t)(entry - entries)] = true;
-                    s = litryn_semantic_index_add(pass->out, entry);
+                    s = litryn_vector_append(&pass->out->entries, entry, 1);
                 }
             }
         }
@@ -1881,94 +1282,6 @@ static litryn_result collect_story(coordinator *c)
         }
     }
     return LITRYN_OK;
-}
-
-/* A node's whole extent. */
-static litryn_result whole_of(const litryn_authored_result *authored, litryn_authored_handle node,
-                              litryn_authored_origin *out)
-{
-    litryn_authored_node_info info;
-    litryn_result s = litryn_authored_result_node(authored, node, &info);
-    *out = (litryn_authored_origin){0};
-    for (size_t i = 0; s == LITRYN_OK && i < info.origin_count; ++i)
-    {
-        litryn_authored_origin origin;
-        s = litryn_authored_result_origin(authored, node, i, &origin);
-        if (s == LITRYN_OK && origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-        {
-            *out = origin;
-        }
-    }
-    return s;
-}
-
-/* A stated edit of one item of the story's text (litryn_document_local_edit): the story's last
- * realization taken but for that item, when the root child the edits were in holds this story's
- * text. Nothing before realization reads the text of a plain story, whose realization ran no call:
- * the statement and the last view decide alone. */
-static litryn_result take_last(coordinator *c, bool *taken)
-{
-    const litryn_document_request *r = c->request;
-    const litryn_document_local_edit *e = &r->local;
-    const litryn_authored_result *authored = r->document.authored;
-    const litryn_authored_handle text = c->report.identity.story_content;
-    litryn_evaluated_snapshot view;
-    litryn_result s = litryn_evaluated_get(r->last, &view);
-    if (s != LITRYN_OK || !e->edited || e->revision != r->revision ||
-        view.identity.revision != e->since || !litryn_authored_handle_is_valid(text))
-    {
-        return s;
-    }
-    litryn_authored_handle root;
-    litryn_authored_handle declaration;
-    litryn_authored_origin outer;
-    litryn_authored_origin inner;
-    s = litryn_authored_result_root_content(authored, &root);
-    if (s == LITRYN_OK &&
-        litryn_authored_result_child(authored, root, e->root_child, &declaration) != LITRYN_OK)
-    {
-        return LITRYN_OK;
-    }
-    if (s == LITRYN_OK)
-    {
-        s = whole_of(authored, declaration, &outer);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = whole_of(authored, text, &inner);
-    }
-    if (s != LITRYN_OK || outer.source_entry || inner.source_entry || inner.start < outer.start ||
-        inner.start + inner.length > outer.start + outer.length)
-    {
-        return s;
-    }
-    litryn_content_realized last;
-    s = litryn_evaluated_realized(r->last, &last);
-    litryn_content_splice_request q = {.last = &last,
-                                       .source = r->document.source,
-                                       .authored = authored,
-                                       .text = text,
-                                       .item = e->item,
-                                       .source_difference = e->source,
-                                       .edited_start = e->start,
-                                       .edited_end = e->end,
-                                       .reuse = r->text};
-    if (s != LITRYN_OK || !flow_remaining(c, &q.limits))
-    {
-        return s;
-    }
-    litryn_content_realization *made = NULL;
-    s = litryn_content_realize_splice(c->allocator, &q, &c->report.local, &made);
-    if (s == LITRYN_OK && made)
-    {
-        c->result->realized = made;
-        c->result->spliced = true;
-        c->result->spliced_from = view.identity;
-        c->result->spliced_story = view.story_content;
-        c->report.realization.outcome = LITRYN_CONTENT_REALIZED;
-        *taken = true;
-    }
-    return s;
 }
 
 static litryn_result evaluate(coordinator *c)
@@ -1983,10 +1296,8 @@ static litryn_result evaluate(coordinator *c)
     c->result->work.context = c->report.realization.work;
     if (c->report.realization.outcome != LITRYN_CONTENT_REALIZED)
     {
-        /* Located as realization's refusals are: a style's value the text starts from among
-         * them. */
         c->report.outcome = LITRYN_DOCUMENT_CONTEXT;
-        return misplaced_lua(c);
+        return LITRYN_OK;
     }
     s = r->document.publishing
             ? litryn_composition_resolve_publishing(
@@ -2005,31 +1316,9 @@ static litryn_result evaluate(coordinator *c)
         c->report.outcome = LITRYN_DOCUMENT_COMPOSITION;
         c->report.runtime.diagnostic_length = litryn_composition_explain(
             &c->report.composition, c->report.diagnostic, sizeof(c->report.diagnostic));
-        if (litryn_authored_handle_is_valid(c->report.composition.subject) &&
-            c->report.composition.origin.length)
-        {
-            /* An option of the document's style in error, at its value (3035), or written twice
-             * along its chain (3300). */
-            located(c, c->report.composition.origin,
-                    c->report.composition.outcome == LITRYN_DOCUMENT_CONFIG_CONFLICT
-                        ? LITRYN_PUBLISHING_HINT_OPTION_TWICE
-                        : LITRYN_PUBLISHING_HINT_VALUE_KIND);
-            /* Its words are composition's, which name the field and what it takes. */
-            c->report.runtime.diagnostic_length = litryn_composition_explain(
-                &c->report.composition, c->report.diagnostic, sizeof(c->report.diagnostic));
-        }
         return LITRYN_OK;
     }
     c->result->composition = c->report.composition.spec;
-    if (r->last && r->local.stated && r->document.publishing && r->text.locate && !c->pass)
-    {
-        bool taken = false;
-        s = take_last(c, &taken);
-        if (s != LITRYN_OK || taken)
-        {
-            return s;
-        }
-    }
     litryn_assembly_request ar = {.document = r->document,
                                   .revision = r->revision,
                                   .source_length = r->source_length,
@@ -2102,22 +1391,6 @@ static litryn_result evaluate(coordinator *c)
         }
         c->report.invocation = c->report.assembly.subject;
         c->report.call = c->report.assembly.call;
-        litryn_authored_node_info subject;
-        s = litryn_authored_result_node(r->document.authored, c->report.invocation, &subject);
-        const bool problem = s == LITRYN_OK && litryn_content_assembly_problem(
-                                                   &r->document, c->report.invocation, subject);
-        if (problem)
-        {
-            s = problem_stand_in(c);
-        }
-        if (s != LITRYN_OK || c->report.outcome != LITRYN_DOCUMENT_EVALUATED)
-        {
-            return s;
-        }
-        if (problem)
-        {
-            continue;
-        }
         bool known = false;
         bool value = false;
         litryn_command_returns returns = LITRYN_COMMAND_RETURNS_INLINE;
@@ -2140,26 +1413,19 @@ static litryn_result evaluate(coordinator *c)
         }
         if (!known)
         {
-            /* A call to no command stands as its bytes in a problem mark. */
-            s = problem_stand_in(c);
-            if (s != LITRYN_OK || c->report.outcome != LITRYN_DOCUMENT_EVALUATED)
-            {
-                return s;
-            }
-            continue;
+            c->report.outcome = LITRYN_DOCUMENT_UNKNOWN_COMMAND;
+            return LITRYN_OK;
         }
         c->returns = returns;
         if (returns == LITRYN_COMMAND_RETURNS_VALUE || returns == LITRYN_COMMAND_RETURNS_VISUAL)
         {
-            /* Its kind decides where it stands, before any Lua (LANGUAGE §9): a value in an
-             * option value; a visual among visuals or in text, where the publication graph draws
-             * it, so a call met here is one no graph drew (content evaluated without one). */
+            /* Its kind decides where it stands, before any Lua (LANGUAGE_12 §9a): a value in an
+             * option value; a visual among visuals, which Lua cannot build yet. */
             static const char value_message[] =
                 "This command returns a value: it stands in an option value, as in width: "
                 "\\name(2)";
             static const char visual_message[] =
-                "This command returns a visual: it is drawn by the publication, in a page, group "
-                "or artwork, in text or as a figure's picture";
+                "This command returns a visual, which no Lua constructor builds yet";
             const char *message =
                 returns == LITRYN_COMMAND_RETURNS_VALUE ? value_message : visual_message;
             c->report.outcome = LITRYN_DOCUMENT_CALL;
@@ -2245,13 +1511,6 @@ static litryn_result evaluate(coordinator *c)
     if (c->report.realization.outcome != LITRYN_CONTENT_REALIZED)
     {
         c->report.outcome = LITRYN_DOCUMENT_REALIZATION;
-        if (c->report.realization.has_malformed)
-        {
-            /* Text that is not UTF-8 is refused at its bytes (LANGUAGE "Problems and their
-             * stand-ins"). */
-            located(c, c->report.realization.malformed, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT);
-            return LITRYN_OK;
-        }
         return misplaced_lua(c);
     }
     return LITRYN_OK;
@@ -2324,7 +1583,7 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_u32 page_number = 0;
-    const char *page_label = ""; /* The graph's, which outlives this evaluation. */
+    char page_label[64] = {0};
     litryn_document_report initial = {.setup = litryn_authored_handle_null(),
                                       .invocation = litryn_authored_handle_null(),
                                       .identity = {.evaluation = r->identity,
@@ -2334,7 +1593,6 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
                                                    .setup = litryn_authored_handle_null(),
                                                    .story_content = litryn_authored_handle_null()},
                                       .call = SIZE_MAX};
-    const char *story_id = ""; /* The graph's, held again in the result's names. */
     if (r->document.publishing)
     {
         litryn_authored_handle body;
@@ -2358,13 +1616,14 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
             page_number = (litryn_u32)(page + 1);
             if (page < publishing.page_count)
             {
-                page_label = publishing.pages[page].label;
+                memcpy(page_label, publishing.pages[page].label, sizeof(page_label));
             }
         }
         initial.identity.story_source = r->document.source;
         initial.identity.story_authored = r->document.authored;
         initial.identity.story_content = body;
-        story_id = publishing.stories[r->document.story].id;
+        memcpy(initial.identity.story_id, publishing.stories[r->document.story].id,
+               sizeof(initial.identity.story_id));
     }
     if (r->limits.storage_bytes < sizeof(litryn_document_result))
     {
@@ -2385,7 +1644,7 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
         .capacity = r->limits.storage_bytes,
         .work = {.allocations = 1, .live_bytes = sizeof(*result), .peak_bytes = sizeof(*result)}};
     result->page_number = page_number;
-    result->page_label = "";
+    memcpy(result->page_label, page_label, sizeof(page_label));
     coordinator c = {.request = r,
                      .result = result,
                      .report = initial,
@@ -2404,24 +1663,6 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
     {
         s = litryn_vector_init(&result->stand_ins, c.allocator, sizeof(litryn_content_value *),
                                _Alignof(litryn_content_value *));
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&result->unknown, c.allocator, sizeof(litryn_semantic_issue),
-                               _Alignof(litryn_semantic_issue));
-        litryn_held_text_init(&result->names, c.allocator);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_held_text_copy(&result->names, story_id, &c.report.identity.story_id);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_held_text_copy(&result->names, page_label, &result->page_label);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&result->answers, c.allocator, 1, 1);
     }
     if (s == LITRYN_OK)
     {
@@ -2472,267 +1713,10 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
     return LITRYN_OK;
 }
 
-/* The call in text holding a refusal's option or value, which stands in for it, or null. */
-static litryn_result refused_call(const litryn_document_request *r,
-                                  const litryn_document_report *report, litryn_authored_handle *out)
-{
-    *out = litryn_authored_handle_null();
-    if (report->outcome != LITRYN_DOCUMENT_REALIZATION || !report->has_origin ||
-        report->origin.source_entry)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_problem_class kind =
-        litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)report->hint);
-    if (report->hint == LITRYN_PUBLISHING_HINT_NONE ||
-        (kind != LITRYN_PROBLEM_CLASS_OPTION && kind != LITRYN_PROBLEM_CLASS_TEXT &&
-         kind != LITRYN_PROBLEM_CLASS_OBJECT && kind != LITRYN_PROBLEM_CLASS_FILE))
-    {
-        return LITRYN_OK;
-    }
-    return litryn_publishing_call_in_text(r->document.authored, report->origin, out);
-}
-
-/* The bytes `call` was written as. */
-static litryn_result call_whole(const litryn_authored_result *authored, litryn_authored_handle call,
-                                litryn_authored_origin *out)
-{
-    litryn_authored_node_info n;
-    litryn_result s = litryn_authored_result_node(authored, call, &n);
-    for (size_t i = 0; s == LITRYN_OK && i < n.origin_count; ++i)
-    {
-        litryn_authored_origin o;
-        s = litryn_authored_result_origin(authored, call, i, &o);
-        if (s == LITRYN_OK && o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-        {
-            *out = o;
-            break;
-        }
-    }
-    return s;
-}
-
-/* Whether `at` lies within the bytes `call` was written as. */
-static litryn_result within(const litryn_authored_result *authored, litryn_authored_handle call,
-                            litryn_authored_origin at, bool *out)
-{
-    *out = false;
-    litryn_authored_node_info n;
-    litryn_result s = litryn_authored_result_node(authored, call, &n);
-    for (size_t i = 0; s == LITRYN_OK && i < n.origin_count; ++i)
-    {
-        litryn_authored_origin o;
-        s = litryn_authored_result_origin(authored, call, i, &o);
-        if (s == LITRYN_OK && o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-        {
-            *out = !at.source_entry && at.start >= o.start &&
-                   at.start + at.length <= o.start + o.length;
-            break;
-        }
-    }
-    return s;
-}
-
-/* Whether evaluation refused at what it reads of the text or its styles, which may stand in. */
-static bool standable(const litryn_document_report *report)
-{
-    return report->outcome == LITRYN_DOCUMENT_REALIZATION ||
-           report->outcome == LITRYN_DOCUMENT_CONTEXT ||
-           report->outcome == LITRYN_DOCUMENT_COMPOSITION;
-}
-
-/* The option of a declaration (a style's, the document's) holding a refusal's value or option in
- * error, which is left out (LANGUAGE "Problems and their stand-ins"), or null: one in text stands
- * in with its call. */
-static litryn_result refused_option(const litryn_document_request *r,
-                                    const litryn_document_report *report,
-                                    litryn_authored_handle *out)
-{
-    *out = litryn_authored_handle_null();
-    if (!standable(report) || !report->has_origin || report->origin.source_entry ||
-        !r->document.publishing || report->hint == LITRYN_PUBLISHING_HINT_NONE ||
-        litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)report->hint) !=
-            LITRYN_PROBLEM_CLASS_OPTION)
-    {
-        return LITRYN_OK;
-    }
-    return litryn_publishing_option_at(r->document.authored, report->origin, out);
-}
-
-/* A refusal at an option or value of a call in text is that call's problem: the call stands in as
- * its bytes, and the text is evaluated again (LANGUAGE "Problems and their stand-ins": an option
- * or value in error there marks the whole call). A call whose bytes cannot stand where it is
- * written (a figure's picture) widens to the call in text holding it (the figure). One at an
- * option of a declaration the text reads (a style's value, through `text-style:`, `base:` or the
- * document's style) leaves that option out, and the text is evaluated again with the graph read
- * so. Each round stands one more call or option in, so the rounds end; a refusal nothing in text
- * or in a declaration holds refuses as before, and so does one nothing can stand in for: the
- * first refusal is reported. */
 litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_document_request *r,
                                        litryn_document_report *out)
 {
-    litryn_result s = run(allocator, r, NULL, out);
-    if (s != LITRYN_OK || !r || !standable(out))
-    {
-        return s;
-    }
-    litryn_document_request request = *r;
-    const size_t count = litryn_authored_result_node_count(r->document.authored);
-    unsigned char *standing = NULL;
-    litryn_vector found = {0}, options = {0};
-    litryn_publishing *reading = NULL; /* The graph read without `options`. */
-    s = litryn_vector_init(&found, allocator, sizeof(litryn_semantic_issue),
-                           _Alignof(litryn_semantic_issue));
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&options, allocator, sizeof(litryn_authored_handle),
-                               _Alignof(litryn_authored_handle));
-    }
-    while (s == LITRYN_OK && standable(out))
-    {
-        litryn_authored_handle option;
-        s = refused_option(r, out, &option);
-        if (s == LITRYN_OK && litryn_authored_handle_is_valid(option))
-        {
-            const litryn_authored_handle *left = options.data;
-            bool again = false;
-            for (size_t i = 0; i < options.length; ++i)
-            {
-                again |= left[i].index == option.index;
-            }
-            if (again)
-            {
-                break; /* Left out already: it refuses. */
-            }
-            const litryn_semantic_issue issue = {.kind = LITRYN_SEMANTIC_CALL_IN_ERROR,
-                                                 .origin = out->origin,
-                                                 .code = LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
-                                                         (unsigned)out->hint};
-            s = litryn_vector_append(&options, &option, 1);
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&found, &issue, 1);
-            }
-            litryn_publishing *next = NULL;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_publishing_leaving_out(allocator, r->document.publishing, options.data,
-                                                  options.length, &next);
-            }
-            if (s != LITRYN_OK)
-            {
-                break;
-            }
-            litryn_publishing_destroy(reading);
-            reading = next;
-            request.document.publishing = reading;
-            s = run(allocator, &request, NULL, out);
-            continue;
-        }
-        if (s != LITRYN_OK || out->outcome != LITRYN_DOCUMENT_REALIZATION)
-        {
-            break;
-        }
-        /* An object at a column's edge where none stands (3305, 3419) stands at its anchor line,
-         * named by its `anchor` value; any other refusal's call stands as its bytes. */
-        litryn_authored_handle call = out->realization.authored_subject;
-        unsigned char kind = LITRYN_CONTENT_STAND_IN_EDGE;
-        if ((out->hint != LITRYN_PUBLISHING_HINT_ANCHOR_SITE &&
-             out->hint != LITRYN_PUBLISHING_HINT_ANCHOR_CELL) ||
-            !out->has_origin || !litryn_authored_handle_is_valid(call))
-        {
-            kind = LITRYN_CONTENT_STAND_IN_CALL;
-            s = refused_call(r, out, &call);
-        }
-        if (s != LITRYN_OK || !litryn_authored_handle_is_valid(call) || call.index >= count ||
-            (standing && (standing[call.index] & kind)))
-        {
-            break;
-        }
-        if (!standing)
-        {
-            s = litryn_allocate(allocator, count, 1, (void **)&standing);
-            if (s != LITRYN_OK)
-            {
-                break;
-            }
-            memset(standing, 0, count);
-        }
-        standing[call.index] |= kind;
-        /* A list nested too deep is the limit's problem (2002), standing as its bytes. */
-        const bool deep = out->realization.typography_outcome == LITRYN_TYPOGRAPHY_LIST_DEPTH;
-        const litryn_semantic_issue issue = {
-            .kind = LITRYN_SEMANTIC_CALL_IN_ERROR,
-            .origin = out->origin,
-            .code = deep ? litryn_semantic_issue_code(
-                               &(litryn_semantic_issue){.kind = LITRYN_SEMANTIC_LIST_DEPTH})
-                         : LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)out->hint};
-        /* A problem the graph left out what the call holds for is the graph's, which lists it
-         * where it stands (a file where it is named). */
-        litryn_authored_origin whole = {0};
-        s = call_whole(r->document.authored, call, &whole);
-        if (s == LITRYN_OK && left_out_within(r->document.publishing, whole) != out->hint)
-        {
-            s = litryn_vector_append(&found, &issue, 1);
-        }
-        request.document.stand_in = standing;
-        request.document.stand_in_count = count;
-        if (s != LITRYN_OK)
-        {
-            break;
-        }
-        const litryn_document_report before = *out;
-        s = run(allocator, &request, NULL, out);
-        bool again = false;
-        if (s == LITRYN_OK && out->outcome != LITRYN_DOCUMENT_EVALUATED && out->has_origin)
-        {
-            s = within(r->document.authored, call, out->origin, &again);
-        }
-        /* Its bytes cannot stand there: the call in text holding it stands in instead, for the
-         * same problem, until one can or none holds it. */
-        while (s == LITRYN_OK && again)
-        {
-            litryn_authored_handle around;
-            s = litryn_publishing_call_around(r->document.authored, call, &around);
-            if (s != LITRYN_OK || !litryn_authored_handle_is_valid(around) ||
-                around.index >= count || (standing[around.index] & LITRYN_CONTENT_STAND_IN_CALL))
-            {
-                *out = before;
-                break;
-            }
-            standing[around.index] |= LITRYN_CONTENT_STAND_IN_CALL;
-            call = around;
-            s = run(allocator, &request, NULL, out);
-            again = false;
-            if (s == LITRYN_OK && out->outcome != LITRYN_DOCUMENT_EVALUATED && out->has_origin)
-            {
-                s = within(r->document.authored, call, out->origin, &again);
-            }
-        }
-        if (again)
-        {
-            break;
-        }
-    }
-    if (s == LITRYN_OK && out->result && found.length)
-    {
-        /* Listed with the calls to no command it stood in among. */
-        out->result->left_out = options.length;
-        s = litryn_vector_append(&out->result->unknown, found.data, found.length);
-        if (s != LITRYN_OK)
-        {
-            litryn_document_destroy(out->result);
-            out->result = NULL;
-        }
-    }
-    litryn_publishing_destroy(reading);
-    litryn_vector_destroy(&options);
-    litryn_vector_destroy(&found);
-    if (standing)
-    {
-        litryn_deallocate(allocator, standing, count, 1);
-    }
-    return s;
+    return run(allocator, r, NULL, out);
 }
 
 struct litryn_document_semantics
@@ -2740,64 +1724,7 @@ struct litryn_document_semantics
     litryn_allocator allocator;
     size_t references, calls;
     litryn_semantic_index index;
-    /* What Lua in text made: records, their spellings' bytes, and the pictures read from them. */
-    litryn_vector pictures, spelled, views;
-    litryn_publishing_pictures drawn;
 };
-
-static int picture_order(const void *a, const void *b)
-{
-    const litryn_publishing_picture *x = a, *y = b;
-    const size_t shorter = x->length < y->length ? x->length : y->length;
-    const int bytes = shorter ? memcmp(x->spelling, y->spelling, shorter) : 0;
-    return bytes ? bytes : (x->length > y->length) - (x->length < y->length);
-}
-
-static bool origin_before(litryn_authored_origin a, litryn_authored_origin b)
-{
-    return a.source_entry != b.source_entry ? a.source_entry < b.source_entry : a.start < b.start;
-}
-
-/* The pictures by spelling, each once: at its earliest call, in text when any call set it there,
- * so the set and its order are the same however the stories came to it. */
-static litryn_result pictures_finish(litryn_document_semantics *h)
-{
-    const picture_record *records = h->pictures.data;
-    const unsigned char *bytes = h->spelled.data;
-    const size_t count = h->pictures.length;
-    const litryn_result reserved = litryn_vector_reserve(&h->views, count);
-    if (reserved != LITRYN_OK)
-    {
-        return reserved;
-    }
-    litryn_publishing_picture *items = h->views.data;
-    for (size_t i = 0; i < count; ++i)
-    {
-        items[i] = (litryn_publishing_picture){.spelling = bytes + records[i].offset,
-                                               .length = records[i].length,
-                                               .call = records[i].call,
-                                               .in_text = records[i].in_text};
-    }
-    if (count > 1)
-    {
-        qsort(items, count, sizeof(*items), picture_order);
-    }
-    size_t kept = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        if (kept && !picture_order(&items[kept - 1], &items[i]))
-        {
-            litryn_publishing_picture *p = &items[kept - 1];
-            p->in_text = p->in_text || items[i].in_text;
-            p->call = origin_before(items[i].call, p->call) ? items[i].call : p->call;
-            continue;
-        }
-        items[kept++] = items[i];
-    }
-    h->views.length = kept;
-    h->drawn = (litryn_publishing_pictures){.items = items, .count = kept};
-    return LITRYN_OK;
-}
 
 /* Each story's work comes out of the allowance the next one sees. */
 static bool debit_semantics(litryn_document_limits *l, const litryn_document_work *w, size_t calls)
@@ -2850,32 +1777,9 @@ litryn_result litryn_document_semantics_collect(litryn_allocator allocator,
     s = litryn_semantic_index_init(&held->index, allocator);
     if (s == LITRYN_OK)
     {
-        s = litryn_vector_init(&held->pictures, allocator, sizeof(picture_record),
-                               _Alignof(picture_record));
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&held->spelled, allocator, 1, 1);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&held->views, allocator, sizeof(litryn_publishing_picture),
-                               _Alignof(litryn_publishing_picture));
-    }
-    /* The same styles number what calls generate: their ids, kinds and formats held again in
-     * this index, which outlives the graph's. */
-    const litryn_semantic_style *styles = authored->styles.data;
-    for (size_t i = 0; s == LITRYN_OK && i < authored->styles.length; ++i)
-    {
-        litryn_semantic_style copied = styles[i];
-        s = litryn_held_text_copy(&held->index.text, copied.id, &copied.id);
-        s = s == LITRYN_OK ? litryn_held_text_copy(&held->index.text, copied.kind, &copied.kind)
-                           : s;
-        s = s == LITRYN_OK
-                ? litryn_semantic_index_hold(&held->index, copied.numbering.format,
-                                             copied.numbering.length, &copied.numbering.format)
-                : s;
-        s = s == LITRYN_OK ? litryn_vector_append(&held->index.styles, &copied, 1) : s;
+        /* The same styles number what calls generate. */
+        s = litryn_vector_append(&held->index.styles, authored->styles.data,
+                                 authored->styles.length);
     }
     bool *seen = NULL;
     const size_t seen_bytes = authored->entries.length ? authored->entries.length : 1;
@@ -2890,11 +1794,7 @@ litryn_result litryn_document_semantics_collect(litryn_allocator allocator,
     }
     litryn_document_request request = *r;
     request.document.semantics = NULL;
-    semantic_pass pass = {.out = &held->index,
-                          .authored = authored,
-                          .seen = seen,
-                          .pictures = &held->pictures,
-                          .spelled = &held->spelled};
+    semantic_pass pass = {.out = &held->index, .authored = authored, .seen = seen};
     const litryn_semantic_story *stories = authored->stories.data;
     const litryn_semantic_entry *entries = authored->entries.data;
     const litryn_semantic_reference *references = authored->references.data;
@@ -2928,20 +1828,13 @@ litryn_result litryn_document_semantics_collect(litryn_allocator allocator,
         for (; s == LITRYN_OK && entry < authored->entries.length && entries[entry].story == story;
              ++entry)
         {
-            s = litryn_semantic_index_add(&held->index, &entries[entry]);
+            s = litryn_vector_append(&held->index.entries, &entries[entry], 1);
         }
         for (; s == LITRYN_OK && reference < authored->references.length &&
                references[reference].story == story;
              ++reference)
         {
-            /* Its target's id held again in this index, which outlives the graph's. */
-            litryn_semantic_reference copied = references[reference];
-            s = litryn_semantic_index_hold(&held->index, copied.label,
-                                           copied.label ? strlen(copied.label) : 0, &copied.label);
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&held->index.references, &copied, 1);
-            }
+            s = litryn_vector_append(&held->index.references, &references[reference], 1);
         }
     }
     litryn_deallocate(allocator, seen, seen_bytes, _Alignof(bool));
@@ -2951,24 +1844,12 @@ litryn_result litryn_document_semantics_collect(litryn_allocator allocator,
     {
         if (issues[i].kind == LITRYN_SEMANTIC_LIST_DEPTH)
         {
-            litryn_semantic_issue copied = issues[i];
-            s = litryn_semantic_index_hold(&held->index, copied.label,
-                                           copied.label ? strlen(copied.label) : 0, &copied.label);
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&held->index.issues, &copied, 1);
-            }
+            s = litryn_vector_append(&held->index.issues, &issues[i], 1);
         }
     }
     if (s == LITRYN_OK && complete)
     {
-        s = litryn_semantic_index_finish(
-            &held->index, false,
-            (litryn_semantic_elements){litryn_publishing_element_declared, r->document.publishing});
-    }
-    if (s == LITRYN_OK && complete)
-    {
-        s = pictures_finish(held);
+        s = litryn_semantic_index_finish(&held->index, false);
     }
     if (s != LITRYN_OK || !complete)
     {
@@ -2990,12 +1871,6 @@ size_t litryn_document_semantics_calls(const litryn_document_semantics *h)
     return h ? h->calls : 0;
 }
 
-const litryn_publishing_pictures *
-litryn_document_semantics_pictures(const litryn_document_semantics *h)
-{
-    return h && h->drawn.count ? &h->drawn : NULL;
-}
-
 litryn_document_semantics *litryn_document_semantics_retain(litryn_document_semantics *h)
 {
     if (h)
@@ -3011,9 +1886,6 @@ void litryn_document_semantics_release(litryn_document_semantics *h)
     {
         const litryn_allocator allocator = h->allocator;
         litryn_semantic_index_destroy(&h->index);
-        litryn_vector_destroy(&h->pictures);
-        litryn_vector_destroy(&h->spelled);
-        litryn_vector_destroy(&h->views);
         litryn_deallocate(allocator, h, sizeof(*h), _Alignof(litryn_document_semantics));
     }
 }
@@ -3035,9 +1907,6 @@ void litryn_document_destroy(litryn_document_result *r)
         litryn_content_destroy(((litryn_content_value **)r->stand_ins.data)[i]);
     }
     litryn_vector_destroy(&r->stand_ins);
-    litryn_vector_destroy(&r->unknown);
-    litryn_held_text_destroy(&r->names);
-    litryn_vector_destroy(&r->answers);
     litryn_luajit_destroy(r->prepared);
     for (size_t i = 0; i < r->library_prepared_count; ++i)
     {
@@ -3055,26 +1924,6 @@ void litryn_document_destroy(litryn_document_result *r)
 const litryn_content_realization *litryn_document_realization(const litryn_document_result *r)
 {
     return r == NULL ? NULL : r->realized;
-}
-
-bool litryn_document_spliced(const litryn_document_result *r)
-{
-    return r && r->spliced;
-}
-
-bool litryn_document_spliced_from(const litryn_document_result *r,
-                                  const litryn_evaluated_view *view)
-{
-    litryn_evaluated_snapshot v;
-    if (!r || !r->spliced || !view || litryn_evaluated_get(view, &v) != LITRYN_OK)
-    {
-        return false;
-    }
-    const litryn_evaluated_identity *a = &r->spliced_from;
-    return v.identity.publication == a->publication && v.identity.evaluation == a->evaluation &&
-           v.identity.revision == a->revision && v.identity.source_id.value == a->source_id.value &&
-           v.identity.source_length == a->source_length &&
-           litryn_authored_handle_equal(v.story_content, r->spliced_story);
 }
 
 litryn_result litryn_document_get_identity(const litryn_document_result *r,
@@ -3108,48 +1957,11 @@ size_t litryn_document_stand_in_count(const litryn_document_result *r)
     return r ? r->stand_ins.length : 0;
 }
 
-size_t litryn_document_problem_count(const litryn_document_result *r)
-{
-    return r ? r->problems : 0;
-}
-
-size_t litryn_document_left_out(const litryn_document_result *r)
-{
-    return r ? r->left_out : 0;
-}
-
-size_t litryn_document_unknown_count(const litryn_document_result *r)
-{
-    return r ? r->unknown.length : 0;
-}
-
-const litryn_semantic_issue *litryn_document_unknown(const litryn_document_result *r, size_t i)
-{
-    return r && i < r->unknown.length ? &((const litryn_semantic_issue *)r->unknown.data)[i] : NULL;
-}
-
 const litryn_content_value *litryn_document_stand_in(const litryn_document_result *r, size_t index)
 {
     return r && index < r->stand_ins.length
                ? ((litryn_content_value *const *)r->stand_ins.data)[index]
                : NULL;
-}
-
-size_t litryn_document_answer_count(const litryn_document_result *r)
-{
-    return r == NULL ? 0 : r->answers.length;
-}
-
-bool litryn_document_answered_by_stand_in(const litryn_document_result *r, size_t index)
-{
-    return r && index < r->answers.length &&
-           ((const unsigned char *)r->answers.data)[index] != ANSWER_RAN;
-}
-
-bool litryn_document_answered_by_problem(const litryn_document_result *r, size_t index)
-{
-    return r && index < r->answers.length &&
-           ((const unsigned char *)r->answers.data)[index] == ANSWER_PROBLEM;
 }
 
 size_t litryn_document_call_count(const litryn_document_result *r)
@@ -3165,6 +1977,15 @@ litryn_result litryn_document_call(const litryn_document_result *r, size_t index
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     return litryn_luajit_get(((litryn_luajit_result **)r->calls.data)[index], out);
+}
+
+litryn_result litryn_document_environment(const litryn_document_result *r, litryn_luajit_view *out)
+{
+    if (r == NULL || r->prepared == NULL || out == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return litryn_luajit_get(r->prepared, out);
 }
 
 litryn_result litryn_document_composition(const litryn_document_result *r,

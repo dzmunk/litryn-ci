@@ -11,7 +11,7 @@ typedef struct litryn_native_edit_source
     litryn_authored_edit_affinity affinity;
 } litryn_native_edit_source;
 
-/* A run of stops' sources kept in a chunk (PUBLISHING "Proportionate updates"):
+/* A run of stops' sources kept in a chunk (LIVE_PUBLISHING, line records by reference):
  * immutable once built, freed with its last reference, so a later capture of the story passes it
  * on instead of copying it. Its positions are relative to the segment's base (SIZE_MAX: none). */
 typedef struct litryn_native_edit_source_chunk litryn_native_edit_source_chunk;
@@ -42,7 +42,7 @@ typedef struct litryn_native_edit_capture
 } litryn_native_edit_capture;
 
 /* `records` allocates the index's page chunks, which a later capture of the story may share (as
- * litryn_inspection_capture_bands'): it must outlive every index that may reference them. A zero
+ * litryn_inspection_capture's): it must outlive every index that may reference them. A zero
  * allocator gives the index its own chunks and shares nothing. */
 litryn_result litryn_native_edit_capture_create(
     litryn_allocator, litryn_allocator records, const litryn_render_frame *,
@@ -121,7 +121,6 @@ typedef struct litryn_page_semantics
     litryn_vector items;       /* Per page: where its items part ends and what it read. */
     litryn_vector runs;        /* The item ranges the pages read, theirs in turn. */
     size_t copied;             /* Pages whose items part was copied (diagnostic). */
-    size_t taken;              /* Of them, pages taken by a paragraph-local edit, unread. */
 } litryn_page_semantics;
 
 /* The last capture of the same story, for pages the display matched to its pages (matches: each
@@ -129,17 +128,6 @@ typedef struct litryn_page_semantics
  * entered at the same items, every kind's values moved by one delta) copies that page's items
  * part, its bases moved by those deltas. Under verify every page is signed, and one that would
  * have been copied must equal the copy, bytes and bases. */
-/* A paragraph-local edit (PUBLISHING "The paragraph-local edit"): only `paragraph`'s
- * records changed, every later source position moved by `source` (wrapping), the targets and
- * components the last capture's. A matched page none of whose lines is the paragraph's and none
- * of whose items is one of its items (here [first_item, first_item + item_count)) is that page
- * moved, read nowhere: its items part is copied without comparing its items. */
-typedef struct litryn_page_semantics_local
-{
-    size_t paragraph, first_item, item_count;
-    size_t source;
-} litryn_page_semantics_local;
-
 typedef struct litryn_page_semantics_previous
 {
     const litryn_page_semantics *semantics;
@@ -147,7 +135,6 @@ typedef struct litryn_page_semantics_previous
     const litryn_forward_targets *targets;
     const size_t *matches;
     size_t match_count;
-    const litryn_page_semantics_local *local; /* NULL for none. */
     bool verify;
 } litryn_page_semantics_previous;
 

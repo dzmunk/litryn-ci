@@ -1,6 +1,4 @@
-import type { TypedKind } from './core/typing_rest';
-import type { FrameTextState } from './edits/geometry';
-import type { ProblemMark } from './protocol';
+import type { FrameTextState } from './composition_geometry';
 // Private native preview bridge. Dynamic Wasm observations stay at this boundary.
 export type NativePreview = {
     publishing: () => readonly { readonly id: string; readonly overset: boolean }[] | null;
@@ -22,8 +20,6 @@ export type NativePreview = {
     positionInput: (token: string) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
-    /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
-    findHighlights?: (token: string, ranges: readonly (readonly [string, string])[]) => number;
     identity: { revision: string; publication: string; resources: string; generation: string };
     focusInput: (token: string) => boolean;
     focusOwner: (token: string) => boolean;
@@ -40,18 +36,7 @@ export type NativePreview = {
         refused: (frame: string | null) => void,
     ) => void;
     observe: () => any;
-    /** Draws the problem marks (core/problem_marks.ts), with `boxes` the marks of problems no
-     * text stands in for; how many it held at the caret. */
-    problemMarks?: (
-        token: string,
-        typing: boolean,
-        sourceCaret: () => number | null,
-        boxes?: readonly MarkBox[],
-    ) => number;
 };
-/** A problem's box on the page (protocol's ProblemMark), with the UTF-8 range of the source its
- * problem names, [start, length], which a click on it offers. */
-export type MarkBox = ProblemMark & { invocation: [number, number] };
 declare global {
     interface Window {
         litrynGlyphRescale?: (zoom: number) => void;
@@ -99,24 +84,13 @@ declare global {
                 target: string[],
                 action: number,
                 text: string,
-                typed?: boolean,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
             clipboard: (frame: Window, target: string[], cut: boolean) => Promise<void>;
             selection: (frame: Window) => void;
             history: (frame: Window, redo: boolean) => void;
             keydown: (frame: Window, event: KeyboardEvent) => boolean;
             defer: (frame: Window, action: number) => void;
-            /** Whether the continuation holds input typed while an edit lands. */
-            continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action or a cancel. */
-            pending: (frame: Window, kind: string, value?: unknown) => void;
-            /** The page's input field left focus. */
-            blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
-            /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
-            typed: (frame: Window, kind: TypedKind) => void;
-            /** A problem's mark clicked at a client point: its UTF-8 source range. */
-            problem: (frame: Window, invocation: [number, number], x: number, y: number) => void;
         };
         showSaveFilePicker?: (options: unknown) => Promise<{
             name?: string;
@@ -128,15 +102,34 @@ declare global {
     }
 }
 
+export interface NativeEditContext extends EventTarget {
+    readonly text: string;
+    updateText(start: number, end: number, text: string): void;
+    updateSelection(start: number, end: number): void;
+}
+export type NativeInputSink = HTMLElement & { value?: string; editContext?: NativeEditContext };
+export function editContextConstructor(win: Window): (new () => NativeEditContext) | undefined {
+    return (win as unknown as { EditContext?: new () => NativeEditContext }).EditContext;
+}
+export function nativeTextUpdate(event: Event) {
+    const value = event as Event & {
+        updateRangeStart?: unknown;
+        updateRangeEnd?: unknown;
+        text?: unknown;
+    };
+    return typeof value.updateRangeStart === 'number' &&
+        typeof value.updateRangeEnd === 'number' &&
+        typeof value.text === 'string'
+        ? {
+              isTrusted: value.isTrusted,
+              updateRangeStart: value.updateRangeStart,
+              updateRangeEnd: value.updateRangeEnd,
+              text: value.text,
+          }
+        : null;
+}
 declare global {
     interface Window {
         litrynFullPublication?: boolean;
-        /** The page's caret layer (cli/native_caret.js). */
-        litrynCaret?: {
-            typed(kind: TypedKind): void;
-            /** Typing rested: the caret blinks again from its shown phase. */
-            rested(): void;
-            state(): { x: number; y: number; height: number } | null;
-        };
     }
 }

@@ -1,16 +1,11 @@
 import { createEditorHost } from '../apps/editor/host/session.mjs';
-import { fullPublication } from '../apps/editor/host/sections.mjs';
-import { createTransfers } from '../apps/editor/host/transfers.mjs';
-import { createSourceDeltas } from '../apps/editor/host/source_delta.mjs';
+import { fullPublication, sectionsDelta } from '../apps/editor/host/sections.mjs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
-import { inspectionAbi } from './inspection_abi.mjs';
-import { serverTiming } from '../apps/editor/host/protocol_stream.mjs';
-import { EXCHANGE_TYPE, answerExchange, renderAsked } from '../apps/editor/host/exchange.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -21,9 +16,6 @@ const json = (res, value) => {
 
 export async function launchEditor(options) {
     const updateMode = process.env.LITRYN_PUBLICATION_UPDATE || 'sections';
-    const sourceMode = process.env.LITRYN_SOURCE_DELTA || 'on';
-    if (!['on', 'off'].includes(sourceMode)) throw Error('Unknown source delta mode');
-    const sourceDeltas = createSourceDeltas({ whole: sourceMode === 'off' });
     if (!['full', 'sections'].includes(updateMode))
         throw Error('Unknown native publication update mode');
     const appDir = path.resolve(options.editorAssets),
@@ -35,7 +27,7 @@ export async function launchEditor(options) {
         (manifest.nativePlanReuse !== undefined &&
             manifest.nativePlanReuse !== 'selected-plan-v1') ||
         (manifest.presentation !== undefined && manifest.presentation !== 'owned-shell-v1') ||
-        manifest.version !== 13 ||
+        manifest.version !== 8 ||
         manifest.update !== 'native-sections-v2' ||
         manifest.packetEncoding !== 'base64-v1'
     )
@@ -47,17 +39,8 @@ export async function launchEditor(options) {
         ['index.html', 'text/html'],
         ['app.js', 'text/javascript'],
         ['style.css', 'text/css'],
-        ['icon.svg', 'image/svg+xml'],
         ['LICENSES.txt', 'text/plain; charset=utf-8'],
         ['dependencies.json', 'application/json'],
-        // The chunks the app's parts load on first use.
-        ...Object.keys(manifest.files)
-            .filter((name) => /^chunk-[A-Z0-9]+\.js$/.test(name))
-            .map((name) => [name, 'text/javascript']),
-        // The interface faces the build copied from dependencies/inter and jetbrains-mono.
-        ...Object.keys(manifest.files)
-            .filter((name) => name.endsWith('.woff2'))
-            .map((name) => [name, 'font/woff2']),
     ]) {
         const bytes = await fs.readFile(path.join(appDir, name));
         if (digest(bytes) !== manifest.files[name]) throw Error('Editor asset manifest mismatch');
@@ -66,7 +49,7 @@ export async function launchEditor(options) {
     const inspection = JSON.parse(
         await fs.readFile(path.join(inspectionDir, 'litryn_inspection.json'), 'utf8'),
     );
-    if (inspection.version !== 1 || inspection.packet !== 16 || inspection.abi !== inspectionAbi())
+    if (inspection.version !== 1 || inspection.packet !== 16 || inspection.bridge !== 13)
         throw Error('Incompatible inspection reader');
     if (
         manifest.workerSha256 !== digest(await fs.readFile(path.resolve(options.worker))) ||
@@ -84,25 +67,23 @@ export async function launchEditor(options) {
         if (digest(bytes) !== inspection[key]) throw Error('Inspection asset manifest mismatch');
         assets.set(name, { bytes, type });
     }
-    // The release's default family (LANGUAGE §7), the faces `litryn compile` reads by default.
-    const fonts =
-        options.fonts ??
-        ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-            path.join(ROOT, 'dependencies/fonts/tinos', `Tinos-${face}.ttf`),
-        );
     const fontIdentities = await Promise.all(
-        fonts.map(async (font) => ({
+        options.fonts.map(async (font) => ({
             name: path.basename(font),
             sha256: digest(await fs.readFile(font)),
         })),
     );
-    // The release's maths face (LANGUAGE §7): the worker adds it to a document holding maths.
+    const projectBytes = await fs.readFile(path.join(appDir, 'project-assets.json'));
+    if (digest(projectBytes) !== manifest.files['project-assets.json'])
+        throw Error('Project asset manifest mismatch');
+    const projectAssets = JSON.parse(projectBytes);
+    // The release's maths face (LANGUAGE_12 §7): the worker adds it to a document holding maths.
     const mathFont =
-        options.mathFont ??
-        path.join(ROOT, 'dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf');
+        options.mathFont ?? path.join(ROOT, 'tests/fonts/stix-two-math/STIXTwoMath-Regular.otf');
     const worker = new EditorWorker(path.resolve(options.worker), [
+        '--evaluate',
         options.family ?? 'Tinos',
-        ...fonts.map((p) => path.resolve(p)),
+        ...options.fonts.map((p) => path.resolve(p)),
         path.resolve(mathFont),
     ]);
     const token = randomBytes(24).toString('hex');
@@ -112,10 +93,8 @@ export async function launchEditor(options) {
         manifest,
         fontIdentities,
         family: options.family ?? 'Tinos',
-        // A portable project's faces and license: the app's served files, read when needed.
-        projectAssets: (name) => fs.readFile(path.join(appDir, path.basename(name))),
+        projectAssets,
         updateMode,
-        sourceReplacements: sourceMode === 'on',
     });
     const { snapshot } = session;
     const sockets = new Set();
@@ -124,15 +103,9 @@ export async function launchEditor(options) {
     // (the page detaches no more than that); each buffer is bounded separately.
     const transferLimit = 2;
     let transfers = 0;
-    // Delivered publications serve as bases: the browser names the publication it has
-    // installed, and unchanged page paint is sent by reference.
-    const updates = createTransfers({
-        segments: process.env.LITRYN_PUBLICATION_SEGMENTS !== 'off',
-    });
-    // `LITRYN_RENDER_AHEAD=off`: a typed command's exchange holds its reply alone and its render
-    // waits for the page's render request, the same-build control of rendering ahead.
-    const renderAhead = process.env.LITRYN_RENDER_AHEAD || 'on';
-    if (!['on', 'off'].includes(renderAhead)) throw Error('Unknown render ahead mode');
+    // The last two delivered artifacts can serve as bases: the browser names the
+    // publication it has installed, and unchanged page paint is sent by reference.
+    const served = [];
     const server = http.createServer(async (req, res) => {
         const origin = `http://127.0.0.1:${address.port}`,
             base = `/${token}/`;
@@ -141,7 +114,7 @@ export async function launchEditor(options) {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader(
             'Content-Security-Policy',
-            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
         );
         const reject = (status, message) => {
             res.writeHead(status);
@@ -179,7 +152,7 @@ export async function launchEditor(options) {
                 if (route === 'source') {
                     res.setHeader('Content-Type', 'application/octet-stream');
                     res.setHeader('X-Litryn-Revision', current.revision);
-                    res.end(session.source);
+                    res.end(Buffer.from(current.source, 'base64'));
                     return;
                 }
                 if (
@@ -196,12 +169,65 @@ export async function launchEditor(options) {
                     // The host listens on loopback only, where compression costs both
                     // ends CPU and saves no transfer time: send the exact sections, or a
                     // delta against a named base this host delivered for the document.
-                    const update = updates.serve(artifact, req.headers['x-litryn-base']);
-                    for (const [header, value] of Object.entries(update.headers))
-                        res.setHeader(header, value);
+                    const selected = artifact,
+                        bytes = selected.sections,
+                        named = req.headers['x-litryn-base'],
+                        base =
+                            typeof named === 'string' && /^[1-9][0-9]{0,19}$/.test(named)
+                                ? served.find(
+                                      (s) =>
+                                          s.document === selected.document &&
+                                          s.publication === named,
+                                  )
+                                : undefined;
+                    let payload = bytes,
+                        copied = 0;
+                    const units = selected.sectionUnits;
+                    if (base) {
+                        const delta = sectionsDelta(base.sections, base.publication, bytes, {
+                            packet: process.env.LITRYN_PUBLICATION_SEGMENTS !== 'off',
+                            baseUnits: base.units,
+                            currentUnits: units,
+                        });
+                        if (delta.bytes.length < bytes.length) {
+                            payload = delta.bytes;
+                            copied = delta.copied;
+                        }
+                    }
+                    if (
+                        !served.some(
+                            (s) =>
+                                s.document === selected.document &&
+                                s.publication === selected.publication,
+                        )
+                    ) {
+                        served.push({
+                            document: selected.document,
+                            publication: selected.publication,
+                            sections: bytes,
+                            units,
+                        });
+                        if (served.length > 4) served.shift();
+                    }
+                    res.setHeader('X-Litryn-Document', selected.document);
+                    res.setHeader('X-Litryn-Revision', selected.revision);
+                    res.setHeader('X-Litryn-Publication', selected.publication);
+                    res.setHeader('X-Litryn-Generation', selected.generation);
+                    res.setHeader('X-Litryn-Artifact-Length', String(bytes.length));
+                    res.setHeader('X-Litryn-Artifact-Sha256', selected.sectionRoot);
+                    res.setHeader('X-Litryn-Transfer-Length', String(payload.length));
+                    res.setHeader('X-Litryn-Reused-Bytes', String(copied));
+                    res.setHeader(
+                        'Content-Type',
+                        payload === bytes
+                            ? 'application/vnd.litryn.sections-v1'
+                            : 'application/vnd.litryn.sections-delta-v1',
+                    );
                     // A complete transfer writes the view's parts as they are, never joined.
-                    for (const part of update.parts) res.write(part);
-                    res.end();
+                    if (payload === bytes) {
+                        for (const part of bytes.parts) res.write(part.bytes);
+                        res.end();
+                    } else res.end(payload);
                     return;
                 }
                 if (
@@ -258,43 +284,7 @@ export async function launchEditor(options) {
             const body = JSON.parse(
                 new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)),
             );
-            const asked = route === 'command' ? renderAsked(body) : null;
-            if (asked) {
-                // Each part leaves as soon as it is ready (host/exchange.mjs).
-                await answerExchange({
-                    session,
-                    updates,
-                    sourceDeltas,
-                    worker,
-                    body,
-                    source: req.headers['x-litryn-source'],
-                    asked,
-                    carry: renderAhead === 'on',
-                    write: (pieces) => {
-                        if (!res.headersSent) res.setHeader('Content-Type', EXCHANGE_TYPE);
-                        res.cork();
-                        for (const piece of pieces) res.write(piece);
-                        res.uncork();
-                    },
-                });
-                res.end();
-                return;
-            }
-            const started = performance.now();
-            const reply = await session.post(route, body);
-            const replacing = performance.now(),
-                replied = sourceDeltas.reply(reply, req.headers['x-litryn-source']),
-                encoding = performance.now(),
-                text = JSON.stringify(replied);
-            res.setHeader(
-                'Server-Timing',
-                serverTiming(worker, started, [
-                    ['source', encoding - replacing],
-                    ['json', performance.now() - encoding],
-                ]),
-            );
-            res.setHeader('Content-Type', 'application/json');
-            res.end(text);
+            json(res, await session.post(route, body));
         } catch (error) {
             if (!res.headersSent) res.writeHead(error.status || 400);
             res.end(String(error.message).slice(0, 512));
@@ -334,8 +324,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     try {
         const args = process.argv.slice(2),
             options = new Map();
-        if (args.length % 2) throw Error('Named options required');
-        const names = ['--worker', '--editor-assets', '--inspection-assets'];
+        if (args.shift() !== '--evaluate' || args.length % 2)
+            throw Error('Explicit --evaluate and named options required');
+        const names = [
+            '--worker',
+            '--editor-assets',
+            '--inspection-assets',
+            '--font-regular',
+            '--font-bold',
+            '--font-italic',
+            '--font-bold-italic',
+        ];
         for (let i = 0; i < args.length; i += 2) {
             if (!names.includes(args[i]) || options.has(args[i]))
                 throw Error('Unknown or duplicate option');
@@ -346,6 +345,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             worker: options.get('--worker'),
             editorAssets: options.get('--editor-assets'),
             inspectionAssets: options.get('--inspection-assets'),
+            fonts: names.slice(3).map((k) => options.get(k)),
         });
         console.log(app.url);
         console.error(

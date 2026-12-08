@@ -69,105 +69,8 @@ static bool geometry(void)
     return true;
 }
 
-/* The column rule computed again at each query, the reference the graph's table of columns must
- * equal (page_geometry.h litryn_publishing_column_materialize): unshaped frames. */
-static litryn_result reference_step(litryn_quantity a, litryn_quantity b,
-                                    litryn_authored_operator op, litryn_quantity *out)
-{
-    litryn_quantity_outcome outcome;
-    litryn_result r = litryn_quantity_binary(a, b, op, &outcome, out);
-    if (r != LITRYN_OK)
-        return r;
-    if (outcome == LITRYN_QUANTITY_OVERFLOW)
-        return LITRYN_ERROR_LIMIT;
-    return outcome == LITRYN_QUANTITY_EVALUATED ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-static litryn_result reference_unit(litryn_quantity q, litryn_layout_unit *out)
-{
-    if (!litryn_quantity_is_valid(q) || q.as.length.absolute.negative || q.as.length.em.numerator)
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    if (!q.as.length.absolute.numerator)
-    {
-        *out = 0;
-        return LITRYN_OK;
-    }
-    return litryn_layout_from_length(q.as.length, out);
-}
-
-#define REFERENCE(call) \
-    do \
-    { \
-        litryn_result reference_ = (call); \
-        if (reference_ != LITRYN_OK) \
-            return reference_; \
-    } while (0)
-
-static litryn_result reference_column(const litryn_publishing_frame *f, size_t column,
-                                      litryn_publishing_column_box *out)
-{
-    litryn_quantity q[LITRYN_PUBLISHING_FRAME_LENGTHS];
-    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
-        q[i] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->lengths[i]};
-    const litryn_authored_operator add = LITRYN_AUTHORED_OPERATOR_ADD,
-                                   subtract = LITRYN_AUTHORED_OPERATOR_SUBTRACT,
-                                   multiply = LITRYN_AUTHORED_OPERATOR_MULTIPLY;
-    litryn_quantity n = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {2, 1, false}};
-    litryn_quantity used, width, step, left, top, bottom;
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_INSET], n, multiply, &used));
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_WIDTH], used, subtract, &width));
-    n.as.scalar.numerator = f->columns - 1;
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_GUTTER], n, multiply, &used));
-    REFERENCE(reference_step(width, used, subtract, &width));
-    n.as.scalar.numerator = f->columns;
-    REFERENCE(reference_step(width, n, LITRYN_AUTHORED_OPERATOR_DIVIDE, &width));
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_X], q[LITRYN_PUBLISHING_INSET], add, &left));
-    if (column)
-    {
-        REFERENCE(reference_step(width, q[LITRYN_PUBLISHING_GUTTER], add, &step));
-        n.as.scalar.numerator = column;
-        REFERENCE(reference_step(step, n, multiply, &used));
-        REFERENCE(reference_step(left, used, add, &left));
-    }
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET], add, &top));
-    REFERENCE(reference_step(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT], add, &bottom));
-    REFERENCE(reference_step(bottom, q[LITRYN_PUBLISHING_INSET], subtract, &bottom));
-    litryn_publishing_column_box box = {.page = f->page, .column = column};
-    litryn_layout_unit measure;
-    REFERENCE(reference_unit(left, &box.left));
-    REFERENCE(reference_unit(width, &measure));
-    if (measure > INT64_MAX - box.left)
-        return LITRYN_ERROR_LIMIT;
-    box.right = box.left + measure;
-    REFERENCE(reference_unit(top, &box.top));
-    REFERENCE(reference_unit(bottom, &box.bottom));
-    if (box.left >= box.right || box.top >= box.bottom)
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = box;
-    return LITRYN_OK;
-}
-
-#undef REFERENCE
-
-/* Every column of the graph's first frame equals the reference rule, refusals included. */
-static bool columns_equal_reference(const litryn_publishing *graph)
-{
-    litryn_publishing_view view;
-    CHECK(litryn_publishing_get(graph, &view) == LITRYN_OK && view.frame_count);
-    for (size_t i = 0; i < view.frames[0].columns; ++i)
-    {
-        litryn_publishing_column_box box = {0}, expected = {0};
-        const litryn_result status = litryn_publishing_column_materialize(graph, 0, i, &box);
-        CHECK(status == reference_column(&view.frames[0], i, &expected));
-        CHECK(status != LITRYN_OK || (box.left == expected.left && box.right == expected.right &&
-                                      box.top == expected.top && box.bottom == expected.bottom &&
-                                      box.page == expected.page && box.column == i));
-    }
-    return true;
-}
-
-static bool columns(const char *geometry, const litryn_layout_unit *left,
-                    litryn_layout_unit measure, size_t count, litryn_result status)
+static bool columns(const char *geometry, const litryn_layout_unit *expected, size_t count,
+                    litryn_result status)
 {
     char text[1024];
     int length = snprintf(text, sizeof(text),
@@ -191,22 +94,21 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
     CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
           LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, NULL, NULL,
-                                            &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(a, source, (litryn_source_id){1}, authored, &graph) ==
+              LITRYN_OK &&
           graph.result);
     /* Materialization is detached from the parser/source owners. */
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
     litryn_source_destroy(source);
-    CHECK(columns_equal_reference(graph.result));
     for (size_t i = 0; i < count; ++i)
     {
         litryn_publishing_column_box box = {.frame = 99}, sentinel = box;
         CHECK(litryn_publishing_column_materialize(graph.result, 0, i, &box) == status);
         if (status == LITRYN_OK)
         {
-            CHECK(box.left == left[i] && box.right == left[i] + measure && box.page == 0 &&
+            CHECK(box.left == expected[i] && box.right == expected[i + 1] && box.page == 0 &&
                   box.frame == 0 && box.column == i);
             CHECK(box.top == 0 && box.bottom == LITRYN_LAYOUT_ONE_INCH);
         }
@@ -223,26 +125,18 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
 
 static bool publishing_columns(void)
 {
-    const litryn_layout_unit one[] = {0};
+    const litryn_layout_unit one[] = {0, LITRYN_LAYOUT_ONE_INCH};
     CHECK(columns("x:0in,y:0in,width:1in,height:1in,inset:0in,"
                   "gutter:18446744073709551615in,columns:1",
-                  one, LITRYN_LAYOUT_ONE_INCH, 1, LITRYN_OK));
-    /* Each column starts at its exact place rounded, and all share the column width rounded once:
-     * a third of an inch, whose rounding leaves the middle column's right edge a unit short of the
-     * last one's left. */
-    const litryn_layout_unit thirds[] = {0, INT64_C(1431655765), INT64_C(2863311531)};
-    CHECK(columns("x:0in,y:0in,width:1in,height:1in,inset:0in,gutter:0in,columns:3", thirds,
-                  INT64_C(1431655765), 3, LITRYN_OK));
+                  one, 1, LITRYN_OK));
+    const litryn_layout_unit thirds[] = {0, INT64_C(1431655765), INT64_C(2863311531),
+                                         INT64_C(4294967296)};
+    CHECK(columns("x:0in,y:0in,width:1in,height:1in,inset:0in,gutter:0in,columns:3", thirds, 3,
+                  LITRYN_OK));
     CHECK(columns("x:2147483648in,y:0in,width:1in,height:1in,inset:0in,gutter:0in,columns:3",
-                  thirds, INT64_C(1431655765), 3, LITRYN_ERROR_LIMIT));
+                  thirds, 3, LITRYN_ERROR_LIMIT));
     CHECK(columns("x:0in,y:0in,width:1in / 8589934592,height:1in,inset:0in,gutter:0in,columns:3",
-                  thirds, INT64_C(1431655765), 3, LITRYN_ERROR_INVALID_ARGUMENT));
-    /* Seven columns from odd fractions: (9 + 46k)/63 in from the page's left, 13/21 in wide. */
-    const litryn_layout_unit sevenths[] = {
-        INT64_C(613566757),   INT64_C(3749574623),  INT64_C(6885582490), INT64_C(10021590357),
-        INT64_C(13157598224), INT64_C(16293606091), INT64_C(19429613958)};
-    CHECK(columns("x:1in / 7,y:0in,width:5in,height:1in,inset:0in,gutter:1in / 9,columns:7",
-                  sevenths, INT64_C(2658789278), 7, LITRYN_OK));
+                  thirds, 3, LITRYN_ERROR_INVALID_ARGUMENT));
     return true;
 }
 
@@ -250,43 +144,42 @@ static bool graphic_geometry(void)
 {
     const litryn_quantity_length one = {{1, 1, false}, {0, 1, false}};
     const litryn_quantity_length zero = {{0, 1, false}, {0, 1, false}};
-    /* A line from x, y by its `to:`, in its own coordinates (LANGUAGE §12): (1in, 1in) by
+    /* A line from x, y by its `to:`, in its own coordinates (LANGUAGE_12 §12): (1in, 1in) by
      * (-1in, 0in), so to (0in, 1in). */
     litryn_quantity_length back = one;
     back.absolute.negative = true;
     litryn_publishing_graphic g = {.kind = LITRYN_PUBLISHING_LINE,
                                    .paints = LITRYN_PUBLISHING_STROKED,
                                    .lengths = {one, one, back, zero, one}};
-    const litryn_publishing_corner square = {0};
     litryn_publishing_graphic_box b;
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_OK);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_OK);
     CHECK(b.left == LITRYN_LAYOUT_ONE_INCH && b.top == LITRYN_LAYOUT_ONE_INCH && b.right == 0 &&
           b.bottom == LITRYN_LAYOUT_ONE_INCH && b.stroke == LITRYN_LAYOUT_ONE_INCH);
     const litryn_publishing_graphic_box sentinel = b;
     g.lengths[4].absolute.denominator = UINT64_C(8589934592);
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memcmp(&sentinel, &b, sizeof(b)));
     /* A line that ends where it starts draws nothing. */
     g.lengths[4] = one;
     g.lengths[2] = zero;
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memcmp(&sentinel, &b, sizeof(b)));
     g.kind = LITRYN_PUBLISHING_RECTANGLE;
     g.paints = LITRYN_PUBLISHING_FILLED;
     g.lengths[0].absolute = (litryn_quantity_rational){1, UINT64_C(8589934592), false};
     g.lengths[2].absolute = (litryn_quantity_rational){1, UINT64_C(4294967296), false};
     g.lengths[3] = one;
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_OK);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_OK);
     CHECK(b.left == 0 && b.right == 2 && b.stroke == 0); /* exact 0.5 + 1 -> 1.5 ties-even */
     /* An ellipse is its box; a stroked one has its stroke's width. */
     g.kind = LITRYN_PUBLISHING_ELLIPSE;
     g.paints = LITRYN_PUBLISHING_STROKED;
     g.lengths[4].absolute = (litryn_quantity_rational){1, 72, false};
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_OK);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_OK);
     CHECK(b.left == 0 && b.right == 2 && b.top == LITRYN_LAYOUT_ONE_INCH &&
           b.bottom == 2 * LITRYN_LAYOUT_ONE_INCH && b.stroke == 59652324);
     g.lengths[2].absolute.negative = true;
-    CHECK(litryn_publishing_graphic_materialize(&g, &square, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_publishing_graphic_materialize(&g, &b) == LITRYN_ERROR_INVALID_ARGUMENT);
     return true;
 }
 
@@ -711,7 +604,7 @@ static bool crop_equivalence(void)
     return true;
 }
 
-/* A shaped frame's room: the inside of its outline over a line's band, the widest piece,
+/* A shaped frame's room (S1): the inside of its outline over a line's band, the widest piece,
  * less the inset, within the column; read from a graph as text layout and pagination read it. */
 static litryn_publishing *shaped_graph(const char *declarations, const char *frame)
 {
@@ -738,8 +631,7 @@ static litryn_publishing *shaped_graph(const char *declarations, const char *fra
         litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
             LITRYN_OK)
     {
-        (void)litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, NULL,
-                                                NULL, &graph);
+        (void)litryn_publishing_build(a, source, (litryn_source_id){1}, authored, &graph);
     }
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
@@ -784,7 +676,7 @@ static bool room_is(litryn_publishing *graph, size_t column, litryn_layout_unit 
     return true;
 }
 
-/* `wrap: outline`: a triangle drawn on the page, its apex at (2in, 1in), its base from
+/* `wrap: outline` (W3): a triangle drawn on the page, its apex at (2in, 1in), its base from
  * (0in, 3in) to (4in, 3in), beside a 4in frame. Across a band the outline blocks its exact extent
  * there (each edge's x at the band's heights), on both sides; grown by a gap the band reaches the
  * apex above it; `left` keeps text only left of it. */
@@ -884,15 +776,6 @@ static litryn_publishing *file_graph(const char *text, const char *path, const v
     litryn_token_stream_destroy(tokens);
     litryn_source_destroy(source);
     litryn_library_bank_destroy(bank);
-    /* A problem that stands in is reported as the refusal it is (LANGUAGE "Problems and their
-     * stand-ins"): these cases check each problem. */
-    litryn_publishing_view view;
-    if (graph.result && litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
-        view.problem_count)
-    {
-        graph.outcome = view.problems[0].outcome;
-        graph.hint = view.problems[0].hint;
-    }
     if (hint)
     {
         *hint = graph.hint;
@@ -938,7 +821,7 @@ static bool cut_is(const litryn_vector *rings, const litryn_vector *outlines,
     return same;
 }
 
-/* `wrap: outline` on a picture (LANGUAGE §5): a PNG with alpha wraps the outer span of each
+/* `wrap: outline` on a picture (LANGUAGE_12 §5): a PNG with alpha wraps the outer span of each
  * row's visible pixels as its host traced them (rows 1 and 2 columns 2 to 5, row 3 columns 1 to
  * 7, row 5 column 3; rows 0 and 4 clear), 4in wide at (2in, 1in), so half-inch pixels; one without
  * alpha wraps its rectangle; a transparent picture whose host traced nothing has no outline to
@@ -1075,7 +958,7 @@ static bool not_above(uint64_t h, uint64_t l, uint64_t H, uint64_t L)
     return h < H || (h == H && l <= L);
 }
 
-/* Text on a path's arithmetic: a chord's length is the floor of the
+/* Text on a path's arithmetic (STATUS "Text on a path"): a chord's length is the floor of the
  * exact root of (dx^2 + dy^2) * 2^32, so under 2^-32 inch short, across the grid's range; a place
  * along chords is the chord holding it (the later at a vertex), followed on before the start and
  * past the end, its direction reversed when read backwards; an open path keeps its order with no

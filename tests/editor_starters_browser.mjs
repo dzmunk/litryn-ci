@@ -6,10 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', cli] = process.argv.slice(2);
 const app = await launchEditor({
@@ -18,23 +16,16 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
-const directory = temporaryDirectory('litryn-starters-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-starters-'));
 const compile = async (source, name, ...extra) => {
     const input = path.join(directory, name + '.litryn');
     await fs.writeFile(input, source);
     return spawnSync(
         path.resolve(cli),
-        [
-            'compile',
-            input,
-            '--check',
-            '--font-dir',
-            path.resolve('dependencies/fonts/tinos'),
-            ...extra,
-        ],
+        ['compile', input, '--check', '--font-dir', path.resolve('tests/fonts/tinos'), ...extra],
         { encoding: 'utf8' },
     );
 };
@@ -58,14 +49,18 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         const statusText = () =>
-            b.evaluate(`document.querySelector(${jsHook('story.capacity')}).textContent`);
+            b.evaluate('document.querySelector("#publishing-capacity").textContent');
         const visibleStatus = () =>
             b.evaluate(
-                `(()=>{const e=document.querySelector(${jsHook('status.capacity')});return e.getBoundingClientRect().height>0?e.textContent:''})()`,
+                `(()=>{const e=document.querySelector('#capacity-status');return e.getBoundingClientRect().height>0?e.textContent:''})()`,
+            );
+        const visibleNote = () =>
+            b.evaluate(
+                `[...document.querySelectorAll('.scope-note')].filter((e)=>getComputedStyle(e).display!=='none').map((e)=>e.id).join()`,
             );
         // Page paint without the canvas chrome layer: the bytes the document draws. A glyph
         // canvas's backing store is as many device pixels as its laid-out size takes at the
@@ -74,13 +69,13 @@ try {
         // in its style, is compared.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')].map((svg)=>{const c=svg.cloneNode(true);for(const e of [...c.querySelectorAll('*')])if([...e.attributes].some((a)=>a.name.startsWith('data-publishing')))e.remove();for(const e of c.querySelectorAll('canvas')){e.removeAttribute('width');e.removeAttribute('height');}return c.innerHTML;}).join('\\n')`,
+                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page')].map((svg)=>{const c=svg.cloneNode(true);for(const e of [...c.querySelectorAll('*')])if([...e.attributes].some((a)=>a.name.startsWith('data-publishing')))e.remove();for(const e of c.querySelectorAll('canvas')){e.removeAttribute('width');e.removeAttribute('height');}return c.innerHTML;}).join('\\n')`,
             );
         const openStarter = async (id) => {
             const before = (await state()).document;
-            await click(hook('menu.file'));
-            await click(hook('file.new'));
-            await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
+            await click('details.app-menu:first-of-type summary');
+            await click('[data-command=new]');
+            await b.wait(() => b.evaluate('document.querySelector("#new-publication").open'));
             await click(`[data-starter=${id}]`);
             await b.wait(async () => (await state()).document !== before);
             await ready();
@@ -113,9 +108,8 @@ try {
             const compiled = await compile(await source(), id + '-saved', ...extra);
             assert.equal(compiled.status, 0, compiled.stderr);
             // Editing the document leaves the starter alone: the next copy is pristine.
-            await openSourcePane(b);
-            // Wrapped beside the page, a long source runs past the pane: click its first lines.
-            await b.clickElement('.cm-content', { x: 40, y: 20 });
+            await click('[data-mode=source]');
+            await click('.cm-content');
             const at = expected.indexOf(prose);
             assert(at > 0, id + ' has story prose');
             await caretAtOffset(b, at);
@@ -140,11 +134,11 @@ try {
 
         stage = 'fixed-capacity-overset';
         const before = (await state()).document;
-        await click(hook('menu.file'));
-        await click(hook('file.examples'));
-        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
+        await click('details.app-menu:first-of-type summary');
+        await click('[data-command=examples]');
+        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
         await b.evaluate(
-            `[...document.querySelectorAll(${jsHook('examples.list', ' button')})].find((e)=>e.textContent==='Fixed capacity').click()`,
+            `[...document.querySelectorAll('#example-list button')].find((e)=>e.textContent==='Fixed capacity').click()`,
         );
         await b.wait(async () => (await state()).document !== before);
         await ready();
@@ -154,33 +148,33 @@ try {
         assert.equal((await compile(original, 'overset')).status, 7);
 
         stage = 'fit';
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         const framePoint = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="brief-frame"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),q=f.getBoundingClientRect();return{x:q.x+r.x+r.width/2,y:q.y+r.y+r.height/2};})()`,
+            `(()=>{const f=document.querySelector('#native-frame'),g=f.contentDocument.querySelector('[data-publishing-object="brief-frame"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),q=f.getBoundingClientRect();return{x:q.x+r.x+r.width/2,y:q.y+r.y+r.height/2};})()`,
         );
         await b.click(framePoint.x, framePoint.y);
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value==="brief-frame"`),
+            b.evaluate('document.querySelector("#publishing-frame").value==="brief-frame"'),
         );
-        await click(hook('story.fit-frame'));
+        await click('#publishing-fit');
         await b
             .wait(async () => (await source()) !== original)
             .catch(async (error) => {
                 console.error(
                     await b.evaluate(
-                        `document.querySelector(${jsHook('canvas.error')}).textContent`,
+                        'document.querySelector("#publishing-canvas-error").textContent',
                     ),
                 );
                 throw error;
             });
         await ready();
         const fitted = await source();
-        assert.match(fitted, /width: 4\.5in, height: [0-9.]+pt\)/);
+        assert.match(fitted, /width:4\.5in,height:[0-9.]+in\)/);
         assert.equal(
             fitted,
             original.replace(
-                'width: 4.5in, height: 2in)',
-                /width: 4\.5in, height: [0-9.]+pt\)/.exec(fitted)[0],
+                'width:4.5in,height:2in)',
+                /width:4\.5in,height:[0-9.]+in\)/.exec(fitted)[0],
             ),
             'Fit changes only the height value',
         );
@@ -190,44 +184,44 @@ try {
         assert.equal(proofHeadless.status, 0);
 
         stage = 'fit-undo';
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(async () => (await source()) === original);
         await ready();
         await b.wait(async () => (await statusText()).includes('1 overset'));
         const untouched = await state();
 
         stage = 'extend';
-        await click(hook('story.extend'));
+        await click('#publishing-extend');
         await b.wait(async () => (await source()) !== original);
         await ready();
         const extended = await source();
-        assert(extended.includes('\\page(width: 432pt, height: 648pt)'), extended);
-        assert(extended.includes('through: [brief-frame, frame1'), extended);
+        assert(extended.includes('\\page(width: 6in, height: 9in)'), extended);
+        assert(extended.includes('through:[brief-frame,frame1'), extended);
         // Each new frame copies the first one's own paint as written.
         assert(
-            extended.includes('    fill: (r: 246, g: 241, b: 228),\n    corner: 4pt\n  )\n}'),
+            extended.includes('    fill: (r:246,g:241,b:228),\n    corner: 4pt\n  )\n}'),
             extended,
         );
-        assert(extended.includes('\\page(notes, width: 6in, height: 9in)'), 'blank page stays');
+        assert(extended.includes('\\page(notes,width:6in,height:9in)'), 'blank page stays');
         assert(
-            extended.includes('\\line(x: 0.75in, y: 8.4in, to: (x: 4.5in, y: 0in),'),
+            extended.includes('\\line(x:0.75in,y:8.4in,to:(x:4.5in,y:0in),'),
             'unrelated object stays',
         );
-        assert(extended.indexOf('\\page(width: 432pt') < extended.indexOf('\\page(notes'));
+        assert(extended.indexOf('\\page(width: 6in') < extended.indexOf('\\page(notes'));
         await b.wait(async () => (await statusText()).includes('0 overset'));
         assert.equal((await compile(extended, 'extended')).status, 0);
         const later = await state();
         assert.equal(later.cursor, untouched.cursor + 1, 'Extend is one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(async () => (await source()) === original);
         await ready();
         await b.wait(async () => (await statusText()).includes('1 overset'));
 
         stage = 'refusal-reason';
-        await click(hook('edit.redo'));
+        await click('[data-command=redo]');
         await b.wait(async () => (await source()) === extended);
         await ready();
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(async () => (await source()) === original);
         await ready();
 
@@ -246,45 +240,34 @@ try {
             assert.equal(await paint(), painted, label + ' changes no output');
         };
         stage = 'writing-view';
-        await click(hook('view.workspace-write'));
-        await b.wait(() => b.evaluate('document.body.dataset.workspace==="write"'));
+        await click('#view-writing');
+        await b.wait(() => b.evaluate('document.body.dataset.workspaceView==="writing"'));
         await unchanged('Writing');
         assert.equal(
             await b.evaluate(
-                `getComputedStyle(document.querySelector(${jsHook('tool.palette')})).display`,
+                'getComputedStyle(document.querySelector("#publishing-tools")).display',
             ),
             'none',
         );
         assert.equal(
-            await b.evaluate(
-                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
-            ),
-            'closed',
+            await b.evaluate('document.querySelector("#workspace").dataset.mode'),
+            'document',
         );
         assert.equal(
             await visibleStatus(),
             'brief-text: overset',
             'Writing shows the overset state',
         );
-        assert.equal(
-            await b.evaluate(
-                `getComputedStyle(document.querySelector(${jsHook('tool.palette')})).display`,
-            ),
-            'none',
-            'Writing has no tools rail',
-        );
+        assert.equal(await visibleNote(), 'scope-note-writing');
         stage = 'writing-persists';
-        assert.equal(
-            await b.evaluate('JSON.parse(localStorage.getItem("litryn-workspace")).workspace'),
-            'write',
-        );
+        assert.equal(await b.evaluate('localStorage.getItem("litryn-workspace-view")'), 'writing');
         stage = 'design-view';
-        await click(hook('view.workspace-design'));
-        await b.wait(() => b.evaluate('document.body.dataset.workspace==="design"'));
+        await click('#view-design');
+        await b.wait(() => b.evaluate('document.body.dataset.workspaceView==="design"'));
         await unchanged('Design');
         assert.notEqual(
             await b.evaluate(
-                `getComputedStyle(document.querySelector(${jsHook('tool.palette')})).display`,
+                'getComputedStyle(document.querySelector("#publishing-tools")).display',
             ),
             'none',
         );
@@ -293,30 +276,35 @@ try {
             'brief-text: overset',
             'Design shows the overset state',
         );
+        assert.equal(await visibleNote(), 'scope-note-design');
 
         stage = 'zoom';
         await b.evaluate(
-            `(()=>{const z=document.querySelector(${jsHook('view.zoom')});z.value='1.5';z.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+            `(()=>{const z=document.querySelector('#zoom');z.value='1.5';z.dispatchEvent(new Event('change',{bubbles:true}));})()`,
         );
         await unchanged('Zoom');
         await b.evaluate(
-            `(()=>{const z=document.querySelector(${jsHook('view.zoom')});z.value='1';z.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+            `(()=>{const z=document.querySelector('#zoom');z.value='1';z.dispatchEvent(new Event('change',{bubbles:true}));})()`,
         );
         await unchanged('Zoom back');
 
         stage = 'panels';
-        await b.evaluate(`document.querySelector(${jsHook('properties.toggle')}).click()`);
+        await b.evaluate(`document.querySelector('#publishing-toggle').click()`);
         await unchanged('Properties panel');
-        await b.evaluate(`document.querySelector(${jsHook('properties.toggle')}).click()`);
-        await b.evaluate(`document.querySelector(${jsHook('pages.toggle')}).click()`);
+        await b.evaluate(`document.querySelector('#publishing-toggle').click()`);
+        await b.evaluate(`document.querySelector('#pages-toggle').click()`);
         await unchanged('Pages panel');
-        await b.evaluate(`document.querySelector(${jsHook('pages.toggle')}).click()`);
+        await b.evaluate(`document.querySelector('#pages-toggle').click()`);
 
-        stage = 'declaration-format';
-        await b.evaluate(`document.querySelector(${jsHook('view.declarations-compact')}).click()`);
-        await unchanged('Declaration format');
-        await b.evaluate(`document.querySelector(${jsHook('view.declarations-readable')}).click()`);
-        await unchanged('Declaration format back');
+        stage = 'generated-source-format';
+        await b.evaluate(
+            `(()=>{const f=document.querySelector('#generated-source-format');f.value='compact';f.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+        );
+        await unchanged('Generated source format');
+        await b.evaluate(
+            `(()=>{const f=document.querySelector('#generated-source-format');f.value='readable';f.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+        );
+        await unchanged('Generated source format back');
     });
     console.log('PASS starters, Fit, Extend, headless compile and workspace preferences');
 } catch (error) {

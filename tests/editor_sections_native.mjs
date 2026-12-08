@@ -8,10 +8,9 @@ import { fixtures } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
 const executable = process.argv[2];
 const incompatible = new EditorWorker(executable, [
+    '--evaluate',
     'Tinos',
-    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-    ),
+    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) => `tests/fonts/tinos/Tinos-${f}.ttf`),
 ]);
 // Deliberately send the previous wire version; the native worker must refuse it.
 incompatible.protocol = 5;
@@ -30,20 +29,15 @@ const rows = [
             ['english-book', 'danish-original', 'mixed-authority-control'].includes(r.name),
     ),
     archive,
-    // A document with no story: its pages carry the publication's identity as any other's.
-    {
-        name: 'story-less page',
-        source: '\\page(p, width: 3in, height: 2in){\\rectangle(x: 1in, y: 0.5in, width: 1in, height: 1in, fill: (r: 200, g: 40, b: 20))}\n',
-        sha256: null,
-    },
 ];
 for (const row of rows) {
     const workers = [0, 1].map(
         () =>
             new EditorWorker(executable, [
+                '--evaluate',
                 'Tinos',
                 ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-                    (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+                    (f) => `tests/fonts/tinos/Tinos-${f}.ttf`,
                 ),
             ]),
     );
@@ -68,13 +62,6 @@ for (const row of rows) {
             )[1],
         );
         assert.deepEqual(parts.packet, Buffer.from(data.native.packet, 'base64'));
-        // Each page names the resources the inspection packet does, which the preview checks
-        // before installing it (cli/native_geometry.js); the publication is named once, by the
-        // snapshot, so a page kept from the last publication keeps its bytes.
-        const pages = [...full.html.matchAll(/<section data-page="\d+" data-resource="(\d+)"/g)];
-        assert(pages.length > 0, row.name);
-        assert(!full.html.includes('data-publication'), row.name);
-        for (const page of pages) assert.equal(page[1], String(data.native.resources), row.name);
         assert.equal(update.source, full.source);
         assert.equal(update.steps, full.steps);
         assert.equal(update.usage.totalOverflow, full.usage.totalOverflow);

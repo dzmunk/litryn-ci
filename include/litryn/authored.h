@@ -37,10 +37,9 @@ typedef enum litryn_authored_kind
     LITRYN_AUTHORED_EMPHASIS,
     LITRYN_AUTHORED_STRONG,
     LITRYN_AUTHORED_STRIKE,
-    LITRYN_AUTHORED_UNDERLINE,
-    LITRYN_AUTHORED_SUPERSCRIPT, /* Prose ^{...} (LANGUAGE §12, "Scripts in prose"). */
+    LITRYN_AUTHORED_SUPERSCRIPT, /* Prose ^{...} (LANGUAGE_12 §12, "Scripts in prose"). */
     LITRYN_AUTHORED_SUBSCRIPT,   /* Prose _{...}. */
-    /* Inline maths \( ... \) (LANGUAGE §12, "Maths"): a leaf whose PAYLOAD origin is the
+    /* Inline maths \( ... \) (LANGUAGE_12 §12, "Maths"): a leaf whose PAYLOAD origin is the
      * exact notation, read by math_parse.c, never as text. */
     LITRYN_AUTHORED_MATH,
 
@@ -103,10 +102,10 @@ typedef enum litryn_authored_core_form
     LITRYN_AUTHORED_CORE_CONTENTS,
     /* Generated label of the last page, admitted where \\page-number is. */
     LITRYN_AUTHORED_CORE_PAGE_COUNT,
-    /* The picture of the enclosing figure: an \\image, \\group or drawn shape written in its body.
-     * Never a call and never a page-tree object; the figure reads its options. */
+    /* The picture of the enclosing figure: an \\image or \\group written in its body. Never a
+     * call and never a page-tree object; the figure reads its options. */
     LITRYN_AUTHORED_CORE_FIGURE_VISUAL,
-    /* A table (LANGUAGE §8): a block whose code body holds \\row children and at most one
+    /* A table (LANGUAGE_12 §8): a block whose code body holds \\row children and at most one
      * \\caption before or after them. */
     LITRYN_AUTHORED_CORE_TABLE,
     /* One table row: its cells, separated by `|` (each a paragraph separator), a cell being its
@@ -119,12 +118,11 @@ typedef enum litryn_authored_core_form
     LITRYN_AUTHORED_CORE_NOTE,
     /* Where the endnotes written before it in its text are set, each after its number. */
     LITRYN_AUTHORED_CORE_ENDNOTES,
-    /* An anchored object (LANGUAGE §5): an \image, \group or drawn shape (\rectangle,
-     * \ellipse, \line, \path, \union, \intersect, \subtract) written in a story's text,
-     * outside a figure. Never a call and never a page-tree object; it
+    /* An anchored object (LANGUAGE_12 §5): an \image, \group, \rectangle, \ellipse or \path
+     * written in a story's text, outside a figure. Never a call and never a page-tree object; it
      * stands where it is written, by its `anchor`: alone on its lines (`above`) or in its line. */
     LITRYN_AUTHORED_CORE_ANCHORED,
-    /* Displayed maths (LANGUAGE §3, §12): `\\equation(id, style){…}`, a block whose one
+    /* Displayed maths (LANGUAGE_12 §3, §12): `\\equation(id, style){…}`, a block whose one
      * literal body is its notation, set centred with its number, if numbered, at the right. */
     LITRYN_AUTHORED_CORE_EQUATION
 } litryn_authored_core_form;
@@ -209,27 +207,18 @@ typedef enum litryn_authored_lowering_issue_code
     LITRYN_AUTHORED_LOWERING_STYLE_ARGUMENT,
     LITRYN_AUTHORED_LOWERING_STYLE_DUPLICATE,
     LITRYN_AUTHORED_LOWERING_SHAPE,
-    /* A heading outside a paragraph's text or block Content (inside a formatting command). */
+    /* A heading must be the only visible content of a block-level paragraph. */
     LITRYN_AUTHORED_LOWERING_HEADING_SITE,
     /* A listing outside a paragraph's text or block Content (inside a formatting command). */
     LITRYN_AUTHORED_LOWERING_LISTING_SITE,
-    /* \\list, \\figure, \\table, \\block, \\contents or \\endnotes outside a paragraph's text
-     * or block Content; an anchored block visual there but not alone on its lines. */
+    /* \\list, \\figure or \\table outside a paragraph's text or block Content; \\contents,
+     * \\endnotes or an anchored block visual there but not alone on its lines. */
     LITRYN_AUTHORED_LOWERING_BLOCK_SITE,
     /* \\item outside \\list, \\caption outside \\figure or \\table, \\row outside \\table, or
      * \\cell outside \\row. */
     LITRYN_AUTHORED_LOWERING_CHILD_SITE,
     /* A blank line in a \\row's body: a cell of paragraphs is written as \\cell{…}. */
-    LITRYN_AUTHORED_LOWERING_ROW_BLANK_LINE,
-    /* A call's subject written a second time: by its name beside one written first without it,
-     * or named twice (LANGUAGE §2). */
-    LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE,
-    /* Maths that does not read (LANGUAGE §12 "Maths"), in a \\( … \\) or an \\equation, located
-     * where its reading stops: a name maths has not, a form that does not match, or & and \\\\
-     * outside an equation's top level or a matrix. */
-    LITRYN_AUTHORED_LOWERING_MATH_NAME,
-    LITRYN_AUTHORED_LOWERING_MATH_FORM,
-    LITRYN_AUTHORED_LOWERING_MATH_ALIGN
+    LITRYN_AUTHORED_LOWERING_ROW_BLANK_LINE
 } litryn_authored_lowering_issue_code;
 
 typedef enum litryn_authored_missing_kind

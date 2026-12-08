@@ -1,28 +1,16 @@
 import assert from 'node:assert/strict';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
-import { sessionPhase } from '../apps/editor/src/core/session_phase.ts';
+import { sessionPhase } from '../apps/editor/src/session_phase.ts';
 const bundle = buildSync({
     entryPoints: ['apps/editor/src/transport.ts'],
     bundle: true,
     platform: 'node',
     format: 'esm',
     write: false,
-    // The app's stylesheets are the browser's; a module test bundles none.
-    loader: { '.css': 'empty' },
 });
 const { createTransport } = await import(
     'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
-// The editor's lost connection (messages/say.ts), as the composition root gives it.
-class ConnectionLost extends Error {
-    name = 'ConnectionLost';
-    constructor(cause) {
-        super('The connection to the document was lost.', { cause });
-    }
-}
-const lostConnection = (cause) => new ConnectionLost(cause);
-const lost = (cause) => (error) =>
-    error instanceof ConnectionLost && cause.test(error.cause?.message);
 const snapshot = {
     document: '1',
     revision: '2',
@@ -72,7 +60,7 @@ for (const state of [snapshot, { ...snapshot, document: '2' }, { ...snapshot, hi
             });
         },
     };
-    const transport = createTransport({ stageTiming, lost: lostConnection }, runtime);
+    const transport = createTransport({ stageTiming }, runtime);
     const request = transport.post('command', {
         document: '1',
         revision: '1',
@@ -90,14 +78,13 @@ for (const state of [snapshot, { ...snapshot, document: '2' }, { ...snapshot, hi
         assert.equal(stageTiming.command.roundTripMs, 5);
         assert.deepEqual(timeouts, [30000, 5000, 30000]);
     } else {
-        // No answer at all is a lost connection, its cause the fetch's own failure.
-        await assert.rejects(request, lost(/lost response/));
+        await assert.rejects(request, /lost response/);
         assert.equal(calls.length, 2);
     }
 }
 let calls = 0;
 const render = createTransport(
-    { stageTiming: {}, lost: lostConnection },
+    { stageTiming: {} },
     {
         identity: { writer: 'w', page: 'p' },
         now: () => 0,
@@ -108,7 +95,7 @@ const render = createTransport(
         },
     },
 );
-await assert.rejects(render.post('render', {}), lost(/offline/));
+await assert.rejects(render.post('render', {}), /offline/);
 assert.equal(calls, 1);
 const ready = {
     current: snapshot,
@@ -160,7 +147,7 @@ for (const extra of [
     { recoveryFiles: [{ ...file, bytes: 'WA==\n' }] },
 ])
     assert.throws(() => parseSnapshot({ ...snapshot, ...extra }));
-// No aggregate ceiling (DEVELOPMENT "No artificial limits"): a large canonical inventory parses whole.
+// No aggregate ceiling (ROADMAP D11): a large canonical inventory parses whole.
 const large = Buffer.alloc(1048576).toString('base64');
 assert.equal(
     parseSnapshot({
@@ -171,284 +158,3 @@ assert.equal(
     large.length,
 );
 console.log('PASS recovery files by path: duplicates and bytes; no aggregate ceiling');
-
-// Source deltas (host/source_delta.mjs): a reply replaces the source the request names. Each
-// reconstructed reply equals the whole one, over insertions, deletions, malformed UTF-8 and split
-// surrogate pairs; an unknown base, another document or the control send it whole.
-{
-    const { createSourceDeltas, SOURCE_PIECES } = await import(
-        '../apps/editor/host/source_delta.mjs'
-    );
-    const { Pieces } = await import('../apps/editor/host/source_pieces.mjs');
-    const reply = (document, revision, bytes) => {
-        // The worker's projection is its own; any string exercises the transport.
-        const projection = Buffer.from(bytes).toString('latin1') + '😀'.slice(revision % 2);
-        return {
-            ...snapshot,
-            document,
-            revision: String(revision),
-            source: Buffer.from(bytes).toString('base64'),
-            projection,
-            [SOURCE_PIECES]: {
-                bytes: Pieces.bytes(Buffer.from(bytes)),
-                projection: Pieces.text(projection),
-            },
-        };
-    };
-    for (const whole of [false, true]) {
-        const deltas = createSourceDeltas({ whole });
-        let state = null,
-            requests = 0,
-            deltasSent = 0;
-        const runtime = {
-            identity: { writer: 'w', page: 'p' },
-            now: () => 0,
-            timeout: () => new AbortController().signal,
-            fetch: async (route, options) => {
-                requests++;
-                const body = deltas.reply(state, options.headers?.['X-Litryn-Source']);
-                if (body.sourceDelta) deltasSent++;
-                return new Response(JSON.stringify(body), { status: 200 });
-            },
-        };
-        const transport = createTransport({ stageTiming: {} }, runtime);
-        let bytes = Buffer.from('﻿head\xff\xfe é tail\r\n'.repeat(40), 'latin1');
-        let seed = 7;
-        const random = (n) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n;
-        for (let revision = 1; revision <= 60; revision++) {
-            const at = random(bytes.length + 1),
-                cut = Math.min(bytes.length - at, random(4)),
-                inserted = Buffer.from(Array.from({ length: random(5) }, () => random(256)));
-            bytes = Buffer.concat([bytes.subarray(0, at), inserted, bytes.subarray(at + cut)]);
-            const document = revision < 40 ? '1' : '2';
-            state = reply(document, revision, bytes);
-            const got = await transport.post('command', {});
-            assert.equal(got.source, state.source, 'reconstructed source bytes');
-            assert.equal(got.projection, state.projection, 'reconstructed projection');
-        }
-        assert.equal(requests, 60);
-        // The first reply of each document is whole.
-        assert.equal(deltasSent, whole ? 0 : 58);
-        const unknown = deltas.reply(state, 'another-host/2/60');
-        assert.equal(unknown.source, state.source);
-        assert.equal(unknown.sourceDelta, undefined);
-    }
-    // A delta against a base the page does not hold refuses rather than guessing.
-    const forged = createTransport(
-        { stageTiming: {} },
-        {
-            identity: { writer: 'w', page: 'p' },
-            now: () => 0,
-            timeout: () => new AbortController().signal,
-            fetch: async () =>
-                new Response(
-                    JSON.stringify({
-                        ...snapshot,
-                        source: undefined,
-                        projection: undefined,
-                        sourceDelta: { base: 'x', from: 0, to: 0, bytes: '', length: 0 },
-                    }),
-                ),
-        },
-    );
-    await assert.rejects(forged.post('render', {}), /unknown base/);
-    // A reply stating what it replaced of the source the page holds (the worker's replacement,
-    // host/protocol.mjs) sends that range without comparing the sources and without encoding its
-    // own; a statement against another base is compared as before.
-    {
-        const { SOURCE_CHANGE, encodedSource } = await import(
-            '../apps/editor/host/source_delta.mjs'
-        );
-        const deltas = createSourceDeltas();
-        let encodings = 0;
-        const stated = (revision, bytes, change) => ({
-            ...snapshot,
-            document: '1',
-            revision: String(revision),
-            get source() {
-                encodings++;
-                return encodedSource(this[SOURCE_PIECES].bytes);
-            },
-            projection: bytes.whole().toString('latin1'),
-            [SOURCE_PIECES]: {
-                bytes,
-                projection: Pieces.text(bytes.whole().toString('latin1')),
-            },
-            [SOURCE_CHANGE]: change,
-        });
-        const text = (value) => Pieces.bytes(Buffer.from(value));
-        const first = text('one two three four'),
-            second = text('one 2 three four'),
-            change = (base, from, to) => ({
-                base,
-                from,
-                to,
-                projectionFrom: from,
-                projectionTo: to,
-                projectionLength: base.length,
-            });
-        const whole = JSON.parse(JSON.stringify(deltas.reply(stated(1, first), undefined)));
-        assert.equal(Buffer.from(whole.source, 'base64').toString(), 'one two three four');
-        encodings = 0;
-        // A statement wider than the difference is sent as stated: the worker's, not a minimum.
-        const wide = deltas.reply(stated(2, second, change(first, 2, 9)), whole.sourceName);
-        assert.deepEqual(
-            [wide.sourceDelta.from, wide.sourceDelta.to, wide.sourceDelta.projection],
-            [2, 9, 'e 2 t'],
-        );
-        assert.equal(Buffer.from(wide.sourceDelta.bytes, 'base64').toString(), 'e 2 t');
-        assert.equal(encodings, 0, 'a delta reply leaves its source unencoded');
-        // Stated against a source this page does not hold: the shared ends instead.
-        const other = deltas.reply(
-            stated(3, text('one 2 three five'), change(text('x'), 0, 1)),
-            wide.sourceName,
-        );
-        assert.deepEqual([other.sourceDelta.from, other.sourceDelta.to], [13, 16]);
-    }
-    console.log(
-        'PASS source deltas: reconstructed replies equal whole ones; stated replacements sent as stated; unknown bases refuse',
-    );
-}
-
-// A typed command's one exchange (host/exchange.mjs, src/exchange.ts): the reply, then the render,
-// read the same however the bytes arrive; a response lost before the reply is replayed identically,
-// and one broken or refused after it fails the render alone. The render's update for the base the
-// command named follows it, and the page reads it as `update.bin` gives it.
-{
-    const { answerExchange, PART } = await import('../apps/editor/host/exchange.mjs');
-    const { createSourceDeltas } = await import('../apps/editor/host/source_delta.mjs');
-    const rendered = {
-        ...snapshot,
-        preview: 'current',
-        artifact: {
-            url: 'artifact/1/3/index.html',
-            revision: '2',
-            publication: '4',
-            generation: '3',
-            sections: true,
-        },
-    };
-    const prepared = [];
-    // The host's bytes for one exchange.
-    const answer = async ({ carry = true, renderFails = false } = {}) => {
-        const pieces = [];
-        const artifact = { sections: {}, publication: '4', generation: '3' };
-        await answerExchange({
-            session: {
-                post: async (route) => {
-                    if (route === 'render' && renderFails) throw Error('render refused');
-                    return route === 'command' ? snapshot : rendered;
-                },
-                artifact,
-            },
-            updates: {
-                serve: (made, base) => {
-                    prepared.push([made === artifact, base]);
-                    return {
-                        headers: { 'Content-Type': 'application/vnd.litryn.sections-v1' },
-                        parts: [Buffer.from('sec'), Buffer.from('tions')],
-                        length: 8,
-                    };
-                },
-            },
-            sourceDeltas: createSourceDeltas(),
-            worker: { timing: [] },
-            body: { writer: 'w', page: 'p' },
-            asked: { sections: true, base: '2' },
-            carry,
-            write: (written) => pieces.push(...written),
-        });
-        return Buffer.concat(pieces);
-    };
-    const exchanging = (bytes, { chunk = bytes.length, lose = 0, cut = bytes.length } = {}) => {
-        const calls = [];
-        const transport = createTransport(
-            { stageTiming: {}, lost: lostConnection },
-            {
-                identity: { writer: 'w', page: 'p' },
-                now: () => 0,
-                timeout: () => new AbortController().signal,
-                fetch: async (route, options) => {
-                    calls.push({ route, body: options?.body });
-                    if (route === 'state') return new Response(JSON.stringify(snapshot));
-                    if (calls.length <= lose) throw Error('lost response');
-                    // Read a chunk at a time, so a break comes after what was read.
-                    let at = 0;
-                    const body = new ReadableStream({
-                        pull(controller) {
-                            if (at < cut) {
-                                controller.enqueue(
-                                    new Uint8Array(bytes.subarray(at, Math.min(cut, at + chunk))),
-                                );
-                                at += chunk;
-                            } else if (cut < bytes.length) controller.error(Error('stream broken'));
-                            else controller.close();
-                        },
-                    });
-                    return new Response(body, {
-                        headers: { 'Content-Type': 'application/vnd.litryn.exchange-v1' },
-                    });
-                },
-            },
-        );
-        return {
-            calls,
-            exchange: transport.exchange({ document: '1', sequence: '1', kind: 'visual' }),
-        };
-    };
-    const whole = await answer();
-    assert.deepEqual(prepared, [[true, '2']], 'the update prepared for the named base');
-    for (const chunk of [whole.length, 1, 3, 7]) {
-        const { reply, rendered, update } = await exchanging(whole, { chunk }).exchange;
-        assert.equal(reply.revision, snapshot.revision);
-        assert.equal((await rendered).artifact.publication, '4');
-        const carried = await update;
-        assert.equal(carried.headers.get('Content-Type'), 'application/vnd.litryn.sections-v1');
-        assert.equal(new TextDecoder().decode(carried.bytes), 'sections');
-    }
-    // Lost before the reply: the state route, then the identical request again.
-    {
-        const { calls, exchange } = exchanging(whole, { lose: 1 });
-        await (
-            await exchange
-        ).rendered;
-        assert.deepEqual(
-            calls.map((c) => c.route),
-            ['command', 'state', 'command'],
-        );
-        assert.equal(calls[0].body, calls[2].body);
-    }
-    // Broken after the reply: the reply stands, the render fails and nothing is sent again.
-    const replyEnd = 5 + whole.readUInt32BE(1);
-    {
-        const { calls, exchange } = exchanging(whole, { cut: replyEnd + 3 });
-        const { reply, rendered, update } = await exchange;
-        assert.equal(reply.revision, snapshot.revision);
-        await assert.rejects(rendered, /stream broken/);
-        assert.equal(await update, null);
-        assert.equal(calls.length, 1);
-    }
-    // Broken after the render: the render stands; its update is null, and asked for instead.
-    {
-        const renderEnd = replyEnd + 5 + whole.readUInt32BE(replyEnd + 1);
-        const { rendered, update } = await exchanging(whole, { cut: renderEnd + 7 }).exchange;
-        assert.equal((await rendered).artifact.publication, '4');
-        assert.equal(await update, null);
-    }
-    // A refused render prepares nothing; an exchange may hold the reply alone.
-    prepared.length = 0;
-    await assert.rejects(
-        (await exchanging(await answer({ renderFails: true })).exchange).rendered,
-        /render refused/,
-    );
-    const alone = await answer({ carry: false });
-    assert.equal(prepared.length, 0);
-    assert.equal(alone[0], PART.reply);
-    assert.equal(alone.length, 5 + alone.readUInt32BE(1));
-    const onlyReply = await exchanging(alone).exchange;
-    assert.equal(await onlyReply.rendered, null);
-    assert.equal(await onlyReply.update, null);
-    console.log(
-        'PASS command exchanges: reply, render and update read however they arrive; replay before the reply only; a broken or refused render fails alone; an update that does not arrive is asked for',
-    );
-}

@@ -4,7 +4,6 @@
 #include "forward_range.h"
 #include "story_fixture.h"
 #include "test_inspection_read.h"
-#include "test_output_whole.h"
 
 /* Permission is an explicit application policy. Same source/evaluation/font facts
  * produce identical paint in both modes; source plans independently reject barriers. */
@@ -78,7 +77,8 @@ static bool story_native_authority(void)
         test_allocator_state memory = {0};
         litryn_native_presentation frames[2] = {{0}};
         litryn_native_report reports[2];
-        const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
+        const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
+                                                64000000, 1000000, 1000};
         for (size_t mode = 0; mode < 2; ++mode)
         {
             litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
@@ -290,7 +290,8 @@ static bool story_capture_locality(void)
         litryn_native_presentation frame = {0};
         litryn_native_report report;
         const litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
-        const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
+        const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
+                                                64000000, 1000000, 1000};
         CHECK(litryn_native_presentation_create(test_allocator_make(&memory), document.result,
                                                 f.source, f.syntax, f.authored, 1, &policy, limits,
                                                 16000000, NULL, &frame, &report) == LITRYN_OK);
@@ -323,12 +324,13 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
         const int n = snprintf(
             configured, sizeof(configured),
             "\\style(basic, "
-            "font-family:\"Tinos\",font-size:12pt,align:justify%s)\n\\document(style: "
+            "font-family:\"Tinos\",font-size:12pt,objective:%s,align:justify%s)\n\\document(style: "
             "basic)\n\n"
             "%sTypography begins with words and spaces. A paragraph can choose its lines together "
             "so that a short \\strong{word} on one line leaves more room for the next sentence. "
             "The native engine measures every glyph from the supplied font."
             "\n\n\\blankline{}\n\nLast.",
+            composition == 3 || composition == 5 ? "fit-first" : "score-only",
             composition == 3 ? ",glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,"
                                "max:0.8%),protrusion:true,word-spacing:(min:100%,max:100%)"
                              : "",
@@ -339,7 +341,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
     if (composition == 4)
     {
         text = "\\style(basic, "
-               "font-family:\"Tinos\",font-size:12pt,language:\"en-us\",align:"
+               "font-family:\"Tinos\",font-size:12pt,language:\"en-us\",objective:score-only,align:"
                "justify,"
                "hyphenate:true)\n\\document(style: basic)\n\n"
                "Some hyphenation \\strong{word}.\n\n\\blankline{}\n\nLast.";
@@ -361,7 +363,8 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&memory, &fonts, 0));
     const litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
-    const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
+    const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
+                                            64000000, 1000000, 1000};
     litryn_native_presentation frame = {0};
     litryn_native_report report;
     CHECK(litryn_native_presentation_create(test_allocator_make(&memory), document.result, f.source,
@@ -407,9 +410,9 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
         litryn_native_edit_hit hit = {0};
         if (inspected.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
         {
-            CHECK(litryn_native_edit_frame_point(frame.interaction.geometry, d.identity,
-                                                 inspected.edit_target, SIZE_MAX, cell.page, x, y,
-                                                 &hit) == LITRYN_OK);
+            CHECK(litryn_native_edit_point(frame.interaction.geometry, d.identity,
+                                           inspected.edit_target, cell.page, x, y,
+                                           &hit) == LITRYN_OK);
         }
         fprintf(file, "p %zu %" PRId64 " %" PRId64 " %u %zu %u %zu %zu\n", (size_t)cell.page, x, y,
                 (unsigned)inspected.edit_state, inspected.edit_target, (unsigned)hit.outcome,
@@ -537,8 +540,7 @@ static bool story_native_formatting(void)
         for (size_t failure = 0; failure <= sites; ++failure)
         {
             test_allocator_state memory = {0};
-            const litryn_live_native_policy native = {.fonts = fonts,
-                                                      .hyphenation = TEST_HYPHENATION};
+            const litryn_live_native_policy native = {.fonts = fonts};
             litryn_live_policy policy = litryn_live_default_policy();
             policy.native = &native;
             policy.editable = true;
@@ -547,7 +549,7 @@ static bool story_native_formatting(void)
             litryn_live_session *session = NULL;
             CHECK(litryn_live_create(test_allocator_make(&memory), 919, &policy, source,
                                      strlen(source), &session) == LITRYN_OK);
-            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
             litryn_live_report report;
             CHECK(litryn_live_prepare(session, 919, 1, 1, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);
@@ -713,7 +715,7 @@ static bool story_native_deletion(void)
         const char *selected = strstr(original, rows[row].source);
         CHECK(selected != NULL);
         test_allocator_state memory = {0};
-        const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
+        const litryn_live_native_policy native = {.fonts = fonts};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;
         policy.editable = true;
@@ -722,7 +724,7 @@ static bool story_native_deletion(void)
         litryn_live_session *session = NULL;
         CHECK(litryn_live_create(test_allocator_make(&memory), 919, &policy, original,
                                  strlen(original), &session) == LITRYN_OK);
-        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
         litryn_live_report report;
         CHECK(litryn_live_prepare(session, 919, 1, 1, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
@@ -751,8 +753,16 @@ static bool story_native_deletion(void)
         CHECK(litryn_live_prepare(session, 919, 2, 2, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
         CHECK(litryn_live_snapshot_get(session, true, &snapshot) == LITRYN_OK);
-        const size_t relocated = snapshot_count(&snapshot, "\"relocation\":[0,");
-        CHECK(relocated && relocated != SIZE_MAX);
+        bool relocated = false;
+        const char needle[] = "\"relocation\":[0,";
+        for (size_t i = 0; i + sizeof(needle) - 1 <= snapshot.html_length; ++i)
+        {
+            if (!memcmp(snapshot.html + i, needle, sizeof(needle) - 1))
+            {
+                relocated = true;
+            }
+        }
+        CHECK(relocated);
         litryn_live_destroy(session);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
@@ -764,13 +774,14 @@ static bool story_native_deletion(void)
 static bool story_native_settings_placement(void)
 {
 #define PLACEMENT_FLOW STORY_FLOW_BODY("3in", "1in")
-    static const char *const sources[] = {"\\style(basic,align:start)\n\\document(style:basic)\n\n"
-                                          "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n",
-                                          "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n\n"
-                                          "\\style(basic,align:start)\n\\document(style:basic)\n",
-                                          "\\paginate(a," PLACEMENT_FLOW "){First.}\n\n"
-                                          "\\style(basic,align:start)\n\\document(style:basic)\n\n"
-                                          "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n"};
+    static const char *const sources[] = {
+        "\\style(basic,objective:fit-first,align:start)\n\\document(style:basic)\n\n"
+        "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n",
+        "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n\n"
+        "\\style(basic,objective:fit-first,align:start)\n\\document(style:basic)\n",
+        "\\paginate(a," PLACEMENT_FLOW "){First.}\n\n"
+        "\\style(basic,objective:fit-first,align:start)\n\\document(style:basic)\n\n"
+        "\\paginate(s," PLACEMENT_FLOW "){Hello world.}\n"};
 #undef PLACEMENT_FLOW
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
@@ -782,7 +793,7 @@ static bool story_native_settings_placement(void)
         const size_t position = (size_t)(strstr(source, "world") - source) + (length ? 0u : 2u);
         const size_t setting = (size_t)(strstr(source, "align:start") - source) + 6;
         test_allocator_state memory = {0};
-        const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
+        const litryn_live_native_policy native = {.fonts = fonts};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;
         policy.editable = true;
@@ -791,7 +802,7 @@ static bool story_native_settings_placement(void)
         litryn_live_session *session = NULL;
         CHECK(litryn_live_create(test_allocator_make(&memory), 919, &policy, source, strlen(source),
                                  &session) == LITRYN_OK);
-        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
         litryn_live_report report;
         CHECK(litryn_live_prepare(session, 919, 1, 1, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
@@ -808,14 +819,13 @@ static bool story_native_settings_placement(void)
         CHECK(litryn_live_reveal(session, selection, &revealed, &target) == LITRYN_OK);
         litryn_live_update update = {.revision = 937};
         const litryn_source_edit overlap = {position, 1, "Z", 1};
-        CHECK(litryn_live_config_apply_edits(session, 1, &overlap, 1, &target, &update) ==
+        CHECK(litryn_live_config_apply(session, 1, &overlap, &target, &update) ==
                   LITRYN_ERROR_INVALID_ARGUMENT &&
               update.revision == 937 && litryn_live_get(session).revision == 1);
         const litryn_source_edit setting_edit = {setting, 5, "justify", 7};
-        CHECK(litryn_live_config_apply_edits(session, 1, &setting_edit, 1, &target, &update) ==
-                  LITRYN_OK &&
+        CHECK(litryn_live_config_apply(session, 1, &setting_edit, &target, &update) == LITRYN_OK &&
               update.committed);
-        CHECK(litryn_live_config_apply_edits(session, 2, &setting_edit, 1, &target, &update) ==
+        CHECK(litryn_live_config_apply(session, 2, &setting_edit, &target, &update) ==
               LITRYN_ERROR_REVISION_MISMATCH);
         CHECK(litryn_live_prepare(session, 919, 2, 2, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
@@ -827,13 +837,17 @@ static bool story_native_settings_placement(void)
         char expected[96];
         CHECK(snprintf(expected, sizeof(expected), "\"relocation\":[%zu,%zu]", target.target,
                        target.anchor) > 0);
-        const size_t relocated = snapshot_count(&snapshot, expected);
-        CHECK(relocated && relocated != SIZE_MAX);
+        bool relocated = false;
+        for (size_t i = 0; i + strlen(expected) <= snapshot.html_length; ++i)
+            relocated |= !memcmp(snapshot.html + i, expected, strlen(expected));
+        CHECK(relocated);
         CHECK(snprintf(expected, sizeof(expected), "\"relocationFocus\":%zu", target.focus) > 0);
         if (length)
         {
-            const size_t focus = snapshot_count(&snapshot, expected);
-            CHECK(focus && focus != SIZE_MAX);
+            bool focus = false;
+            for (size_t i = 0; i + strlen(expected) <= snapshot.html_length; ++i)
+                focus |= !memcmp(snapshot.html + i, expected, strlen(expected));
+            CHECK(focus);
         }
         litryn_live_destroy(session);
         CHECK(!memory.live_count && !memory.metadata_error);
@@ -848,7 +862,7 @@ static bool story_native_settings_placement(void)
 static bool native_named_selection(bool paragraph)
 {
     const char source[] =
-        "\\style(basic,align:justify,composer:line)\n"
+        "\\style(basic,objective:fit-first,align:justify,composer:line)\n"
         "\\document(style:basic)\n"
         "\\style(accent,font-size:18pt,italic:true)\n"
         "\\page(p,width:8in,height:10in,bleed:0in){\n"
@@ -867,7 +881,7 @@ static bool native_named_selection(bool paragraph)
     for (size_t failure = 0; failure <= sites; ++failure)
     {
         test_allocator_state memory = {0};
-        const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
+        const litryn_live_native_policy native = {.fonts = fonts};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;
         policy.editable = true;
@@ -876,7 +890,7 @@ static bool native_named_selection(bool paragraph)
         litryn_live_session *session = NULL;
         CHECK(litryn_live_create(test_allocator_make(&memory), 919, &policy, source,
                                  sizeof(source) - 1, &session) == LITRYN_OK);
-        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
         litryn_live_report report;
         CHECK(litryn_live_prepare(session, 919, 1, 1, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
@@ -952,8 +966,8 @@ static bool native_named_selection(bool paragraph)
 static bool native_paragraph_reference(void)
 {
     /* `nested`: the body after applying `body`, where the paragraph shares its scope with a
-     * sibling and gets its own scope inside it, closed before the line ending that ends it, as a
-     * root paragraph's is; otherwise the reference is replaced. */
+     * sibling and gets its own scope inside it, up to the separator after it as a root
+     * paragraph's does; otherwise the reference is replaced. */
     const struct
     {
         const char *body;
@@ -963,14 +977,14 @@ static bool native_paragraph_reference(void)
                  {"\\echo{\\block(accent){Hello world.}}", true, NULL},
                  {"\\block(accent){\\echo{Hello world.}}", false, NULL},
                  {"\\block(accent){Hello world.\n\nSecond.}", true,
-                  "\\block(accent){\\block(body){Hello world.}\n\nSecond.}"},
+                  "\\block(accent){\\block(body){Hello world.\n}\nSecond.}"},
                  {"\\block(accent){First.\n\nHello world.\n\nSecond.}", true,
-                  "\\block(accent){First.\n\n\\block(body){Hello world.}\n\nSecond.}"},
+                  "\\block(accent){First.\n\n\\block(body){Hello world.\n}\nSecond.}"},
                  {"\\block(accent){First.\n\nHello world.}", true,
                   "\\block(accent){First.\n\n\\block(body){Hello world.}}"},
                  /* A sibling overset past the frame keeps its bytes and style. */
                  {"\\block(accent){Hello world.\n\n" OVERSET_SIBLING "}", true,
-                  "\\block(accent){\\block(body){Hello world.}\n\n" OVERSET_SIBLING "}"},
+                  "\\block(accent){\\block(body){Hello world.\n}\n" OVERSET_SIBLING "}"},
                  {"\\block(accent){Hello world.\\blankline{}}", false, NULL},
                  {"\\block(accent){Hello world.\\empty}", false, NULL}};
 
@@ -982,7 +996,7 @@ static bool native_paragraph_reference(void)
         char source[2048], actual[2048], expected[2048];
         CHECK(
             snprintf(source, sizeof(source),
-                     "\\style(basic,align:justify)\n"
+                     "\\style(basic,objective:fit-first,align:justify)\n"
                      "\\document(style:basic)\n"
                      "\\style(accent,font-size:18pt)\n"
                      "\\style(body,font-size:12pt)\n"
@@ -997,7 +1011,7 @@ static bool native_paragraph_reference(void)
                      cases[row].body) > 0);
         test_allocation tracking[2048] = {{0}};
         test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
-        const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
+        const litryn_live_native_policy native = {.fonts = fonts};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;
         policy.editable = true;
@@ -1006,7 +1020,7 @@ static bool native_paragraph_reference(void)
         litryn_live_session *session = NULL;
         CHECK(litryn_live_create(test_allocator_make(&memory), 929, &policy, source, strlen(source),
                                  &session) == LITRYN_OK);
-        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
         litryn_live_report report;
         CHECK(litryn_live_prepare(session, 929, 1, 1, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);

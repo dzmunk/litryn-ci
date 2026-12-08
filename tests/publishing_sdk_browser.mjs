@@ -7,10 +7,9 @@ import { createNativePublishing, nextCommand } from '../apps/publishing/native.m
 import { writeProjectEntries, encodeProject } from '../apps/editor/host/project.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, assets, browser = 'google-chrome', nativeAssets = process.env.LITRYN_EDITOR_ASSETS] =
     process.argv.slice(2);
-const scratch = temporaryDirectory('litryn-sdk-');
+const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-sdk-'));
 const source = Buffer.from(
     '\ufeff\\command(badge){ return doc.text("Generated") }\r\n' +
         (await fs.readFile('examples/publishing-blank.litryn', 'utf8'))
@@ -24,10 +23,10 @@ const native = await createNativePublishing({
     worker,
     assets: nativeAssets,
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
     // The browser engine embeds the release's maths face; a document holding Lua takes it.
-    mathFont: path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'),
+    mathFont: path.resolve('tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'),
 });
 let publication, expected, projection, pdf, svg, editorial;
 try {
@@ -71,7 +70,7 @@ try {
         ],
         fonts = await Promise.all(
             ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                fs.readFile(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                fs.readFile(`tests/fonts/tinos/Tinos-${f}.ttf`),
             ),
         );
     const project = await encodeProject(
@@ -79,7 +78,7 @@ try {
             source: editorialSource,
             assets,
             fonts,
-            licenses: [await fs.readFile('dependencies/fonts/tinos/OFL.txt')],
+            licenses: [await fs.readFile('tests/fonts/tinos/OFL.txt')],
             profile: s.profile,
         }),
     );
@@ -111,7 +110,7 @@ try {
             source: readableSource,
             assets,
             fonts,
-            licenses: [await fs.readFile('dependencies/fonts/tinos/OFL.txt')],
+            licenses: [await fs.readFile('tests/fonts/tinos/OFL.txt')],
             profile: s.profile,
         }),
     );

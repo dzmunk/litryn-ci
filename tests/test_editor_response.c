@@ -4,12 +4,11 @@
 #include "test_live_native.h"
 #include "test_png_fixture.h"
 
-#include <stdio.h>
 #include <string.h>
 
 typedef struct capture
 {
-    unsigned char bytes[16384];
+    unsigned char bytes[8192];
     size_t length;
     size_t limit;
 } capture;
@@ -65,106 +64,98 @@ static bool response_contract(void)
     litryn_editor_session *session = NULL;
     const char source[] = "\xef\xbb\xbf"
                           "A\r\n";
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy, source,
-                                                  sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 17, &policy, source,
+                                       sizeof(source) - 1, &session) == LITRYN_OK);
     const litryn_editor_receipt receipt = {
         .sequence = 9,
         .update = {.committed = true, .derived_status = LITRYN_ERROR_LIMIT, .revision = 1},
         .snapshot = UINT64_MAX};
     const litryn_live_report report = {.status = LITRYN_ERROR_LIMIT};
     capture c = {.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 2, 17, LITRYN_OK, &receipt, &report, false,
-                                                11, 22, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL,
-                                                collect, &c));
-    CHECK(c.length == 4 + 2008 + 6 + 2);
-    CHECK(c.bytes[0] == 0 && c.bytes[1] == 0 && c.bytes[2] == 7 && c.bytes[3] == 224);
+    CHECK(litryn_editor_write_response(session, 2, 17, LITRYN_OK, &receipt, &report, false, 11, 22,
+                                       NULL, 0, NULL, NULL, NULL, NULL, collect, &c));
+    CHECK(c.length == 4 + 1984 + 6 + 2);
+    CHECK(c.bytes[0] == 0 && c.bytes[1] == 0 && c.bytes[2] == 7 && c.bytes[3] == 200);
     CHECK(word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 2 && word(&c, 2) == 17);
     CHECK(word(&c, 3) == 9 && word(&c, 4) == 1 && word(&c, 6) == 1);
     CHECK(word(&c, 7) == LITRYN_ERROR_LIMIT && word(&c, 20) == LITRYN_ERROR_LIMIT);
     CHECK(word(&c, 16) == 6 && word(&c, 17) == 2 && word(&c, 40) == UINT64_MAX);
     CHECK(word(&c, 30) == 11 && word(&c, 31) == 22);
     /* Flow outcome, failing flow, passes, unplaced stories and the reserved word. */
-    CHECK(word(&c, 186) == 0 && word(&c, 187) == 0 && word(&c, 188) == 0 && word(&c, 189) == 0 &&
-          word(&c, 190) == 0);
-    CHECK(!memcmp(c.bytes + 4 + 2008, source, 6));
-    CHECK(!memcmp(c.bytes + 4 + 2008 + 6, "A\n", 2));
+    CHECK(word(&c, 187) == 0 && word(&c, 188) == 0 && word(&c, 189) == 0 && word(&c, 190) == 0 &&
+          word(&c, 191) == 0);
+    CHECK(!memcmp(c.bytes + 4 + 1984, source, 6));
+    CHECK(!memcmp(c.bytes + 4 + 1984 + 6, "A\n", 2));
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture refused = {.limit = limit};
-        CHECK(!litryn_editor_write_sections_response(session, 2, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 11, 22, NULL, 0, NULL, NULL, NULL, NULL,
-                                                     NULL, NULL, collect, &refused));
+        CHECK(!litryn_editor_write_response(session, 2, 17, LITRYN_OK, &receipt, &report, false, 11,
+                                            22, NULL, 0, NULL, NULL, NULL, NULL, collect,
+                                            &refused));
         CHECK(litryn_editor_session_state(session).revision == 1);
     }
     const char plain[] = "B\xc3\xa9\nEnd";
     c = (capture){.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 30, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, plain, sizeof(plain) - 1, NULL, NULL,
-                                                NULL, NULL, NULL, NULL, collect, &c));
-    CHECK(word(&c, 180) == sizeof(plain) - 1 && word(&c, 0) == LITRYN_APP_VERSION &&
+    CHECK(litryn_editor_write_response(session, 30, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       plain, sizeof(plain) - 1, NULL, NULL, NULL, NULL, collect,
+                                       &c));
+    CHECK(word(&c, 181) == sizeof(plain) - 1 && word(&c, 0) == LITRYN_APP_VERSION &&
           !memcmp(c.bytes + c.length - (sizeof(plain) - 1), plain, sizeof(plain) - 1));
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture refused = {.limit = limit};
-        CHECK(!litryn_editor_write_sections_response(
-            session, 30, 17, LITRYN_OK, &receipt, &report, false, 0, 0, plain, sizeof(plain) - 1,
-            NULL, NULL, NULL, NULL, NULL, NULL, collect, &refused));
+        CHECK(!litryn_editor_write_response(session, 30, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, plain, sizeof(plain) - 1, NULL, NULL, NULL, NULL,
+                                            collect, &refused));
     }
-    /* A clipboard has no ceiling (DEVELOPMENT "No artificial limits"): one past the former 64 KiB
-     * is written whole. */
+    /* A clipboard has no ceiling (ROADMAP D11): one past the former 64 KiB is written whole. */
     {
         static char large[65537];
         memset(large, 'x', sizeof(large));
         large[sizeof(large) - 1] = 'z';
         tail t = {0};
-        CHECK(litryn_editor_write_sections_response(session, 30, 17, LITRYN_OK, &receipt, &report,
-                                                    false, 0, 0, large, sizeof(large), NULL, NULL,
-                                                    NULL, NULL, NULL, NULL, count, &t) &&
+        CHECK(litryn_editor_write_response(session, 30, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                           0, large, sizeof(large), NULL, NULL, NULL, NULL, count,
+                                           &t) &&
               t.length > sizeof(large) && t.last == 'z');
     }
     capture refused = {.limit = sizeof(c.bytes)};
-    CHECK(!litryn_editor_write_sections_response(session, 2, 17, LITRYN_OK, &receipt, &report,
-                                                 false, 0, 0, plain, sizeof(plain) - 1, NULL, NULL,
-                                                 NULL, NULL, NULL, NULL, collect, &refused) &&
+    CHECK(!litryn_editor_write_response(session, 2, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                        plain, sizeof(plain) - 1, NULL, NULL, NULL, NULL, collect,
+                                        &refused) &&
           refused.length == 0);
     unsigned char fact_bytes[56] = {'L', 'T', 'F', '1', 'L', 'E', 0, 0};
     litryn_vector facts = {.data = fact_bytes, .length = sizeof(fact_bytes), .element_size = 1};
     c = (capture){.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 44, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, &facts, NULL, NULL,
-                                                NULL, NULL, collect, &c));
-    CHECK(word(&c, 183) == 56 && word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 44 &&
-          c.length == 4 + 2008 + 6 + 2 + 56 && !memcmp(c.bytes + c.length - 56, fact_bytes, 56));
+    CHECK(litryn_editor_write_response(session, 44, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, &facts, NULL, NULL, collect, &c));
+    CHECK(word(&c, 184) == 56 && word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 44 &&
+          c.length == 4 + 1984 + 6 + 2 + 56 && !memcmp(c.bytes + c.length - 56, fact_bytes, 56));
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture short_write = {.limit = limit};
-        CHECK(!litryn_editor_write_sections_response(session, 44, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, &facts, NULL, NULL,
-                                                     NULL, NULL, collect, &short_write));
+        CHECK(!litryn_editor_write_response(session, 44, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, &facts, NULL, NULL, collect,
+                                            &short_write));
     }
-    CHECK(!litryn_editor_write_sections_response(session, 44, 17, LITRYN_OK, &receipt, &report,
-                                                 false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
-                                                 NULL, collect, &refused) &&
+    CHECK(!litryn_editor_write_response(session, 44, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                        NULL, 0, NULL, NULL, NULL, NULL, collect, &refused) &&
           !refused.length);
-    CHECK(!litryn_editor_write_sections_response(session, 2, 17, LITRYN_OK, &receipt, &report,
-                                                 false, 0, 0, NULL, 0, NULL, &facts, NULL, NULL,
-                                                 NULL, NULL, collect, &refused) &&
+    CHECK(!litryn_editor_write_response(session, 2, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                        NULL, 0, NULL, &facts, NULL, NULL, collect, &refused) &&
           !refused.length);
     facts.length = SIZE_MAX;
-    CHECK(!litryn_editor_write_sections_response(session, 44, 17, LITRYN_OK, &receipt, &report,
-                                                 false, 0, 0, NULL, 0, NULL, &facts, NULL, NULL,
-                                                 NULL, NULL, collect, &refused) &&
+    CHECK(!litryn_editor_write_response(session, 44, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                        NULL, 0, NULL, &facts, NULL, NULL, collect, &refused) &&
           !refused.length);
     CHECK(litryn_editor_session_state(session).revision == 1 &&
           litryn_editor_session_history(session).steps == 0);
     unsigned flags[] = {0, 3, 4};
     litryn_native_preflight preflight = {.pages = 2, .stories = 3, .blocked = 2, .flags = flags};
     c = (capture){.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 45, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, NULL, &preflight, NULL,
-                                                NULL, NULL, collect, &c));
-    CHECK(word(&c, 184) == 56 && word(&c, 185) == 0 && word(&c, 0) == LITRYN_APP_VERSION);
+    CHECK(litryn_editor_write_response(session, 45, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, NULL, &preflight, NULL, collect, &c));
+    CHECK(word(&c, 185) == 56 && word(&c, 186) == 0 && word(&c, 0) == LITRYN_APP_VERSION);
     const unsigned char expected[] = {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
                                       0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
                                       0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4};
@@ -172,9 +163,9 @@ static bool response_contract(void)
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture short_write = {.limit = limit};
-        CHECK(!litryn_editor_write_sections_response(session, 45, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, &preflight,
-                                                     NULL, NULL, NULL, collect, &short_write));
+        CHECK(!litryn_editor_write_response(session, 45, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, &preflight, NULL, collect,
+                                            &short_write));
     }
     for (unsigned variant = 0; variant < 5; ++variant)
     {
@@ -198,9 +189,9 @@ static bool response_contract(void)
         if (variant == 4)
             bad.stories = 0;
         capture refused_proof = {.limit = sizeof(c.bytes)};
-        CHECK(!litryn_editor_write_sections_response(session, 45, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, &bad, NULL,
-                                                     NULL, NULL, collect, &refused_proof) &&
+        CHECK(!litryn_editor_write_response(session, 45, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, &bad, NULL, collect,
+                                            &refused_proof) &&
               !refused_proof.length);
     }
     for (unsigned op = 46; op <= 47; ++op)
@@ -211,37 +202,36 @@ static bool response_contract(void)
         exact[9] = 255;
         litryn_vector proof = {.data = exact, .length = 10, .element_size = 1};
         c = (capture){.limit = sizeof(c.bytes)};
-        CHECK(litryn_editor_write_sections_response(session, op, 17, LITRYN_OK, &receipt, &report,
-                                                    false, 0, 0, NULL, 0, NULL, NULL, NULL, &proof,
-                                                    NULL, NULL, collect, &c));
-        CHECK(word(&c, 185) == 10 && word(&c, 184) == 0 &&
+        CHECK(litryn_editor_write_response(session, op, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                           0, NULL, 0, NULL, NULL, NULL, &proof, collect, &c));
+        CHECK(word(&c, 186) == 10 && word(&c, 185) == 0 &&
               !memcmp(c.bytes + c.length - 10, exact, 10));
         for (size_t limit = 0; limit < c.length; ++limit)
         {
             capture short_write = {.limit = limit};
-            CHECK(!litryn_editor_write_sections_response(
-                session, op, 17, LITRYN_OK, &receipt, &report, false, 0, 0, NULL, 0, NULL, NULL,
-                NULL, &proof, NULL, NULL, collect, &short_write));
+            CHECK(!litryn_editor_write_response(session, op, 17, LITRYN_OK, &receipt, &report,
+                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, &proof,
+                                                collect, &short_write));
         }
         capture refused_proof = {.limit = sizeof(c.bytes)};
-        CHECK(!litryn_editor_write_sections_response(session, op, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL,
-                                                     NULL, NULL, collect, &refused_proof) &&
+        CHECK(!litryn_editor_write_response(session, op, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, NULL, NULL, collect,
+                                            &refused_proof) &&
               !refused_proof.length);
-        CHECK(!litryn_editor_write_sections_response(
-                  session, op, 17, LITRYN_ERROR_LIMIT, &receipt, &report, false, 0, 0, NULL, 0,
-                  NULL, NULL, NULL, &proof, NULL, NULL, collect, &refused_proof) &&
+        CHECK(!litryn_editor_write_response(session, op, 17, LITRYN_ERROR_LIMIT, &receipt, &report,
+                                            false, 0, 0, NULL, 0, NULL, NULL, NULL, &proof, collect,
+                                            &refused_proof) &&
               !refused_proof.length);
         proof.length = SIZE_MAX;
-        CHECK(!litryn_editor_write_sections_response(session, op, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, NULL, &proof,
-                                                     NULL, NULL, collect, &refused_proof) &&
+        CHECK(!litryn_editor_write_response(session, op, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, NULL, &proof, collect,
+                                            &refused_proof) &&
               !refused_proof.length);
         proof.length = 10;
         exact[0] = 0;
-        CHECK(!litryn_editor_write_sections_response(session, op, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, NULL, &proof,
-                                                     NULL, NULL, collect, &refused_proof) &&
+        CHECK(!litryn_editor_write_response(session, op, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, NULL, &proof, collect,
+                                            &refused_proof) &&
               !refused_proof.length);
     }
     litryn_editor_session_destroy(session);
@@ -260,25 +250,22 @@ static bool call_binding_contract(void)
                           "\\story(a,through:[called]){Alpha.}\n"
                           "\\page(p,width:6in,height:9in){\\frame(called,x:1in,y:1in,width:"
                           "2in,height:\\lines(8))}\n";
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy, source,
-                                                  sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 17, &policy, source,
+                                       sizeof(source) - 1, &session) == LITRYN_OK);
     const litryn_editor_receipt receipt = {0};
     const litryn_live_report report = {0};
     capture c = {.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
-                                                NULL, collect, &c));
+    CHECK(litryn_editor_write_response(session, 24, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, NULL, NULL, NULL, collect, &c));
     bool found = false;
-    /* The binding's name, `called` padded to eight bytes, then its field and its first value. */
-    for (size_t at = 0; at + 64 <= c.length && !found; ++at)
+    for (size_t at = 0; at + 120 <= c.length && !found; ++at)
     {
-        if (!memcmp(c.bytes + at, "called\0\0height\0", 15))
+        if (!memcmp(c.bytes + at, "called\0", 7) && !memcmp(c.bytes + at + 64, "height\0", 7))
         {
             found = true;
             for (size_t k = 0; k < 8; ++k)
             {
-                CHECK(c.bytes[at + 8 + 48 + k] == 0xff);
+                CHECK(c.bytes[at + 112 + k] == 0xff);
             }
         }
     }
@@ -294,37 +281,29 @@ static bool publishing_contract(void)
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session = NULL;
     const char source[] =
-        "\\style(body-style,font-size:12pt,leading:18pt,break-before:page,keep-with-next:1,"
+        "\\style(body-style,font-size:12pt,leading:18pt,break-before:page,keep-with-next:true,"
         "orphans:2,widows:3,composer:line)\n"
         "\\page(page,width:8in,height:10in,bleed:0in){\n"
         "  \\frame(frame,x:1in / 3,y:1in,width:3in,height:5in,inset:0in,gutter:0in,columns:1)\n"
         "}\n"
-        "\\story(body,text-style:body-style,through:[frame]){\\block(composer:line){Exact "
+        "\\story(body,through:[frame]){\\block(body-style,composer:line){Exact "
         "text.}}\n"
         "\n";
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy, source,
-                                                  sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 17, &policy, source,
+                                       sizeof(source) - 1, &session) == LITRYN_OK);
     const litryn_editor_receipt receipt = {0};
     const litryn_live_report report = {0};
     capture c = {.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
-                                                NULL, collect, &c));
+    CHECK(litryn_editor_write_response(session, 24, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, NULL, NULL, NULL, collect, &c));
     CHECK(word(&c, 5) == 0 && word(&c, 26) == 2 && word(&c, 10) == 0);
     /* No flow declared: no flow record. One page owner, one frame node, one layer row; then the
-     * identity's, the CMYK profile's and the hyphenation exceptions' six lengths, the document
-     * layers' count and bits, none declared, the baseline grid's increment and start (none), the
-     * paper's colour (none) and the counts of artworks' inputs and of the values uses give them
-     * (none). */
-    /* Each record is its names, a length and the bytes padded to eight, then its words: the page
-     * `page`, the story `body`, the frame `frame`, the style `body-style` and its empty kind, the
-     * page's owner `page`, the frame's node `frame` with no clip, mask or document layer; the
-     * paper's colour has no name. */
-    const size_t graph_size = 168 + (16 + 16 + 8 + 296) + (16 + 24) + (16 + 264) + (24 + 8 + 1184) +
-                              (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 16 + 32 + (8 + 16) + 16;
-    CHECK(word(&c, 179) == graph_size);
-    const size_t start = 4 + 2008 + (sizeof(source) - 1) * 2;
+     * identity's and the CMYK profile's five lengths, the document layers' count and bits, none
+     * declared, the baseline grid's increment and start (none), the paper's colour (none) and
+     * the counts of artworks' inputs and of the values uses give them (none). */
+    const size_t graph_size = 168 + 472 + 96 + 328 + 288 + 120 + 1168 + 64 + 40 + 16 + 32 + 80 + 16;
+    CHECK(word(&c, 180) == graph_size);
+    const size_t start = 4 + 1984 + (sizeof(source) - 1) * 2;
     CHECK(c.length == start + graph_size);
     for (size_t i = c.length - 16; i < c.length; ++i)
     {
@@ -340,119 +319,109 @@ static bool publishing_contract(void)
     CHECK(word(&graph, 12) == 0 && word(&graph, 13) == 0);
     CHECK(word(&graph, 4) == 1 && word(&graph, 5) == 1 && word(&graph, 6) == 1);
     CHECK(word(&graph, 14) == 1 && word(&graph, 15) == 1 && word(&graph, 16) == 1);
-    /* Each record is its names, then its words (EDITOR_APP "Names"). The page at byte 168, its
-     * name four bytes long, its label `1` and no format's prefix; then its width, sequence and
-     * occurrence. */
-    CHECK(word(&graph, 21) == 4 && !memcmp(graph.bytes + 4 + 176, "page\0\0\0\0", 8));
-    CHECK(word(&graph, 23) == 1 && !memcmp(graph.bytes + 4 + 192, "1\0\0\0\0\0\0\0", 8) &&
-          word(&graph, 25) == 0);
-    CHECK(word(&graph, 38) == UINT64_MAX && word(&graph, 39) == 0);
-    CHECK(word(&graph, 26) == 8 && word(&graph, 27) == 1 && word(&graph, 28) == 0);
-    /* Then its numbering, unset (LANGUAGE §7). */
-    CHECK(word(&graph, 40) == 0 && word(&graph, 41) == 0);
-    /* Its other bleed edges and its slug, none: zero inches. */
-    for (size_t i = 42; i < 63; i += 3)
+    /* Page record at byte 168: its width, then sequence and occurrence. */
+    CHECK(!memcmp(graph.bytes + 4 + 168, "page\0", 5));
+    CHECK(word(&graph, 41) == UINT64_MAX && word(&graph, 42) == 0);
+    CHECK(word(&graph, 29) == 8 && word(&graph, 30) == 1 && word(&graph, 31) == 0);
+    /* Then its label, 1, and its numbering, unset (LANGUAGE_12 §7). */
+    CHECK(!memcmp(graph.bytes + 4 + 168 + 176, "1\0", 2) && word(&graph, 51) == 0 &&
+          word(&graph, 52) == 0);
+    /* Its other bleed edges and its slug, none: zero inches (protocol 116). */
+    for (size_t i = 59; i < 80; i += 3)
     {
         CHECK(word(&graph, i) == 0 && word(&graph, i + 1) == 1 && word(&graph, i + 2) == 0);
     }
-    /* The story at byte 504: first frame, style, flow. */
-    CHECK(word(&graph, 63) == 4 && !memcmp(graph.bytes + 4 + 512, "body\0\0\0\0", 8));
-    CHECK(word(&graph, 65) == 0);
-    CHECK(word(&graph, 7) == 1 && word(&graph, 66) == 0);
-    CHECK(word(&graph, 67) == UINT64_MAX);
-    /* The frame at byte 544, then the style at byte 824: its name and its empty kind. */
-    CHECK(word(&graph, 68) == 5 && !memcmp(graph.bytes + 4 + 552, "frame\0\0\0", 8));
-    CHECK(word(&graph, 103) == 10 && !memcmp(graph.bytes + 4 + 832, "body-style\0\0\0\0\0\0", 16));
-    CHECK(word(&graph, 106) == 0 && word(&graph, 107) == UINT64_MAX);
-    CHECK(word(&graph, 108) == 121 && word(&graph, 109) == 1 && word(&graph, 110) == 4 &&
-          word(&graph, 111) == 0 && word(&graph, 112) == 0 && word(&graph, 113) == 1 &&
-          word(&graph, 114) == 0 && word(&graph, 115) == 0 && word(&graph, 116) == 1 &&
-          word(&graph, 117) == 0 && word(&graph, 118) == 3 && word(&graph, 119) == 1 &&
-          word(&graph, 120) == 2 && word(&graph, 121) == 3);
+    /* Story record at byte 640: first frame, line composer, style, flow. */
+    CHECK(!memcmp(graph.bytes + 4 + 640, "body\0", 5));
+    CHECK(word(&graph, 88) == 0 && word(&graph, 89) == 1);
+    CHECK(word(&graph, 7) == 1 && word(&graph, 90) == 0);
+    CHECK(word(&graph, 91) == UINT64_MAX);
+    /* Frame record at byte 736, then the style record at byte 1064. */
+    CHECK(!memcmp(graph.bytes + 4 + 736, "frame\0", 6));
+    CHECK(!memcmp(graph.bytes + 4 + 1064, "body-style\0", 11) && word(&graph, 141) == UINT64_MAX);
+    CHECK(word(&graph, 142) == 249 && word(&graph, 143) == 1 && word(&graph, 144) == 4 &&
+          word(&graph, 145) == 0 && word(&graph, 146) == 0 && word(&graph, 147) == 1 &&
+          word(&graph, 148) == 0 && word(&graph, 149) == 0 && word(&graph, 150) == 1 &&
+          word(&graph, 151) == 0 && word(&graph, 152) == 1 && word(&graph, 153) == 3 &&
+          word(&graph, 154) == 1 && word(&graph, 155) == 2 && word(&graph, 156) == 3);
     /* Frame fields: page, story, next, columns, derived paint, then the x length. */
-    CHECK(word(&graph, 70) == 0 && word(&graph, 71) == 0 && word(&graph, 72) == UINT64_MAX);
-    CHECK(word(&graph, 73) == 1 && word(&graph, 74) == 0);
-    CHECK(word(&graph, 75) == 1 && word(&graph, 76) == 3 && word(&graph, 77) == 0);
+    CHECK(word(&graph, 100) == 0 && word(&graph, 101) == 0 && word(&graph, 102) == UINT64_MAX);
+    CHECK(word(&graph, 103) == 1 && word(&graph, 104) == 0);
+    CHECK(word(&graph, 105) == 1 && word(&graph, 106) == 3 && word(&graph, 107) == 0);
     /* Generated, flow, occurrence, the tree node and column-balance, not written. */
-    CHECK(word(&graph, 93) == 0 && word(&graph, 94) == UINT64_MAX && word(&graph, 95) == 0);
-    CHECK(word(&graph, 96) == 0 && word(&graph, 97) == 0);
-    /* A rectangle's bounds start nowhere but at its x and y. */
-    CHECK(word(&graph, 98) == 0 && word(&graph, 99) == 0);
-    /* Its first-baseline's length, none: zero inches. */
-    CHECK(word(&graph, 100) == 0 && word(&graph, 101) == 1 && word(&graph, 102) == 0);
-    /* The style's `for:` selector: none, so command and level are zero (its kind empty). */
-    for (size_t i = 122; i < 125; ++i)
+    CHECK(word(&graph, 123) == 0 && word(&graph, 124) == UINT64_MAX && word(&graph, 125) == 0);
+    CHECK(word(&graph, 126) == 0 && word(&graph, 127) == 0);
+    /* A rectangle's bounds start nowhere but at its x and y (protocol 89). */
+    CHECK(word(&graph, 128) == 0 && word(&graph, 129) == 0);
+    /* Its first-baseline's length, none: zero inches (protocol 113). */
+    CHECK(word(&graph, 130) == 0 && word(&graph, 131) == 1 && word(&graph, 132) == 0);
+    /* The style's `for:` selector: none, so command, level and kind are all zero. */
+    for (size_t i = 157; i < 168; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
-    /* No paragraph box (LANGUAGE §6): none of its five properties set. */
-    CHECK(word(&graph, 125) == 0);
-    /* Then the presentation properties it writes (`font-size`), and the source spans of what it
-     * writes, to byte 2040. */
-    CHECK(word(&graph, 126) != 0);
-    /* The owner at byte 2040, the node at byte 2112 (its id, then no clip, mask or document
-     * layer: none declared), the layer row at byte 3064. */
-    CHECK(word(&graph, 255) == 4 && !memcmp(graph.bytes + 4 + 2048, "page\0\0\0\0", 8) &&
-          word(&graph, 257) == 0);
-    CHECK(word(&graph, 264) == 5 && !memcmp(graph.bytes + 4 + 2120, "frame\0\0\0", 8) &&
-          word(&graph, 266) == 0 && word(&graph, 267) == 0 && word(&graph, 268) == 0 &&
-          word(&graph, 269) == LITRYN_PUBLISHING_NODE_FRAME);
+    /* No paragraph box (LANGUAGE_12 §6): none of its five properties set. */
+    CHECK(word(&graph, 168) == 0);
+    /* Owner record at byte 1352, node record at byte 1472, layer record at byte 2640. */
+    CHECK(!memcmp(graph.bytes + 4 + 1352, "page\0", 5) && word(&graph, 177) == 0);
+    CHECK(!memcmp(graph.bytes + 4 + 1472, "frame\0", 6) &&
+          word(&graph, 192) == LITRYN_PUBLISHING_NODE_FRAME);
     /* The node's effect flags, its output, then its accumulated map: the identity. */
-    CHECK(word(&graph, 277) == 0 && word(&graph, 278) == 0);
-    CHECK(word(&graph, 279) == UINT64_C(4294967296) && word(&graph, 280) == 0 &&
-          word(&graph, 281) == 0 && word(&graph, 282) == UINT64_C(4294967296) &&
-          word(&graph, 283) == 0 && word(&graph, 284) == 0);
+    CHECK(word(&graph, 200) == 0 && word(&graph, 201) == 0);
+    CHECK(word(&graph, 202) == UINT64_C(4294967296) && word(&graph, 203) == 0 &&
+          word(&graph, 204) == 0 && word(&graph, 205) == UINT64_C(4294967296) &&
+          word(&graph, 206) == 0 && word(&graph, 207) == 0);
     /* Its pages: every one. */
-    CHECK(word(&graph, 322) == 0); /* On every page. */
+    CHECK(word(&graph, 261) == 0); /* On every page. */
+    /* Its document layer's name: none declared. */
+    for (size_t i = 262; i < 270; ++i)
+    {
+        CHECK(word(&graph, i) == 0);
+    }
     /* Its children's map, the identity too; no box, no fit, centred, no clip to the box. */
-    CHECK(word(&graph, 323) == UINT64_C(4294967296) && word(&graph, 324) == 0 &&
-          word(&graph, 325) == 0 && word(&graph, 326) == UINT64_C(4294967296) &&
-          word(&graph, 327) == 0 && word(&graph, 328) == 0);
-    for (size_t i = 329; i < 336; ++i)
+    CHECK(word(&graph, 270) == UINT64_C(4294967296) && word(&graph, 271) == 0 &&
+          word(&graph, 272) == 0 && word(&graph, 273) == UINT64_C(4294967296) &&
+          word(&graph, 274) == 0 && word(&graph, 275) == 0);
+    for (size_t i = 276; i < 283; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
-    CHECK(word(&graph, 336) == 4 && word(&graph, 337) == 0);
+    CHECK(word(&graph, 283) == 4 && word(&graph, 284) == 0);
     /* No paint of its own, no corner and no stroke by edge, no wrap (a group's or a use's), no
-     * arrangement, no corners past the first and nothing from a style:
-     * forty-five zero words. */
-    for (size_t i = 338; i < 383; ++i)
+     * arrangement (protocol 117), no corners past the first and nothing from a style (protocol
+     * 126): forty-five zero words. */
+    for (size_t i = 285; i < 330; ++i)
     {
         CHECK(word(&graph, i) == 0);
     }
-    CHECK(word(&graph, 383) == 0 && word(&graph, 384) == 0 && word(&graph, 385) == 0 &&
-          word(&graph, 386) == 0 && word(&graph, 387) == LITRYN_PUBLISHING_LAYER_FRAME &&
-          word(&graph, 388) == 0 && word(&graph, 389) == 0 && word(&graph, 390) == UINT64_MAX);
+    CHECK(word(&graph, 330) == 0 && word(&graph, 331) == 0 && word(&graph, 332) == 0 &&
+          word(&graph, 333) == 0 && word(&graph, 334) == LITRYN_PUBLISHING_LAYER_FRAME &&
+          word(&graph, 335) == 0 && word(&graph, 336) == 0 && word(&graph, 337) == UINT64_MAX);
     const size_t live = memory.live_count;
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture refused = {.limit = limit};
-        CHECK(!litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
-                                                     false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL,
-                                                     NULL, NULL, collect, &refused));
+        CHECK(!litryn_editor_write_response(session, 24, 17, LITRYN_OK, &receipt, &report, false, 0,
+                                            0, NULL, 0, NULL, NULL, NULL, NULL, collect, &refused));
         CHECK(memory.live_count == live);
         CHECK(litryn_editor_session_state(session).revision == 1);
         CHECK(litryn_editor_session_history(session).steps == 0);
         CHECK(!litryn_editor_session_trusted(session));
     }
     litryn_editor_session_destroy(session);
-    /* A refused graph is a header only: located outcome, no records. An included file the
-     * session has not been given refuses the graph. */
-    const char refused_source[] = "\\include(\"nowhere.litryn\")";
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy,
-                                                  refused_source, sizeof(refused_source) - 1, NULL,
-                                                  0, NULL, &session) == LITRYN_OK);
+    /* A refused graph is a header only: located outcome, no records. */
+    const char refused_source[] = "\\document(layout:(version:1))\nText.";
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 17, &policy, refused_source,
+                                       sizeof(refused_source) - 1, &session) == LITRYN_OK);
     capture r = {.limit = sizeof(r.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
-                                                NULL, collect, &r));
-    const size_t refused_start = 4 + 2008 + (sizeof(refused_source) - 1) * 2;
-    CHECK(word(&r, 179) == 168 && r.length == refused_start + 168);
+    CHECK(litryn_editor_write_response(session, 24, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, NULL, NULL, NULL, collect, &r));
+    const size_t refused_start = 4 + 1984 + (sizeof(refused_source) - 1) * 2;
+    CHECK(word(&r, 180) == 168 && r.length == refused_start + 168);
     capture header = {.length = 148, .limit = sizeof(header.bytes)};
     memcpy(header.bytes + 4, r.bytes + refused_start, 144);
-    CHECK(word(&header, 0) == 1 && word(&header, 1) == LITRYN_PUBLISHING_DEPENDENCY &&
-          word(&header, 3) > 0 && word(&header, 4) == 0 && word(&header, 5) == 0 &&
-          word(&header, 13) == 0);
+    CHECK(word(&header, 0) == 1 && word(&header, 1) == 2 && word(&header, 3) > 0 &&
+          word(&header, 4) == 0 && word(&header, 5) == 0 && word(&header, 13) == 0);
     litryn_editor_session_destroy(session);
     CHECK(memory.live_count == 0 && !memory.metadata_error);
     return true;
@@ -468,8 +437,8 @@ static litryn_u64 at_word(const unsigned char *bytes)
     return value;
 }
 
-/* A graph ends with artworks' inputs and the values uses give them: two counts,
- * then each input (its name, its artwork's owner row, kind with bit 8 for a required one, its
+/* A graph ends with artworks' inputs and the values uses give them (protocol 123): two counts,
+ * then each input (its artwork's owner row, its name, kind with bit 8 for a required one, its
  * default as written) and each value (the use's node, the input's row, its bytes in source and
  * their text). */
 static bool use_inputs_contract(void)
@@ -482,39 +451,34 @@ static bool use_inputs_contract(void)
                           "\\rectangle(x: 0in, y: 0in, width: size, height: 1in, fill: tone)}\n"
                           "\\page(p, width: 4in, height: 4in){\\tag(x: 1in, y: 1in, ink: navy, "
                           "tone: (r: 1, g: 2, b: 3))}\n";
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 17, &policy, source,
-                                                  sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 17, &policy, source,
+                                       sizeof(source) - 1, &session) == LITRYN_OK);
     const litryn_editor_receipt receipt = {0};
     const litryn_live_report report = {0};
     capture c = {.limit = sizeof(c.bytes)};
-    CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
-                                                false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
-                                                NULL, collect, &c));
-    /* Each input's name is four bytes or fewer, its length and one padded word. */
-    const size_t input = 16 + 144;
-    const size_t ending = 16 + 3 * input + 2 * 160;
+    CHECK(litryn_editor_write_response(session, 24, 17, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                       NULL, 0, NULL, NULL, NULL, NULL, collect, &c));
+    const size_t ending = 16 + 3 * 208 + 2 * 160;
     CHECK(c.length > ending);
     const unsigned char *t = c.bytes + c.length - ending;
     CHECK(at_word(t) == 3 && at_word(t + 8) == 2);
     static const char *const names[] = {"tone", "size", "ink"};
     static const char *const texts[] = {"navy", "1in", "color"};
     static const litryn_u64 kinds[] = {1, 0, 1 | 256};
-    const litryn_u64 owner = at_word(t + 16 + 16);
+    const litryn_u64 owner = at_word(t + 16);
     for (size_t k = 0; k < 3; ++k)
     {
-        const unsigned char *row = t + 16 + k * input;
-        CHECK(at_word(row) == strlen(names[k]) && !strcmp((const char *)row + 8, names[k]));
-        CHECK(at_word(row + 16) == owner && at_word(row + 24) == kinds[k] &&
-              !strcmp((const char *)row + 32, texts[k]));
+        const unsigned char *input = t + 16 + k * 208;
+        CHECK(at_word(input) == owner && !strcmp((const char *)input + 8, names[k]));
+        CHECK(at_word(input + 72) == kinds[k] && !strcmp((const char *)input + 80, texts[k]));
     }
     /* In the order of the artwork's inputs, not of the call. */
     const char *written[] = {"(r: 1, g: 2, b: 3)", "navy"};
     const litryn_u64 inputs[] = {0, 2};
-    const litryn_u64 node = at_word(t + 16 + 3 * input);
+    const litryn_u64 node = at_word(t + 16 + 3 * 208);
     for (size_t k = 0; k < 2; ++k)
     {
-        const unsigned char *given = t + 16 + 3 * input + k * 160;
+        const unsigned char *given = t + 16 + 3 * 208 + k * 160;
         const char *spelled = strstr(source, k ? "ink: navy" : "(r: 1") + (k ? 5 : 0);
         CHECK(at_word(given) == node && at_word(given + 8) == inputs[k]);
         CHECK(at_word(given + 16) == (litryn_u64)(spelled - source) &&
@@ -534,34 +498,32 @@ static bool resource_contract(void)
     litryn_live_resource resource = {.bytes = test_png_bytes, .length = sizeof(test_png_bytes)};
     memcpy(resource.digest, test_png_digest, sizeof(resource.digest));
     litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 18, &policy,
-                                                  "ExactPNG.", 9, NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create(test_allocator_make(&memory), 18, &policy, "ExactPNG.", 9,
+                                       &s) == LITRYN_OK);
     CHECK(litryn_editor_session_library_supply(s, "images/a.png", test_png_bytes,
                                                sizeof(test_png_bytes)) == LITRYN_OK);
     const litryn_editor_receipt receipt = {0};
     const litryn_live_report report = {0};
     capture c = {.limit = sizeof(c.bytes)};
     /* A project file's section; field 182 is the files generation. */
-    CHECK(litryn_editor_write_sections_response(s, 76, 18, LITRYN_OK, &receipt, &report, false, 0,
-                                                0, NULL, 0, &resource, NULL, NULL, NULL, NULL, NULL,
-                                                collect, &c));
-    CHECK(word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 76 && word(&c, 181) == 1 &&
-          word(&c, 182) == 32 + sizeof(test_png_bytes));
-    CHECK(c.length == 4 + 2008 + 9 + 9 + 32 + sizeof(test_png_bytes));
-    CHECK(!memcmp(c.bytes + 4 + 2008 + 18, test_png_digest, 32) &&
+    CHECK(litryn_editor_write_response(s, 76, 18, LITRYN_OK, &receipt, &report, false, 0, 0, NULL,
+                                       0, &resource, NULL, NULL, NULL, collect, &c));
+    CHECK(word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 76 && word(&c, 182) == 1 &&
+          word(&c, 183) == 32 + sizeof(test_png_bytes));
+    CHECK(c.length == 4 + 1984 + 9 + 9 + 32 + sizeof(test_png_bytes));
+    CHECK(!memcmp(c.bytes + 4 + 1984 + 18, test_png_digest, 32) &&
           !memcmp(c.bytes + c.length - sizeof(test_png_bytes), test_png_bytes,
                   sizeof(test_png_bytes)));
     for (size_t n = 0; n < c.length; ++n)
     {
         capture short_write = {.limit = n};
-        CHECK(!litryn_editor_write_sections_response(s, 76, 18, LITRYN_OK, &receipt, &report, false,
-                                                     0, 0, NULL, 0, &resource, NULL, NULL, NULL,
-                                                     NULL, NULL, collect, &short_write));
+        CHECK(!litryn_editor_write_response(s, 76, 18, LITRYN_OK, &receipt, &report, false, 0, 0,
+                                            NULL, 0, &resource, NULL, NULL, NULL, collect,
+                                            &short_write));
     }
     capture rejected = {.limit = sizeof(c.bytes)};
-    CHECK(!litryn_editor_write_sections_response(s, 2, 18, LITRYN_OK, &receipt, &report, false, 0,
-                                                 0, NULL, 0, &resource, NULL, NULL, NULL, NULL,
-                                                 NULL, collect, &rejected) &&
+    CHECK(!litryn_editor_write_response(s, 2, 18, LITRYN_OK, &receipt, &report, false, 0, 0, NULL,
+                                        0, &resource, NULL, NULL, NULL, collect, &rejected) &&
           !rejected.length);
     CHECK(litryn_editor_session_resource_count(s) == 1 && !litryn_editor_session_trusted(s) &&
           !litryn_editor_session_history(s).steps && litryn_editor_session_state(s).revision == 1);
@@ -571,204 +533,13 @@ static bool resource_contract(void)
     return true;
 }
 
-/* Keeps everything written. */
-static bool keep(void *user, const void *bytes, size_t length)
-{
-    return litryn_vector_append(user, bytes, length) == LITRYN_OK;
-}
-
-/* Accepts the first `limit` bytes only. */
-typedef struct cut
-{
-    size_t length, limit;
-} cut;
-
-static bool cut_write(void *user, const void *bytes, size_t length)
-{
-    (void)bytes;
-    cut *c = user;
-    if (length > c->limit - c->length)
-    {
-        return false;
-    }
-    c->length += length;
-    return true;
-}
-
-/* A complete publication's paint goes out from what holds it: the svg, the packet (encoded as
- * base64 as it is written) and the writer's filled buffers, never joined into one. The response
- * is byte for byte the one-buffer control's, whose paint is its one buffer; a write refused
- * anywhere in the paint refuses the response. */
-static bool paint_by_reference(void)
-{
-    char source[16384];
-    size_t n = (size_t)snprintf(source, sizeof(source), "\\paginate(body){\\heading{Pieces}\n\n");
-    for (size_t p = 0; p < 40; ++p)
-    {
-        n += (size_t)snprintf(source + n, sizeof(source) - n,
-                              "Paragraph %zu holds enough words to wrap across several lines of "
-                              "its page, a list after it.\n\n\\list{\\item{one} \\item{two}}\n\n",
-                              p);
-    }
-    n += (size_t)snprintf(source + n, sizeof(source) - n, "End.}\n");
-    litryn_vector response[2] = {0};
-    size_t paint[2] = {0};
-    size_t peak[2] = {0};
-    size_t packet = 0;
-    for (size_t k = 0; k < 2; ++k)
-    {
-        test_allocator_state memory = {0};
-        litryn_live_native_policy native = session_native;
-        native.one_buffer = k == 1;
-        litryn_live_policy policy = session_policy();
-        policy.native = &native;
-        litryn_editor_session *s = NULL;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 21, &policy,
-                                                      source, n, NULL, 0, NULL, &s) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-        litryn_live_snapshot snapshot;
-        CHECK(litryn_editor_session_snapshot(s, &snapshot) == LITRYN_OK);
-        size_t encoded = 0;
-        for (size_t i = 0; i < snapshot.piece_count; ++i)
-        {
-            encoded += snapshot.pieces[i].base64 != 0;
-            packet += snapshot.pieces[i].base64 ? snapshot.pieces[i].length : 0;
-        }
-        peak[k] = litryn_editor_session_state(s).peak_bytes;
-        /* The svg, the packet and filled buffers; the control has one buffer and no piece. */
-        CHECK(k ? !snapshot.piece_count : snapshot.piece_count >= 3 && encoded == 1);
-        paint[k] = k ? snapshot.html_length : snapshot.sections_length;
-        const litryn_editor_receipt receipt = {.update = {.revision = report.revision}};
-        CHECK(litryn_vector_init(&response[k], litryn_allocator_system(), 1, 1) == LITRYN_OK);
-        CHECK(litryn_editor_write_sections_response(
-            s, LITRYN_APP_OP_PREPARE, 21, LITRYN_OK, &receipt, &report, true, 0, 0, NULL, 0, NULL,
-            NULL, NULL, NULL, NULL, NULL, keep, &response[k]));
-        if (!k)
-        {
-            /* Refused at points across the paint, in the svg and in the encoded packet among them.
-             */
-            for (size_t at = 4 + 1984; at < response[0].length; at += response[0].length / 97 + 1)
-            {
-                cut short_write = {.limit = at};
-                CHECK(!litryn_editor_write_sections_response(
-                    s, LITRYN_APP_OP_PREPARE, 21, LITRYN_OK, &receipt, &report, true, 0, 0, NULL, 0,
-                    NULL, NULL, NULL, NULL, NULL, NULL, cut_write, &short_write));
-            }
-        }
-        litryn_editor_session_destroy(s);
-        CHECK(!memory.live_count && !memory.metadata_error);
-    }
-    /* After the header (whose times differ run to run): the source, the paint and the rest. */
-    const size_t header = 4 + 1984;
-    const unsigned char *a = response[0].data;
-    const unsigned char *b = response[1].data;
-    litryn_u64 length[2] = {0, 0};
-    for (size_t i = 0; i < 8; ++i)
-    {
-        length[0] = length[0] * 256 + a[4 + LITRYN_APP_FIELD_PAINT_LENGTH * 8 + i];
-        length[1] = length[1] * 256 + b[4 + LITRYN_APP_FIELD_PAINT_LENGTH * 8 + i];
-    }
-    CHECK(paint[0] == paint[1] && paint[0] > 100000 && length[0] == paint[0] &&
-          length[1] == paint[1]);
-    CHECK(response[0].length == response[1].length && response[0].length > header + paint[0] &&
-          !memcmp(a + header, b + header, response[0].length - header));
-    litryn_vector_destroy(&response[0]);
-    litryn_vector_destroy(&response[1]);
-    /* The control's peak holds its whole paint in one buffer (and, as that grew, the one before
-     * it, beside the svg and the packet it copied); by reference the session's peak is lower by
-     * at least the paint, and the packet's base64 was never held at all. */
-    CHECK(packet && peak[0] + paint[0] <= peak[1]);
-    printf("PASS a complete paint is written out by reference, equal to one buffer's (peak %zu "
-           "against %zu bytes, paint %zu)\n",
-           peak[0], peak[1], paint[0]);
-    return true;
-}
-
-/* One response of `source` through `sources`, its bytes in *c. */
-static bool respond_with(test_allocator_state *memory, const char *source, size_t length,
-                         litryn_editor_source_transport *sources, capture *c)
-{
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *session = NULL;
-    const litryn_editor_receipt receipt = {0};
-    const litryn_live_report report = {0};
-    *c = (capture){.limit = sizeof(c->bytes)};
-    const bool written =
-        litryn_editor_session_create_with_files(test_allocator_make(memory), 17, &policy, source,
-                                                length, NULL, 0, NULL, &session) == LITRYN_OK &&
-        litryn_editor_write_sections_response(session, 7, 17, LITRYN_OK, &receipt, &report, false,
-                                              0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL, sources,
-                                              collect, c);
-    litryn_editor_session_destroy(session);
-    return written;
-}
-
-/* Words 244 to 250: whether it replaces, then the source's and the projection's kept bytes at
- * each end, then the projection's kept UTF-16 units at each end. */
-static bool kept_words(const capture *c, litryn_u64 replaces, litryn_u64 source_start,
-                       litryn_u64 source_end, litryn_u64 text_start, litryn_u64 text_end,
-                       litryn_u64 units_start, litryn_u64 units_end)
-{
-    return word(c, 244) == replaces && word(c, 245) == source_start && word(c, 246) == source_end &&
-           word(c, 247) == text_start && word(c, 248) == text_end && word(c, 249) == units_start &&
-           word(c, 250) == units_end;
-}
-
-static bool source_replacements(void)
-{
-    test_allocator_state memory = {0};
-    test_allocator_state held = {0};
-    litryn_editor_source_transport sources;
-    CHECK(litryn_editor_source_transport_init(&sources, test_allocator_make(&held)) == LITRYN_OK);
-    capture c;
-    /* Before the host asks, every response is whole. */
-    const char first[] = "\\paginate(t){abc\xc3\xa9X\xf0\x9f\x99\x82 def}\r\n";
-    CHECK(respond_with(&memory, first, sizeof(first) - 1, &sources, &c));
-    CHECK(kept_words(&c, 0, 0, 0, 0, 0, 0, 0) && word(&c, 16) == sizeof(first) - 1);
-    /* Asked, the first is whole and the next carries what lies between the kept ends. */
-    sources.replaces = true;
-    CHECK(respond_with(&memory, first, sizeof(first) - 1, &sources, &c));
-    CHECK(kept_words(&c, 0, 0, 0, 0, 0, 0, 0) && word(&c, 16) == sizeof(first) - 1);
-    /* é (C3 A9) becomes è (C3 A8): the source keeps C3, the projection only whole characters,
-     * and the kept end holds the emoji's two units; CRLF projects as one LF. */
-    const char second[] = "\\paginate(t){abc\xc3\xa8X\xf0\x9f\x99\x82 def}\r\n";
-    CHECK(respond_with(&memory, second, sizeof(second) - 1, &sources, &c));
-    CHECK(kept_words(&c, 1, 17, 12, 16, 11, 16, 9));
-    CHECK(word(&c, 16) == 1 && word(&c, 17) == 2 && word(&c, 13) == 16 + 1 + 9);
-    CHECK(!memcmp(c.bytes + 4 + 2008, "\xa8", 1) && !memcmp(c.bytes + 4 + 2008 + 1, "\xc3\xa8", 2));
-    /* Equal sources keep everything and carry nothing; the kept ends never overlap. */
-    CHECK(respond_with(&memory, second, sizeof(second) - 1, &sources, &c));
-    CHECK(kept_words(&c, 1, sizeof(second) - 1, 0, sizeof(second) - 2, 0, 26, 0) &&
-          word(&c, 16) == 0 && word(&c, 17) == 0);
-    const char third[] = "\\paginate(t){abc}\r\n";
-    CHECK(respond_with(&memory, third, sizeof(third) - 1, &sources, &c));
-    CHECK(kept_words(&c, 1, 16, 3, 16, 2, 16, 2) && word(&c, 16) == 0 && word(&c, 17) == 0);
-    /* A held copy that cannot be made sends the next response whole, then replaces again. */
-    const char longer[] = "\\paginate(t){abc\xc3\xa9X\xf0\x9f\x99\x82 def, longer than held}\r\n";
-    held.fail = true;
-    CHECK(respond_with(&memory, longer, sizeof(longer) - 1, &sources, &c) && !sources.held);
-    CHECK(word(&c, 244) == 1);
-    held.fail = false;
-    CHECK(respond_with(&memory, second, sizeof(second) - 1, &sources, &c));
-    CHECK(kept_words(&c, 0, 0, 0, 0, 0, 0, 0) && word(&c, 16) == sizeof(second) - 1);
-    CHECK(respond_with(&memory, first, sizeof(first) - 1, &sources, &c));
-    CHECK(kept_words(&c, 1, 17, 12, 16, 11, 16, 9));
-    litryn_editor_source_transport_destroy(&sources);
-    CHECK(memory.live_count == 0 && held.live_count == 0);
-    printf("PASS a response carries its source as a replacement of the last one's\n");
-    return true;
-}
-
 int main(void)
 {
     test_allocator_state fonts = {0};
     if (!session_fonts(&fonts))
         return 1;
     const int result = response_contract() && publishing_contract() && call_binding_contract() &&
-                               use_inputs_contract() && resource_contract() &&
-                               paint_by_reference() && source_replacements()
+                               use_inputs_contract() && resource_contract()
                            ? 0
                            : 1;
     litryn_font_opentype_destroy(session_native.fonts);

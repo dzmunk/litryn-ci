@@ -24,7 +24,7 @@ litryn_result litryn_prose_hyphen_intrinsic(void *, const litryn_discretionary_i
 litryn_result litryn_prose_expansion(void *, const litryn_font_expansion_policy_request *,
                                      litryn_font_expansion_limit *);
 
-/* Letter spacing's basis (LANGUAGE §6): each face's own U+0020 advance, unexpanded, in its
+/* Letter spacing's basis (LANGUAGE_12 §6): each face's own U+0020 advance, unexpanded, in its
  * design units; zero for a face without one. Faces in ascending value order. */
 typedef struct litryn_prose_face_space
 {
@@ -45,7 +45,7 @@ typedef struct litryn_prose_letter_spacing
  * is a litryn_prose_letter_spacing; a face it does not list has no capacity. */
 litryn_result litryn_prose_tracking(void *, const litryn_tracking_policy_request *,
                                     litryn_tracking_capacity *);
-/* A run's desired spacing (LANGUAGE §6, litryn_desired_fn): the spec's desired word spacing, and
+/* A run's desired spacing (LANGUAGE_12 §6, litryn_desired_fn): the spec's desired word spacing, and
  * its desired letter spacing as a share of the face's space at the run's size, round(round(space ×
  * size / upem) × share), for Latin left-to-right text of a face it lists that is no tab or drop
  * cap. User is a litryn_prose_letter_spacing. */

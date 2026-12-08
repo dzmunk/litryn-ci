@@ -10,6 +10,7 @@
 typedef enum litryn_authored_edit_target_kind
 {
     LITRYN_AUTHORED_EDIT_TEXT,
+    LITRYN_AUTHORED_EDIT_EMPTY_BODY,
     /* Whole source-marker replacement at its command-start target. */
     LITRYN_AUTHORED_EDIT_BLANKLINE,
     LITRYN_AUTHORED_EDIT_PARAGRAPH_START
@@ -103,49 +104,45 @@ litryn_result litryn_authored_content_structure_plan_create(
     litryn_authored_edit_disposition *, litryn_authored_edit_capability *,
     litryn_authored_edit_measurement *);
 
-/* Whether a plan keeps every comment as it is: a comment ends with its line (FRONTEND "Comments and
- * Lua"), so the byte after it stays a line ending or the source's end. A plan writing text onto
- * a comment's line, or joining the next line's text to it, would change the comment; planners
- * check the openers (litryn_edit_comment_join), this the ends. */
-litryn_result litryn_authored_plan_keeps_comments(const litryn_authored_text_edit_plan *,
-                                                  const litryn_source *, const litryn_syntax_tree *,
-                                                  bool *kept);
-
-/* How a selection [start, end) of a paragraph's text meets its comment lines (a comment opens
- * only as a line's first text and ends with its line, FRONTEND "Comments and Lua"). WHOLE: each
- * comment it touches lies inside it with the line endings before and after it, and it holds
- * text too, so the comment goes with that text. SPACE: it holds only whitespace and such whole
- * comment lines, the one space their line endings read as (EDITING "Comment lines in text").
- * PARTIAL: it holds part of a comment's line, its opener or a line ending beside it without the
- * comment. */
-typedef enum litryn_edit_comment_cover
+typedef struct litryn_authored_paragraph_split_request
 {
-    LITRYN_EDIT_COMMENTS_NONE = 0,
-    LITRYN_EDIT_COMMENTS_WHOLE,
-    LITRYN_EDIT_COMMENTS_SPACE,
-    LITRYN_EDIT_COMMENTS_PARTIAL
-} litryn_edit_comment_cover;
+    const litryn_source *source;
+    const litryn_syntax_tree *syntax;
+    const litryn_authored_result *result;
+    litryn_source_id source_id;
+    litryn_u64 expected_revision;
+    size_t expected_length;
+    litryn_authored_handle paragraph;
+    litryn_authored_handle text;
+    litryn_authored_edit_selection selection;
+    litryn_authored_edit_line_ending line_ending;
+} litryn_authored_paragraph_split_request;
 
-litryn_result litryn_edit_comment_cover_of(const litryn_source *source, litryn_u64 revision,
-                                           const litryn_syntax_tree *syntax, size_t start,
-                                           size_t end, bool space_only,
-                                           litryn_edit_comment_cover *out,
-                                           litryn_authored_edit_measurement *measurement);
+typedef struct litryn_authored_paragraph_join_request
+{
+    const litryn_source *source;
+    const litryn_syntax_tree *syntax;
+    const litryn_authored_result *result;
+    litryn_source_id source_id;
+    litryn_u64 expected_revision;
+    size_t expected_length;
+    litryn_authored_handle left;
+    litryn_authored_handle right;
+    litryn_authored_edit_join_separator separator;
+} litryn_authored_paragraph_join_request;
 
-/* Deleting the one space a paragraph's comment lines read as (request->selection holds only
- * whitespace and whole comment lines, litryn_edit_comment_cover_of SPACE): the texts on either
- * side join, as without the comment, and the comment lines keep their bytes on lines of their
- * own, moved past the word the join makes into the whitespace after it (or, where none follows
- * in the same text or the paragraph's end, before it into the whitespace before it or the
- * paragraph's start). The comment's bytes are never rewritten: the words move. Refuses with
- * boundary trivia where neither side has such a place. */
-litryn_result litryn_authored_comment_space_plan(litryn_allocator,
-                                                 const litryn_authored_text_edit_request *,
-                                                 const litryn_authored_content_scope *,
-                                                 litryn_authored_text_edit_plan **,
-                                                 litryn_authored_edit_disposition *,
-                                                 litryn_authored_edit_capability *,
-                                                 litryn_authored_edit_measurement *);
+typedef struct litryn_authored_inline_format_request
+{
+    const litryn_source *source;
+    const litryn_syntax_tree *syntax;
+    const litryn_authored_result *result;
+    litryn_source_id source_id;
+    litryn_u64 expected_revision;
+    size_t expected_length;
+    litryn_authored_handle text;
+    litryn_authored_edit_selection selection;
+    litryn_authored_edit_wrapper_state state;
+} litryn_authored_inline_format_request;
 
 /* Current association for Paragraph/Text planning. Each entry owns admission:
  * ordinary domains require the sole direct Text, while fixed-format operations
@@ -166,6 +163,22 @@ typedef struct litryn_authored_paragraph_text_request
     size_t replacement_length;
 } litryn_authored_paragraph_text_request;
 
+/* Route one collapsed caret in an root-Content Paragraph, either direct Text or
+ * an admitted canonical Strong/Emphasis/Strike leaf. */
+typedef struct litryn_authored_paragraph_break_request
+{
+    const litryn_source *source;
+    const litryn_syntax_tree *syntax;
+    const litryn_authored_result *result;
+    litryn_source_id source_id;
+    litryn_u64 expected_revision;
+    size_t expected_length;
+    litryn_authored_handle paragraph;
+    litryn_authored_handle text;
+    litryn_authored_edit_selection caret;
+    litryn_authored_edit_line_ending line_ending;
+} litryn_authored_paragraph_break_request;
+
 /* Shared private association check used by visual action routing before it can
  * delegate to a command-specific planner. */
 litryn_result litryn_authored_edit_validate_state(const litryn_source *source,
@@ -180,9 +193,8 @@ litryn_result litryn_authored_edit_validate_state(const litryn_source *source,
  * UNSUPPORTED plus a precise capability. The allocator is borrowed through plan
  * destruction. source must stay alive for application; syntax/result need not. */
 /* Source-derived vacant BlockFlow position. No authored node or Text is invented.
- * A slot is a current child boundary of request->content_scope's Content (required: the session
- * names it); a position query must match its canonical content-side insertion position exactly.
- * Outputs are atomic. */
+ * A slot is a current root-Content child boundary; a position query must match its
+ * canonical content-side insertion position exactly. Outputs are atomic. */
 typedef struct litryn_authored_paragraph_gap
 {
     litryn_authored_handle body, left, right;
@@ -202,14 +214,74 @@ litryn_result litryn_authored_content_gap_query(const litryn_authored_text_edit_
                                                 litryn_authored_edit_capability *,
                                                 litryn_authored_edit_measurement *);
 
-/* Only BLANKLINE and PARAGRAPH_START targets in request->content_scope's Content (required)
- * are accepted. A NULL replacement
+/* Only BLANKLINE and PARAGRAPH_START targets are accepted. A NULL replacement
  * requires zero length for both intentions. Enter otherwise ignores payload
  * contents; literal input requires nonempty valid replacement text. Invalid
  * arguments preserve every output; well-formed unsupported input publishes the
  * normal capability result. */
 litryn_result litryn_authored_paragraph_position_plan_create(
     litryn_allocator allocator, const litryn_authored_text_edit_request *request, bool enter,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+litryn_result litryn_authored_text_edit_plan_create(
+    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Structural planners publish the same owned plan and use the same application
+ * and query functions as literal replacement. Split consumes a direct-Text
+ * caret/horizontal selection; join consumes the checked gap between two adjacent
+ * active-Content Paragraphs. ParagraphBreak accepts only a collapsed caret and
+ * routes start/middle/end, including retained presentation wrappers across the separator. */
+litryn_result litryn_authored_paragraph_split_plan_create(
+    litryn_allocator allocator, const litryn_authored_paragraph_split_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+litryn_result litryn_authored_paragraph_join_plan_create(
+    litryn_allocator allocator, const litryn_authored_paragraph_join_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Set the named format on an exact nonempty single-Text substring in an ordinary
+ * Paragraph. Multiple supported fragments/atoms may participate, never HardBreak.
+ * ON ensures the effective kind; OFF splits all matching canonical ancestors,
+ * preserving other kinds and unselected content. Effective ON/absent OFF are no-ops.
+ * Direct entry validates source/CST/owner, scalar/atom and prospective syntax facts.
+ * The optional visual action supplies full-Paragraph Unicode grapheme validation.
+ * The entry point supplies the kind; the shared request cannot contradict it. */
+litryn_result litryn_authored_strong_plan_create(
+    litryn_allocator allocator, const litryn_authored_inline_format_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+litryn_result litryn_authored_emphasis_plan_create(
+    litryn_allocator allocator, const litryn_authored_inline_format_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+litryn_result litryn_authored_strike_plan_create(
+    litryn_allocator allocator, const litryn_authored_inline_format_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+litryn_result litryn_authored_superscript_plan_create(
+    litryn_allocator allocator, const litryn_authored_inline_format_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+litryn_result litryn_authored_subscript_plan_create(
+    litryn_allocator allocator, const litryn_authored_inline_format_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+litryn_result litryn_authored_paragraph_break_plan_create(
+    litryn_allocator allocator, const litryn_authored_paragraph_break_request *request,
     litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
@@ -232,6 +304,14 @@ litryn_result litryn_authored_delete_domain_query(
     litryn_authored_delete_domain *out_domain, litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
+/* Placement/trivia proof only, independent of Paragraph Text topology. No
+ * projection is acquired. Does not grant Unicode or editing permission by itself. */
+litryn_result
+litryn_authored_paragraph_body_edges_query(const litryn_authored_paragraph_text_request *request,
+                                           bool *out_first, bool *out_last,
+                                           litryn_authored_edit_capability *out_capability,
+                                           litryn_authored_edit_measurement *out_measurement);
+
 /* Operation-local owned projection; callers destroy projection exactly once.
  * The result/source association is checked at acquisition, never cached. A null
  * Text requests whole-Paragraph boundary facts for unchanged-neighbor validation;
@@ -246,12 +326,19 @@ typedef struct litryn_authored_formatted_text
     bool leaf_visible;
 } litryn_authored_formatted_text;
 
-/* Test hook: a paragraph's displayed text and formatting under one checked supplied Content
- * (scope required), as the session's planners acquire it inside the editing modules, which
- * tests cannot include. */
 litryn_result litryn_authored_formatted_text_query(
     litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
-    const litryn_authored_content_scope *scope, litryn_authored_formatted_text *out_context,
+    litryn_authored_formatted_text *out_context, litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Visual join stages source planning and two owned current projections together.
+ * On success the caller destroys both projections, including refusal. A returned
+ * plan remains private until optional Unicode join validation succeeds. The source
+ * stage independently proves ownership, scalar/atom and prospective source joins. */
+litryn_result litryn_authored_paragraph_join_stage(
+    litryn_allocator allocator, const litryn_authored_paragraph_join_request *request,
+    litryn_authored_formatted_text out_sides[2], litryn_authored_text_edit_plan **out_plan,
+    litryn_authored_edit_disposition *out_disposition,
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
@@ -269,6 +356,10 @@ typedef struct litryn_authored_format_range_request
     litryn_authored_selection_role roles[2];
 } litryn_authored_format_range_request;
 
+litryn_result litryn_authored_format_range_create(
+    litryn_allocator allocator, const litryn_authored_format_range_request *request,
+    litryn_authored_format_range **out_range, litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
 /* Scoped Text/Text acquisition; exact Content children and endpoint ownership are proved. */
 /* Deletion across the paragraphs of a \block's, a \format's or a fixed wrapper's body (`\strong`,
  * `\emph`, `\strike` holding a blank line), transparent flow in one root Paragraph: a join across a
@@ -286,7 +377,7 @@ litryn_result litryn_authored_flow_delete_plan(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
-/* Deletion of a range in one paragraph's flow holding inline objects (LANGUAGE §5): Texts and
+/* Deletion of a range in one paragraph's flow holding inline objects (LANGUAGE_12 §5): Texts and
  * whole `\group`s set in their line between its ends, each end a cut of a Text or an object's
  * edge. Deleted as written in one edit; where that would leave two collapsing spaces, or a space at
  * the paragraph's edge, the deletion takes the space after the range (before it at the end). An
@@ -299,20 +390,7 @@ litryn_result litryn_authored_anchored_delete_plan(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
-/* Enter over such a range (EDITING "Enter in a heading or a list item"): the range goes
- * and the paragraph breaks where it stood, in a paragraph of a story's or a block's flow; in a
- * heading's or an item's own text the range goes and that text's rule applies there
- * (litryn_authored_container_break_plan's). Over a range in another call's text, in a paragraph's
- * fixed scope, or over all of its paragraph, refused (STRUCTURED_BOUNDARY). *out_applies as the
- * deletion's. */
-litryn_result litryn_authored_anchored_break_plan(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_content_scope scope, litryn_authored_edit_line_ending ending, bool *out_applies,
-    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement);
-
-/* Typing at an inline object's end (LANGUAGE §5) where no Text is beside it, as after an object
+/* Typing at an inline object's end (LANGUAGE_12 §5) where no Text is beside it, as after an object
  * last in its paragraph or before one first in it: the typed text is written at that end of its
  * construct (request->target, its selection that end, collapsed), so it is a Text there, encoded
  * as typing writes it, the caret after it. Refused where the typed text would join the source
@@ -320,37 +398,6 @@ litryn_result litryn_authored_anchored_break_plan(
 litryn_result litryn_authored_anchored_type_plan(litryn_allocator allocator,
                                                  const litryn_authored_text_edit_request *request,
                                                  litryn_authored_content_scope scope,
-                                                 litryn_authored_text_edit_plan **out_plan,
-                                                 litryn_authored_edit_disposition *out_disposition,
-                                                 litryn_authored_edit_capability *out_capability,
-                                                 litryn_authored_edit_measurement *out_measurement);
-
-/* An inline object's end (LANGUAGE §5) that is its paragraph's: the construct,
- * request->target, a child of a paragraph of `scope`'s Content, last in it with the caret at its
- * end, or first with the caret at its start. *out_position is that paragraph's end or start;
- * *out_applies is false for any other end. */
-litryn_result litryn_authored_anchored_edge(const litryn_authored_text_edit_request *request,
-                                            litryn_authored_content_scope scope, bool *out_applies,
-                                            size_t *out_position,
-                                            litryn_authored_edit_measurement *work);
-
-/* Enter at such an end (litryn_authored_anchored_edge) where no Text is beside it: a new empty
- * paragraph after, or before, that paragraph, as Enter at a Text's edge there writes it.
- * *out_applies is false for any other end. */
-litryn_result litryn_authored_anchored_enter_plan(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_content_scope scope, bool *out_applies,
-    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement);
-
-/* Backspace at such a start or Delete at such an end (a join from an object's edge): the
- * paragraph joins the one before or after as from a Text's edge there, an empty one beside goes,
- * and the caret stays at the object's edge. *out_applies is false for any other end. */
-litryn_result litryn_authored_anchored_join_plan(litryn_allocator allocator,
-                                                 const litryn_authored_text_edit_request *request,
-                                                 litryn_authored_content_scope scope,
-                                                 bool *out_applies,
                                                  litryn_authored_text_edit_plan **out_plan,
                                                  litryn_authored_edit_disposition *out_disposition,
                                                  litryn_authored_edit_capability *out_capability,
@@ -392,35 +439,8 @@ litryn_result litryn_authored_container_delete_plan(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
-/* Enter at a caret or over a selection in one Text of a heading's or a list item's own text, or
- * on an empty item's caret line (a gap) (EDITING "Enter in a heading or a list item"): the
- * text after the cut becomes the next ordinary paragraph (a heading) or the next item (an item),
- * the fixed scopes and spans it is in closed and reopened with their own bytes; at the text's end
- * an empty paragraph or item follows, at its start one precedes; an empty item ends its list.
- * *out_applies is false when the edit is in no such text, for the other planners. */
-litryn_result litryn_authored_container_break_plan(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_content_scope scope, litryn_authored_edit_line_ending ending, bool *out_applies,
-    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement);
-
-/* Backspace (`forward` false) or Delete at a caret where Enter's split of a heading or an item
- * joins back (EDITING "Enter in a heading or a list item"): at an item's text's start it
- * joins the item before, at its end the item after; at the start of the ordinary paragraph after a
- * heading, or at the heading's text's end, the paragraph joins the heading; Backspace on an empty
- * item's caret line removes it (the first item of its list ends the list there, as Enter does).
- * *out_applies is false elsewhere, for the other planners. */
-litryn_result litryn_authored_container_join_plan(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_content_scope scope, litryn_authored_edit_line_ending ending, bool forward,
-    bool *out_applies, litryn_authored_text_edit_plan **out_plan,
-    litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement);
-
 /* Whether source positions `start` and `end` of `content` stand in different cells of one table
- * or in a cell and outside its table (LANGUAGE §8): a refused edit between them crossed a cell's
+ * or in a cell and outside its table (LANGUAGE_12 §8): a refused edit between them crossed a cell's
  * edge. A cell is a written `\cell(…){…}`, or a bare cell, the part of its row between `|`s.
  * Inspected only for a refusal; bounded by the tree's depth and a binary search per level. */
 litryn_result litryn_authored_cell_boundary(const litryn_authored_result *result,
@@ -446,11 +466,6 @@ litryn_result
 litryn_authored_format_range_paragraph(const litryn_authored_format_range *range, size_t index,
                                        const litryn_authored_formatted_text **out_context,
                                        size_t *out_start, size_t *out_end);
-/* Whether a paragraph of the range holds an atom of its flow (an inline object, a note's mark,
- * a \\ref's label, inline maths), as only a windowed projection reads one. */
-litryn_result litryn_authored_format_range_atoms(const litryn_authored_format_range *range,
-                                                 bool *out_atoms,
-                                                 litryn_authored_edit_measurement *work);
 /* One shared ON/OFF implementation; source validation is independent of the
  * optional action's whole-Paragraph Unicode endpoint policy. */
 litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
@@ -481,15 +496,6 @@ litryn_result litryn_authored_named_style_range_plan(
 litryn_result litryn_authored_paragraph_style_range_create(
     litryn_allocator, const litryn_authored_text_edit_request *, litryn_authored_handle last_text,
     litryn_authored_content_scope, litryn_authored_handle style, litryn_authored_format_range **,
-    litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
-
-/* As above for a composition change: the paragraph's own scope may also be a heading's call,
- * and a scope with options other than its style is admitted; the composition planner writes the
- * field among the scope's own options (litryn_authored_paragraph_header_range_plan). The
- * paragraph-style planner refuses such a range. */
-litryn_result litryn_authored_paragraph_composition_range_create(
-    litryn_allocator, const litryn_authored_text_edit_request *, litryn_authored_handle last_text,
-    litryn_authored_content_scope, litryn_authored_handle scope, litryn_authored_format_range **,
     litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
 
 /* Apply a single explicit paragraph scope around one fully selected, proved
@@ -557,6 +563,60 @@ litryn_result litryn_authored_range_paragraph_break_plan(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
+/* Collapsed discovery only: resolve one entire grapheme in the same checked
+ * Paragraph projection. The returned context BORROWS current->projection; it
+ * transfers no ownership and must not be destroyed separately. Range endpoint
+ * permission is unchanged. Errors/refusals preserve context and Text outputs. */
+litryn_result litryn_authored_formatted_deletion_owner(
+    const litryn_authored_formatted_text *current, size_t start, size_t end,
+    litryn_authored_formatted_text *out_context, litryn_authored_handle *out_text,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Payload-free forced inline break in a direct ordinary sole-Text Paragraph.
+ * Both sides of a visible same-Text ordinary separator preserve its unit through
+ * explicit spelling. Complex hidden-formatting insertion remains unsupported. */
+litryn_result litryn_authored_line_break_plan_create(
+    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+typedef enum litryn_authored_delete_kind
+{
+    LITRYN_AUTHORED_DELETE_GRAPHEME = 0,
+    LITRYN_AUTHORED_DELETE_SELECTION
+} litryn_authored_delete_kind;
+
+/* Wraps existing empty replacement and finalizes BOTH collapsed affinities before
+ * publication. Coordinate is the planner's encoded retained-prefix seam, never
+ * an offset guessed by the editing layer. no_op retains the supplied caret.
+ * GRAPHEME requires authentic collapsed discovery; SELECTION requires authentic
+ * range validation and survivor checking on the same current domain. SELECTION
+ * cannot use no-op routes. Both may mark the same finalized ordinary DELETE
+ * evidence; certification still requires canonical one-owner correspondence.
+ * HardBreak and fixed-format content use the same structural publication proof;
+ * clearing and wider canonical regions remain separate. */
+litryn_result litryn_authored_delete_plan_create(
+    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
+    litryn_authored_delete_kind kind, bool no_op, bool retained_prefix,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Requires authentic same-leaf Unicode discovery or range validation and survivor
+ * checking over the acquired whole Paragraph projection. Borrows the current
+ * source/result and owner/Text association. Owns component plans until final
+ * staging and measurement merging succeed; failures destroy them. A successful
+ * populated-Paragraph plan may carry common DELETE evidence, never projection
+ * pointers. The caller owns the returned plan; clearing stays separate. */
+litryn_result litryn_authored_formatted_delete_stage(
+    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
+    bool retained_prefix, litryn_authored_text_edit_plan **out_plan,
+    litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
 /* Complete visible Paragraph clearing has endpoint evidence, not a same-Text
  * source selection. Borrow all associated snapshots through this call. The core
  * independently validates canonical ownership/coverage and chooses the envelope.
@@ -573,6 +633,23 @@ typedef struct litryn_authored_paragraph_clear_request
     litryn_authored_handle paragraph;
     litryn_authored_edit_caret endpoints[2];
 } litryn_authored_paragraph_clear_request;
+
+litryn_result litryn_authored_paragraph_clear_all_stage(
+    litryn_allocator allocator, const litryn_authored_paragraph_clear_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
+
+/* Ordinary Paragraph to marker staging. Caller supplies the complete visible
+ * selection of its sole supported leaf (direct or fixed-format), certified by
+ * authentic whole-domain Unicode discovery or range validation.
+ * Revalidates ownership/extent and source boundaries, without segmenting or granting
+ * cross-owner clearing. Requires NULL/zero payload. */
+litryn_result litryn_authored_paragraph_clear_stage(
+    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement);
 
 /* Structural staging only: the editing adapter must validate each returned
  * non-null Text through outward Unicode discovery before publishing this plan.

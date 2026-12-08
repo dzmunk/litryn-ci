@@ -1,192 +1,236 @@
-// What the owners not yet moved to components read (ui.ts, publishing.ts, dependencies.ts and the
-// panels they create): a view over the core services and the root that `main.ts` composes. A
-// member reads its owner's state at the moment it is read; only the active pane and the next
-// document's caret are written through it.
-import type { EditorView } from '@codemirror/view';
-import type { Registry } from './commands/registry';
-import type { FilesService } from './core/files';
-import type { PublicationService } from './core/publication';
-import type { QueriesService } from './core/queries';
-import type { SessionService } from './core/session';
-import type { SourceService } from './core/source';
-import type { StageTiming } from './core/stage_timing';
-import type { VisualInputService } from './core/visual_input';
-import type { Events } from './state/events';
-import type { EditorState, ObjectSubject, WorkspaceState } from './state/slices';
-import type { Store } from './state/store';
-
-export type { Intent } from './core/session_state';
-
-/** The elements the root hands over. */
-export interface Hosts {
-    /** The editor's root element. */
-    readonly root: HTMLElement;
-    readonly source: HTMLElement;
-    readonly preview: HTMLIFrameElement;
-    /** The offer a problem's mark makes on the page (ui/canvas/problem_popover.ts). */
-    readonly problemOffer: HTMLElement;
-    readonly name: HTMLInputElement;
-    readonly openFile: HTMLInputElement;
-    readonly extractSource: HTMLElement;
-    /** Local recovery's panel slot, in a tab whose page the browser owns. */
-    readonly recovery: HTMLElement | null;
-}
-
-/** The root's own parts the owners read. */
-export interface RootPorts {
-    readonly store: Store<EditorState>;
-    readonly events: Events;
-    readonly commands: Registry;
-    readonly hosts: Hosts;
-    readonly stageTiming: StageTiming;
-    readonly menus: { readonly isOpen: boolean; close(): void };
-    /** Copies the session's facts into the store. */
-    mirror(): void;
-    showObject(object: ObjectSubject | null, chosen?: boolean): void;
-    /** Whether the page's text holds a caret or a range. */
-    showCaret(present: boolean): void;
-    /** The page Properties shows, by its id; `chosen` makes it the subject. */
-    showPage(id: string, chosen?: boolean): void;
-    showView(view: Partial<Pick<WorkspaceState, 'sourcePane' | 'zoom' | 'fitWidth'>>): void;
-    /** A document New made takes its caret on its first adoption. */
-    newDocumentCaret: boolean;
-}
-
-const SESSION = [
-    'current',
-    'busy',
-    'disconnected',
-    'pending',
-    'pendingBytes',
-    'wantedRender',
-    'renderSchedule',
-    'querying',
-    'trustWaiting',
-    'command',
-    'sourceBarrier',
-    'changePublishing',
-    'selectStory',
-    'supplyLibrary',
-    'readLibrary',
-    'queryLibraries',
-    'licenseEmbedding',
-    'queryCommandSchema',
-    'queryComposition',
-    'queryExplanation',
-    'queryOutline',
-    'queryProof',
-    'querySourceAt',
-    'queryTypography',
-] as const;
-const PUBLICATION = [
-    'frame',
-    'preparedFrame',
-    'installation',
-    'installationUrl',
-    'installedUrl',
-    'draining',
-    'upToDate',
-] as const;
-const ROOT = [
-    'store',
-    'events',
-    'commands',
-    'hosts',
-    'stageTiming',
-    'menus',
-    'mirror',
-    'showObject',
-    'showCaret',
-    'showPage',
-    'showView',
-] as const;
-
-/** The owners' own members another owner reads. */
-interface OwnerPorts {
-    /** The pane that has the keyboard: 'source' or 'document'. */
+import type { NativeInputSink } from './native_bridge';
+import { StreamLanguage } from '@codemirror/language';
+import type { AnnotationType, StateEffectType } from '@codemirror/state';
+import { ChangeSet, EditorState, StateField } from '@codemirror/state';
+import type { DecorationSet } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
+import type { NativePreview } from './native_bridge';
+import type {
+    CompositionState,
+    FormatInfo,
+    Problem,
+    Snapshot,
+    SourceChange,
+    PublishingChange,
+} from './protocol';
+import { type PublicationTransfer } from './publication';
+import { RenderSchedule } from './render_schedule';
+import { VisualContinuation } from './visual_continuation';
+export type Intent = {
+    queuedAt: number;
+    changes: SourceChange[];
+    set: ChangeSet;
+    bytes: number;
+    group: string;
+};
+export interface EditorPorts {
+    readonly refreshPublishing: () => void;
+    readonly queryRecoveryFiles: (document: string, revision: string) => Promise<Snapshot>;
+    readonly captureProject: (
+        document: string,
+        revision: string,
+        snapshot: string,
+    ) => Promise<Snapshot>;
+    readonly queryTypography: (
+        request: { style: string } | { target: string[] },
+        document: string,
+        revision: string,
+    ) => Promise<Snapshot>;
+    readonly queryPublishing: () => Promise<Snapshot>;
+    readonly queryCommandSchema: () => Promise<Snapshot>;
+    readonly queryOutline: (document: string, revision: string) => Promise<Snapshot>;
+    readonly queryExplanation: (
+        target: string[] | null,
+        document: string,
+        revision: string,
+        publication: string,
+    ) => Promise<Snapshot>;
+    readonly querySourceAt: (
+        target: string[],
+        component: boolean,
+        document: string,
+        revision: string,
+    ) => Promise<Snapshot>;
+    readonly queryLibraries: () => Promise<string>;
+    readonly readLibrary: (path: string) => Promise<Uint8Array>;
+    readonly supplyLibrary: (path: string, bytes: string) => Promise<void>;
+    readonly openDependencies: () => void;
+    readonly queryProof: (
+        request: import('./protocol').ProofRequest,
+        document: string,
+        revision: string,
+        publication: string,
+    ) => Promise<Snapshot>;
+    readonly changePublishing: (
+        intention: PublishingChange,
+        document: string,
+        revision: string,
+    ) => Promise<void>;
+    readonly selectStory: (
+        story: string | null,
+        document: string,
+        revision: string,
+    ) => Promise<void>;
+    readonly checkpoint: (snapshot: Snapshot) => void;
+    readonly problemUpdate: StateEffectType<Problem[]>;
+    readonly problemNames: Record<number, string>;
+    readonly problemName: (p: Problem) => string;
+    readonly sourceProblems: StateField<DecorationSet>;
+    readonly remote: AnnotationType<boolean>;
+    frame: HTMLIFrameElement;
+    preparedFrame: HTMLIFrameElement | null;
+    installation: AbortController | null;
+    installationUrl: string;
+    installedUrl: string;
+    installationTask: Promise<void>;
+    readonly draining: boolean; // A detached obsolete transfer is still settling.
+    readonly page: string;
+    readonly writer: string;
+    current: Snapshot | null;
+    view: EditorView;
+    busy: boolean;
+    disconnected: boolean;
     activePane: string;
-    /** Opens or closes the source pane. The keyboard goes to the pane in use, or to the source
-     * (`'source'`), or stays (`false`). */
-    showSource(open: boolean, focus?: boolean | 'source'): void;
-    refreshPublishing(): void;
-}
-
-export interface EditorPorts
-    extends Pick<SessionService, (typeof SESSION)[number]>,
-        Pick<PublicationService, (typeof PUBLICATION)[number]>,
-        Pick<FilesService, 'bytes' | 'download' | 'replaceDocument'>,
-        Pick<RootPorts, (typeof ROOT)[number] | 'newDocumentCaret'>,
-        OwnerPorts {
-    readonly view: EditorView;
-    readonly sourceComposition: boolean;
-    readonly continuation: VisualInputService['continuation'];
-    readonly continuationReason: string;
-    /** Reads the publishing graph into the `model` slice and returns the reading. */
-    readPublishing: QueriesService['publishing'];
-    readComposition: QueriesService['composition'];
-    interruptContinuation(reason: string, uncertain?: string): void;
-    selectionKey(): string;
-    /** Gives Source the keyboard as the editor's own focus: its caret does not become the
-     * subject, as a caret the person places does. */
-    focusSource(): void;
-}
-
-/** The root, the services (each read when used, so they may be created after the view) and the
- * owners' members another owner reads. */
-interface PortParts {
-    readonly root: RootPorts;
-    readonly services: {
-        readonly session: SessionService;
-        readonly source: SourceService;
-        readonly publication: PublicationService;
-        readonly input: VisualInputService;
-        readonly files: FilesService;
-        readonly queries: QueriesService;
+    pending: Intent[];
+    pendingBytes: number;
+    // A document just made by New takes its initial caret on its first adoption.
+    newDocumentCaret?: boolean;
+    wantedRender: boolean;
+    readonly renderSchedule: RenderSchedule;
+    sourceBoundary: number;
+    inFlightSource: Intent | null;
+    sourceComposition: boolean;
+    compositionDraft: ChangeSet | null;
+    compositionStart: EditorState | null;
+    sourceCompositionDispose: () => void;
+    readonly queryWaiters: (() => void)[];
+    querying: boolean;
+    formatKey: string;
+    formats: FormatInfo[];
+    zoom: number;
+    fitWidth: boolean;
+    saving: boolean;
+    progressShow: number;
+    progressHide: number;
+    readonly barrierWaiters: (() => void)[];
+    readonly historyWaiting: number;
+    readonly continuation: VisualContinuation;
+    continuationReason: string;
+    adoptingFrame: boolean;
+    continuationSink: HTMLElement & { value?: string; editContext?: any };
+    readonly reuseStatistics: (p: NativePreview | undefined) => {
+        version: number;
+        hits: number;
+        misses: number;
+        keyBytes: number;
+        comparisonBytes: number;
+        probes: number;
+        avoidedSearch: {
+            candidates: number;
+            states: number;
+            edges: number;
+            materializations: number;
+        };
+    } | null;
+    readonly stageTiming: {
+        publication?: {
+            document: string;
+            revision: string;
+            publication: string;
+            generation?: string;
+            phase: string;
+            error?: string;
+        };
+        command?: {
+            document: string;
+            revision: string;
+            kind: unknown;
+            cpuUs: number;
+            roundTripMs: number;
+        };
+        render?: { document: string; revision: string; roundTripMs: number };
+        sourceQueueWaitMs?: number;
+        frame?: {
+            document: string;
+            revision: string;
+            publication: string;
+            readinessMs: number;
+            transfer?: PublicationTransfer;
+            planReuse?: ReturnType<EditorPorts['reuseStatistics']>;
+            paint?: {
+                pages: number;
+                reusedPages: number;
+                parsedPages: number;
+                reusedOutlines: number;
+            };
+            readerMarks: { name: string; ms: number }[];
+        };
     };
-    readonly owners: OwnerPorts;
-}
-
-/** Reads (and for `writable`, writes) each named member on its owner when it is used. */
-function forward(
-    target: object,
-    from: () => object,
-    names: readonly string[],
-    writable = false,
-): void {
-    const owner = () => from() as Record<string, unknown>;
-    for (const name of names)
-        Object.defineProperty(target, name, {
-            get: () => owner()[name],
-            ...(writable ? { set: (value: unknown) => (owner()[name] = value) } : {}),
-            enumerable: true,
-        });
-}
-
-export function editorPorts({ root, services: parts, owners }: PortParts): EditorPorts {
-    const ports = {
-        selectionKey: () => parts.input.selectionKey(),
-        interruptContinuation: (reason: string, uncertain?: string) =>
-            parts.input.interrupt(reason, uncertain),
-        readPublishing: () => parts.queries.publishing(),
-        readComposition: () => parts.queries.composition(),
-        focusSource: () => parts.source.focus(),
-        bytes: (value: string) => parts.files.bytes(value),
-        download: (bytes: Uint8Array, name: string) => parts.files.download(bytes, name),
-        replaceDocument: (route: string, extra?: Record<string, unknown>) =>
-            parts.files.replaceDocument(route, extra),
-        showSource: (open: boolean, focus?: boolean | 'source') => owners.showSource(open, focus),
-        refreshPublishing: () => owners.refreshPublishing(),
-    };
-    forward(ports, () => parts.session, SESSION);
-    forward(ports, () => parts.publication, PUBLICATION);
-    forward(ports, () => root, ROOT);
-    forward(ports, () => root, ['newDocumentCaret'], true);
-    forward(ports, () => owners, ['activePane'], true);
-    forward(ports, () => parts.source, ['view']);
-    Object.defineProperties(ports, {
-        sourceComposition: { get: () => parts.source.composing, enumerable: true },
-        continuation: { get: () => parts.input.continuation, enumerable: true },
-        continuationReason: { get: () => parts.input.reason, enumerable: true },
-    });
-    return ports as unknown as EditorPorts;
+    readonly message: (text: string) => void;
+    readonly post: (route: string, body: Record<string, unknown>) => Promise<Snapshot>;
+    readonly discardFrame: (target: HTMLIFrameElement) => void;
+    readonly cancelInstallation: () => void;
+    readonly retire: (keepPaint?: boolean) => void;
+    readonly upToDate: () => boolean;
+    readonly progress: (updating: boolean) => void;
+    readonly statusText: (id: string, value: string) => void;
+    readonly status: () => void;
+    readonly nextPageCount: () => number;
+    readonly sourcePosition: () => void;
+    readonly adopt: (
+        next: Snapshot,
+        replaceSource?: boolean,
+        sourceAcknowledgement?: boolean,
+    ) => void;
+    readonly queueSource: (changes: ChangeSet, group?: string) => void;
+    readonly sourceChanges: (changes: ChangeSet) => { items: SourceChange[]; bytes: number };
+    readonly scheduleRender: (immediate?: boolean) => void;
+    readonly pump: () => Promise<void>;
+    readonly command: (kind: string, extra?: Record<string, unknown>) => Promise<Snapshot | null>;
+    readonly litrynSyntax: StreamLanguage<unknown>;
+    readonly makeState: (text: string) => EditorState;
+    readonly installSourceComposition: () => void;
+    readonly focusEditor: (pane?: string) => void;
+    readonly mode: (value: string, focus?: boolean) => void;
+    readonly applyZoom: (target?: HTMLIFrameElement, keepCaret?: boolean) => void;
+    readonly frameResize: ResizeObserver;
+    readonly prepareFrame: (url: string) => void;
+    readonly prepareInstallation: (url: string) => void;
+    readonly interruptContinuation: (reason: string, uncertain?: string) => void;
+    readonly installContinuationSink: () => void;
+    readonly continueVisual: () => Promise<void>;
+    readonly selectionCommand: () => {
+        visual: boolean;
+        target: string[];
+        from: number;
+        to: number;
+    } | null;
+    readonly selectionKey: () => string;
+    readonly refreshFormats: () => Promise<void>;
+    // The refusal it showed, or null when the document was replaced or nothing was asked.
+    readonly replaceDocument: (
+        route: string,
+        extra?: Record<string, unknown>,
+    ) => Promise<Snapshot | null>;
+    readonly bytes: (value: string) => Uint8Array<ArrayBuffer>;
+    readonly download: (bytes: Uint8Array, name: string) => void;
+    readonly recovery: () => void;
+    readonly sourceBarrier: () => Promise<void>;
+    renaming: boolean;
+    readonly renameDocument: (value: string) => Promise<void>;
+    readonly filenameInput: HTMLInputElement;
+    readonly save: (downloadOnly?: boolean, project?: boolean) => Promise<void>;
+    readonly showLineFacts: () => void;
+    typographyKey: string;
+    typographyState: CompositionState | null;
+    readonly positionTypography: () => void;
+    readonly refreshTypography: () => Promise<void>;
+    readonly beginTypographyAction: () => (text: string) => void;
+    readonly dispatch: (name: string) => Promise<void>;
+    pointerZoom: boolean;
+    readonly splitter: HTMLElement;
+    split: number;
+    readonly setSplit: (value: number) => void;
+    readonly shortcut: (event: KeyboardEvent) => boolean;
+    readonly connect: (takeover?: boolean) => Promise<void>;
 }

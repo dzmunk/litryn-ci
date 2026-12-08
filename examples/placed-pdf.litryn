@@ -5,14 +5,7 @@
 
 \style(note, font-size: 10pt, leading: 13pt, space-after: 4pt)
 
-\page(sheet, width: 8.5in, height: 11in){
- \image("resources/leaflet.pdf", x: 1in, y: 1in,
-   sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
- \image("resources/leaflet.pdf", x: 1in, y: 4in, pdf-page: 2, width: 3in,
-   sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
- \image("resources/leaflet-cover.pdf", x: 5.75in, y: 1in, height: 3in,
-   sha256: "89a11b39f70810219c92e822a7a1d8a0d615683aeeb25b3fb7c914fd8d0fd0ce")
- \frame(text, x: 1in, y: 6.5in, width: 6.5in, height: 3.5in, text-style: note){
+\story(notes, through: [text]){\block(note){
 The leaflet's front page, above, is placed at its natural size, its crop box of 288 by 180 points:
 4in by 2.5in. Below it the back page, pdf-page: 2, placed 3in wide. On the right the cover, a
 page turned a quarter by its file and cropped, placed 3in high: the turn and the crop are the
@@ -21,5 +14,14 @@ page's own, and it stands as it is shown.
 The preview draws each page's box with its file and page, since no PDF is rendered here; export
 the PDF to see the pages. A PDF that is encrypted, damaged, has annotations or layers on the page,
 or uses a font it does not embed, is refused where the image names it.
-}
+}}
+
+\page(sheet, width: 8.5in, height: 11in){
+ \image("resources/leaflet.pdf", x: 1in, y: 1in,
+   sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
+ \image("resources/leaflet.pdf", x: 1in, y: 4in, pdf-page: 2, width: 3in,
+   sha256: "98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00")
+ \image("resources/leaflet-cover.pdf", x: 5.75in, y: 1in, height: 3in,
+   sha256: "89a11b39f70810219c92e822a7a1d8a0d615683aeeb25b3fb7c914fd8d0fd0ce")
+ \frame(text, x: 1in, y: 6.5in, width: 6.5in, height: 3.5in)
 }

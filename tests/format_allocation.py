@@ -32,7 +32,9 @@ if platform.system() != "Linux" or platform.libc_ver()[0] != "glibc":
 build, out = a.build.resolve(), a.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 commands = json.loads((build / "compile_commands.json").read_text())
-entry = next(c for c in commands if Path(c["file"]).resolve() == repo / "tests/test_forward_edit.c")
+entry = next(
+    c for c in commands if Path(c["file"]).resolve() == repo / "tests/test_editor_action.c"
+)
 args = entry.get("arguments") or shlex.split(entry["command"])
 if any("sanitize" in arg for arg in args):
     raise SystemExit(
@@ -77,9 +79,9 @@ void litryn_test_allocation_begin(void);
 void litryn_test_allocation_end(void);
 #define LITRYN_TEST_FORMAT_BEGIN() litryn_test_allocation_begin()
 #define LITRYN_TEST_FORMAT_END() litryn_test_allocation_end()
-int litryn_test_forward_main(int argc, char **argv);
-#define main litryn_test_forward_main
-#include "test_forward_edit.c"
+int litryn_test_action_main(int argc, char **argv);
+#define main litryn_test_action_main
+#include "test_editor_action.c"
 #undef main
 """
     + sorter
@@ -93,7 +95,7 @@ static bool order_cases(size_t samples)
 {
     const size_t counts[] = {0, 1, 2, 3, 32, 64, 128, 1024};
     litryn_authored_plan_edit records[1024];
-    for (size_t c = 0; c < sizeof(counts) / sizeof(*counts); ++c)
+    for (size_t c = 0; c < COUNT(counts); ++c)
         for (size_t shape = 0; shape < 4; ++shape)
             for (size_t sample = 0; sample < samples; ++sample)
             {
@@ -135,7 +137,7 @@ int main(int argc, char **argv)
         litryn_authored_plan_edit records[1024];
         const size_t counts[] = {32, 64, 128, 1024};
         printf("control record_bytes=%zu\n", sizeof(records[0]));
-        for (size_t c = 0; c < sizeof(counts) / sizeof(*counts); ++c)
+        for (size_t c = 0; c < COUNT(counts); ++c)
         {
             for (size_t i = 0; i < counts[c]; ++i)
                 records[i] = (litryn_authored_plan_edit){.start = i};
@@ -160,13 +162,13 @@ compile_args[compile_args.index("-c") + 1] = str(driver)
 compile_args[compile_args.index("-o") + 1] = str(obj)
 compile_args += ["-I" + str(repo / "tests"), "-I" + str(repo / "src")]
 subprocess.run(compile_args, cwd=entry["directory"], check=True)
-link = shlex.split((build / "CMakeFiles/litryn_forward_edit_tests.dir/link.txt").read_text())
+link = shlex.split((build / "CMakeFiles/litryn_editor_action_tests.dir/link.txt").read_text())
 link = [x for x in link if not x.startswith("-Wl,--dependency-file=")]
-old = next(x for x in link if x.endswith("/test_forward_edit.c.o"))
+old = next(x for x in link if x.endswith("/test_editor_action.c.o"))
 link[link.index(old)] = str(obj)
 exe = out / "witness"
 link[link.index("-o") + 1] = str(exe)
-link.insert(next(i for i, x in enumerate(link) if x.startswith("liblitryn")), str(observer))
+link.insert(link.index("liblitryn_editing.a"), str(observer))
 subprocess.run(link, cwd=build, check=True)
 control = subprocess.check_output([str(exe), "control"], text=True)
 (out / "control.log").write_text(control)
@@ -182,7 +184,7 @@ for count in [32, 64, 512]:
     result = subprocess.check_output([str(exe), str(count), str(a.samples)], text=True)
     (out / f"planning-{count}.log").write_text(result)
     observed = traffic(result)
-    assert len(observed) == 4 * a.samples
+    assert len(observed) == 8 * a.samples
     assert (
         all(c > 0 for c, _, _ in observed)
         if a.expect_escape

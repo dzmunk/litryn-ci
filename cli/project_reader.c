@@ -14,11 +14,10 @@ typedef struct reader
     litryn_project_report *report;
 } reader;
 
-/* One manifest descriptor: path, sha256 and size, optionally a library's source path, and a
- * release face's family and version. */
+/* One manifest descriptor: path, sha256 and size, optionally a library's source path. */
 typedef struct descriptor
 {
-    char path[96], source[LITRYN_PUBLISHING_PATH_BYTES], family[65], version[65];
+    char path[96], source[LITRYN_PUBLISHING_PATH_BYTES];
     unsigned char digest[32];
     size_t size;
 } descriptor;
@@ -200,10 +199,8 @@ static bool path_allowed(const char *path)
            digest_path(path, "assets/", ".jpeg") || digest_path(path, "assets/", ".tif") ||
            digest_path(path, "assets/", ".tiff") || digest_path(path, "assets/", ".pdf") ||
            digest_path(path, "assets/", ".svg") || digest_path(path, "assets/", ".ttf") ||
-           digest_path(path, "assets/", ".otf") || digest_path(path, "assets/", ".ttc") ||
-           digest_path(path, "assets/", ".otc") || digest_path(path, "assets/", ".icc") ||
-           digest_path(path, "assets/", ".icm") || digest_path(path, "catalogue/", ".ttf") ||
-           digest_path(path, "catalogue/", ".otf");
+           digest_path(path, "assets/", ".otf") || digest_path(path, "assets/", ".icc") ||
+           digest_path(path, "assets/", ".icm");
 }
 
 static litryn_project_entry *find_entry(const litryn_project *p, const char *path)
@@ -248,8 +245,7 @@ static litryn_result read_transfer(reader *r, const unsigned char *bytes, size_t
             }
             return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
         }
-        /* Grown as entries are read, before anything points into them (DEVELOPMENT "No artificial
-         * limits"). */
+        /* Grown as entries are read, before anything points into them (ROADMAP D11). */
         if (p->entry_count == p->entry_capacity)
         {
             if (p->entry_capacity > SIZE_MAX / 2 / sizeof(*p->entries))
@@ -310,8 +306,7 @@ static litryn_result read_transfer(reader *r, const unsigned char *bytes, size_t
     }
 }
 
-static bool read_descriptor(cursor *c, const char *indent, bool library, bool release,
-                            descriptor *out)
+static bool read_descriptor(cursor *c, const char *indent, bool library, descriptor *out)
 {
     char line[64];
     char hex[65];
@@ -334,20 +329,6 @@ static bool read_descriptor(cursor *c, const char *indent, bool library, bool re
     {
         (void)snprintf(line, sizeof(line), ",\n%s  \"source\": ", indent);
         if (!literal(c, line) || !text_into(c, out->source, sizeof(out->source)))
-        {
-            return false;
-        }
-    }
-    if (release)
-    {
-        (void)snprintf(line, sizeof(line), ",\n%s  \"family\": ", indent);
-        if (!literal(c, line) || !text_into(c, out->family, sizeof(out->family)) || !out->family[0])
-        {
-            return false;
-        }
-        (void)snprintf(line, sizeof(line), ",\n%s  \"version\": ", indent);
-        if (!literal(c, line) || !text_into(c, out->version, sizeof(out->version)) ||
-            !out->version[0])
         {
             return false;
         }
@@ -382,38 +363,6 @@ static litryn_result admit(reader *r, const descriptor *d, bool seen[],
     return LITRYN_OK;
 }
 
-/* A release face's path: its family's directory (lowercase letters, digits and hyphens) and a file
- * name, a `.ttf` or `.otf`. */
-static bool release_path_valid(const char *path)
-{
-    const char *slash = strchr(path, '/');
-    if (!slash || slash == path)
-    {
-        return false;
-    }
-    for (const char *c = path; c < slash; ++c)
-    {
-        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-'))
-        {
-            return false;
-        }
-    }
-    const size_t n = strlen(slash + 1);
-    if (n < 5 || (strcmp(slash + n - 3, ".ttf") && strcmp(slash + n - 3, ".otf")))
-    {
-        return false;
-    }
-    for (const char *c = slash + 1; *c; ++c)
-    {
-        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
-              *c == '.' || *c == '_' || *c == '-'))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* The extension an asset entry keeps: the one its source path has. */
 static const char *asset_suffix(const char *source)
 {
@@ -423,8 +372,7 @@ static const char *asset_suffix(const char *source)
 
 static litryn_result read_group(reader *r, cursor *c, const char *key, const char *prefix,
                                 const char *suffix, size_t limit, bool library, bool asset,
-                                bool release, bool seen[], const litryn_project_entry **items,
-                                size_t *count)
+                                bool seen[], const litryn_project_entry **items, size_t *count)
 {
     static const char malformed[] = "project.json is not canonical";
     char line[64];
@@ -446,8 +394,7 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
     for (;;)
     {
         descriptor d = {0};
-        if (!literal(c, "    ") ||
-            !read_descriptor(c, "    ", library || asset || release, release, &d))
+        if (!literal(c, "    ") || !read_descriptor(c, "    ", library || asset, &d))
         {
             return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
         }
@@ -462,7 +409,7 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
         }
         char expected[96];
         (void)snprintf(expected, sizeof(expected), "%s%s%s", prefix, hex,
-                       asset || release ? asset_suffix(d.source) : suffix);
+                       asset ? asset_suffix(d.source) : suffix);
         if (strcmp(expected, d.path) || !d.size || strcmp(previous, d.path) >= 0)
         {
             return refuse(r, LITRYN_PROJECT_MALFORMED, "unordered or mismatched project entry",
@@ -475,27 +422,7 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
         {
             return s;
         }
-        if (release)
-        {
-            litryn_project *p = r->project;
-            if (!release_path_valid(d.source))
-            {
-                return refuse(r, LITRYN_PROJECT_MALFORMED, "invalid release face path", d.source);
-            }
-            for (size_t i = 0; i < p->catalogue_count; ++i)
-            {
-                if (!strcmp(p->catalogue[i].path, d.source))
-                {
-                    return refuse(r, LITRYN_PROJECT_MALFORMED, "duplicate release face", d.source);
-                }
-            }
-            litryn_project_release *face = &p->catalogue[p->catalogue_count++];
-            memcpy(face->path, d.source, strlen(d.source) + 1);
-            memcpy(face->family, d.family, strlen(d.family) + 1);
-            memcpy(face->version, d.version, strlen(d.version) + 1);
-            face->entry = e;
-        }
-        else if (asset)
+        if (asset)
         {
             litryn_project *p = r->project;
             const unsigned char *named = (const unsigned char *)d.source;
@@ -645,11 +572,6 @@ static litryn_result read_manifest(reader *r)
     }
     if (s == LITRYN_OK)
     {
-        s = litryn_allocate(p->allocator, p->entry_count * sizeof(*p->catalogue),
-                            _Alignof(litryn_project_release), (void **)&p->catalogue);
-    }
-    if (s == LITRYN_OK)
-    {
         s = read_manifest_seen(r, seen);
     }
     if (seen)
@@ -674,7 +596,7 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
     {
         return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
-    if (!literal(&c, "  \"version\": 5,\n"))
+    if (!literal(&c, "  \"version\": 4,\n"))
     {
         return refuse(r, LITRYN_PROJECT_MALFORMED,
                       "this project version is not supported; keep source access and re-save it "
@@ -682,7 +604,7 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
                       NULL);
     }
     descriptor d = {0};
-    if (!literal(&c, "  \"source\": ") || !read_descriptor(&c, "  ", false, false, &d) ||
+    if (!literal(&c, "  \"source\": ") || !read_descriptor(&c, "  ", false, &d) ||
         strcmp(d.path, "source.litryn"))
     {
         return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
@@ -693,7 +615,7 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
         return s;
     }
     d = (descriptor){0};
-    if (!literal(&c, ",\n  \"profile\": ") || !read_descriptor(&c, "  ", false, false, &d) ||
+    if (!literal(&c, ",\n  \"profile\": ") || !read_descriptor(&c, "  ", false, &d) ||
         strcmp(d.path, "profile.json") || !literal(&c, ",\n"))
     {
         return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
@@ -704,32 +626,27 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
         return s;
     }
     const litryn_project_entry *fonts[LITRYN_PROJECT_FONT_FACES] = {NULL};
+    const litryn_project_entry *licenses[1] = {NULL};
     size_t font_count = 0;
-    s = read_group(r, &c, "fonts", "fonts/", ".ttf", LITRYN_PROJECT_FONT_FACES, false, false, false,
-                   seen, fonts, &font_count);
-    /* The default family's licence and each carried release face's family's, each once. */
+    size_t license_count = 0;
+    s = read_group(r, &c, "fonts", "fonts/", ".ttf", LITRYN_PROJECT_FONT_FACES, false, false, seen,
+                   fonts, &font_count);
     if (s == LITRYN_OK)
     {
-        s = literal(&c, ",\n") ? read_group(r, &c, "licenses", "licenses/", ".txt", p->entry_count,
-                                            false, false, false, seen, NULL, NULL)
+        s = literal(&c, ",\n") ? read_group(r, &c, "licenses", "licenses/", ".txt", 1, false, false,
+                                            seen, licenses, &license_count)
                                : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
     if (s == LITRYN_OK)
     {
         s = literal(&c, ",\n") ? read_group(r, &c, "libraries", "libraries/", ".litryn",
-                                            p->entry_count, true, false, false, seen, NULL, NULL)
+                                            p->entry_count, true, false, seen, NULL, NULL)
                                : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
     if (s == LITRYN_OK)
     {
         s = literal(&c, ",\n") ? read_group(r, &c, "assets", "assets/", "", p->entry_count, false,
-                                            true, false, seen, NULL, NULL)
-                               : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = literal(&c, ",\n") ? read_group(r, &c, "catalogue", "catalogue/", "", p->entry_count,
-                                            false, false, true, seen, NULL, NULL)
+                                            true, seen, NULL, NULL)
                                : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
     if (s != LITRYN_OK)
@@ -775,12 +692,6 @@ void litryn_project_destroy(litryn_project *p)
         litryn_deallocate(p->allocator, p->libraries, p->entry_count * sizeof(*p->libraries),
                           _Alignof(litryn_project_library));
         p->libraries = NULL;
-    }
-    if (p->catalogue)
-    {
-        litryn_deallocate(p->allocator, p->catalogue, p->entry_count * sizeof(*p->catalogue),
-                          _Alignof(litryn_project_release));
-        p->catalogue = NULL;
     }
 }
 

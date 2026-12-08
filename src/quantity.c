@@ -417,7 +417,7 @@ static litryn_quantity_outcome binary(litryn_quantity a, litryn_quantity b,
         {
             b = negative(b);
         }
-        /* Only like kinds add (LANGUAGE §12): a length plus a percentage is a type error. */
+        /* Only like kinds add (LANGUAGE_12 §12): a length plus a percentage is a type error. */
         if (a.kind != b.kind)
         {
             return LITRYN_QUANTITY_TYPE_ERROR;
@@ -460,7 +460,7 @@ static litryn_quantity_outcome binary(litryn_quantity a, litryn_quantity b,
     }
     if (!divide && a.kind == LITRYN_QUANTITY_LENGTH && b.kind == LITRYN_QUANTITY_RATIO)
     {
-        /* A percentage times a length is a length (LANGUAGE §12): `50% * 10cm` is 5cm. */
+        /* A percentage times a length is a length (LANGUAGE_12 §12): `50% * 10cm` is 5cm. */
         out->kind = LITRYN_QUANTITY_LENGTH;
         return length_scale(a.as.length, b.as.ratio, false, &out->as.length);
     }
@@ -773,7 +773,7 @@ static litryn_quantity_outcome unit_named(const char *name, literal_unit *out)
 {
     static const char *const contextual[] = {"ex", "ch", "rem",  "lh",  "rlh",
                                              "vw", "vh", "vmin", "vmax"};
-    /* An angle in degrees (LANGUAGE §12): its own kind, which only an angle's field takes. */
+    /* An angle in degrees (LANGUAGE_12 §12): its own kind, which only an angle's field takes. */
     if (strcmp(name, "deg") == 0)
     {
         *out = (literal_unit){.numerator = 1, .denominator = 1, .kind = LITRYN_QUANTITY_ANGLE};
@@ -1066,7 +1066,7 @@ litryn_result litryn_quantity_evaluate_named(
                                                     source);
     if (status == LITRYN_ERROR_INVALID_ARGUMENT)
     {
-        /* An expression in an included file's bytes reads that file (LANGUAGE §7). */
+        /* An expression in an included file's bytes reads that file (LANGUAGE_12 §7). */
         source = litryn_authored_result_origin_source(authored, &result.origin, source_id, source);
         status = source ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1260,4 +1260,83 @@ litryn_result litryn_quantity_evaluate_named(
         *out = result;
     }
     return status;
+}
+
+litryn_result litryn_authored_color(litryn_allocator allocator, const litryn_source *source,
+                                    litryn_source_id id, const litryn_authored_result *authored,
+                                    litryn_authored_handle value, litryn_flow_budget *budget,
+                                    litryn_u32 *out, bool *valid)
+{
+    *valid = false;
+    litryn_authored_node_info n;
+    litryn_result status = litryn_authored_result_node(authored, value, &n);
+    if (status != LITRYN_OK || n.kind != LITRYN_AUTHORED_RECORD || n.flags || n.entry_count != 3)
+    {
+        return status;
+    }
+    litryn_u32 channels[3] = {0};
+    unsigned seen = 0;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_authored_entry field;
+        litryn_authored_entry bound;
+        litryn_authored_name name;
+        size_t segments = 0;
+        litryn_authored_origin origin;
+        char letter[2] = {0};
+        status = litryn_authored_result_entry(authored, value, i, &field);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_name(authored, field.target, &name);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_name_segment_count(authored, name, &segments);
+        }
+        if (status != LITRYN_OK || segments != 1)
+        {
+            return status;
+        }
+        status = litryn_authored_result_name_segment(authored, name, 0, &origin);
+        if (status != LITRYN_OK || origin.length != 1)
+        {
+            return status;
+        }
+        status = litryn_authored_result_copy_origin(authored, &origin, id, source, letter);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        const size_t channel = letter[0] == 'r'   ? 0u
+                               : letter[0] == 'g' ? 1u
+                               : letter[0] == 'b' ? 2u
+                                                  : 3u;
+        if (channel == 3 || (seen & (1u << channel)))
+        {
+            return LITRYN_OK;
+        }
+        seen |= 1u << channel;
+        status = litryn_authored_result_entry(authored, field.target, 0, &bound);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        litryn_quantity_evaluation q;
+        status =
+            litryn_quantity_evaluate(allocator, source, id, authored, bound.target, budget, &q);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (q.outcome != LITRYN_QUANTITY_EVALUATED || q.value.kind != LITRYN_QUANTITY_SCALAR ||
+            q.value.as.scalar.negative || q.value.as.scalar.denominator != 1 ||
+            q.value.as.scalar.numerator > 255)
+        {
+            return LITRYN_OK;
+        }
+        channels[channel] = (litryn_u32)q.value.as.scalar.numerator;
+    }
+    *out = UINT32_C(0x1000000) | channels[0] << 16 | channels[1] << 8 | channels[2];
+    *valid = true;
+    return LITRYN_OK;
 }

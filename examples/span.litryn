@@ -3,15 +3,15 @@
 -- new band of columns below it; a span at the top of a page is a title over its columns. span: 2
 -- spans two of the three columns, at the start edge, the rest of its band beside it empty. With
 -- column-balance the last band balances too.
-\style(headline, span: all, font-size: 22pt, leading: 26pt, space-after: 10pt)
+\style(basic, font-family: "Tinos", font-size: 9.5pt, leading: 12.5pt, space-after: 5pt)
+\style(title, span: all, font-size: 22pt, leading: 26pt, space-after: 10pt)
 \style(quote, span: all, font-size: 14pt, leading: 18pt, italic: true, space-before: 8pt,
   space-after: 10pt)
 \style(note, span: 2, font-size: 9.5pt, leading: 12.5pt, italic: true, space-after: 8pt)
-\document(font-size: 9.5pt, leading: 12.5pt, space-after: 5pt, size: a5,
-  margin: 15mm)
+\document(style: basic, size: a5, margin: 15mm)
 
 \paginate(article, columns: 3, gutter: 5mm, column-balance: true){
-\block(headline){The harbour at first light}
+\block(title){The harbour at first light}
 
 The harbour wakes before the town does. By five the first trawlers are nosing out past the
 breakwater, their lights still on, and the gulls that slept on the warehouse roofs lift off in

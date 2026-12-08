@@ -1,17 +1,17 @@
 -- Native split minima and keep chains. Zero/one admits unrestricted splits.
 
-\style(body, font-size: 12pt,
- leading: 16pt, space-before: 0pt, space-after: 0pt, orphans: 0, widows: 0, keep-with-next: 0)
+\style(body, font-size:12pt,
+ leading:16pt,space-before:0pt,space-after:0pt,orphans:0,widows:0,keep-with-next:false)
 
-\page(page, width: 8in, height: 10in){
-  \frame(first, x: 1in, y: 1in, width: 1in, height: 0.5in)
-  \frame(later, x: 2in, y: 2in, width: 4in, height: 2in)
-  \frame(chain-first, x: 1in, y: 5in, width: 1in, height: 0.5in)
-  \frame(chain-later, x: 2in, y: 6in, width: 4in, height: 2in)
+\page(page,width:8in,height:10in){
+  \frame(first,x:1in,y:1in,width:1in,height:0.5in)
+  \frame(later,x:2in,y:2in,width:4in,height:2in)
+  \frame(chain-first,x:1in,y:5in,width:1in,height:0.5in)
+  \frame(chain-later,x:2in,y:6in,width:4in,height:2in)
 }
 
-\story(split, through: [first, later]){\block(body, composer: line){One two three four five six seven eight.\newline{}B\newline{}C}}
-\story(chain, through: [chain-first, chain-later]){\block(body, composer: paragraph){A\newline{}B
+\story(split,through:[first,later]){\block(body,composer:line){One two three four five six seven eight.\newline{}B\newline{}C}}
+\story(chain,through:[chain-first,chain-later]){\block(body,composer:paragraph){A\newline{}B
 
 C}}
 

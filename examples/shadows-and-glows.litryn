@@ -5,14 +5,24 @@
 -- its edges. Each is computed once, in pixels, by the engine itself, so the preview and the PDF
 -- show the same effect; `blur: 0` is a hard edge, drawn as vector with no pixels at all.
 \style(note, font-size: 9pt, leading: 11pt)
-\style(headline, font-size: 14pt, leading: 17pt)
-\style(neon, font-size: 30pt, leading: 34pt, color: white,
-       text-stroke: (paint: (r: 255, g: 80, b: 170), width: 0.5pt))
+\style(title, font-size: 14pt, leading: 17pt)
+\style(neon, font-size: 30pt, leading: 34pt, color: white)
 \let(dusk: \linear-gradient([(r: 255, g: 150, b: 60), (r: 150, g: 70, b: 230)], angle: 90deg))
 
-\story(heading, through: [head], text-style: headline){Shadows, glows and feathers
-\group(width: 3mm, height: 3mm, alt: "A red dot"){\dot}}
-\artwork(dot){\ellipse(width: 3mm, height: 3mm, fill: (r: 220, g: 70, b: 50))}
+\story(heading, through: [head]){\block(title){Shadows, glows and feathers
+\group(width: 3mm, height: 3mm, alt: "A red dot"){\dot}}}
+\story(notes, through: [note]){\block(note){The card casts the default shadow. The photograph,
+turned, casts a softer one further away. The rose spot is feathered. The badge glows gold on
+the dark band, around its outline. Select a group in Layers to change its Shadow, Glow or
+Feather. The yellow tag's shadow has no blur: a hard edge, drawn as vector in CMYK ink. The arrow on the band glows
+along its stroke. The star's shadow is cast by its PNG's alpha. The word glows from its letters;
+each spark, one artwork used twice, from its own place. The heading's hard shadow is its letters'
+outlines again, drawn as vector, and the dot set in its text. The green leaf, turned, shows through
+a mask whose ellipse glows. The slanted ribbon under the word glows along its stroke in dusk, a
+gradient that spans the glow's pixels, and the chip \group(width: 3mm, height: 3mm, alt: "A chip"){\chip}
+set in this text casts its own shadow.}}
+\story(sign, through: [neon]){\block(neon){Glow}}
+\artwork(dot){\ellipse(x: 0in, y: 0in, width: 3mm, height: 3mm, fill: (r: 220, g: 70, b: 50))}
 \artwork(halo){
   \group(glow: (paint: white, blur: 2mm, opacity: 100%)){
     \ellipse(x: 0.3in, y: 0.12in, width: 0.6in, height: 0.3in, fill: white)
@@ -20,36 +30,36 @@
 }
 \artwork(chip){
   \group(shadow: (offset: (x: 0.5mm, y: 0.5mm), blur: 0.5mm, opacity: 90%)){
-    \rectangle(width: 3mm, height: 3mm, corner: 0.5mm, fill: (r: 70, g: 160, b: 220))
+    \rectangle(x: 0in, y: 0in, width: 3mm, height: 3mm, corner: 0.5mm, fill: (r: 70, g: 160, b: 220))
   }
 }
 \artwork(spark){
   \group(glow: (paint: (r: 90, g: 230, b: 255), blur: 1.5mm, opacity: 100%)){
-    \rectangle(width: 0.35in, height: 0.35in, corner: 1mm, fill: white)
+    \rectangle(x: 0in, y: 0in, width: 0.35in, height: 0.35in, corner: 1mm, fill: white)
   }
 }
 
 \page(sheet, width: 6in, height: 8in){
   \group(x: 0.5in, y: 1.1in, shadow: black){
-    \rectangle(width: 2.2in, height: 1.4in, corner: 3mm, fill: (r: 250, g: 246, b: 236))
+    \rectangle(x: 0in, y: 0in, width: 2.2in, height: 1.4in, corner: 3mm, fill: (r: 250, g: 246, b: 236))
     \rectangle(x: 0.2in, y: 0.2in, width: 1.8in, height: 0.25in, fill: (r: 40, g: 90, b: 160))
     \ellipse(x: 0.2in, y: 0.65in, width: 0.55in, height: 0.55in, fill: (r: 220, g: 120, b: 40))
   }
   \group(x: 3.2in, y: 1.0in, rotation: -4deg,
          shadow: (offset: (x: 2mm, y: 3mm), blur: 3mm, opacity: 60%)){
-    \image("resources/harbour.jpg", width: 2.3in,
+    \image("resources/harbour.jpg", x: 0in, y: 0in, width: 2.3in,
       sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
   }
   \group(x: 0.6in, y: 2.75in, feather: 4mm){
-    \ellipse(width: 1.6in, height: 0.5in, fill: (r: 220, g: 110, b: 150))
+    \ellipse(x: 0in, y: 0in, width: 1.6in, height: 0.5in, fill: (r: 220, g: 110, b: 150))
   }
   \group(x: 3.4in, y: 2.75in, shadow: (paint: (c: 60%, m: 50%, y: 30%, k: 80%), offset: (x: 1.5mm, y: 1.5mm),
          blur: 0mm, opacity: 100%)){
-    \rectangle(width: 1.8in, height: 0.4in, corner: 1mm, fill: (r: 250, g: 214, b: 80))
+    \rectangle(x: 0in, y: 0in, width: 1.8in, height: 0.4in, corner: 1mm, fill: (r: 250, g: 214, b: 80))
   }
   \rectangle(x: 0in, y: 3.4in, width: 6in, height: 2in, fill: (r: 24, g: 30, b: 48))
   \group(x: 2.2in, y: 3.8in, glow: (paint: (r: 255, g: 200, b: 60), blur: 3mm, opacity: 90%)){
-    \ellipse(width: 1.2in, height: 1.2in, fill: (r: 250, g: 250, b: 250))
+    \ellipse(x: 0in, y: 0in, width: 1.2in, height: 1.2in, fill: (r: 250, g: 250, b: 250))
     \rectangle(x: 0.35in, y: 0.35in, width: 0.5in, height: 0.5in, fill: (r: 24, g: 30, b: 48))
   }
   \group(x: 4.0in, y: 3.75in, glow: (paint: (r: 120, g: 200, b: 255), blur: 2mm, opacity: 90%)){
@@ -59,30 +69,21 @@
   }
   \group(x: 0.55in, y: 4.7in, glow: (paint: dusk, blur: 2mm, opacity: 100%)){
     \group(matrix: [1, 0, -0.4, 1, 0.2in, 0in]){
-      \rectangle(width: 1.1in, height: 0.4in, stroke: (paint: white, width: 2pt))
+      \rectangle(x: 0in, y: 0in, width: 1.1in, height: 0.4in, stroke: (paint: white, width: 2pt))
     }
   }
   \group(x: 0.35in, y: 3.85in, glow: (paint: (r: 255, g: 80, b: 170), blur: 2mm, opacity: 100%)){
-    \frame(neon, width: 1.6in, height: 0.6in, text-style: neon){Glow}
+    \frame(neon, x: 0in, y: 0in, width: 1.6in, height: 0.6in)
   }
   \spark(x: 5.0in, y: 3.65in)
   \group(x: 5.1in, y: 4.5in, rotation: 30deg, scale: 120%){\spark(x: 0in, y: 0in)}
   \group(x: 4.3in, y: 6.35in, rotation: 8deg, shadow: (offset: (x: 2mm, y: 2mm), blur: 1.5mm)){
-    \image("resources/star.png", width: 1.2in,
+    \image("resources/star.png", x: 0in, y: 0in, width: 1.2in,
       sha256: "d59d01cd4708119e2e9b75bf93166c05442b5d86c378d1b06dc776949a35e5fa")
   }
-  \frame(note, x: 0.5in, y: 5.7in, width: 3.7in, height: 2in, text-style: note){The card casts the default shadow. The photograph,
-turned, casts a softer one further away. The rose spot is feathered. The badge glows gold on
-the dark band, around its outline. Select a group in Layers to change its Shadow, Glow or
-Feather. The yellow tag's shadow has no blur: a hard edge, drawn as vector in CMYK ink. The arrow on the band glows
-along its stroke. The star's shadow is cast by its PNG's alpha. The word glows from its stroked letters;
-each spark, one artwork used twice, from its own place. The heading's hard shadow is its letters'
-outlines again, drawn as vector, and the dot set in its text. The green leaf, turned, shows through
-a mask whose ellipse glows. The slanted ribbon under the word glows along its stroke in dusk, a
-gradient that spans the glow's pixels, and the chip \group(width: 3mm, height: 3mm, alt: "A chip"){\chip}
-set in this text casts its own shadow.}
+  \frame(note, x: 0.5in, y: 5.7in, width: 3.7in, height: 2in)
   \group(x: 4.2in, y: 0.3in, rotation: -6deg, mask: halo){
-    \rectangle(width: 1.2in, height: 0.55in, fill: (r: 60, g: 140, b: 90))
+    \rectangle(x: 0in, y: 0in, width: 1.2in, height: 0.55in, fill: (r: 60, g: 140, b: 90))
   }
   \group(shadow: (paint: (r: 190, g: 200, b: 225), offset: (x: 0.6mm, y: 0.6mm), blur: 0mm,
          opacity: 100%)){

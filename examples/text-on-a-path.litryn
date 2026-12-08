@@ -7,26 +7,23 @@
 -- path-effect says how each letter stands: rainbow (the default) turns it to the path, skew keeps
 -- its verticals vertical (the quay), ribbon its horizontals horizontal, stair keeps it upright and
 -- gravity turns it toward the centre of the path's bounds. path-start and path-end bound the line
--- along the path. A strike, underline or overline bends with the letters it marks (noon, under
--- the arc). A frame on a path holds one line: the
+-- along the path. A frame on a path holds one line: the
 -- text goes on in the next frame of its thread. Its text takes a caret like any line's, the caret
 -- standing turned with the letter beside it; in the frame inspector, Shape sets it along a
 -- declared outline, Path side turns it over, Path align sets the line on the path and Path effect
 -- how its letters stand, each in one Undo step. The berth inside the basin is an ordinary frame:
 -- its text takes a caret under the basin's path. On the second page a frame on a path stands in
 -- a turned group, laid out along its own path and turned with the group; the lantern is an
--- artwork whose frame is set along a circle, used twice, its text in a paragraph box: on a path
--- the box is a ribbon along it, as deep as the line and its insets, bent with the letters.
+-- artwork whose frame is set along a circle, used twice.
 \let(rust: (r: 180, g: 80, b: 40), sea: (r: 20, g: 80, b: 140),
   harbour-arc: \path{\move(x: 0mm, y: 40mm) \to(x: 112mm, y: 40mm, via: (x: 56mm, y: 0mm))},
   quay-line: \path{\move(x: 0mm, y: 0mm) \to(x: 40mm, y: 12mm) \to(x: 76mm, y: 0mm)
     \to(x: 112mm, y: 12mm)})
-\style(lamp, fill: (r: 252, g: 232, b: 205), stroke: (paint: rust, width: 0.6pt),
-  inset: (top: 0.8mm, bottom: 0.8mm))
-\document(font-size: 13pt, leading: 15pt)
+\style(basic, font-family: "Tinos", font-size: 13pt, leading: 15pt)
+\document(style: basic)
 \page(harbour, size: a5){
   \frame(under, x: 18mm, y: 22mm, along: harbour-arc, path-side: bottom, path-start: 20mm,
-         path-end: 110mm){high water at \underline{noon}}
+         path-end: 110mm){high water at noon}
   \frame(arch, x: 18mm, y: 22mm, along: harbour-arc, path-align: descender, stroke: rust){Welcome
 to the old harbour}
   \frame(berth, x: 54mm, y: 111mm, width: 40mm, height: 18mm){Ferry berth: the boat turns
@@ -39,12 +36,12 @@ here on the hour.}
 fishing boats lie along its western side where the water stays still in any wind. Along the
 quay the nets are spread to dry; what the paths do not hold is set in the frame below them.}
 \artwork(lantern){
-  \frame(ring, along: \ellipse(width: 36mm, height: 36mm), text-style: lamp){harbour
+  \frame(ring, x: 0mm, y: 0mm, along: \ellipse(width: 36mm, height: 36mm), stroke: rust){harbour
 light, fixed red}
 }
 \page(notes, size: a5){
   \group(x: 20mm, y: 30mm, rotation: 15deg){
-    \frame(swell, along: quay-line, path-effect: skew, stroke: sea){the swell
+    \frame(swell, x: 0mm, y: 0mm, along: quay-line, path-effect: skew, stroke: sea){the swell
 comes in from the west}
   }
   \lantern(x: 24mm, y: 110mm)

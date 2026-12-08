@@ -11,7 +11,7 @@ import { canonicalSvg } from './native_svg_oracle.mjs';
 import { packetOracle } from './native_packet_oracle.mjs';
 const executable = path.resolve(process.argv[2]);
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
 );
 const source = fs.readFileSync('tests/fixtures/flow/uniform-report.litryn', 'utf8');
 const paragraphs = 86;
@@ -26,7 +26,7 @@ const spawn = () =>
     ['off', 'on'].map((mode) => {
         const prior = process.env.LITRYN_NATIVE_PLAN_REUSE;
         process.env.LITRYN_NATIVE_PLAN_REUSE = mode;
-        const w = new EditorWorker(executable, ['Tinos', ...fonts]);
+        const w = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
         if (prior === undefined) delete process.env.LITRYN_NATIVE_PLAN_REUSE;
         else process.env.LITRYN_NATIVE_PLAN_REUSE = prior;
         return w;
@@ -49,8 +49,9 @@ async function compare(label, minimumHits) {
     assert.deepEqual(canonicalSvg(rs[0].html), canonicalSvg(rs[1].html));
     assert.equal(rs[0].facts, rs[1].facts, 'Layout facts equal cold recomputation');
     assert.deepEqual({ ...rs[0].flow, passes: 0 }, { ...rs[1].flow, passes: 0 });
+    assert.deepEqual(rs[0].usage.searchUsed, rs[1].usage.searchUsed, 'Cold admission is kept');
     const reuse = snapshot(rs[1]).planReuse;
-    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0]);
+    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0, 0, 0, 0, 0]);
     const [, captured, retained] = snapshot(rs[1]).storyReuse;
     assert.equal(captured + retained, 1);
     assert.deepEqual(snapshot(rs[0]).storyReuse.slice(1), [1, 0], 'Cache off retains nothing');
@@ -138,13 +139,7 @@ try {
     };
     const held = (data) => {
         const copy = JSON.parse(JSON.stringify(data));
-        for (const name of [
-            'planReuse',
-            'storyReuse',
-            'pageReuse',
-            'paragraphEdits',
-            'optimizerCpu',
-        ])
+        for (const name of ['planReuse', 'storyReuse', 'pageReuse', 'optimizerCpu'])
             delete copy[name];
         return JSON.stringify(copy).replace(/"evaluation":\d+/g, '"evaluation":0');
     };

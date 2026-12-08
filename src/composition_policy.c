@@ -344,14 +344,6 @@ static litryn_layout_unit optical_allowance(const unsigned char *display, size_t
                  {",", 1, 0, 2},
                  {".", 1, 0, 2},
                  {":", 1, 0, 4},
-                 /* Hyphens hang half, as full stops and commas do, so a hyphenated line ends
-                  * where they end; an en dash a fifth and an em dash a seventh, at either end
-                  * (microtype's values). */
-                 {"-", 1, 0, 2},
-                 {"\xc2\xad", 2, 0, 2},
-                 {"\xe2\x80\x90", 3, 0, 2},
-                 {"\xe2\x80\x93", 3, 5, 5},
-                 {"\xe2\x80\x94", 3, 7, 7},
                  {";", 1, 0, 4},
                  {"!", 1, 0, 4},
                  {"?", 1, 0, 4}};
@@ -420,12 +412,12 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
     size_t right = SIZE_MAX;
     for (size_t i = 0; i < line->visual_cluster_count; ++i)
     {
-        const size_t ci = litryn_line_compose_visual_at(v, line->first_visual_cluster + i);
+        const size_t ci = v->visual_clusters[line->first_visual_cluster + i].cluster;
         if (ci >= q->first_suppressed && ci < q->after_suppressed)
         {
             continue;
         }
-        if (litryn_line_compose_cluster_at(v, ci).display_length)
+        if (v->clusters[ci].display_length)
         {
             if (left == SIZE_MAX)
             {
@@ -442,9 +434,8 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
         {
             continue;
         }
-        const litryn_line_compose_cluster cv = litryn_line_compose_cluster_at(v, edges[side]);
-        const litryn_line_compose_cluster *c = &cv;
-        const litryn_line_compose_run *run = litryn_line_compose_run_at(v, c->run).record;
+        const litryn_line_compose_cluster *c = &v->clusters[edges[side]];
+        const litryn_line_compose_run *run = &v->runs[c->run];
         litryn_fragment_measurement measured;
         litryn_result r = litryn_fragment_measure(v, run, edges[side], 1, 1, &measured);
         if (r != LITRYN_OK)
@@ -452,8 +443,8 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
             return r;
         }
         const litryn_layout_unit amount =
-            optical_allowance(litryn_line_compose_text(v, c->display_start), c->display_length,
-                              run->script, run->face, measured.advance, side != 0);
+            optical_allowance(v->display_utf8 + c->display_start, c->display_length, run->script,
+                              run->face, measured.advance, side != 0);
         if (side)
         {
             result.right = amount;
@@ -468,12 +459,10 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
         /* This first profile certifies only nonbacktracking horizontal pens. */
         for (size_t i = 0; i < line->run_count; ++i)
         {
-            const litryn_line_compose_run_ref run =
-                litryn_line_compose_run_at(v, line->first_run + i);
-            const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, run.first_glyph);
-            for (size_t j = 0; j < run.record->glyph_count; ++j)
+            const litryn_line_compose_run *run = &v->runs[line->first_run + i];
+            for (size_t j = 0; j < run->glyph_count; ++j)
             {
-                if (glyphs[j].x_advance < 0)
+                if (v->glyphs[run->first_glyph + j].x_advance < 0)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }

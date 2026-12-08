@@ -1,9 +1,8 @@
 #include "math_parse.h"
-#include "close_name.h"
 #include "litryn/vector.h"
 #include <string.h>
 
-/* The closed TeX subset of LANGUAGE §12. Names are looked up in fixed tables; nothing is
+/* The closed TeX subset of LANGUAGE_12 §12. Names are looked up in fixed tables; nothing is
  * defined, expanded or executed. */
 
 typedef enum command_kind
@@ -1027,7 +1026,7 @@ static litryn_result parse_list(parser *p, stop until, unsigned variant, size_t 
                     return refuse(p, LITRYN_MATH_MALFORMED, p->at, 7,
                                   "\\limits and \\nolimits follow a large operator");
                 }
-                at(p, a)->limits = at(p, a)->always_limits = true;
+                at(p, a)->limits = true;
                 p->at += 7;
                 continue;
             }
@@ -1039,7 +1038,7 @@ static litryn_result parse_list(parser *p, stop until, unsigned variant, size_t 
                     return refuse(p, LITRYN_MATH_MALFORMED, p->at, 9,
                                   "\\limits and \\nolimits follow a large operator");
                 }
-                at(p, a)->limits = at(p, a)->always_limits = false;
+                at(p, a)->limits = false;
                 p->at += 9;
                 continue;
             }
@@ -1233,15 +1232,4 @@ litryn_result litryn_math_breaks(litryn_allocator allocator, const litryn_math_t
                       _Alignof(litryn_math_class));
     *count = n;
     return LITRYN_OK;
-}
-
-const char *litryn_math_close_name(const unsigned char *name, size_t length)
-{
-    litryn_close_name search;
-    litryn_close_name_start(&search, name, length);
-    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
-    {
-        litryn_close_name_offer(&search, commands[i].name, strlen(commands[i].name));
-    }
-    return litryn_close_name_found(&search, NULL);
 }

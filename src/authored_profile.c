@@ -36,6 +36,7 @@ struct litryn_authored_profile_projection
     litryn_vector blocks;
     litryn_vector contexts;
     litryn_vector events;
+    litryn_vector diagnostics;
     litryn_authored_profile_measurement measurement;
     bool windowed;
     size_t window_start, window_end;
@@ -115,11 +116,34 @@ static bool node_has_profile_issue(const litryn_authored_node_info *info)
              LITRYN_AUTHORED_NODE_HAS_ISSUES | LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES)) != 0;
 }
 
-/* The projection refused, for a reason: no blocks, contexts or events. */
-static litryn_result refuse(litryn_authored_profile_projection *projection,
-                            litryn_authored_profile_disposition disposition,
-                            litryn_authored_profile_reason reason)
+static litryn_result append_diagnostic(litryn_authored_profile_projection *projection,
+                                       litryn_authored_profile_disposition disposition,
+                                       litryn_authored_profile_reason reason,
+                                       litryn_authored_handle owner,
+                                       const litryn_authored_origin *origin)
 {
+    litryn_authored_profile_diagnostic diagnostic = {
+        .reason = reason,
+        .owner = owner,
+        .has_origin = false,
+        .origin = {0},
+    };
+    if (origin != NULL)
+    {
+        diagnostic.has_origin = true;
+        diagnostic.origin = *origin;
+    }
+    else if (litryn_authored_handle_is_valid(owner) &&
+             origin_with_role(projection->result, owner, LITRYN_AUTHORED_ORIGIN_WHOLE,
+                              &diagnostic.origin) == LITRYN_OK)
+    {
+        diagnostic.has_origin = true;
+    }
+    litryn_result status = append_measured(projection, &projection->diagnostics, &diagnostic);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     projection->disposition = disposition;
     projection->reason = reason;
     projection->blocks.length = 0;
@@ -172,11 +196,12 @@ litryn_result litryn_authored_profile_root_content(const litryn_authored_result 
     return origin_with_role(result, *out_body, LITRYN_AUTHORED_ORIGIN_WHOLE, out_origin);
 }
 
-/* Shared private association helpers for consumers of the current profile. */
-static litryn_result litryn_authored_profile_validate_association(
-    const litryn_source *source, const litryn_syntax_tree *syntax,
-    const litryn_authored_result *result, litryn_source_id source_id, litryn_u64 expected_revision,
-    size_t expected_length)
+litryn_result litryn_authored_profile_validate_association(const litryn_source *source,
+                                                           const litryn_syntax_tree *syntax,
+                                                           const litryn_authored_result *result,
+                                                           litryn_source_id source_id,
+                                                           litryn_u64 expected_revision,
+                                                           size_t expected_length)
 {
     if (source == NULL || syntax == NULL || result == NULL || !litryn_source_id_is_valid(source_id))
     {
@@ -314,8 +339,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
             }
             entry = litryn_syntax_parent_entry(request->syntax, entry);
         }
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                      LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                 LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT, request->root,
+                                 &root_origin);
     }
     const litryn_syntax_kind wanted = kind == LITRYN_AUTHORED_PROFILE_ROOT_PARAGRAPH
                                           ? LITRYN_SYNTAX_PARAGRAPH
@@ -337,8 +363,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
     }
     if (entry == LITRYN_SYNTAX_NONE)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                      LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                 LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT, request->root,
+                                 &root_origin);
     }
     size_t owner = litryn_syntax_parent_entry(request->syntax, entry);
     if (kind != LITRYN_AUTHORED_PROFILE_ROOT_PARAGRAPH)
@@ -359,8 +386,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
                     (i != entry && child->as.node.kind != LITRYN_SYNTAX_TRIVIA &&
                      child->as.node.kind != LITRYN_SYNTAX_COMMENT))
                 {
-                    return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                                  LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+                    return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                             LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT,
+                                             request->root, &root_origin);
                 }
                 i += child->as.node.entries;
             }
@@ -368,8 +396,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
         else if (wrapper == NULL || wrapper->type != LITRYN_SYNTAX_RECORD_NODE ||
                  wrapper->as.node.kind != LITRYN_SYNTAX_STANDALONE_CONSTRUCT)
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                          LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                     LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT, request->root,
+                                     &root_origin);
         }
         owner = litryn_syntax_parent_entry(request->syntax, owner);
     }
@@ -383,8 +412,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
         syntax_record_start(request->syntax, owner) != body_origin.start ||
         owner_record->as.node.length != body_origin.length)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                      LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                 LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT, request->root,
+                                 &root_origin);
     }
     if (litryn_authored_handle_is_valid(content))
     {
@@ -439,8 +469,9 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
         }
         if (!found)
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                          LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                     LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT, request->root,
+                                     &root_origin);
         }
     }
     return LITRYN_OK;
@@ -467,8 +498,8 @@ static litryn_result read_boolean_property(litryn_authored_profile_projection *p
     }
     if (info.kind != LITRYN_AUTHORED_BINDING || info.entry_count != 1)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE, binding, NULL);
     }
     litryn_authored_entry value_entry;
     status = litryn_authored_result_entry(request->result, binding, 0, &value_entry);
@@ -479,8 +510,8 @@ static litryn_result read_boolean_property(litryn_authored_profile_projection *p
     }
     if (value_entry.kind != LITRYN_AUTHORED_ENTRY_VALUE)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE, binding, NULL);
     }
     status = node_info(projection, value_entry.target, &info);
     if (status != LITRYN_OK)
@@ -493,28 +524,27 @@ static litryn_result read_boolean_property(litryn_authored_profile_projection *p
         (weight && (info.kind == LITRYN_AUTHORED_SYMBOL ||
                     info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_COMPUTED_PROPERTY);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_COMPUTED_PROPERTY,
+                                 value_entry.target, NULL);
     }
-    /* `italic` is a Boolean; `font-weight` a whole number from 1 to 1000 (LANGUAGE §6). */
+    /* `italic` is a Boolean; `font-weight` is 700 (bold) or 400 (regular), amendment 12. */
     if (info.kind != (weight ? LITRYN_AUTHORED_NUMBER_LITERAL : LITRYN_AUTHORED_BOOLEAN_LITERAL) ||
         node_has_profile_issue(&info))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE, binding, NULL);
     }
     litryn_u32 value = 0;
     if (weight)
     {
-        /* Plain digits only, no leading zero: a profile reads shapes, never arithmetic. The mark
-         * is strong from 700, the weight \strong sets: Bold turns a lighter weight to 700 and
-         * splits a heavier one's scope as it splits \strong's. */
+        /* The canonical spellings only: a profile reads shapes, never arithmetic. */
         litryn_authored_origin spelled;
         status = origin_with_role(request->result, value_entry.target, LITRYN_AUTHORED_ORIGIN_WHOLE,
                                   &spelled);
         ++projection->measurement.authored_records_inspected;
-        char digits[4];
-        if (status == LITRYN_OK && spelled.length && spelled.length <= sizeof(digits))
+        char digits[3];
+        if (status == LITRYN_OK && spelled.length == 3)
         {
             status = litryn_authored_result_copy_origin(
                 request->result, &spelled, request->source_id, request->source, digits);
@@ -523,19 +553,12 @@ static litryn_result read_boolean_property(litryn_authored_profile_projection *p
         {
             return status;
         }
-        unsigned number = 0;
-        bool plain = spelled.length && spelled.length <= sizeof(digits) && digits[0] != '0';
-        for (size_t k = 0; plain && k < spelled.length; ++k)
+        if (spelled.length != 3 || (memcmp(digits, "400", 3) && memcmp(digits, "700", 3)))
         {
-            plain = digits[k] >= '0' && digits[k] <= '9';
-            number = number * 10u + (unsigned)(digits[k] - '0');
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE, binding, NULL);
         }
-        if (!plain || number > 1000u)
-        {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE);
-        }
-        value = number >= 700u;
+        value = digits[0] == '7';
     }
     else
     {
@@ -569,8 +592,8 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     }
     if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                      LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                 LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND, construct, NULL);
     }
     status = litryn_authored_result_construct(request->result, construct, &construct_info);
     ++projection->measurement.authored_records_inspected;
@@ -590,8 +613,8 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     {
         if (!construct_info.complete || node_has_profile_issue(&info))
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, construct, NULL);
         }
         *out_shape = (profile_shape){.body = litryn_authored_handle_null(),
                                      .strong = unspecified_mark(),
@@ -609,16 +632,17 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
             {
                 if (litryn_authored_handle_is_valid(out_shape->body))
                 {
-                    return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                                  LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE);
+                    return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                             LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE, construct,
+                                             NULL);
                 }
                 out_shape->body = entry.target;
             }
         }
         if (!litryn_authored_handle_is_valid(out_shape->body))
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_MISSING_BODY);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_MISSING_BODY, construct, NULL);
         }
         return LITRYN_OK;
     }
@@ -629,7 +653,7 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     const bool block = construct_info.core_form == LITRYN_AUTHORED_CORE_BLOCK;
     status = name_relation(projection, request, construct, block ? "block" : "format", &exact,
                            &qualified, &name_origin);
-    /* A \quote is a block too (LANGUAGE "\quote"), its only option `style:`. */
+    /* A \quote is a block too (LANGUAGE "Quotations"), its only option `style:`. */
     bool quote = false;
     if (status == LITRYN_OK && block && !exact && !qualified)
     {
@@ -637,42 +661,30 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
                                &name_origin);
         exact = quote;
     }
-    /* A windowed projection (deletion, typing over a range) plans text in `\color` too: its
-     * colour, as a \format's properties other than font-weight and italic, sets no mark. */
+    /* A windowed projection (deletion, typing over a range) plans text in a one-property short
+     * form too: its property, as a \format's other than font-weight and italic, sets no mark. */
     bool short_form = false;
     if (status == LITRYN_OK && projection->windowed && !block && !exact && !qualified)
     {
-        status = name_relation(projection, request, construct, "color", &short_form, &qualified,
+        status = name_relation(projection, request, construct, "underline", &short_form, &qualified,
                                &name_origin);
+        if (status == LITRYN_OK && !short_form && !qualified)
+        {
+            status = name_relation(projection, request, construct, "color", &short_form, &qualified,
+                                   &name_origin);
+        }
         exact = short_form;
-    }
-    /* And in `\\nobreak`, which sets no mark and no property: its text kept on one line. */
-    if (status == LITRYN_OK && projection->windowed && !block && !exact && !qualified)
-    {
-        status = name_relation(projection, request, construct, "nobreak", &short_form, &qualified,
-                               &name_origin);
-        exact = short_form;
-    }
-    /* A windowed projection plans a link's text in place too: its one target, positional, and
-     * its text properties are a short form's (no mark unless a property sets one); deleting all
-     * of its text deletes the link (EDITING "Inside fixed formatting"). Its
-     * header is never split or copied (litryn_edit_span_scope_header). */
-    const bool link = projection->windowed && core == LITRYN_AUTHORED_CORE_LINK;
-    if (status == LITRYN_OK && link)
-    {
-        short_form = true;
-        exact = true;
-        qualified = false;
     }
     if (status != LITRYN_OK)
     {
         return status;
     }
-    if (!exact || (construct_info.core_form != LITRYN_AUTHORED_CORE_STYLE && !block && !link))
+    if (!exact || (construct_info.core_form != LITRYN_AUTHORED_CORE_STYLE && !block))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                      qualified ? LITRYN_AUTHORED_PROFILE_REASON_QUALIFIED_NAME
-                                : LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                 qualified ? LITRYN_AUTHORED_PROFILE_REASON_QUALIFIED_NAME
+                                           : LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND,
+                                 construct, &name_origin);
     }
     const bool source_issue = !construct_info.complete || node_has_profile_issue(&info);
     *out_shape = (profile_shape){
@@ -694,8 +706,9 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
         {
             if (has_body)
             {
-                return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                              LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE);
+                return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                         LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE, construct,
+                                         NULL);
             }
             has_body = true;
             out_shape->body = entry.target;
@@ -703,8 +716,9 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
         }
         if (entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_POSITIONAL_ARGUMENT);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_POSITIONAL_ARGUMENT,
+                                     entry.target, NULL);
         }
         litryn_authored_node_info binding_info;
         status = node_info(projection, entry.target, &binding_info);
@@ -714,14 +728,13 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
         }
         if (binding_info.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT)
         {
-            /* Its style's name (a \\format's in a windowed projection, as its other properties
-             * are), or a short form's value. */
-            if ((!quote && i == 0 && (block || projection->windowed)) || short_form)
+            if ((block && !quote && i == 0) || short_form)
             {
-                continue;
+                continue; /* Its style's name, or a short form's value. */
             }
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_POSITIONAL_ARGUMENT);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_POSITIONAL_ARGUMENT,
+                                     entry.target, NULL);
         }
 
         litryn_authored_origin property_origin;
@@ -754,14 +767,16 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
         {
             (void)strong_qualified;
             (void)emphasis_qualified;
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_UNKNOWN_PROPERTY);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_UNKNOWN_PROPERTY, entry.target,
+                                     &property_origin);
         }
         bool *seen = strong ? &has_strong : &has_emphasis;
         if (*seen)
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_DUPLICATE_PROPERTY);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_DUPLICATE_PROPERTY,
+                                     entry.target, &property_origin);
         }
         *seen = true;
         status = read_boolean_property(projection, request, entry.target, strong,
@@ -773,13 +788,13 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     }
     if (!has_body)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_MISSING_BODY);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_MISSING_BODY, construct, NULL);
     }
     if (source_issue)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, construct, NULL);
     }
     litryn_authored_node_info body_info;
     status = node_info(projection, out_shape->body, &body_info);
@@ -789,8 +804,9 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
     }
     if (body_info.kind != LITRYN_AUTHORED_CONTENT || node_has_profile_issue(&body_info))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, out_shape->body,
+                                 NULL);
     }
     return LITRYN_OK;
 }
@@ -834,17 +850,6 @@ static litryn_result add_context(litryn_authored_profile_projection *projection,
         parent == LITRYN_AUTHORED_PROFILE_INDEX_NONE
             ? NULL
             : &((const litryn_authored_profile_context *)projection->contexts.data)[parent];
-    /* \\underline's mark is its own, as \\strike's is: the wrapper and its whole origin. */
-    context.local_underline =
-        kind == LITRYN_AUTHORED_PROFILE_CONTEXT_UNDERLINE && context.has_whole_origin
-            ? (litryn_authored_profile_mark){.value = LITRYN_AUTHORED_PROFILE_MARK_TRUE,
-                                             .has_supplier = true,
-                                             .supplier = owner,
-                                             .origin = context.whole_origin}
-            : unspecified_mark();
-    context.effective_underline = context.local_underline.has_supplier ? context.local_underline
-                                  : up                                 ? up->effective_underline
-                                                                       : unspecified_mark();
     context.effective_superscript = up ? up->effective_superscript : unspecified_mark();
     context.effective_subscript = up ? up->effective_subscript : unspecified_mark();
     if ((kind == LITRYN_AUTHORED_PROFILE_CONTEXT_SUPERSCRIPT ||
@@ -1015,8 +1020,8 @@ static litryn_result push_owned_children(litryn_authored_profile_projection *pro
     }
     if (node_has_profile_issue(&info))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, owner, NULL);
     }
     size_t low, high;
     status = window_children(projection, owner, info.child_count, &low, &high);
@@ -1074,8 +1079,8 @@ static litryn_result push_paragraph_children(litryn_authored_profile_projection 
     }
     if (info.kind != LITRYN_AUTHORED_PARAGRAPH)
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE, paragraph, NULL);
     }
     return push_owned_children(projection, tasks, paragraph, context, depth);
 }
@@ -1115,8 +1120,8 @@ static litryn_result begin_wrapper(litryn_authored_profile_projection *projectio
         }
         if (node_has_profile_issue(&info))
         {
-            return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                          LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+            return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                     LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, node, NULL);
         }
         litryn_authored_origin whole;
         status = origin_with_role(projection->result, node, LITRYN_AUTHORED_ORIGIN_WHOLE, &whole);
@@ -1166,7 +1171,7 @@ static litryn_result begin_wrapper(litryn_authored_profile_projection *projectio
 /* Whether an anchored visual stands on its own lines (`anchor: above`, `top`, `bottom`, `outside`
  * or `inside`), as
  * lowering reads it; with no anchor, `inline` or another word it is set in its line
- * (LANGUAGE §5). */
+ * (LANGUAGE_12 §5). */
 static litryn_result anchored_block(litryn_authored_profile_projection *projection,
                                     const litryn_authored_profile_request *request,
                                     litryn_authored_handle node, bool *out)
@@ -1242,8 +1247,8 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
     }
     if (node_has_profile_issue(&info))
     {
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, task.node, NULL);
     }
     if (info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
     {
@@ -1273,8 +1278,8 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
         {
             return LITRYN_OK;
         }
-        return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                      LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE);
+        return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                 LITRYN_AUTHORED_PROFILE_REASON_BODY_SHAPE, task.node, NULL);
     }
     if (info.kind == LITRYN_AUTHORED_TEXT)
     {
@@ -1296,15 +1301,17 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
             }
             if (fragment.kind == LITRYN_AUTHORED_TEXT_INVALID)
             {
-                return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                              LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+                return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                         LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, task.node,
+                                         &fragment.origin);
             }
             /* Literal-group payloads have no visual editing proof yet; their
              * bytes stay editable in Source. */
             if (fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM)
             {
-                return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                              LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT);
+                return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                                         LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT,
+                                         task.node, &fragment.origin);
             }
             status = add_event(projection, LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT, task.context,
                                task.node, i);
@@ -1334,11 +1341,6 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
         return begin_wrapper(projection, request, tasks, task.node, task.context, task.depth,
                              LITRYN_AUTHORED_PROFILE_CONTEXT_STRIKE);
     }
-    if (info.kind == LITRYN_AUTHORED_UNDERLINE)
-    {
-        return begin_wrapper(projection, request, tasks, task.node, task.context, task.depth,
-                             LITRYN_AUTHORED_PROFILE_CONTEXT_UNDERLINE);
-    }
     if (info.kind == LITRYN_AUTHORED_SUPERSCRIPT || info.kind == LITRYN_AUTHORED_SUBSCRIPT)
     {
         return begin_wrapper(projection, request, tasks, task.node, task.context, task.depth,
@@ -1349,7 +1351,7 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
     if (info.kind == LITRYN_AUTHORED_MATH && projection->windowed && !info.flags &&
         !info.issue_count)
     {
-        /* Inline maths (LANGUAGE §12): one atom of its paragraph's flow, edited in Source. */
+        /* Inline maths (LANGUAGE_12 §12): one atom of its paragraph's flow, edited in Source. */
         litryn_authored_origin whole = {0};
         status =
             origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE, &whole);
@@ -1376,17 +1378,12 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
         {
             return status;
         }
-        /* A captionless figure in a page margin written in its line, which the publication
-         * realized as one object of that line: an atom, as a group there is. */
-        const bool realized_figure = projection->windowed && construct.complete &&
-                                     construct.core_form == LITRYN_AUTHORED_CORE_FIGURE &&
-                                     litryn_authored_realized_object(request->realized, task.node);
-        if (litryn_authored_core_scope(construct.core_form) && !realized_figure)
+        if (litryn_authored_core_scope(construct.core_form))
         {
             return begin_wrapper(projection, request, tasks, task.node, task.context, task.depth,
                                  LITRYN_AUTHORED_PROFILE_CONTEXT_STYLE);
         }
-        bool above = !realized_figure;
+        bool above = true;
         if (projection->windowed && construct.complete &&
             construct.core_form == LITRYN_AUTHORED_CORE_ANCHORED)
         {
@@ -1397,38 +1394,15 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
             }
         }
         /* A use the publication realized as one object of its line (an artwork's, written in
-         * text, or a margin note written after text in its paragraph): an atom, as an inline
-         * group is. */
-        if (projection->windowed &&
-            (construct.core_form == LITRYN_AUTHORED_CORE_NONE ||
-             (construct.complete && construct.core_form == LITRYN_AUTHORED_CORE_ANCHORED)) &&
+         * text): an atom, as an inline group is. */
+        if (projection->windowed && construct.core_form == LITRYN_AUTHORED_CORE_NONE &&
             litryn_authored_realized_object(request->realized, task.node))
         {
             above = false;
         }
-        /* A note's mark, a \ref, a \page-number or a \page-count beside the window: its
-         * generated label or number is one atom of the paragraph's flow, its bytes untouched (a
-         * note's body is planned on its own). */
-        if (projection->windowed && construct.complete &&
-            (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
-             construct.core_form == LITRYN_AUTHORED_CORE_REF ||
-             construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-             construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT))
-        {
-            litryn_authored_origin whole = {0};
-            status = origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE,
-                                      &whole);
-            ++projection->measurement.authored_records_inspected;
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            above = whole.source_entry || (whole.start < projection->window_end &&
-                                           projection->window_start < whole.start + whole.length);
-        }
         if (!above)
         {
-            /* An inline object: one atom of its paragraph's flow (LANGUAGE §5). */
+            /* An inline object: one atom of its paragraph's flow (LANGUAGE_12 §5). */
             litryn_authored_origin whole = {0};
             status = origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE,
                                       &whole);
@@ -1447,8 +1421,8 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
             return status;
         }
     }
-    return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
-                  LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT);
+    return append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
+                             LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT, task.node, NULL);
 }
 
 /* Walk the Paragraph's complete event sequence, across transparent formatting
@@ -1613,7 +1587,7 @@ static size_t projection_live_bytes(const litryn_authored_profile_projection *pr
 {
     size_t bytes = sizeof(*projection);
     const litryn_vector *vectors[] = {&projection->contexts, &projection->events,
-                                      &projection->blocks};
+                                      &projection->diagnostics, &projection->blocks};
     for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i)
     {
         size_t allocation = vectors[i]->capacity * vectors[i]->element_size;
@@ -1662,7 +1636,10 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
                            sizeof(litryn_authored_profile_context),
                            alignof(litryn_authored_profile_context)) != LITRYN_OK ||
         litryn_vector_init(&projection->events, allocator, sizeof(litryn_authored_profile_event),
-                           alignof(litryn_authored_profile_event)) != LITRYN_OK)
+                           alignof(litryn_authored_profile_event)) != LITRYN_OK ||
+        litryn_vector_init(&projection->diagnostics, allocator,
+                           sizeof(litryn_authored_profile_diagnostic),
+                           alignof(litryn_authored_profile_diagnostic)) != LITRYN_OK)
     {
         litryn_authored_profile_projection_destroy(projection);
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1717,9 +1694,11 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
                 return status;
             }
             (void)exact_style;
-            status = refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                            qualified_style ? LITRYN_AUTHORED_PROFILE_REASON_QUALIFIED_NAME
-                                            : LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND);
+            status =
+                append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                  qualified_style ? LITRYN_AUTHORED_PROFILE_REASON_QUALIFIED_NAME
+                                                  : LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND,
+                                  request->root, &name_origin);
             if (status != LITRYN_OK)
             {
                 litryn_authored_profile_projection_destroy(projection);
@@ -1732,8 +1711,8 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
     }
     else
     {
-        status = refuse(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
-                        LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND);
+        status = append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
+                                   LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND, request->root, NULL);
         if (status != LITRYN_OK)
         {
             litryn_authored_profile_projection_destroy(projection);
@@ -1769,8 +1748,9 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
         if (!exact || node_has_profile_issue(&root_info) || root_info.child_count != 0 ||
             root_info.entry_count != 0)
         {
-            status = refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
-                            LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
+            status =
+                append_diagnostic(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
+                                  LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE, request->root, NULL);
         }
         else
         {
@@ -1960,8 +1940,15 @@ void litryn_authored_profile_projection_destroy(litryn_authored_profile_projecti
     litryn_vector_destroy(&projection->blocks);
     litryn_vector_destroy(&projection->contexts);
     litryn_vector_destroy(&projection->events);
+    litryn_vector_destroy(&projection->diagnostics);
     litryn_deallocate(allocator, projection, sizeof(*projection),
                       alignof(litryn_authored_profile_projection));
+}
+
+litryn_u32
+litryn_authored_profile_projection_version(const litryn_authored_profile_projection *projection)
+{
+    return projection == NULL ? 0 : LITRYN_AUTHORED_PROFILE_VERSION;
 }
 
 litryn_authored_profile_disposition
@@ -1992,6 +1979,12 @@ size_t
 litryn_authored_profile_projection_event_count(const litryn_authored_profile_projection *projection)
 {
     return projection == NULL ? 0 : projection->events.length;
+}
+
+size_t litryn_authored_profile_projection_diagnostic_count(
+    const litryn_authored_profile_projection *projection)
+{
+    return projection == NULL ? 0 : projection->diagnostics.length;
 }
 
 litryn_result
@@ -2050,8 +2043,30 @@ litryn_authored_profile_projection_fragment(const litryn_authored_profile_projec
                                                 out_fragment);
 }
 
+litryn_result
+litryn_authored_profile_projection_diagnostic(const litryn_authored_profile_projection *projection,
+                                              size_t index,
+                                              litryn_authored_profile_diagnostic *out_diagnostic)
+{
+    if (projection == NULL || out_diagnostic == NULL || index >= projection->diagnostics.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_diagnostic =
+        ((const litryn_authored_profile_diagnostic *)projection->diagnostics.data)[index];
+    return LITRYN_OK;
+}
+
 litryn_authored_profile_measurement
 litryn_authored_profile_projection_measurement(const litryn_authored_profile_projection *projection)
 {
     return projection == NULL ? (litryn_authored_profile_measurement){0} : projection->measurement;
+}
+
+litryn_result litryn_authored_profile_project(litryn_allocator allocator,
+                                              const litryn_authored_profile_request *request,
+                                              litryn_authored_profile_projection **out)
+{
+    return litryn_authored_profile_project_content(allocator, litryn_authored_handle_null(),
+                                                   request, out);
 }

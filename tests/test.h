@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "litryn/allocator.h"
 
@@ -20,16 +19,6 @@
         } \
     } while (0)
 
-/* Whether the capacity and stress tests run at their sanitizer size (LITRYN_TEST_SIZE=reduced,
- * which a sanitizer tree's ctest sets): fewer repetitions and a smaller corpus that reach the same
- * lines and branches, every boundary still at its full magnitude (docs/VALIDATION.md "Sanitizer
- * sizes"). */
-static inline bool test_size_reduced(void)
-{
-    const char *size = getenv("LITRYN_TEST_SIZE");
-    return size && !strcmp(size, "reduced");
-}
-
 typedef struct test_allocation
 {
     void *memory;
@@ -39,9 +28,9 @@ typedef struct test_allocation
 
 typedef struct test_allocator_state
 {
-    /* Simultaneous old/candidate interaction owners add tracked allocations, and each holds its
-     * names whole in held text. This is bookkeeping capacity, not an engine memory allowance. */
-    test_allocation live[2048];
+    /* Simultaneous old/candidate interaction owners add tracked allocations.
+     * This is bookkeeping capacity, not an engine memory allowance. */
+    test_allocation live[1024];
     /* Optional caller-owned zeroed bookkeeping for multi-owner tests. This does
      * not change any production allowance; it must outlive the allocator. */
     test_allocation *tracking;
@@ -56,8 +45,6 @@ typedef struct test_allocator_state
 } test_allocator_state;
 
 litryn_allocator test_allocator_make(test_allocator_state *state);
-/* The bytes of the live allocations. */
-size_t test_allocator_live_bytes(const test_allocator_state *state);
 bool test_allocator(void);
 bool test_arena(void);
 bool test_handle(void);

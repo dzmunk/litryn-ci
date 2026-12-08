@@ -76,23 +76,20 @@ typedef struct litryn_publishing_flow_position
         lane; /* A split paragraph's lane in the column (litryn_publishing_flow_split); else 0. */
 } litryn_publishing_flow_position;
 
-/* A paragraph's lanes (`split`, LANGUAGE §4): `lanes` (zero: none, else 2 or more) of one width,
- * `gutter` apart, side by side in their area in each column it stands in, the first at the area's
- * left, or at its right for a right-to-left paragraph. The area is the column, or, `width`
- * nonzero, a table cell's content (LANGUAGE "Where blocks stand"), `width` wide from `left` past
- * the column's left. A lane's width is the area's (the narrowest column's of the thread for a
- * column) less its gutters, over the lanes, rounded down; each lane sets the paragraph's lines as
- * a column of that width would, indent included. Its lines fill a lane from the column position
- * the paragraph reached, one after another, then the next lane from that same position. */
+/* A paragraph's lanes (`split`, LANGUAGE_12 §4): `lanes` (zero: none, else 2 to 16) of one width,
+ * `gutter` apart, side by side in each column it stands in, the first at the column's left, or at
+ * its right for a right-to-left paragraph. A lane's width is the narrowest column's of the thread
+ * less its gutters, over the lanes, rounded down; each lane sets the paragraph's lines as a column
+ * of that width would, indent included. Its lines fill a lane from the column position the
+ * paragraph reached, one after another, then the next lane from that same position. */
 typedef struct litryn_publishing_flow_split
 {
-    unsigned lanes;
+    unsigned char lanes;
     bool from_right;
     litryn_layout_unit gutter;
-    litryn_layout_unit left, width;
 } litryn_publishing_flow_split;
 
-/* A region made as composition proceeded (`span`, LANGUAGE §4; litryn_paragraph_band): of the
+/* A region made as composition proceeded (`span`, LANGUAGE_12 §4; litryn_paragraph_band): of the
  * graph frame `frame`, `columns` of its columns from `first_column`, `measure` wide from the
  * first's left edge or, `from_right`, to the last's right, `top` below their top and `extent` high
  * (litryn_publishing_region_materialize). columns zero: a plain column at its full height. */
@@ -103,15 +100,11 @@ typedef struct litryn_publishing_flow_region
     litryn_layout_unit measure, top, extent;
 } litryn_publishing_flow_region;
 
-/* A lane's width (litryn_publishing_flow_split) in a thread whose narrowest column is `measure`,
- * or in its cell; zero when the lanes and gutters do not fit. */
+/* A lane's width (litryn_publishing_flow_split) in a thread whose narrowest column is `measure`;
+ * zero when the lanes and gutters do not fit. */
 static inline litryn_layout_unit litryn_publishing_lane_width(litryn_layout_unit measure,
                                                               litryn_publishing_flow_split split)
 {
-    if (split.width)
-    {
-        measure = split.width;
-    }
     const litryn_layout_unit gaps = (litryn_layout_unit)(split.lanes - 1u);
     if (split.lanes < 2 || split.gutter < 0 || (gaps && split.gutter > INT64_MAX / gaps) ||
         measure <= gaps * split.gutter)
@@ -124,14 +117,10 @@ static inline litryn_layout_unit litryn_publishing_lane_width(litryn_layout_unit
 typedef struct litryn_publishing_flow_keep
 {
     unsigned char minimum_before, minimum_after; /* 0/1 unrestricted, maximum 8. */
-    /* Zero: none; else its last line stands in the column of the next paragraph's first
-     * with_next lines (all of them when it has fewer), any count. */
-    unsigned with_next;
-    /* Its lines in one column, unless it opens its keep group at a column's top. */
-    bool together;
+    bool with_next;
 } litryn_publishing_flow_keep;
 
-/* A balanced frame (`column-balance`, LANGUAGE §5; litryn_paragraph_optimizer_view.balance):
+/* A balanced frame (`column-balance`, LANGUAGE_12 §5; litryn_paragraph_optimizer_view.balance):
  * columns [first_column, + column_count), two or more and every column of one frame, each holding
  * `extent`, less than its box holds. column_count zero: none. */
 typedef struct litryn_publishing_flow_balance
@@ -140,7 +129,7 @@ typedef struct litryn_publishing_flow_balance
     litryn_layout_unit extent;
 } litryn_publishing_flow_balance;
 
-/* A paragraph's place in a table (LANGUAGE §8), litryn_publishing_flow_plan.cells: the same bits
+/* A paragraph's place in a table (LANGUAGE_12 §8), litryn_publishing_flow_plan.cells: the same bits
  * as litryn_paragraph_flow.cells (text layout checks they agree), so every paragraph of a cell is
  * nonzero, one that neither opens nor closes anything too. */
 enum
@@ -163,7 +152,7 @@ enum
     LITRYN_PUBLISHING_ROW_FOOTER = 2
 };
 
-/* A column's footnote area (LANGUAGE §8; litryn_publishing_flow_plan.areas): the thread column
+/* A column's footnote area (LANGUAGE_12 §8; litryn_publishing_flow_plan.areas): the thread column
  * it is the foot of, and its height, below the plan's note_gap. */
 typedef struct litryn_publishing_flow_area
 {
@@ -190,10 +179,9 @@ typedef struct litryn_publishing_flow_plan
     const litryn_layout_unit *indents, *hanging_ends;
     size_t indent_count;
     /* Optional per-input-paragraph drop caps (litryn_paragraph_flow.cap_lines): a cap's lines
-     * after its first are narrowed by its width, and a footnote's paragraph shorter than its cap
-     * ends its pitch per missing line below its last line. */
+     * after its first are narrowed by its width. */
     const unsigned char *cap_lines;
-    const litryn_layout_unit *cap_widths, *cap_pitches;
+    const litryn_layout_unit *cap_widths;
     size_t cap_count;
     /* Optional with indents, two per input paragraph (litryn_paragraph_flow.line_indents): a
      * paragraph's first line is narrowed by the first, signed. */
@@ -211,7 +199,7 @@ typedef struct litryn_publishing_flow_plan
     /* Optional, one per input paragraph: its lanes (litryn_publishing_flow_split). */
     const litryn_publishing_flow_split *splits;
     size_t split_count;
-    /* Optional with keeps, one per input paragraph: its place in a table (LANGUAGE §8,
+    /* Optional with keeps, one per input paragraph: its place in a table (LANGUAGE_12 §8,
      * litryn_paragraph_flow.cells) and a row's least height. A row's cells stand side by side
      * from its top in one column; once its height is known, a cell aligned to the center or the
      * bottom moves its placed lines down by the half or the whole of what it leaves, a half
@@ -229,7 +217,7 @@ typedef struct litryn_publishing_flow_plan
     /* Optional with cells, one per input paragraph: the rows its cell spans when more than one
      * (zero: one). Checked as the optimizer places it: a spanning cell stands from its row's top
      * and ends no lower than the last row it spans, whose cells it then aligns within. */
-    const unsigned *row_spans;
+    const unsigned char *row_spans;
     /* Optional with cells, one per input paragraph: a quarter-turned cell's measure
      * (litryn_paragraph_flow.cell_measures), zero for every other. Its lines stand from its row's
      * top down, one after another with its paragraphs' whole spacing, unbounded by the column,
@@ -247,10 +235,10 @@ typedef struct litryn_publishing_flow_plan
      * before-space. */
     const litryn_publishing_flow_region *regions;
     size_t region_count;
-    const unsigned *span_columns;
+    const unsigned char *span_columns;
     size_t span_count;
     /* Optional, grid_count the input paragraphs: whether each one stands on the document's
-     * baseline grid (the publishing model's, LANGUAGE §4). An aligned paragraph's lines stand
+     * baseline grid (the publishing model's, LANGUAGE_12 §4). An aligned paragraph's lines stand
      * where litryn_layout_grid_place puts them from their column's grid origin (its top within its
      * frame: a span band's top, else zero), except a table's, those beside a drop cap after its
      * first, a marker's and the virtual suffix's; a split paragraph's band top likewise, each
@@ -258,7 +246,7 @@ typedef struct litryn_publishing_flow_plan
     const bool *grid_align;
     size_t grid_count;
     litryn_layout_unit grid_tolerance;
-    /* Optional footnotes (LANGUAGE §8): the areas, one per column at most, columns ascending,
+    /* Optional footnotes (LANGUAGE_12 §8): the areas, one per column at most, columns ascending,
      * each appended after the thread's columns as a column of its own at its column's foot, as
      * wide as the thread's narrowest column from its left, note_gap and then `height` of note
      * lines, which holds its text above it; the notes' lines
@@ -274,7 +262,7 @@ typedef struct litryn_publishing_flow_plan
     size_t note_count;
     size_t note_paragraph; /* The bodies' first paragraph, the text's paragraphs before it. */
     /* Optional, anchor_count the input paragraphs: 1 for a paragraph of an object at its column's
-     * top, 2 at its bottom, zero otherwise (litryn_paragraph_flow.anchors, LANGUAGE §5). Its
+     * top, 2 at its bottom, zero otherwise (litryn_paragraph_flow.anchors, LANGUAGE_12 §5). Its
      * lines are placed as written, then, a column at a time, each maximal run of consecutive lines
      * of one edge (no list marker among them) moves to the column's top or foot, stacked in
      * order, apart from what follows it by its last paragraph's after-space, cut to what the
@@ -302,8 +290,6 @@ typedef struct litryn_publishing_flow_request
     /* Optional selected composer positions, borrowed during build. Without this
      * plan the operation assesses already composed lines at every tried width. */
     const litryn_publishing_flow_plan *plan;
-    /* The text is placed as if no wrap reached it (litryn_text_layout_frames.wraps_ignored). */
-    bool wraps_ignored;
 } litryn_publishing_flow_request;
 
 typedef struct litryn_publishing_flow_column
@@ -316,14 +302,14 @@ typedef struct litryn_publishing_flow_column
      * which its text does not reach; an area column's thread column plus one, else zero. */
     litryn_layout_unit reserve;
     size_t area_of;
-    /* A shaped frame's column: its outline's rings in the result's own list, read from the
+    /* A shaped frame's column (S1): its outline's rings in the result's own list, read from the
      * publishing model (litryn_publishing_frame_outline), and its inset; count zero otherwise. */
     size_t outline_first, outline_count;
     litryn_layout_unit outline_inset;
-    /* The outline wraps reaching it (litryn_publishing_wrap_outlines): their records in the
+    /* The outline wraps reaching it (W3, litryn_publishing_wrap_outlines): their records in the
      * result's own list, their rings in its rings; count zero otherwise. */
     size_t wrap_first, wrap_count;
-    /* A path frame's column: its path's chords in the result's own
+    /* A path frame's column (T1, STATUS "Text on a path"): its path's chords in the result's own
      * list (litryn_publishing_flow_view.chords), read from the model
      * (litryn_publishing_frame_path), and its reach; chord_count zero otherwise. It holds one
      * line, at its top, at its whole width, with no spacing; glyph geometry bends it onto the
@@ -363,9 +349,10 @@ typedef struct litryn_publishing_flow_view
     size_t mismatch_column;      /* First attempted column needing independent recomposition. */
     bool overset;                /* Unplaced source-bearing or strut/display-only lines remain. */
     litryn_publishing_flow_balance balance; /* The plan's; none without a plan. */
-    /* The story's auto-size frame's measured text area (`grow`): from its column's top to the
-     * lowest end of its placed lines, before vertical alignment moves them, and its footnote area
-     * and gap; zero when it holds no line, -1 when no frame of the story grows. */
+    /* The story's auto-size frame's measured text area (`grow`, STATUS "Frame alignment and
+     * growth"): from its column's top to the lowest end of its placed lines, before vertical
+     * alignment moves them, and its footnote area and gap; zero when it holds no line, -1 when
+     * no frame of the story grows. */
     litryn_layout_unit grown;
 } litryn_publishing_flow_view;
 
@@ -377,7 +364,7 @@ typedef struct litryn_publishing_flow_view
  * paragraph's before-space is dropped at a column's top (nothing used there yet),
  * except after an explicit page break (transition 3) or at the first column of a
  * plan that opens a page, and a plan's kept_before
- * part stays (LANGUAGE §7); in the virtual suffix spacing accumulates. Without
+ * part stays (LANGUAGE_12 §7); in the virtual suffix spacing accumulates. Without
  * a plan there are no breaks and no kept part. Lines are indivisible: a line
  * that does not fit tries the next column, and the first unplaceable line leaves
  * the entire remaining suffix overset. No clipping or vertical overflow is paint.

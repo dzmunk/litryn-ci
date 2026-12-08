@@ -6,12 +6,20 @@ accepted decisions, unresolved work, and the next task; do not infer completion
 from design examples. Keep it current when those facts change so work can resume
 without conversation history. Preserve the constraints below.
 
-[LANGUAGE](docs/LANGUAGE.md) is the one specification of the language; what it marks not
-implemented is the remaining language work, and [STATUS](docs/STATUS.md) names the next task.
-The performance and capacity [requirements](docs/EDITOR_PERFORMANCE.md#requirements) bind every
-change. The maintainer authorizes broad prerelease consolidation without legacy compatibility.
-STATUS and the owning contracts must continue to distinguish current behavior from pending work.
-Preserve the durable source, ownership, trust, correctness and evidence invariants below.
+The active implementation assignment is
+[LANGUAGE_12_TASK](docs/LANGUAGE_12_TASK.md): implement the frozen iteration-12
+language of [LANGUAGE_12](docs/LANGUAGE_12.md) in slices. Read both before
+substantial work. Where the language and model invariants below (grammar, native
+vocabulary, extension manifests) conflict with
+LANGUAGE_12, LANGUAGE_12 is the target and those bullets describe the current
+engine until the owning slice lands and rewrites them; LANGUAGE_12_TASK §3 lists
+exactly which. The performance and capacity requirements of
+[LANGUAGE_AND_EDITOR_TASK](docs/LANGUAGE_AND_EDITOR_TASK.md) (W11–W12) still apply;
+its W5–W7 acceptance is superseded as stated there. The maintainer authorizes broad
+prerelease consolidation without legacy compatibility. STATUS and the owning
+contracts must continue to distinguish current behavior from pending work.
+Preserve the durable source, ownership, trust, correctness and evidence invariants
+below.
 
 # Current-state repository policy
 
@@ -103,14 +111,12 @@ Focused validation reduces iteration cost; it does not weaken the final acceptan
   Native formatting is Strong (`\strong`), Emphasis (`\emph`), Strike (`\strike`), the
   one-property short forms `\underline` and `\color(value)`, and `\format`/`\block`
   scopes; `\em` is not an alias. Unregistered names receive ordinary diagnostics.
-  Besides commands, text has only LANGUAGE's notations (`\( … \)`, prose `^{…}`/`_{…}`,
+  Besides commands, text has only LANGUAGE_12's notations (`\( … \)`, prose `^{…}`/`_{…}`,
   brace-literal bodies of `\verb` and `\verbatim`, `[[…]]` literal groups at bodies and
   values); there are no other shorthands or source constructors. Common structure is native
-  reserved vocabulary needing no setup: `\heading`, `\quote`, `\list`/`\item`, `\link`,
-  `\ref`, `\contents`, `\verb`/`\verbatim`, `\figure`/`\caption`, `\table`/`\row`/`\cell`,
-  `\footnote`/`\endnote`/`\endnotes`, `\equation`, `\page-number`, `\page-count`, and the
-  text atoms `\space`, `\newline`, `\tab`, `\nobreak` and `\blankline`; LANGUAGE §3 holds the
-  full list of reserved commands and owns their forms;
+  reserved vocabulary needing no setup: `\heading`, `\list`/`\item`, `\link`, `\ref`,
+  `\verb`/`\verbatim`, `\figure`/`\caption`, `\table`/`\row`/`\cell`, `\footnote`/`\endnote`/
+  `\endnotes`, `\equation`, `\page-number`, `\page-count` (LANGUAGE owns forms);
   appearance comes from named styles, generated numbers and markers stay read-only;
   generated Content keeps real forwarding proof. New source forms must belong to
   the one typed native model with explicit receivers and non-executing inspection;
@@ -124,7 +130,7 @@ Focused validation reduces iteration cost; it does not weaken the final acceptan
   the pages that text needs, stories own text set in frames, pages own physical geometry
   and order, frames own placed regions, and the ordered page tree (bodies of `\page`,
   including a page written in a paginate's text, with
-  `\group`) owns paint order by sibling order alone ([PUBLISHING](docs/PUBLISHING.md)). Do not
+  `\group`) owns paint order by sibling order alone ([AUTHORING](docs/AUTHORING.md)). Do not
   restore `page:`, `z:` or identifier tie-breaks. Explicit transforms, fitting,
   clipping, masks and opacity belong to `\group`, the one owner of visual composition
   (leaves place and paint); a neutral group remains the identity. Output participation
@@ -158,14 +164,13 @@ this file does not duplicate their evolving implementation inventories.
 | Area | Current contract |
 | --- | --- |
 | Ownership and module/target boundaries | [DEVELOPMENT](docs/DEVELOPMENT.md), [ARCHITECTURE](docs/ARCHITECTURE.md) |
-| Language, CST and authored lowering | [LANGUAGE](docs/LANGUAGE.md), [FRONTEND](docs/FRONTEND.md) |
-| Source planning and Unicode boundaries | [EDITING](docs/EDITING.md) |
-| Native session/protocol and input | [EDITOR_APP](docs/EDITOR_APP.md), [EDITING](docs/EDITING.md) |
-| Browser app structure | [EDITOR_APP](docs/EDITOR_APP.md#browser-app-structure) |
-| Document model, continuation and layout reuse | [PUBLISHING](docs/PUBLISHING.md) |
-| Typography, paper and paint | [TEXT_COMPOSITION](docs/TEXT_COMPOSITION.md), [PUBLISHING](docs/PUBLISHING.md), [OUTPUT](docs/OUTPUT.md) |
-| Optional execution | [SCRIPTING](docs/SCRIPTING.md) |
-| Exact values and per-property admission | [LANGUAGE](docs/LANGUAGE.md), [PUBLISHING](docs/PUBLISHING.md#values-and-quantities), [VALUE_MATRIX](docs/VALUE_MATRIX.md) |
+| Language, CST and authored lowering | [LANGUAGE](docs/LANGUAGE.md), [GRAMMAR](docs/GRAMMAR.md), [FRONTEND](docs/FRONTEND.md), [AUTHORED](docs/AUTHORED_SEMANTICS.md) |
+| Source planning and Unicode boundaries | [EDITING](docs/EDITING_CONTRACT.md), [UNICODE_DELETION](docs/UNICODE_DELETION.md) |
+| Native session/protocol and input | [EDITOR_APP](docs/EDITOR_APP.md), [INPUT_TRANSPORT](docs/INPUT_TRANSPORT.md), [FORWARD_EDITING](docs/FORWARD_EDITING.md) |
+| Document model, continuation and layout reuse | [AUTHORING](docs/AUTHORING.md), [LIVE_PUBLISHING](docs/LIVE_PUBLISHING.md), [EDITOR_PROSE](docs/EDITOR_PROSE.md) |
+| Typography, paper and paint | [EDITOR_TYPOGRAPHY](docs/EDITOR_TYPOGRAPHY.md), [PAGE_LAYOUT](docs/PAGE_LAYOUT.md), [TEXT_DISPLAY](docs/TEXT_DISPLAY.md), [NATIVE_INSPECTION](docs/NATIVE_INSPECTION.md) |
+| Optional execution | [LUA_RUNTIME](docs/LUA_RUNTIME.md), [COMMANDS](docs/COMMANDS.md) |
+| Exact values and per-property admission | [QUANTITIES](docs/QUANTITIES.md), [VALUE_MATRIX](docs/VALUE_MATRIX.md) |
 | Accepted decisions and deferred designs | [ROADMAP](docs/ROADMAP.md) |
 | Provider versions/conformance | [TYPESETTING](docs/TYPESETTING.md), [provider and module checks](tools/validate.py), [Unicode witnesses](tests/unicode/README.md) |
 
@@ -175,5 +180,5 @@ An implemented user-facing capability requires access in the existing editor,
 a bundled example and a short manual walkthrough before claiming completion.
 Keep unsupported/platform-dependent lanes and experiment restrictions visible.
 Library-only results and inactive controls are not completed product features.
-Use [EDITOR_GUIDE](docs/EDITOR_GUIDE.md) as the single launch path and walkthrough guide;
+Use [EDITOR_QUICKSTART](docs/EDITOR_QUICKSTART.md) as the single launch walkthrough;
 keep STATUS current when defaults, limitations or the next task change.

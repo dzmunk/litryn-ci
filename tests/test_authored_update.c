@@ -1,5 +1,4 @@
 #include "authored_check.h"
-#include "authored_reuse_hooks.h"
 #include "authored_update.h"
 #include "test.h"
 #include "test_syntax_check.h"
@@ -1265,9 +1264,9 @@ static bool fragmented_and_plan_retry(void)
     size_t failures = 0;
     for (size_t ordinal = 1; ordinal < 512; ++ordinal)
     {
-        CHECK(test_reuse_fail_retain(f.result, ordinal) == LITRYN_OK);
+        CHECK(litryn_authored_reuse_test_fail_retain(f.result, ordinal) == LITRYN_OK);
         litryn_result status = litryn_authored_update_plan_publish(plan, &next, &sc);
-        CHECK(test_reuse_fail_retain(f.result, 0) == LITRYN_OK);
+        CHECK(litryn_authored_reuse_test_fail_retain(f.result, 0) == LITRYN_OK);
         if (status == LITRYN_OK)
             break;
         ++failures;
@@ -1394,10 +1393,10 @@ static bool batch_failure_and_retry(void)
     {
         next = f.result;
         next_sidecar = f.sidecar;
-        CHECK(test_reuse_fail_retain(f.result, ordinal) == LITRYN_OK);
+        CHECK(litryn_authored_reuse_test_fail_retain(f.result, ordinal) == LITRYN_OK);
         const litryn_result status =
             litryn_authored_update_plan_publish(plan, &next, &next_sidecar);
-        CHECK(test_reuse_fail_retain(f.result, 0) == LITRYN_OK);
+        CHECK(litryn_authored_reuse_test_fail_retain(f.result, 0) == LITRYN_OK);
         if (status == LITRYN_OK)
             break;
         ++retain_failures;
@@ -1831,73 +1830,6 @@ static bool story_edits_lower_only_their_paragraphs(void)
     return true;
 }
 
-/* The handles of the tree in preorder, children then entries, at most `capacity`; their count. */
-static size_t preorder_handles(const litryn_authored_result *r, litryn_u32 *out, size_t capacity)
-{
-    litryn_authored_handle stack[256];
-    size_t depth = 0;
-    size_t count = 0;
-    stack[depth++] = litryn_authored_result_root(r);
-    while (depth != 0)
-    {
-        const litryn_authored_handle node = stack[--depth];
-        litryn_authored_node_info info;
-        if (count == capacity || litryn_authored_result_node(r, node, &info) != LITRYN_OK)
-            return SIZE_MAX;
-        out[count++] = node.index;
-        for (size_t i = info.entry_count; i-- != 0;)
-        {
-            litryn_authored_entry entry;
-            if (depth == 256 || litryn_authored_result_entry(r, node, i, &entry) != LITRYN_OK)
-                return SIZE_MAX;
-            stack[depth++] = entry.target;
-        }
-        for (size_t i = info.child_count; i-- != 0;)
-        {
-            if (depth == 256 ||
-                litryn_authored_result_child(r, node, i, &stack[depth++]) != LITRYN_OK)
-                return SIZE_MAX;
-        }
-    }
-    return count;
-}
-
-/* A paragraph lowered again in the shape it had keeps its nodes' handles, and so do the story,
- * its body and the document above them, from the first edit on: what was derived from them names
- * them still. One whose shape changes keeps the story's. */
-static bool story_paragraph_edits_keep_handles(void)
-{
-    fixture f;
-    const char bytes[] = "\\story(a,through:[]){\n"
-                         "Alpha.\n"
-                         "\n"
-                         "Beta \\strong{bold}.\n"
-                         "\n"
-                         "Gamma.\n"
-                         "}\n";
-    litryn_authored_update_measurement m;
-    litryn_u32 before[256];
-    litryn_u32 after[256];
-    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, litryn_allocator_system()));
-    for (size_t k = 0; k < 3; ++k)
-    {
-        const size_t n = preorder_handles(f.result, before, 256);
-        static const char *const at[] = {"Beta", "Gamma", "Alpha"};
-        CHECK(step(&f, find_bytes(&f, at[k]) + 2, 0, "x", 1, LITRYN_AUTHORED_UPDATE_LOCAL, &m));
-        CHECK(n != SIZE_MAX && preorder_handles(f.result, after, 256) == n);
-        CHECK(memcmp(before, after, n * sizeof(*before)) == 0);
-    }
-    /* A paragraph that gains a node: the nodes before it keep theirs. */
-    const size_t n = preorder_handles(f.result, before, 256);
-    CHECK(step(&f, find_bytes(&f, "Alxpha"), 0, "\\emph{A} ", sizeof("\\emph{A} ") - 1,
-               LITRYN_AUTHORED_UPDATE_LOCAL, &m));
-    const size_t grown = preorder_handles(f.result, after, 256);
-    CHECK(n != SIZE_MAX && grown != SIZE_MAX && grown > n);
-    CHECK(after[0] == before[0] && after[1] == before[1] && after[2] == before[2]);
-    destroy_fixture(&f);
-    return true;
-}
-
 /* Edits that change the shape of the file take whichever route the evidence admits. step() holds
  * each to the independent full lowering, whatever that route was. */
 static bool story_shape_edits_match_full_lowering(void)
@@ -1935,7 +1867,6 @@ static bool all_tests(void)
 {
     CHECK(story_edits_lower_only_their_declaration());
     CHECK(story_edits_lower_only_their_paragraphs());
-    CHECK(story_paragraph_edits_keep_handles());
     CHECK(story_shape_edits_match_full_lowering());
     CHECK(heading_site_updates());
     CHECK(literal_group_updates());

@@ -1,33 +1,22 @@
-// Split paragraphs (`split`, LANGUAGE §4) in the running editor, through visible UI and real
+// Split paragraphs (`split`, LANGUAGE_12 §4) in the running editor, through visible UI and real
 // input only. The Split paragraphs example opens from the gallery with its ingredients in two lanes
 // of six lines and its glossary in three lanes of six, six and four. A click at the start of a line
 // in the second lane places the caret there, and one in the glossary's third lane below its last
 // line, level with a line of the second lane, places it on that third lane's last line: a typed
-// letter lands in that line's source, and Backspace takes it away. Type › Edit Style sets the
-// ingredients' Split to 3, writing `split: 3`, one Undo step, and the list stands in three lanes of
-// four; Split gutter 36pt writes `split-gutter: 36pt` and the lanes stand further apart; Reset
+// letter lands in that line's source, and Backspace takes it away. Styles → Edit style sets the ingredients'
+// Split to 3, writing `split: 3`, one Undo step, and the list stands in three lanes of four; Split
+// gutter 36 writes `split-gutter: 0.5in` and the lanes stand further apart; Use inherited value
 // on Split removes it and the list stands in one column. Up and Down follow reading order through
 // the lanes, the first lane to its end and then the second from its top, and Up retraces it. Every step checks the exact source bytes;
-// read-only geometry from the installed packet counts each paragraph's lines by lane. The second
-// step of the serving list, an item in the ingredients' style, stands in two lanes of two, each
-// lane indented as the item is; a letter typed in its second lane lands in that line's source.
+// read-only geometry from the installed packet counts each paragraph's lines by lane.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import {
-    clickExample,
-    closeEditStyle,
-    openEditStyle,
-    resetStyleField,
-    setStyleField,
-    styleOrigin,
-    withEditorBrowser,
-} from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -39,7 +28,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/split-paragraphs.litryn', 'utf8');
@@ -56,13 +45,13 @@ try {
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
         const preview = (expression) =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview${expression}`,
             );
         // Current pages for the current revision and a drained queue.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -86,18 +75,52 @@ try {
             );
             await b.clickElement(selector);
         };
-        // Whether the style Edit Style shows writes option `name` itself, as its mark says once
-        // the dialog has read the current revision.
-        const written = (name, expected) =>
-            b.wait(
-                async () => ((await styleOrigin(b, name)) === 'Written on this style') === expected,
+        // A select changed with the keyboard, as a person does.
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
+                ),
             );
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const fill = async (selector, value) => {
+            await click(selector);
+            await b.key('a', ['Control']);
+            await b.type(value);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const said = (selector) =>
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
+        const current = (expected) =>
+            b.wait(async () => (await said('#publishing-declaration-current')) === expected);
+        // Styles → Edit style — all references, with a style and a property chosen.
+        const editStyle = async (style, field) => {
+            await click('#styles-open');
+            await choose('#publishing-declaration', style);
+            await choose('#publishing-declaration-field', field);
+        };
         // Read-only oracle over the installed publication's native packet: per paragraph (edit
         // target), its cells' lines, logical offsets (story-wide) and edges, in page units (a cell's
         // top and bottom are its line's). Geometry chooses where to click; it grants nothing.
         const layout = () =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
+                `(async()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
             );
         // Each paragraph's lanes: its lines grouped by where each starts (its leftmost cell), the
         // lanes from the left with their line counts and left edges, and each line's first cell.
@@ -122,14 +145,13 @@ try {
                     .map(([at, firsts]) => ({ left: at / 100, firsts }));
             });
         };
-        // The ingredients (the third paragraph), the serving list's second item (the sixth) and the
-        // glossary (the eighth) by lane.
+        // The ingredients (the third paragraph) and the glossary (the sixth) by lane.
         const shape = async (check) => {
             let shown;
             try {
                 await b.wait(async () => {
                     shown = await paragraphs();
-                    return shown.length === 9 && check(shown[2], shown[7], shown[5]);
+                    return shown.length === 7 && check(shown[2], shown[5]);
                 });
             } catch (error) {
                 throw Error(
@@ -158,23 +180,21 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
-        );
+        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
         await ready();
         try {
             await journey();
         } catch (error) {
             const shown = await b
                 .evaluate(
-                    `({action:document.querySelector(${jsHook('properties.action-error')})?.textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent,style:document.querySelector(${jsHook('edit-style.state')})?.textContent,refusal:[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.textContent).join('')})`,
+                    `({action:document.querySelector('#publishing-action-error')?.textContent,notice:document.querySelector('#notice')?.textContent,current:document.querySelector('#publishing-declaration-current')?.textContent})`,
                 )
                 .catch((e) => String(e));
             throw Error(
@@ -184,18 +204,16 @@ try {
         }
         async function journey() {
             stage = 'the Split paragraphs example opens in lanes';
-            await click(hook('menu.file'));
-            await click(hook('file.examples'));
-            await b.wait(() =>
-                b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`),
-            );
+            await click('details.app-menu:first-of-type summary');
+            await click('[data-command=examples]');
+            await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
             await clickExample(b, 'Split paragraphs');
             await until(example);
             const opened = await shape(
                 (list, glossary) => counts(list) === '[6,6]' && counts(glossary) === '[6,6,4]',
             );
             // Each lane's lines start at its top, one under another.
-            for (const lane of [...opened[2], ...opened[7]])
+            for (const lane of [...opened[2], ...opened[5]])
                 assert(lane.firsts.every((c, i) => !i || c.top > lane.firsts[i - 1].top));
             assert.equal(opened[2][0].firsts[0].top, opened[2][1].firsts[0].top);
             console.log(`PASS ${stage}`);
@@ -208,28 +226,10 @@ try {
             await typeAt(
                 // The third lane's left, level with the second lane's fifth line.
                 (shown) => ({
-                    at: { x: shown[7][2].firsts[0].at.x, y: shown[7][1].firsts[4].at.y },
+                    at: { x: shown[5][2].firsts[0].at.x, y: shown[5][1].firsts[4].at.y },
                 }),
                 example.replace('Winch\\newline{}Yard', 'Winch\\newline{}XYard'),
             );
-            console.log(`PASS ${stage}`);
-
-            stage =
-                "a list item's lanes: each takes the item's indent, a letter lands in the second";
-            {
-                const item = opened[5],
-                    list = opened[2];
-                assert.equal(counts(item), '[2,2]');
-                assert(item[0].left > list[0].left, "the item's first lane is indented");
-                assert(
-                    Math.abs(item[1].left - item[0].left - (list[1].left - list[0].left)) < 0.01,
-                    "the item's second lane is indented as its first",
-                );
-                await typeAt(
-                    (shown) => shown[5][1].firsts[0],
-                    example.replace('{}Grated cheese', '{}XGrated cheese'),
-                );
-            }
             console.log(`PASS ${stage}`);
 
             stage = 'Up and Down follow reading order through the lanes';
@@ -299,45 +299,44 @@ try {
             }
             console.log(`PASS ${stage}`);
 
-            stage = 'Edit Style sets the ingredients Split to 3';
+            stage = 'Styles sets the ingredients Split to 3';
             const step = (await state()).cursor;
-            await openEditStyle(b, 'ingredients');
-            await written('split', true);
+            await editStyle('ingredients', 'split');
+            await current('Declared split: its lanes are written in Source (split:).');
+            await fill('#publishing-declaration-number', '3');
             const three = example.replace(ingredients, ingredients.replace('split: 2', 'split: 3'));
-            await setStyleField(b, 'split', '3');
+            await click('#publishing-declaration-apply');
             await until(three);
             assert.equal((await state()).cursor, step + 1, 'one history step');
             const third = await shape((list) => counts(list) === '[4,4,4]');
             console.log(`PASS ${stage}`);
 
             stage = 'Split gutter 36 points';
-            await openEditStyle(b, 'ingredients');
-            await written('split-gutter', true);
-            const wide = three.replace('split-gutter: 6mm', 'split-gutter: 36pt');
-            await setStyleField(b, 'split-gutter', '36pt');
+            await choose('#publishing-declaration-field', 'split-gutter');
+            await current('Declared split-gutter: its length is written in Source.');
+            await fill('#publishing-declaration-length', '36');
+            const wide = three.replace('split-gutter: 6mm', 'split-gutter: 0.5in');
+            await click('#publishing-declaration-apply');
             await until(wide);
             assert.equal((await state()).cursor, step + 2, 'one history step');
-            // The lanes narrow, so the first ingredient breaks at their measure: one line more.
             await shape(
                 (list) =>
-                    counts(list) === '[5,5,3]' &&
+                    counts(list) === '[4,4,4]' &&
                     list[1].left - list[0].left > third[2][1].left - third[2][0].left,
             );
             console.log(`PASS ${stage}`);
 
-            stage = 'Reset removes the split';
-            await openEditStyle(b, 'ingredients');
-            await written('split', true);
-            await resetStyleField(b, 'split');
+            stage = 'Use inherited value removes the split';
+            await choose('#publishing-declaration-field', 'split');
+            await current('Declared split: its lanes are written in Source (split:).');
+            await click('#publishing-declaration-inherit');
             const single = wide.replace('split: 3, ', '');
             await until(single);
             assert.equal((await state()).cursor, step + 3, 'one history step');
             await shape((list) => counts(list) === '[12]');
-            await openEditStyle(b, 'ingredients');
-            await written('split', false);
-            await closeEditStyle(b);
+            await click('#styles-close');
             for (const before of [wide, three, example]) {
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await until(before);
             }
             assert.equal((await state()).cursor, step);
@@ -347,7 +346,7 @@ try {
             assert.deepEqual(b.errors, []);
             console.log(
                 'PASS split paragraphs: the example opens in lanes; typing lands in a lane line; ' +
-                    'Split, Split gutter and Reset write the style, one Undo step each',
+                    'Split, Split gutter and Use inherited value write the style, one Undo step each',
             );
         }
     });

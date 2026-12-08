@@ -4,96 +4,37 @@ import fs from 'node:fs/promises';
 import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
 import { COMPOSITION_FIELD, OP } from '../apps/editor/host/protocol_constants.mjs';
 import { storySource } from './story_fixture.mjs';
-// A literal name: its u64 byte length, then its bytes zero padded to a multiple of eight.
-const object = (name) => {
-    const bytes = Buffer.from(name);
-    const b = Buffer.alloc(8 + Math.ceil(bytes.length / 8) * 8);
-    b.writeBigUInt64BE(BigInt(bytes.length));
-    bytes.copy(b, 8);
-    return b;
-};
 // Literal page tree delete: action word, two exact deltas, three names, extension, subject.
 const treeDelete = (name) => {
-    const head = Buffer.alloc(56);
-    head.writeBigUInt64BE(5n);
-    head.writeBigUInt64BE(1n, 16);
-    head.writeBigUInt64BE(1n, 40);
-    const extension = Buffer.alloc(160);
-    for (const at of [24, 48, 72, 96]) extension.writeBigUInt64BE(1n, at);
-    return Buffer.concat([head, object(''), object(''), object(''), extension, object(name)]);
+    const header = 8 + 48 + 3 * 64;
+    const p = Buffer.alloc(header + 160 + 64);
+    p.writeBigUInt64BE(5n);
+    p.writeBigUInt64BE(1n, 16);
+    p.writeBigUInt64BE(1n, 40);
+    for (const at of [24, 48, 72, 96]) p.writeBigUInt64BE(1n, header + at);
+    p.write(name, header + 160);
+    return p;
 };
 const workerPath = path.resolve(process.argv[2] || 'build-native-edit/litryn_editor_worker');
 const workerArguments = [
+    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ];
 const worker = new EditorWorker(workerPath, workerArguments);
-// Names cross the wire whole, however long (EDITOR_APP "Names"): the graph reads a story and a
-// style named in 200 bytes and a frame named in 5000, and an operation carrying the story's and
-// the style's names applies the style, its replay the same.
-{
-    const long = (stem, length) => `${stem}-${'x'.repeat(length - stem.length - 1)}`;
-    const story = long('story', 200),
-        style = long('style', 200),
-        frame = long('frame', 5000);
-    const source = `\\style(${style},font-size:14pt)
-\\page(p,width:8in,height:10in){\\frame(${frame},x:1in,y:1in,width:3in,height:2in)}
-\\story(${story},through:[${frame}]){Alpha}
-`;
-    const own = new EditorWorker(workerPath, workerArguments);
-    try {
-        const opened = await own.request(OP.open, 1, 0, 0, Buffer.from(source));
-        assert.equal(opened.status, 0);
-        let r = await own.request(OP.publishing_state, 1, 0, opened.revision);
-        assert.deepEqual(
-            r.publishing.stories.map((s) => s.id),
-            [story],
-        );
-        assert.deepEqual(
-            r.publishing.frames.map((f) => f.id),
-            [frame],
-        );
-        assert(r.publishing.styles.some((s) => s.id === style));
-        const payload = Buffer.concat([object(story), object(style)]);
-        const styled = await own.request(OP.story_style, 1, 1, opened.revision, payload);
-        assert.equal(styled.status, 0);
-        assert(styled.committed);
-        assert.equal(
-            styled.projection,
-            source.replace(`\\story(${story},`, `\\story(${story},text-style:${style},`),
-        );
-        const replayed = await own.request(OP.story_style, 1, 1, opened.revision, payload);
-        assert(replayed.replayed);
-        r = await own.request(OP.publishing_state, 1, 0, styled.revision);
-        assert.equal(r.publishing.styles[r.publishing.stories[0].style].id, style);
-        // A name one byte short of its length, or with a length past any payload, refuses
-        // before any change.
-        for (const bad of [
-            Buffer.concat([object(story), object(style).subarray(0, 8 + 199)]),
-            Buffer.concat([object(story), Buffer.alloc(8, 0xff)]),
-        ]) {
-            const refused = await own.request(OP.story_style, 1, 2, styled.revision, bad);
-            assert.notEqual(refused.status, 0);
-            assert.equal(refused.revision, styled.revision);
-        }
-        console.log('PASS names of 200 and 5000 bytes cross the wire whole, both ways');
-    } finally {
-        own.close();
-    }
-}
-// A text line read from a \let line (LANGUAGE §5): editing the line repaints its rule.
+// A text line read from a \let line (LANGUAGE_12 §5): editing the line repaints its rule.
 {
     const own = new EditorWorker(workerPath, workerArguments);
     try {
-        const source = String.raw`\style(basic,align:justify)
+        const source = String.raw`\style(basic,objective:fit-first,align:justify)
 \document(style:basic)
-\let(fine-rule:(width:0.5pt))
+\let(hair:(width:0.5pt))
 \page(page,width:8in,height:10in){
   \frame(f,x:1in,y:1in,width:3in,height:2in)
 }
-\story(a,through:[f]){\format(underline:fine-rule){Alpha}}
+\story(a,through:[f]){\format(underline:hair){Alpha}}
 `;
         const opened = await own.request(OP.open, 1, 0, 0, Buffer.from(source));
         assert.equal(opened.status, 0);
@@ -125,10 +66,10 @@ const worker = new EditorWorker(workerPath, workerArguments);
         own.close();
     }
 }
-// A frame's own paint on the live path (LANGUAGE §5): editing the colour its fill names and
+// A frame's own paint on the live path (LANGUAGE_12 §5): editing the colour its fill names and
 // its corner repaints it, records equal to a cold open of the edited source.
 {
-    const source = String.raw`\style(basic,align:justify)
+    const source = String.raw`\style(basic,objective:fit-first,align:justify)
 \document(style:basic)
 \let(sand:(r:222,g:203,b:164))
 \page(page,width:8in,height:10in){
@@ -302,15 +243,13 @@ const worker = new EditorWorker(workerPath, workerArguments);
         const rendered = await own.request(6, 2, 0, reopened.revision);
         assert.equal(rendered.documentOutcome, 9);
         assert.match(rendered.diagnostic, /reserved/);
-        // A page width relative to nothing stands in: the page is left out with it, and the
-        // document still renders.
+        // A geometry refusal names the expected kind and the context that is missing.
         const relative = Buffer.from('\\page(p,width:50%,height:9in)\n');
         const geometry = await own.request(1, 3, 2, reopened.revision, relative);
         assert.equal(geometry.status, 0);
         assert.equal((await own.request(8, 3, 1, geometry.revision)).trusted, true);
-        const standing = await own.request(6, 3, 0, geometry.revision);
-        assert.equal(standing.renderStatus, 0, standing.diagnostic);
-        assert.equal(standing.diagnostic, '');
+        const refused = await own.request(6, 3, 0, geometry.revision);
+        assert.match(refused.diagnostic, /absolute Length.*containing measure/);
         console.log('PASS declared command schema before trust, refused before setup after it');
     } finally {
         own.close();
@@ -375,7 +314,7 @@ try {
     assert(r.replayed);
     assert.equal(r.revision, '3');
     const settings = Buffer.alloc(16);
-    settings.writeBigUInt64BE(BigInt(COMPOSITION_FIELD.align));
+    settings.writeBigUInt64BE(1n);
     settings.writeBigUInt64BE(1n, 8);
     const before = Buffer.from(r.source, 'base64').toString();
     r = await worker.request(15, 3, 0, 3);
@@ -397,7 +336,8 @@ try {
     const configured = r.source;
     assert.equal(
         Buffer.from(configured, 'base64').toString(),
-        '\\document(align: justify)\n\n' + before,
+        '\\style(basic, objective: fit-first, align: justify)\n\\document(style: basic)\n\n' +
+            before,
     );
     r = await worker.request(16, 3, 3, 3, settings);
     assert(r.replayed);
@@ -406,7 +346,8 @@ try {
     r = await worker.request(15, 3, 0, 4);
     assert.equal(r.composition.justify, true);
     assert.equal(r.highWater, '3');
-    const revealed = r.composition.origins[COMPOSITION_FIELD.align];
+    assert.equal(r.composition.objective, 2);
+    const revealed = r.composition.origins[1];
     assert.equal(r.projection.slice(revealed.from, revealed.to), 'justify');
     r = await worker.request(15, 3, 0, 3);
     assert.notEqual(r.status, 0);
@@ -450,22 +391,16 @@ try {
         assert.equal(refused.highWater, extractionBase.highWater);
     }
     const bad = storySource(
-        '\\style(basic,word-spacing:(max:201%))\n\\document(style:basic)\n',
+        '\\style(basic,objective:score-only)\n\\document(style:basic)\n',
         'Body',
     );
     r = await worker.request(2, 3, 7, 6, encodeChanges([{ from: 0, to: r.units, text: bad }]), 1);
     assert(r.committed);
     assert.equal(r.projection, bad);
     const retained = r.source;
-    // The document style's value out of range is left out with its option, listed at the value.
     r = await worker.request(6, 3, 0, 7);
-    assert.equal(r.documentOutcome, 0);
-    assert.equal(r.renderStatus, 0);
-    assert(r.html.length > 0);
-    assert.deepEqual(
-        r.problems.map((p) => [p.code, bad.slice(p.from, p.to)]),
-        [[3035, '201%']],
-    );
+    assert.equal(r.documentOutcome, 8);
+    assert.equal(r.html, '');
     assert.equal(r.source, retained);
     const steps = r.steps;
     r = await worker.request(6, 3, 0, 7);
@@ -497,17 +432,8 @@ try {
     assert.equal(r.status, 0);
     assert(!r.committed);
     assert.equal(r.revision, '9');
-    // COMPOSITION_RECORD: the fields' count, then (field, value) pairs: align justify,
-    // protrusion on; no fields remove the record.
-    const preset = Buffer.alloc(40);
-    preset.writeBigUInt64BE(2n);
-    [
-        [COMPOSITION_FIELD.align, 1n],
-        [COMPOSITION_FIELD.protrusion, 1n],
-    ].forEach(([field, value], i) => {
-        preset.writeBigUInt64BE(BigInt(field), 8 + 16 * i);
-        preset.writeBigUInt64BE(value, 16 + 16 * i);
-    });
+    const preset = Buffer.alloc(16);
+    preset.writeBigUInt64BE(3n, 8);
     r = await worker.request(18, 3, 11, 9, preset);
     assert.equal(r.status, 0);
     assert(r.committed);
@@ -516,20 +442,15 @@ try {
     r = await worker.request(18, 3, 11, 9, preset);
     assert(r.replayed);
     assert.equal(r.source, optical);
-    // The same sequence with one field's value changed is a changed duplicate: refused.
-    const changedRecord = Buffer.from(preset);
-    changedRecord.writeBigUInt64BE(0n, 32);
-    r = await worker.request(18, 3, 11, 9, changedRecord);
-    assert.notEqual(r.status, 0);
-    assert.equal(r.source, optical);
     r = await worker.request(18, 3, 12, 10, preset);
     assert.equal(r.status, 0);
     assert(!r.committed);
     assert.equal(r.revision, '10');
-    r = await worker.request(18, 3, 13, 10, Buffer.alloc(8));
+    preset.writeBigUInt64BE(0n, 8);
+    r = await worker.request(18, 3, 13, 10, preset);
     assert.equal(r.status, 0);
     assert(r.committed);
-    assert(!r.projection.includes('protrusion:')); // the reset removes the style's composition options
+    assert(!r.projection.includes('objective:')); // the reset removes the style's composition options
     assert(r.projection.includes('language: "da"'));
     r = await worker.request(4, 3, 14, 11);
     assert.equal(r.source, optical);
@@ -548,7 +469,7 @@ try {
     assert.equal(r.source, optical);
     assert.equal(r.revision, '12');
 
-    const publication = String.raw`\style(basic,align:justify)
+    const publication = String.raw`\style(basic,objective:fit-first,align:justify)
 \document(style:basic)
 \page(page,width:8in,height:10in){
   \frame(f,x:1in / 3,y:1in,width:3in,height:2in)
@@ -570,6 +491,7 @@ try {
     assert.equal(r.status, 0);
     assert.equal(r.publishing.outcome, 0);
     assert.equal(r.publishing.stories.length, 2);
+    assert.equal(r.publishing.stories[1].composer, 'line');
     assert.deepEqual(r.publishing.frames[0].lengths[0], {
         numerator: '1',
         denominator: '3',
@@ -596,7 +518,12 @@ try {
     assert.equal(r.revision, '1');
     assert.equal(r.highWater, '1');
     assert.equal(r.source, Buffer.from(publication).toString('base64'));
-    for (const payload of [select(''), select('a\0other'), Buffer.alloc(7)]) {
+    for (const payload of [
+        select(''),
+        select('a\0other'),
+        select('x'.repeat(64)),
+        Buffer.alloc(7),
+    ]) {
         r = await worker.request(23, 4, 0, 1, payload);
         assert.notEqual(r.status, 0);
         assert.equal(r.html, '');
@@ -605,12 +532,9 @@ try {
     }
     r = await worker.request(23, 4, 0, 2, select('a'));
     assert.notEqual(r.status, 0);
-    // An id is read whole however long: one no story has is missing, as a short one is.
-    for (const missing of ['missing', 'x'.repeat(64), 'x'.repeat(200)]) {
-        r = await worker.request(23, 4, 0, 1, select(missing));
-        assert.notEqual(r.renderStatus, 0);
-        assert.equal(r.html, '');
-    }
+    r = await worker.request(23, 4, 0, 1, select('missing'));
+    assert.notEqual(r.renderStatus, 0);
+    assert.equal(r.html, '');
     r = await worker.request(23, 4, 0, 1, select('a'));
     assert.equal(r.status, 0);
     assert.equal(r.renderStatus, 0);
@@ -653,22 +577,20 @@ try {
         assert.equal(q.highWater, complete.highWater);
         assert.equal(q.steps, 0);
     }
-    // Actual native preflight/proofs use the same adopted complete scene without a new edit. Each
-    // export's last word is 1 to write a document with problems, 0 to refuse it.
-    const words = (...values) => {
-        const b = Buffer.alloc(values.length * 8);
-        values.forEach((value, i) => b.writeBigUInt64BE(BigInt(value), i * 8));
+    // Actual native preflight/proofs use the same adopted complete scene without a new edit.
+    const svgPayload = (pub, page) => {
+        const b = Buffer.alloc(16);
+        b.writeBigUInt64BE(BigInt(pub));
+        b.writeBigUInt64BE(BigInt(page), 8);
         return b;
     };
-    const pdfPayload = (pub, problems = 0) => words(pub, problems);
-    const svgPayload = (pub, page, problems = 0) => words(pub, page, problems);
     q = await worker.request(45, 4, 0, 1, factsPayload(complete.publication));
     assert.equal(q.status, 0);
     assert.deepEqual(q.preflight, { pages: 1, blocked: 0, flags: [0, 0] });
     const proofBytes = [];
     for (const op of [46, 47]) {
         const payload =
-            op === 46 ? pdfPayload(complete.publication) : svgPayload(complete.publication, 0);
+            op === 46 ? factsPayload(complete.publication) : svgPayload(complete.publication, 0);
         q = await worker.request(op, 4, 0, 1, payload);
         assert.equal(q.status, 0);
         assert.equal(q.publication, complete.publication);
@@ -686,9 +608,6 @@ try {
             [0, 1, payload, 1],
             [0, 1, payload.subarray(0, -1), 0],
             [0, 1, Buffer.concat([payload, Buffer.alloc(1)]), 0],
-            // A request without the last word is refused, as is a last word other than 0 or 1.
-            [0, 1, payload.subarray(0, -8), 0],
-            [0, 1, Buffer.concat([payload.subarray(0, -8), words(2)]), 0],
         ]) {
             q = await worker.request(op, 4, seq, rev, p, count);
             assert.notEqual(q.status, 0);
@@ -701,20 +620,6 @@ try {
     q = await worker.request(47, 4, 0, 1, svgPayload(complete.publication, 1));
     assert.notEqual(q.status, 0);
     assert.equal(q.proof, null);
-    // Asked to write a document with problems, one with none is written byte for byte as always.
-    for (const [index, op] of [46, 47].entries()) {
-        q = await worker.request(
-            op,
-            4,
-            0,
-            1,
-            op === 46
-                ? pdfPayload(complete.publication, 1)
-                : svgPayload(complete.publication, 0, 1),
-        );
-        assert.equal(q.status, 0);
-        assert.deepEqual(Buffer.from(q.proof, 'base64'), proofBytes[index]);
-    }
     const cold = await worker.request(6, 4, 0, 1);
     assert.equal(cold.renderStatus, 0);
     q = await worker.request(44, 4, 0, 1, factsPayload(cold.publication));
@@ -729,7 +634,7 @@ try {
             4,
             0,
             1,
-            op === 46 ? pdfPayload(cold.publication) : svgPayload(cold.publication, 0),
+            op === 46 ? factsPayload(cold.publication) : svgPayload(cold.publication, 0),
         );
         assert.equal(q.status, 0);
         assert.deepEqual(Buffer.from(q.proof, 'base64'), proofBytes[index]);
@@ -738,7 +643,7 @@ try {
             4,
             0,
             1,
-            op === 46 ? pdfPayload(complete.publication) : svgPayload(complete.publication, 0),
+            op === 46 ? factsPayload(complete.publication) : svgPayload(complete.publication, 0),
         );
         assert.notEqual(q.status, 0);
         assert.equal(q.proof, null);
@@ -765,27 +670,14 @@ try {
     r = await worker.request(23, 4, 0, 3, select('a'));
     assert.equal(r.renderStatus, 0);
     assert(r.html.length);
-    // Independently specified story composition payload: the story's name, then the
-    // composition field (19, the composer), inherit and the value word, u64 each.
-    const storyComposition = (story, field, inherit, value) => {
-        const b = Buffer.alloc(24);
-        b.writeBigUInt64BE(BigInt(field), 0);
-        b.writeBigUInt64BE(BigInt(inherit), 8);
-        b.writeBigUInt64BE(BigInt(value), 16);
-        return Buffer.concat([object(story), b]);
-    };
-    const composer = storyComposition('a', 19, 0, 1);
-    // A name whose length runs past the payload.
-    const overrun = Buffer.from(composer);
-    overrun.writeBigUInt64BE(BigInt(composer.length));
+    // Independently specified composer payload: u64 choice, then 1..63 ID bytes.
+    const composer = Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]), Buffer.from('a')]);
     const badComposer = [
         Buffer.alloc(0),
-        composer.subarray(0, composer.length - 1),
-        Buffer.concat([composer, Buffer.alloc(1)]),
-        overrun,
-        storyComposition('a', 99, 0, 1),
-        storyComposition('a', 19, 2, 0),
-        storyComposition('a', 19, 1, 1),
+        Buffer.alloc(8),
+        Buffer.concat([Buffer.alloc(8), Buffer.from('x'.repeat(64))]),
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 2, 97]),
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 97, 0]),
     ];
     for (const payload of badComposer) {
         r = await worker.request(25, 4, 4, 3, payload);
@@ -813,7 +705,8 @@ try {
     assert(r.replayed);
     assert.equal(r.source, composed);
     assert.equal(r.revision, '4');
-    const different = storyComposition('a', 19, 0, 0);
+    const different = Buffer.from(composer);
+    different[7] = 0;
     r = await worker.request(25, 4, 4, 3, different);
     assert.notEqual(r.status, 0);
     assert.equal(r.source, composed);
@@ -824,35 +717,37 @@ try {
     r = await worker.request(1, 5, 6, 5, Buffer.from(publication));
     assert.equal(r.status, 0);
     assert(!r.trusted);
+    const object = (name) => {
+        const b = Buffer.alloc(64);
+        b.write(name);
+        return b;
+    };
     const lengths = (values) => {
-        const b = Buffer.alloc(144);
+        const b = Buffer.alloc(96);
         values.forEach((n, i) => {
-            b.writeBigUInt64BE(BigInt(n), 24 * i);
-            b.writeBigUInt64BE(1n, 24 * i + 8);
+            b.writeBigUInt64BE(BigInt(n), 16 * i);
+            b.writeBigUInt64BE(1n, 16 * i + 8);
         });
         return b;
     };
-    // x and width, typed in inches (the unit in bits 8 to 15).
-    const mask = Buffer.from([0, 0, 0, 0, 0, 0, 1, 5]);
+    const mask = Buffer.from([0, 0, 0, 0, 0, 0, 0, 5]);
     const geometry = Buffer.concat([object('f'), mask, lengths([2, 0, 4, 0, 0, 0])]);
     const malformedGeometry = [
-        geometry.subarray(0, geometry.length - 1),
+        geometry.subarray(0, 167),
         Buffer.concat([geometry, Buffer.alloc(1)]),
     ];
     for (const [offset, value] of [
-        [16, 0],
-        [16, 64],
-        [16, 0x605], // A unit past the five.
-        [32, 0],
-        [40, 2], // A sign that is neither 0 nor 1.
-        [48, 1], // y, which the mask leaves out.
+        [64, 0],
+        [64, 64],
+        [80, 0],
+        [88, 1],
     ]) {
         const b = Buffer.from(geometry);
         b.writeBigUInt64BE(BigInt(value), offset);
         malformedGeometry.push(b);
     }
     const padded = Buffer.from(geometry);
-    padded[11] = 97; // The name's padding is zeros.
+    padded[3] = 97;
     malformedGeometry.push(padded);
     for (const bytes of malformedGeometry) {
         r = await worker.request(26, 5, 1, 1, bytes);
@@ -872,7 +767,7 @@ try {
     assert(r.replayed);
     assert.equal(r.revision, '2');
     const differentGeometry = Buffer.from(geometry);
-    differentGeometry.writeBigUInt64BE(3n, 24);
+    differentGeometry.writeBigUInt64BE(3n, 72);
     r = await worker.request(26, 5, 1, 1, differentGeometry);
     assert.notEqual(r.status, 0);
     assert.equal(r.projection, moved);
@@ -889,7 +784,7 @@ try {
         lengths([1, 4, 3, 2, 0, 0]),
         tail,
     ]);
-    r = await worker.request(28, 5, 3, 3, create.subarray(0, create.length - 1));
+    r = await worker.request(28, 5, 3, 3, create.subarray(0, 359));
     assert.notEqual(r.status, 0);
     assert.equal(r.highWater, '2');
     r = await worker.request(28, 5, 3, 3, create);
@@ -941,9 +836,9 @@ try {
     assert(!r.trusted);
     const stylePayload = Buffer.concat([object('a'), object('body')]);
     for (const bad of [
-        stylePayload.subarray(0, stylePayload.length - 1),
+        stylePayload.subarray(0, 127),
         Buffer.concat([stylePayload, Buffer.from([0])]),
-        Buffer.concat([object('a'), object('body').subarray(0, 12)]),
+        Buffer.concat([object('a'), Buffer.alloc(64, 65)]),
     ]) {
         r = await worker.request(31, 6, 1, 1, bad);
         assert.notEqual(r.status, 0);
@@ -959,23 +854,21 @@ try {
         r.projection,
         styledSource.replace(
             '\\story(a,through:[f]){Alpha}',
-            '\\story(a,text-style:body,through:[f]){Alpha}',
+            '\\story(a,through:[f]){\\block(body){Alpha}}',
         ),
     );
     r = await worker.request(31, 6, 1, 1, stylePayload);
     assert(r.replayed);
     assert.equal(r.source, styled);
     assert.equal(r.steps, 1);
-    const reset = Buffer.concat([object('a'), object('')]);
+    const reset = Buffer.concat([object('a'), Buffer.alloc(64)]);
     r = await worker.request(31, 6, 1, 1, reset);
     assert.notEqual(r.status, 0);
     assert.equal(r.source, styled);
     r = await worker.request(24, 6, 0, 2);
-    // The document's style `basic` and its own options (`#document`, last) are styles too;
-    // this checks the named one.
-    assert.equal(r.publishing.styles.at(-1).id, '#document');
+    // The document's own style `basic` is a declared style too; this checks the named one.
     assert.deepEqual(
-        r.publishing.styles.filter((style) => style.id !== 'basic' && style.id !== '#document'),
+        r.publishing.styles.filter((style) => style.id !== 'basic'),
         [
             {
                 id: 'body',
@@ -983,20 +876,14 @@ try {
                 paragraph: {
                     specified: 0,
                     lengths: Array(3).fill({ numerator: '0', denominator: '1', negative: false }),
+                    composer: 'paragraph',
                     breakBefore: 'none',
-                    keepWithNext: 0,
+                    keepWithNext: false,
                     orphans: 0,
                     widows: 0,
                 },
                 for: null,
                 box: [],
-                // What it writes, by its value's bytes in the source.
-                written: {
-                    'font-size': {
-                        start: Buffer.from(styled, 'base64').indexOf('18pt'),
-                        length: 4,
-                    },
-                },
             },
         ],
     );
@@ -1027,13 +914,13 @@ try {
     r = await worker.request(13, 6, 0, 5, bookmark);
     assert.equal(r.status, 0);
     assert(r.reveal);
-    const nativeTarget = Buffer.alloc(80);
-    r.reveal.forEach((v, i) => nativeTarget.writeBigUInt64BE(BigInt(v), 8 * i));
-    const nativeStyle = Buffer.concat([nativeTarget, object('body')]);
+    const nativeStyle = Buffer.alloc(144);
+    r.reveal.forEach((v, i) => nativeStyle.writeBigUInt64BE(BigInt(v), 8 * i));
+    nativeStyle.set(object('body'), 80);
     for (const bad of [
-        nativeStyle.subarray(0, nativeStyle.length - 1),
+        nativeStyle.subarray(0, 143),
         Buffer.concat([nativeStyle, Buffer.from([0])]),
-        Buffer.concat([nativeTarget, object('')]),
+        Buffer.concat([nativeStyle.subarray(0, 80), Buffer.alloc(64)]),
     ]) {
         const denied = await worker.request(32, 6, 7, 5, bad);
         assert.notEqual(denied.status, 0);
@@ -1050,7 +937,8 @@ try {
     assert(r.replayed);
     assert.equal(r.source, ranged);
     assert.equal(r.cursor, 1);
-    const changedStyle = Buffer.concat([nativeTarget, object('missing')]);
+    const changedStyle = Buffer.from(nativeStyle);
+    changedStyle.set(object('missing'), 80);
     r = await worker.request(32, 6, 7, 5, changedStyle);
     assert.notEqual(r.status, 0);
     assert.equal(r.source, ranged);
@@ -1068,13 +956,13 @@ try {
     assert.equal(r.renderStatus, 0);
     r = await worker.request(13, 6, 0, 7, bookmark);
     assert.equal(r.status, 0);
-    const paragraphTarget = Buffer.alloc(80);
-    r.reveal.forEach((v, i) => paragraphTarget.writeBigUInt64BE(BigInt(v), 8 * i));
-    const paragraphStyle = Buffer.concat([paragraphTarget, object('body')]);
+    const paragraphStyle = Buffer.alloc(144);
+    r.reveal.forEach((v, i) => paragraphStyle.writeBigUInt64BE(BigInt(v), 8 * i));
+    paragraphStyle.set(object('body'), 80);
     for (const bad of [
-        paragraphStyle.subarray(0, paragraphStyle.length - 1),
+        paragraphStyle.subarray(0, 143),
         Buffer.concat([paragraphStyle, Buffer.from([0])]),
-        Buffer.concat([paragraphTarget, object('')]),
+        Buffer.concat([paragraphStyle.subarray(0, 80), Buffer.alloc(64)]),
     ]) {
         const denied = await worker.request(33, 6, 10, 7, bad);
         assert.notEqual(denied.status, 0);
@@ -1101,21 +989,18 @@ try {
     assert.equal(r.status, 0);
     assert.equal(r.source, Buffer.from(styledSource).toString('base64'));
     {
-        // Independently spelled operation34: the style's name (16 bytes here) then
-        // field/inherit/choice/numerator/denominator.
+        // Independently spelled operation34: fixed ID then field/inherit/composer/numerator/denominator.
         r = await worker.request(1, 7, 13, 9, Buffer.from(styledSource));
         assert.equal(r.status, 0);
-        const declaration = Buffer.concat([object('body'), Buffer.alloc(40)]);
-        declaration.writeBigUInt64BE(1n, 40);
-        declaration.writeBigUInt64BE(4n, 48);
-        // Typed in inches: the unit in the choice word's bits 8 to 15.
-        declaration.writeBigUInt64BE(0x100n, 32);
+        const declaration = Buffer.alloc(104);
+        object('body').copy(declaration);
+        declaration.writeBigUInt64BE(1n, 88);
+        declaration.writeBigUInt64BE(4n, 96);
         for (const [at, value] of [
-            [16, 5n],
-            [24, 2n],
-            [32, 1n],
-            [32, 0x600n],
-            [24, 1n],
+            [64, 5n],
+            [72, 2n],
+            [80, 1n],
+            [72, 1n],
         ]) {
             const bad = Buffer.from(declaration);
             bad.writeBigUInt64BE(value, at);
@@ -1125,7 +1010,7 @@ try {
             assert.equal(r.steps, 0);
         }
         for (const bad of [
-            declaration.subarray(0, declaration.length - 1),
+            declaration.subarray(0, 103),
             Buffer.concat([declaration, Buffer.from([0])]),
         ]) {
             r = await worker.request(34, 7, 1, 1, bad);
@@ -1146,7 +1031,7 @@ try {
         assert.equal(r.source, declared);
         assert.equal(r.steps, 1);
         const changed = Buffer.from(declaration);
-        changed.writeBigUInt64BE(2n, 40);
+        changed.writeBigUInt64BE(2n, 88);
         r = await worker.request(34, 7, 1, 1, changed);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, declared);
@@ -1162,10 +1047,9 @@ try {
         assert(!r.committed);
         assert.equal(r.steps, 1);
         const inherit = Buffer.from(declaration);
-        inherit.writeBigUInt64BE(1n, 24);
-        inherit.writeBigUInt64BE(0n, 32);
-        inherit.writeBigUInt64BE(0n, 40);
-        inherit.writeBigUInt64BE(1n, 48);
+        inherit.writeBigUInt64BE(1n, 72);
+        inherit.writeBigUInt64BE(0n, 88);
+        inherit.writeBigUInt64BE(1n, 96);
         r = await worker.request(34, 7, 3, 2, inherit);
         assert.equal(r.status, 0);
         assert(r.committed);
@@ -1187,11 +1071,12 @@ try {
         r = await worker.request(1, 8, 6, 5, Buffer.from(original));
         assert.equal(r.status, 0);
         const property = (field, inherit, flag, numerator = 0n, denominator = 1n, text = '') => {
-            const b = Buffer.alloc(40);
+            const b = Buffer.alloc(104);
+            object('body').copy(b);
             [field, inherit, flag, numerator, denominator].forEach((v, i) =>
-                b.writeBigUInt64BE(BigInt(v), i * 8),
+                b.writeBigUInt64BE(BigInt(v), 64 + i * 8),
             );
-            return Buffer.concat([object('body'), b, Buffer.from(text)]);
+            return Buffer.concat([b, Buffer.from(text)]);
         };
         for (const bad of [
             property(8, 0, 0),
@@ -1253,23 +1138,24 @@ try {
         );
         r = await worker.request(1, 9, BigInt(r.highWater) + 1n, r.revision, Buffer.from(original));
         assert.equal(r.status, 0);
-        // Operation36 is independently specified: the style's name, then field/inherit/value.
+        // Operation36 is independently specified: ID64, field/inherit/value, total88.
         const setting = (field, inherit, value) => {
-            const b = Buffer.alloc(24);
+            const b = Buffer.alloc(88);
+            object('body').copy(b);
             // A value is signed, two's complement (letter-spacing min is negative).
             [field, inherit, value].forEach((v, i) =>
-                b.writeBigUInt64BE(BigInt.asUintN(64, BigInt(v)), i * 8),
+                b.writeBigUInt64BE(BigInt.asUintN(64, BigInt(v)), 64 + i * 8),
             );
-            return Buffer.concat([object('body'), b]);
+            return b;
         };
         for (const bad of [
-            setting(20, 0, 0),
-            setting(1, 2, 0),
-            setting(1, 1, 1),
-            setting(3, 0, 2000001),
-            setting(11, 0, -2000001),
-            setting(1, 0, 0).subarray(0, 39),
-            Buffer.concat([setting(1, 0, 0), Buffer.from([0])]),
+            setting(19, 0, 0),
+            setting(2, 2, 0),
+            setting(2, 1, 1),
+            setting(4, 0, 2000001),
+            setting(12, 0, -2000001),
+            setting(2, 0, 0).subarray(0, 87),
+            Buffer.concat([setting(2, 0, 0), Buffer.from([0])]),
         ]) {
             r = await worker.request(36, 9, 1, 1, bad);
             assert.notEqual(r.status, 0);
@@ -1281,17 +1167,17 @@ try {
         assert.equal(r.status, 0);
         // Fields by the protocol's composition order; desired word spacing between its defaults.
         for (const [field, value] of [
-            [17, 500],
-            [16, 1000],
-            [1, 0],
-            [3, 80],
-            [4, 90],
-            [5, 120],
-            [7, 996000],
-            [9, 1003000],
-            [11, -30],
-            [13, 20],
-            [14, 1],
+            [18, 500],
+            [17, 1000],
+            [2, 0],
+            [4, 80],
+            [5, 90],
+            [6, 120],
+            [8, 996000],
+            [10, 1003000],
+            [12, -30],
+            [14, 20],
+            [15, 1],
         ]) {
             const before = r,
                 revision = r.revision,
@@ -1325,8 +1211,8 @@ try {
         // Desired glyph scaling other than 100%, which is not built, and a desired word spacing
         // past the max the style inherits are refused, and the source stays.
         for (const [field, value] of [
-            [8, 990000],
-            [4, 134],
+            [9, 990000],
+            [5, 134],
         ]) {
             const before = r.source;
             r = await worker.request(36, 9, ++sequence, r.revision, setting(field, 0, value));
@@ -1347,10 +1233,11 @@ try {
         let sequence = 1;
         const original = r.source;
         for (const [choice, name] of ['none', 'column', 'frame', 'page'].entries()) {
-            const payload = Buffer.concat([object('caption'), Buffer.alloc(40)]);
-            payload.writeBigUInt64BE(3n, 16);
-            payload.writeBigUInt64BE(BigInt(choice), 32);
-            payload.writeBigUInt64BE(1n, 48);
+            const payload = Buffer.alloc(104);
+            object('caption').copy(payload);
+            payload.writeBigUInt64BE(4n, 64);
+            payload.writeBigUInt64BE(BigInt(choice), 80);
+            payload.writeBigUInt64BE(1n, 96);
             const revision = r.revision,
                 seq = ++sequence;
             r = await worker.request(34, 10, seq, revision, payload);
@@ -1360,7 +1247,7 @@ try {
                 r.projection,
                 source.replace(
                     '\\style(caption, for: \\caption, ',
-                    `\\style(caption, for: \\caption, break-before: ${name}, `,
+                    `\\style(caption, for: \\caption, break-before:${name}, `,
                 ),
             );
             const changed = r.source,
@@ -1370,7 +1257,7 @@ try {
             assert.equal(r.source, changed);
             assert.equal(r.cursor, cursor);
             const duplicate = Buffer.from(payload);
-            duplicate.writeBigUInt64BE(BigInt((choice + 1) % 4), 32);
+            duplicate.writeBigUInt64BE(BigInt((choice + 1) % 4), 80);
             r = await worker.request(34, 10, seq, revision, duplicate);
             assert.notEqual(r.status, 0);
             assert.equal(r.source, changed);
@@ -1390,20 +1277,21 @@ try {
             assert.equal(r.source, original);
             assert.equal(r.cursor, 0);
         }
-        for (const [field, name, property, choices, over] of [
-            [4, 'keep-with-next', 'keepWithNext', [0, 1, 3, 12], 2 ** 32],
-            [5, 'orphans', 'orphans', [0, 2, 8], 9],
-            [6, 'widows', 'widows', [0, 2, 8], 9],
+        for (const [field, name, property, choices] of [
+            [5, 'keep-with-next', 'keepWithNext', [0, 1]],
+            [6, 'orphans', 'orphans', [0, 2, 8]],
+            [7, 'widows', 'widows', [0, 2, 8]],
         ]) {
             const setting = (inherit, choice) => {
-                const b = Buffer.concat([object('caption'), Buffer.alloc(40)]);
-                b.writeBigUInt64BE(BigInt(field), 16);
-                b.writeBigUInt64BE(BigInt(inherit), 24);
-                b.writeBigUInt64BE(BigInt(choice), 32);
-                b.writeBigUInt64BE(1n, 48);
+                const b = Buffer.alloc(104);
+                object('caption').copy(b);
+                b.writeBigUInt64BE(BigInt(field), 64);
+                b.writeBigUInt64BE(BigInt(inherit), 72);
+                b.writeBigUInt64BE(BigInt(choice), 80);
+                b.writeBigUInt64BE(1n, 96);
                 return b;
             };
-            for (const bad of [setting(0, over), setting(1, 1), setting(2, 0)]) {
+            for (const bad of [setting(0, field === 5 ? 2 : 9), setting(1, 1), setting(2, 0)]) {
                 const before = r;
                 r = await worker.request(34, 10, sequence + 1, r.revision, bad);
                 assert.notEqual(r.status, 0);
@@ -1414,7 +1302,7 @@ try {
                 const payload = setting(0, choice),
                     revision = r.revision,
                     seq = ++sequence,
-                    value = choice;
+                    value = field === 5 ? !!choice : choice;
                 r = await worker.request(34, 10, seq, revision, payload);
                 assert.equal(r.status, 0);
                 assert(r.committed);
@@ -1422,7 +1310,7 @@ try {
                     r.projection,
                     source.replace(
                         '\\style(caption, for: \\caption, ',
-                        `\\style(caption, for: \\caption, ${name}: ${value}, `,
+                        `\\style(caption, for: \\caption, ${name}:${value}, `,
                     ),
                 );
                 const changed = r.source,
@@ -1464,7 +1352,7 @@ try {
             'PASS paragraph break wire: all current native consumers, source/query/replay/no-op/exact Undo',
         );
     }
-    // Operation37: count names, no story ID. Native graph owns permutation validity.
+    // Operation37: count fixed 64-byte IDs, no story ID. Native graph owns permutation validity.
     // A page record is its whole declaration, with its body.
     const firstPage = publication.slice(
             publication.indexOf('\\page('),
@@ -1483,12 +1371,12 @@ try {
     assert.equal(r.status, 0);
     const pageOrder = Buffer.concat([object('other'), object('page')]);
     const badPadding = Buffer.from(pageOrder);
-    badPadding[15] = 1; // The padding after `other`.
+    badPadding[63] = 1;
     for (const [payload, count] of [
         [pageOrder, 0],
         [pageOrder, 1],
         [pageOrder, 33],
-        [pageOrder.subarray(0, pageOrder.length - 1), 2],
+        [pageOrder.subarray(0, 127), 2],
         [Buffer.concat([pageOrder, Buffer.from([0])]), 2],
         [badPadding, 2],
     ]) {
@@ -1545,11 +1433,11 @@ try {
             Buffer.concat([object(owner), ...artworks.map((name) => object(name))]);
         const both = decorate('continuation', 'band', 'editorial');
         const bad = Buffer.from(both);
-        bad[39] = 1; // The padding after `band`.
+        bad[127] = 1;
         for (const [payload, count] of [
             [both, 1],
             [both, 65],
-            [both.subarray(0, both.length - 1), 2],
+            [both.subarray(0, 191), 2],
             [Buffer.concat([both, Buffer.from([0])]), 2],
             [bad, 2],
             [decorate('continuation', ''), 1],
@@ -1568,7 +1456,7 @@ try {
             Buffer.from(changed, 'base64')
                 .toString()
                 .includes(
-                    '\\page(continuation, width: 8in, height: 10in, decorations: [band, editorial])',
+                    '\\page(continuation,width:8in,height:10in,decorations:[band, editorial])',
                 ),
         );
         r = await worker.request(38, 12, 1, 1, both, 2);
@@ -1607,7 +1495,7 @@ try {
         assert(
             Buffer.from(r.source, 'base64')
                 .toString()
-                .includes('continuation, width: 8in, height: 10in, decorations: [])'),
+                .includes('continuation,width:8in,height:10in,decorations:[])'),
         );
         r = await worker.request(24, 12, 0, r.revision);
         assert.equal(r.publishing.instances.length, 2);
@@ -1625,39 +1513,39 @@ try {
         assert.equal(r.status, 0);
         // A new shape has no id; an existing one is `#N`.
         let key = '';
-        // Its key and page, then operation 0, kind 8, five signed lengths 16 and RGB 136; a new
-        // shape's words start at 24, after its empty key and `opening`.
         const payload = (op = 0) => {
-            const b = Buffer.alloc(160);
-            b.writeBigUInt64BE(BigInt(op), 0);
-            for (let i = 0; i < 5; ++i) b.writeBigUInt64BE(1n, 24 + 24 * i);
+            const b = Buffer.alloc(288);
+            if (op) b.write(key);
+            b.writeBigUInt64BE(BigInt(op), 128);
+            for (let i = 0; i < 5; ++i) b.writeBigUInt64BE(1n, 152 + 24 * i);
             if (op !== 2) {
-                b.writeBigUInt64BE(1n, 8);
+                b.write('opening', 64);
+                b.writeBigUInt64BE(1n, 136);
                 for (const [at, n] of [
-                    [16, 2],
-                    [40, 1],
-                    [64, 1],
-                    [80, 1],
-                    [112, 1],
-                    [120, 72],
-                    [136, 30],
-                    [144, 60],
-                    [152, 90],
+                    [144, 2],
+                    [168, 1],
+                    [192, 1],
+                    [208, 1],
+                    [240, 1],
+                    [248, 72],
+                    [264, 30],
+                    [272, 60],
+                    [280, 90],
                 ])
                     b.writeBigUInt64BE(BigInt(n), at);
             }
-            return Buffer.concat([object(op ? key : ''), object(op !== 2 ? 'opening' : ''), b]);
+            return b;
         };
         const original = Buffer.from(source).toString('base64');
         const malformed = [];
         for (const [at, n] of [
-            [24, 3],
-            [32, 3],
-            [48, 0],
-            [48, 2],
-            [104, 2],
-            [152, 1], // A negative stroke width; x and y may be negative, off the page.
-            [160, 256],
+            [128, 3],
+            [136, 3],
+            [152, 0],
+            [152, 2],
+            [160, 1],
+            [208, 2],
+            [264, 256],
         ]) {
             const b = payload();
             b.writeBigUInt64BE(BigInt(n), at);
@@ -1666,10 +1554,10 @@ try {
         // A removed delete operation is an unknown operation word.
         malformed.push(payload(2));
         const badPad = payload();
-        badPad[23] = 1; // The padding after `opening`.
+        badPad[20] = 1;
         malformed.push(
             badPad,
-            payload().subarray(0, 183),
+            payload().subarray(0, 287),
             Buffer.concat([payload(), Buffer.alloc(1)]),
         );
         for (const b of malformed) {
@@ -1691,7 +1579,7 @@ try {
         assert.equal(r.source, created);
         assert.equal(r.cursor, 1);
         const duplicate = payload();
-        duplicate.writeBigUInt64BE(91n, 176);
+        duplicate.writeBigUInt64BE(91n, 280);
         r = await worker.request(40, 13, 1, 1, duplicate);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, created);
@@ -1699,7 +1587,7 @@ try {
         assert(
             Buffer.from(created, 'base64')
                 .toString()
-                .includes('\\line(\n    x: 144pt, y: 72pt, to: (x: -72pt, y: 0pt),\n'),
+                .includes('\\line(\n    x: 2in, y: 1in, to: (x: -1in, y: 0in),\n'),
         );
         r = await worker.request(24, 13, 0, 2);
         assert.equal(r.publishing.graphics.length, 1);
@@ -1726,7 +1614,8 @@ try {
         assert.equal(r.source, original);
         assert.equal(r.cursor, 0);
         // A name never creates a shape: a drawn shape has no id.
-        const named = Buffer.concat([object('shape'), payload().subarray(8)]);
+        const named = payload();
+        named.write('shape');
         r = await worker.request(40, 13, 7, r.revision, named);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, original);
@@ -1743,36 +1632,37 @@ try {
             '27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019',
             'hex',
         );
-        // Literal offsets independent of the production encoder and generated constants: the
-        // key and page, names, then operation 0, digest 8, x y width height 40, specified 136,
-        // fit 144, content-align 152, window 160, 256 bytes, then the PNG; a new image's words
-        // start at 24, after its empty key and `page`. An image has no id: a new one has none,
-        // and the one created here is node 2, after the page's frames.
+        // Literal offsets independent of the production encoder and generated constants: id 0,
+        // page 64, operation 128, digest 136, x y width height 168, specified 264, fit 272,
+        // content-align 280, window 288, 384 bytes, then the PNG. An image has no id: a new one
+        // has none, and the one created here is node 2, after the page's frames.
         const payload = (operation = 0, bytes = png, key = operation ? '#2' : '') => {
-            const b = Buffer.alloc(256);
-            b.writeBigUInt64BE(BigInt(operation), 0);
+            const b = Buffer.alloc(384);
+            object(key).copy(b);
+            b.writeBigUInt64BE(BigInt(operation), 128);
             for (let i = 0; i < 4; i++) {
-                b.writeBigUInt64BE(1n, 48 + 24 * i);
-                b.writeBigUInt64BE(1n, 168 + 24 * i);
+                b.writeBigUInt64BE(1n, 176 + 24 * i);
+                b.writeBigUInt64BE(1n, 296 + 24 * i);
             }
-            if (operation >= 2) return Buffer.concat([object(key), object(''), b]);
-            digest.copy(b, 8);
-            [1, 2, 4].forEach((n, i) => b.writeBigUInt64BE(BigInt(n), 40 + 24 * i));
-            b.writeBigUInt64BE(1n, 136); // the width written; the height follows
-            return Buffer.concat([object(key), object('page'), b, bytes]);
+            if (operation >= 2) return b;
+            object('page').copy(b, 64);
+            digest.copy(b, 136);
+            [1, 2, 4].forEach((n, i) => b.writeBigUInt64BE(BigInt(n), 168 + 24 * i));
+            b.writeBigUInt64BE(1n, 264); // the width written; the height follows
+            return Buffer.concat([b, bytes]);
         };
         const original = r.source;
         for (const [at, n] of [
-            [24, 5],
-            [72, 0],
-            [80, 2],
-            [160, 3], // At most one of width and height.
-            [168, 1], // A fit is the fit operation's.
-            [168, 4],
-            [176, 4],
-            [184, 1], // A window is a crop's.
-            [192, 0],
-            [200, 2],
+            [128, 5],
+            [176, 0],
+            [184, 2],
+            [264, 3], // At most one of width and height.
+            [272, 1], // A fit is the fit operation's.
+            [272, 4],
+            [280, 4],
+            [288, 1], // A window is a crop's.
+            [296, 0],
+            [304, 2],
         ]) {
             const bad = payload();
             bad.writeBigUInt64BE(BigInt(n), at);
@@ -1781,22 +1671,21 @@ try {
             assert.equal(r.highWater, '0');
             assert.equal(r.source, original);
         }
-        const badId = payload(1);
-        badId[15] = 1; // The padding after `#2`.
-        // A node's words start at 24, after `#2` and its empty page.
+        const badId = payload();
+        badId[63] = 1;
         const digestOnce = payload(2);
-        digestOnce[32] = 1;
+        digestOnce[136] = 1;
         const sizedCrop = payload(3);
-        sizedCrop.writeBigUInt64BE(1n, 160);
+        sizedCrop.writeBigUInt64BE(1n, 264);
         const unknownFit = payload(4);
-        unknownFit.writeBigUInt64BE(5n, 168);
+        unknownFit.writeBigUInt64BE(5n, 272);
         for (const [bytes, count] of [
             [payload(), 1],
             // A name is never an image's, nor is a node a new one's.
             [payload(0, png, 'photo'), 0],
             [payload(0, png, '#2'), 0],
             [payload(2, png, 'photo'), 0],
-            [payload().subarray(0, 279), 0],
+            [payload().subarray(0, 383), 0],
             [badId, 0],
             [digestOnce, 0],
             [Buffer.concat([payload(2), Buffer.from([0])]), 0],
@@ -1879,7 +1768,8 @@ try {
         // Fit once takes only the identity, and needs a group fitting the image in proportion:
         // with none it is a stated refusal.
         {
-            const crowded = Buffer.concat([object('#2'), object('page'), payload(2).subarray(24)]);
+            const crowded = payload(2);
+            object('page').copy(crowded, 64);
             r = await worker.request(41, 14, 5, 2, crowded);
             assert.notEqual(r.status, 0);
             assert.equal(r.source, created);
@@ -1944,7 +1834,7 @@ try {
             r = await worker.request(6, 15, 0, 1);
             assert.equal(r.renderStatus, 0);
             assert(r.html.includes(png.toString('base64')));
-            // No ceiling (DEVELOPMENT "No artificial limits"): a source past the former 1 MiB opens whole.
+            // No ceiling (ROADMAP D11): a source past the former 1 MiB opens whole.
             const large = Buffer.alloc(1048577, 32);
             r = await worker.request(OP.open, 16, BigInt(r.highWater) + 1n, r.revision, large);
             assert.equal(r.status, 0);

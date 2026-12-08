@@ -1,9 +1,0 @@
-Hyphenation patterns for Occitan (oc), version 0.1 2016/02/04.
-Copyright (C) 2016 Claudio Beccari
-Authors: Claudio Beccari.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-oc.tex is the original source, and upstream/hyph-oc.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/oc.hyph is generated from hyph-oc.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.

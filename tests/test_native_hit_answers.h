@@ -76,9 +76,9 @@ static int prepared_answers(const litryn_native_edit *eager, const litryn_native
                     litryn_native_edit_hit a = {0};
                     litryn_native_edit_hit b = {0};
                     const litryn_result ra =
-                        litryn_native_edit_frame_point(eager, id, target, SIZE_MAX, page, x, y, &a);
+                        litryn_native_edit_point(eager, id, target, page, x, y, &a);
                     const litryn_result rb =
-                        litryn_native_edit_frame_point(lazy, id, target, SIZE_MAX, page, x, y, &b);
+                        litryn_native_edit_point(lazy, id, target, page, x, y, &b);
                     CHECK(same_hit(ra, &a, rb, &b));
                 }
             }

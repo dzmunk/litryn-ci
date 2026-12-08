@@ -69,10 +69,7 @@ export async function readProjectDirectory(name) {
                 // Git metadata belongs to the caller's workspace, never the package.
                 if (!prefix && entry.name === '.git') continue;
                 const relative = prefix + entry.name;
-                if (
-                    !prefix &&
-                    ['fonts', 'licenses', 'libraries', 'assets', 'catalogue'].includes(entry.name)
-                ) {
+                if (!prefix && ['fonts', 'licenses', 'libraries', 'assets'].includes(entry.name)) {
                     const child = await directory(proc(handle) + '/' + entry.name);
                     handles.push(child);
                     await scan(child, entry.name + '/');

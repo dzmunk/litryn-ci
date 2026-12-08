@@ -7,14 +7,13 @@ import { executeBatch } from '../apps/publishing/automation.mjs';
 import { connectPublishing } from '../apps/publishing/client.mjs';
 import { decodeProject, encodeProject, writeProjectEntries } from '../apps/editor/host/project.mjs';
 import { createNativePublishing, nextCommand, SDK_VERSION } from '../apps/publishing/native.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const worker = path.resolve(process.argv[2]),
     assets = process.env.LITRYN_EDITOR_ASSETS;
 const options = {
     worker,
     assets,
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 };
 {
@@ -81,7 +80,7 @@ const options = {
     if (process.argv.includes('--batch-trust')) process.exit(0);
 }
 if (process.platform === 'linux') {
-    const tmp = temporaryDirectory('litryn-sdk-fifo-'),
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-sdk-fifo-')),
         input = path.join(tmp, 'input');
     try {
         assert.equal(spawnSync('mkfifo', [input]).status, 0);
@@ -94,7 +93,7 @@ if (process.platform === 'linux') {
                 '--assets',
                 assets,
                 '--fonts',
-                'dependencies/fonts/tinos',
+                'tests/fonts/tinos',
                 '--input',
                 input,
                 '--output',
@@ -231,14 +230,6 @@ try {
     ])
         assert.throws(() => engine.proof(proofToken, proofPublication, bad), /PDF or zero-based/);
     assert.throws(() => engine.preflight(proofToken, '0'), /current publication/);
-    // Embedding licences are the caller's, by SHA-256, the whole list (the host route's test is
-    // editor_library_host's): they change no source or history.
-    for (const bad of [['abc'], 'f'.repeat(64), [7]])
-        assert.throws(() => engine.embeddingLicensed(bad), /SHA-256s/);
-    const licensed = await engine.embeddingLicensed(['F'.repeat(64)]);
-    assert.equal(licensed.revision, s.revision);
-    assert.deepEqual(licensed.history, s.history);
-    await engine.embeddingLicensed([]);
     const firstPub = s.layout.publication.publication,
         history = s.history;
     s = await engine.compose(token(s));
@@ -413,37 +404,13 @@ try {
             })
         ).bytes.equals(pdf.bytes),
     );
-    // A problem never prevents exact source queries, checked repair or undo: a call to no
-    // command stands in where it is, the document still composes, and it is listed.
+    // Invalid rendering never prevents exact source queries, checked repair or undo.
     const broken = Buffer.from(source.toString().replace('Alpha', '\\unknown'));
     other = await second.openSource(nextCommand(other), broken);
     other = await second.mutate(nextCommand(other), { kind: 'trust' });
     other = await second.compose(token(other));
-    assert.equal(other.layout.state, 'current');
-    assert(other.layout.problems.some((problem) => problem.code === 2005));
+    assert.notEqual(other.layout.state, 'current');
     assert.deepEqual(other.source, broken);
-    // Its proof is refused, unless the options ask for it with its problems, which writes it as it
-    // composes: the editor's Export anyway.
-    const withProblems = other.layout.publication.publication;
-    assert.equal((await second.proof(token(other), withProblems, { format: 'pdf' })).bytes, null);
-    const anyway = await second.proof(token(other), withProblems, {
-        format: 'pdf',
-        problems: true,
-    });
-    assert.equal(anyway.bytes.subarray(0, 8).toString(), '%PDF-1.7');
-    assert(
-        (
-            await second.proof(token(other), withProblems, {
-                format: 'svg',
-                page: 0,
-                problems: true,
-            })
-        ).bytes.length > 0,
-    );
-    assert.throws(
-        () => second.proof(token(other), withProblems, { format: 'pdf', problems: false }),
-        /PDF or zero-based/,
-    );
     const bad = other.projection.indexOf('\\unknown');
     other = await second.mutate(nextCommand(other), {
         kind: 'source',
@@ -560,58 +527,11 @@ try {
     engine.close();
     second?.close();
 }
-{
-    // Artworks no declaration names, a one-off mask and shapes in text, in a group there and as a
-    // figure's picture, reach the graph as `@artworkN`, a name no source can spell, and no
-    // listing of declared artworks shows them.
-    const third = await createNativePublishing(options);
-    try {
-        let t = await third.snapshot();
-        t = await third.openSource(
-            nextCommand(t),
-            Buffer.from(
-                '\\page(p, width: 2in, height: 2in){\\group(mask: \\group{\\rectangle(width: 1in, ' +
-                    'height: 1in, fill: black)}){\\rectangle(width: 1in, height: 1in, fill: black)}}\n' +
-                    '\\paginate(t){Lead \\rectangle(width: 3mm, height: 3mm, fill: black) and ' +
-                    '\\group{\\ellipse(width: 3mm, height: 3mm, fill: black)} tail.\n\n' +
-                    '\\figure{\\ellipse(width: 1in, height: 0.5in, fill: black)}}\n',
-            ),
-        );
-        const { graph } = await third.graph({ document: t.document, revision: t.revision });
-        assert.equal(graph.outcome, 0);
-        assert.deepEqual(
-            graph.owners.filter((o) => o.kind === 'artwork').map((o) => o.id),
-            ['@artwork1', '@artwork2', '@artwork3', '@artwork4'],
-        );
-        console.log('PASS unnamed artworks reach the graph as @artworkN');
-        // One instance per distinct set of a use's inputs (LANGUAGE §12 "Inputs"), shared by
-        // the uses giving the same values; a use giving none draws the artwork itself.
-        t = await third.openSource(
-            nextCommand(t),
-            Buffer.from(
-                '\\let(rust: (r: 160, g: 70, b: 40))\n' +
-                    '\\artwork(brand, inputs: (tone: black, size: 1in)){\\rectangle(width: size, ' +
-                    'height: 1in, fill: tone)}\n' +
-                    '\\page(p, width: 8in, height: 2in){\\brand(x: 0in) \\brand(x: 2in, tone: rust) ' +
-                    '\\brand(x: 4in, tone: rust) \\brand(x: 6in, size: 0.5in)}\n',
-            ),
-        );
-        const drawn = await third.graph({ document: t.document, revision: t.revision });
-        assert.equal(drawn.graph.outcome, 0);
-        assert.deepEqual(
-            drawn.graph.owners.filter((o) => o.kind === 'artwork').map((o) => o.id),
-            ['brand', '@instance1', '@instance2'],
-        );
-        console.log('PASS each distinct set of inputs reaches the graph as one @instanceN');
-    } finally {
-        third.close();
-    }
-}
 
 // Real headless SDK entry point, exact source and checked native proof, no browser
 // or hidden evaluation. Existing output is never replaced by another invocation.
 {
-    const root = temporaryDirectory('litryn-headless-proof-');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-headless-proof-'));
     const source = Buffer.from(
         (await fs.readFile('examples/publishing-blank.litryn', 'utf8')).replace(
             '\\blankline',
@@ -630,7 +550,7 @@ try {
                 '--assets',
                 assets,
                 '--fonts',
-                'dependencies/fonts/tinos',
+                'tests/fonts/tinos',
                 '--input',
                 input,
                 '--output',
@@ -704,12 +624,12 @@ try {
             source
                 .toString()
                 .replace('Headless proof.', 'Edited proof.')
-                .replace('width: 6in, height: 8in', 'width: 360pt, height: 8in'),
+                .replace('width:6in,height:8in', 'width:5in,height:8in'),
         );
         assert.deepEqual(await fs.readFile(path.join(root, 'automated', 'source.litryn')), edited);
         assert(automation.proofSha256);
         const blocked = Buffer.from(
-            source.toString().replace('width: 6in, height: 8in)', 'width: 6in, height: 1pt)'),
+            source.toString().replace('width:6in,height:8in)', 'width:6in,height:1pt)'),
         );
         assert(!blocked.equals(source));
         await fs.writeFile(input, blocked);
@@ -735,10 +655,8 @@ try {
         const invalidResult = JSON.parse(
             await fs.readFile(path.join(root, 'invalid', 'result.json'), 'utf8'),
         );
-        // A call to no command stands in and the document composes, but it is never final output.
         assert.equal(invalidResult.proofSha256, null);
-        assert.equal(invalidResult.layout.state, 'current');
-        assert.match(invalidResult.proofError, /Preflight blocks/);
+        assert.notEqual(invalidResult.layout.state, 'current');
         assert.deepEqual(await fs.readFile(path.join(root, 'invalid', 'source.litryn')), invalid);
         console.log(
             'PASS headless proof: real explicit-trust composition, exact PDF/source, preflight refusal, atomic files, exclusive destination and untrusted source-only capture',
@@ -751,7 +669,7 @@ try {
 // The headless SDK reads and edits the readable authoring surface natively: a
 // checked geometry command changes exactly one owned value and proofs compose.
 {
-    const root = temporaryDirectory('litryn-headless-readable-');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-headless-readable-'));
     const source = Buffer.from(
         (await fs.readFile('examples/authoring-blank.litryn', 'utf8'))
             .replace('{\\blankline}', '{Readable headless proof.}')
@@ -786,7 +704,7 @@ try {
                 '--assets',
                 assets,
                 '--fonts',
-                'dependencies/fonts/tinos',
+                'tests/fonts/tinos',
                 '--input',
                 input,
                 '--output',
@@ -805,7 +723,7 @@ try {
         assert.deepEqual(
             await fs.readFile(path.join(root, 'out', 'source.litryn')),
             Buffer.from(
-                source.toString().replace('width: 6in, height: 8in', 'width: 396pt, height: 8in'),
+                source.toString().replace('width:6in,height:8in', 'width:5.5in,height:8in'),
             ),
         );
         assert.equal(

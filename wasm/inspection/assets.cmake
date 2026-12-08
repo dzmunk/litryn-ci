@@ -1,6 +1,5 @@
-# Private paired engine artifacts, regenerated after each successful link, with the interface
-# version the reader was built with (ABI, from cli/inspection_abi.h).
+# Private paired engine artifacts, regenerated after each successful link.
 file(SHA256 "${ROOT}/litryn_inspection.mjs" js)
 file(SHA256 "${ROOT}/litryn_inspection.wasm" wasm)
 file(WRITE "${ROOT}/litryn_inspection.json"
-    "{\"version\":1,\"packet\":16,\"abi\":${ABI},\"javascript\":\"${js}\",\"wasm\":\"${wasm}\"}\n")
+    "{\"version\":1,\"packet\":16,\"bridge\":13,\"javascript\":\"${js}\",\"wasm\":\"${wasm}\"}\n")

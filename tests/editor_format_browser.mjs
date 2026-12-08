@@ -1,9 +1,8 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -12,7 +11,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -20,7 +19,7 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
@@ -33,7 +32,7 @@ try {
             await b.wait(() => app.snapshot().preview === 'current');
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+                    'document.querySelector("iframe").contentWindow.litrynPreview?.isActive()',
                 ),
             );
         };
@@ -62,66 +61,38 @@ try {
         );
         const edge = async (position, after) =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
             );
         await b.drag(await edge(6, false), await edge(11, true));
         const revealRevision = app.snapshot().revision;
-        await click(hook('selection.show-in-source'));
-        // Show in Source says nothing: Source's selection, and the keyboard it takes from the
-        // page, are the answer. Source still shows "world" selected from before the drag on the
-        // page, so the keyboard alone tells that the answer arrived.
+        await click('[data-command=reveal-source]');
         await b.wait(() =>
-            b.evaluate(
-                `!!document.activeElement?.closest('.cm-editor')&&window.getSelection().toString()==='world'`,
-            ),
+            b.evaluate('document.querySelector("#notice").textContent.includes("Exact current")'),
         );
         check(
             (await b.evaluate('window.getSelection().toString()')) === 'world',
-            'Show in Source selects exact projected bytes',
+            'Go to source selects exact projected bytes',
         );
-        // Show on Page keeps Source's focus through the press; the page holds the keyboard once
-        // the worker's answer is shown. The page's own selection may still be the dragged one,
-        // so only the keyboard tells that the answer arrived.
-        const pageHasKeyboard = () =>
-            b.evaluate(
-                `document.activeElement===document.querySelector(${jsHook('preview.frame')})`,
-            );
-        // Each focus change from here, with the code that made it: what a failure reports.
-        await b.evaluate(
-            `(()=>{const log=[];window.__litrynFocus=log;window.addEventListener('focusin',(e)=>{const t=e.target;log.push((t.tagName||String(t)).toLowerCase()+(t.id?'#'+t.id:'')+(t.dataset?.test?'['+t.dataset.test+']':'')+' '+String(Error().stack).split('\\n').slice(2,9).join(' < '))},true)})()`,
-        );
-        await click(hook('selection.reveal-document'));
-        try {
-            await b.wait(pageHasKeyboard);
-        } catch {
-            throw Error('Show on Page gives the page the keyboard');
-        }
+        await click('[data-command=reveal-document]');
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
+                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
             ),
         );
         check(app.snapshot().revision === revealRevision, 'Reveal is query-only');
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
-        );
-        // Source never takes the keyboard back: its focus would make its range the selection.
-        if (!(await pageHasKeyboard()))
-            throw Error(
-                `Show on Page leaves the page holding the keyboard: focus went to ${JSON.stringify(await b.evaluate('window.__litrynFocus'))}`,
-            );
-        await click(hook('format.strong'));
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=bold]").disabled'));
+        await click('[data-command=bold]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\strong{world}.'));
         await current();
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
+                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
             ),
         );
         try {
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('format.strong')}).getAttribute("aria-pressed")==="true"&&!document.querySelector(${jsHook('format.strong')}).disabled`,
+                    'document.querySelector("[data-command=bold]").getAttribute("aria-pressed")==="true"&&!document.querySelector("[data-command=bold]").disabled',
                 ),
             );
         } catch (e) {
@@ -129,7 +100,7 @@ try {
                 JSON.stringify({
                     snapshot: app.snapshot(),
                     ui: await b.evaluate(
-                        `({button:document.querySelector(${jsHook('format.strong')}).outerHTML,notice:document.querySelector(${jsHook('status.notice')}).textContent,selected:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection})`,
+                        `({button:document.querySelector('[data-command=bold]').outerHTML,notice:document.querySelector('#notice').textContent,selected:document.querySelector('iframe').contentWindow.litrynPreview.observe().nativeSelection})`,
                     ),
                 }),
             );
@@ -138,13 +109,11 @@ try {
         await b.screenshot(
             '/tmp/litryn-editor-bold-' + (b.firefox ? 'firefox' : 'chrome') + '.png',
         );
-        await click(hook('format.strong'));
+        await click('[data-command=bold]');
         await b.wait(() => app.snapshot().projection === inStory('Hello world.'));
         await current();
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.emphasis')}).disabled`),
-        );
-        await click(hook('format.emphasis'));
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=italic]").disabled'));
+        await click('[data-command=italic]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{world}.'));
         await current();
         await click('.cm-content');
@@ -152,21 +121,19 @@ try {
         await b.key('ArrowDown');
         for (let i = 0; i < String.raw`Hello \emph{`.length; i++) await b.key('ArrowRight');
         for (let i = 0; i < 'world'.length; i++) await b.key('ArrowRight', ['Shift']);
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
-        );
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=bold]").disabled'));
         const beforeSourceFormat = app.snapshot().cursor;
-        await click(hook('format.strong'));
+        await click('[data-command=bold]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         check(
             app.snapshot().cursor === beforeSourceFormat + 1,
             'source formatting is one shared history command',
         );
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{world}.'));
         await current();
-        await click(hook('edit.redo'));
+        await click('[data-command=redo]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         // Strike: the Ctrl/Cmd+Shift+X chord applies it; Firefox must not switch the text direction.
@@ -175,9 +142,7 @@ try {
         await b.key('ArrowDown');
         for (let i = 0; i < String.raw`Hello \emph{\strong{`.length; i++) await b.key('ArrowRight');
         for (let i = 0; i < 'world'.length; i++) await b.key('ArrowRight', ['Shift']);
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strike')}).disabled`),
-        );
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=strike]").disabled'));
         const direction = () =>
             b.evaluate(
                 'getComputedStyle(document.querySelector(".cm-content")).direction+"/"+document.documentElement.dir+"/"+document.querySelector(".cm-content").dir',
@@ -194,63 +159,26 @@ try {
         );
         check(
             await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelectorAll("path[data-rule]").length===1`,
+                'document.querySelector("iframe").contentWindow.document.querySelectorAll("path[data-rule]").length===1',
             ),
             'Strike paints one native stroke',
         );
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('format.strike')}).getAttribute("aria-pressed")==="true"&&!document.querySelector(${jsHook('format.strike')}).disabled`,
+                'document.querySelector("[data-command=strike]").getAttribute("aria-pressed")==="true"&&!document.querySelector("[data-command=strike]").disabled',
             ),
         );
         await b.screenshot(
             '/tmp/litryn-editor-strike-' + (b.firefox ? 'firefox' : 'chrome') + '.png',
         );
-        await click(hook('format.strike'));
+        await click('[data-command=strike]');
         await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         check(
             await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelectorAll("path[data-rule]").length===0`,
+                'document.querySelector("iframe").contentWindow.document.querySelectorAll("path[data-rule]").length===0',
             ),
             'Removing Strike removes its stroke',
-        );
-        // Underline: Word's Ctrl+U over a selection on the page writes `\underline`, one Undo
-        // step, its line one native rule; the pressed button takes it off again.
-        await b.drag(await edge(6, false), await edge(11, true));
-        await b.wait(() =>
-            b.evaluate(
-                `document.activeElement===document.querySelector(${jsHook('preview.frame')})&&!document.querySelector(${jsHook('format.underline')}).disabled`,
-            ),
-        );
-        const underlineSteps = app.snapshot().steps;
-        await b.key('u', ['Control']);
-        await b.wait(
-            () =>
-                app.snapshot().projection ===
-                inStory('Hello \\emph{\\strong{\\underline{world}}}.'),
-        );
-        await current();
-        check(app.snapshot().steps === underlineSteps + 1, 'Underline is one history step');
-        check(
-            await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelectorAll("path[data-rule]").length===1`,
-            ),
-            'Underline paints one native line',
-        );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('format.underline')}).getAttribute("aria-pressed")==="true"&&!document.querySelector(${jsHook('format.underline')}).disabled`,
-            ),
-        );
-        await click(hook('format.underline'));
-        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
-        await current();
-        check(
-            await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelectorAll("path[data-rule]").length===0`,
-            ),
-            'Removing Underline removes its line',
         );
         // A quote is a block: Bold over a word of it writes its wrapper inside the quote, and a
         // selection in it deletes as in any paragraph.
@@ -260,10 +188,8 @@ try {
         await b.wait(() => app.snapshot().projection === inStory('\\quote{Quoted words.}'));
         await current();
         await b.drag(await edge(7, false), await edge(12, true));
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
-        );
-        await b.clickElement(hook('format.strong'));
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=bold]").disabled'));
+        await b.clickElement('[data-command=bold]');
         await b.wait(
             () => app.snapshot().projection === inStory('\\quote{Quoted \\strong{words}.}'),
         );
@@ -272,10 +198,9 @@ try {
         await b.key('Backspace');
         await b.wait(() => app.snapshot().projection === inStory('\\quote{ted \\strong{words}.}'));
         await current();
-        // Bold over a phrase, then Enter inside it: the wrapper closes before the blank line and
-        // opens again after it (LANGUAGE §12). Backspace after a space inside it deletes that
-        // space, and Backspace at the later paragraph's start joins the paragraphs and the two
-        // wrappers back into one, each exact and undone.
+        // Bold over a phrase, then Enter inside it: one wrapper spans both paragraphs. Backspace
+        // after a space inside it deletes that space, and Backspace at the later paragraph's start
+        // joins them back, each exact and undone.
         await click('.cm-content');
         await b.key('a', ['Control']);
         await b.type(inStory('Hej med dig. Hvordan har du det?'));
@@ -284,28 +209,26 @@ try {
         );
         await current();
         await b.drag(await edge(7, false), await edge(15, true));
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
-        );
-        await click(hook('format.strong'));
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=bold]").disabled'));
+        await click('[data-command=bold]');
         const bolded = inStory('Hej med\\strong{ dig. Hv}ordan har du det?');
         await b.wait(() => app.snapshot().projection === bolded);
         await current();
         // A caret at a native cell's edge, clicked where the page stands when clicked.
         const caretAt = async (position, after) => {
             const p = await b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;return{x:Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y:Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592};}throw Error('No native edge');})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;return{x:Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y:Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592};}throw Error('No native edge');})()`,
             );
             await b.clickAt(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,q=new w.DOMPoint(${p.x},${p.y}).matrixTransform(w.document.querySelector('svg.page').getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y,within:f};})`,
+                `(()=>{const f=document.querySelector('iframe'),w=f.contentWindow,q=new w.DOMPoint(${p.x},${p.y}).matrixTransform(w.document.querySelector('svg.page').getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y,within:f};})`,
             );
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===true`,
+                    'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===true',
                 ),
             );
         };
-        const broken = inStory('Hej med\\strong{ dig. H}\n\n\\strong{v}ordan har du det?');
+        const broken = inStory('Hej med\\strong{ dig. H\n\nv}ordan har du det?');
         await caretAt(14, true);
         await b.key('Enter');
         await b.wait(() => app.snapshot().projection === broken);
@@ -316,22 +239,22 @@ try {
         await b.wait(
             () =>
                 app.snapshot().projection ===
-                inStory('Hej med\\strong{ dig.H}\n\n\\strong{v}ordan har du det?'),
+                inStory('Hej med\\strong{ dig.H\n\nv}ordan har du det?'),
         );
         await current();
         check(app.snapshot().steps === steps + 1, 'Backspace in the wrapper is one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === broken);
         await current();
         await caretAt(14, false);
         await b.key('Backspace');
         await b.wait(() => app.snapshot().projection === bolded);
         await current();
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === broken);
         await current();
         // Typing over a selection across the break makes the two paragraphs one, holding the
-        // typed text, in one wrapper; undone.
+        // typed text, in the wrapper; undone.
         await b.drag(await edge(13, false), await edge(15, true));
         await b.type('X');
         await b.wait(
@@ -339,7 +262,7 @@ try {
                 app.snapshot().projection === inStory('Hej med\\strong{ dig. X}ordan har du det?'),
         );
         await current();
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === broken);
         await current();
         check(!b.errors.length, JSON.stringify(b.errors));
@@ -349,7 +272,6 @@ try {
                 visualBoldOnOff: true,
                 visualItalic: true,
                 strikeShortcutOnToolbarOff: true,
-                underlineKeyOnPageToolbarOff: true,
                 selectionRetained: true,
                 wrapperBreakDeletion: true,
                 typingAcrossWrapperBreak: true,

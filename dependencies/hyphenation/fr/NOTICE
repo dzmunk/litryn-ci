@@ -1,9 +1,0 @@
-Hyphenation patterns for French (fr), version V2.13 2016/05/12.
-Copyright (C) 1994-2002 Daniel Flipo, Bernard Gaulle, 2016 Arthur Reutenauer
-Authors: Daniel Flipo, Bernard Gaulle, Arthur Reutenauer.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-fr.tex is the original source, and upstream/hyph-fr.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/fr.hyph is generated from hyph-fr.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT; see LICENSE.

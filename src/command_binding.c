@@ -561,7 +561,7 @@ litryn_result litryn_command_signature_field(const litryn_command_signature *s, 
 
 const char *litryn_command_type_name(litryn_command_type type)
 {
-    /* The source's type names (LANGUAGE §12). */
+    /* The source's type names (LANGUAGE_12 §12). */
     static const char *const names[] = {"string",     "boolean", "number",   "length",
                                         "percentage", "angle",   "content",  "symbol",
                                         "color",      "paint",   "geometry", "list"};
@@ -922,7 +922,7 @@ static litryn_result copy_spelling(litryn_command_binding *b, const litryn_comma
 }
 
 /* A colour, paint or outline: a name the calling document declares (or a built-in colour), kept as
- * written; or a colour written out, which Lua carries only as RGB. */
+ * written; or a colour written out, which Lua carries only as RGB (amendment 16). */
 static litryn_result decode_named(litryn_command_binding *b, const litryn_command_bind_request *r,
                                   litryn_command_field f, litryn_authored_handle h,
                                   litryn_command_input *input)
@@ -1347,7 +1347,7 @@ static litryn_result bind(litryn_command_binding *b, const litryn_command_bind_r
     if (!litryn_authored_result_origin_source(r->authored, &whole, r->source_id, r->source))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Its own file's bytes, the main file's or one it
-                                                 includes (LANGUAGE §7). */
+                                                 includes (LANGUAGE_12 §7). */
     }
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(r->authored, r->invocation, &construct));

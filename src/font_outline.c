@@ -53,7 +53,7 @@ static litryn_result turn_part(int64_t t, int64_t u, int64_t *out)
     return LITRYN_OK;
 }
 
-/* A turned glyph: its upright hull's corners through its axes about its
+/* A turned glyph (STATUS "Text on a path"): its upright hull's corners through its axes about its
  * origin, (a u + c v, b u + d v) (a rotation's (tx u - ty v, ty u + tx v)), each product floored,
  * c v as -((-c) v), bounded outward by a unit. */
 static litryn_result turned_hull(const litryn_layout_unit axes[4], litryn_layout_unit x,
@@ -261,9 +261,13 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip, h
         const litryn_text_display_page_records *records = litryn_text_display_seek(d, &page, i, 1);
         if (skip && skip[page])
         {
-            /* Its outlines are never read, so never written: the whole page at once, its part
-             * of the output untouched (a large story's taken pages cost no stores). */
-            i = records->first_draw + records->draw_count - 1;
+            /* Its outlines are never read: the whole page at once. */
+            const size_t end = records->first_draw + records->draw_count;
+            for (; i < end; ++i)
+            {
+                out[i] = (litryn_inspection_outline){.empty = true};
+            }
+            --i;
             continue;
         }
         const litryn_text_draw drawn =
@@ -288,11 +292,8 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip, h
             e->face = g->face.value;
             e->glyph = g->glyph;
             sink->seen = false;
-            /* A variable face's instance draws at its coordinates (font_resources.h). */
-            hb_font_t *base = fonts[litryn_font_face_id(g->face.value) - 1], *font = NULL;
-            TRY(litryn_font_opentype_instance(base, g->face.value, &font));
-            bool ok = hb_font_draw_glyph_or_fail(font, g->glyph, functions, sink);
-            litryn_font_opentype_release(base, font);
+            bool ok =
+                hb_font_draw_glyph_or_fail(fonts[g->face.value - 1], g->glyph, functions, sink);
             if (sink->status != LITRYN_OK)
             {
                 return sink->status;
@@ -307,8 +308,7 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip, h
             }
             if (!sink->seen)
             {
-                TRY(litryn_font_opentype_empty(fonts[litryn_font_face_id(g->face.value) - 1],
-                                               g->glyph, &e->empty));
+                TRY(litryn_font_opentype_empty(fonts[g->face.value - 1], g->glyph, &e->empty));
                 if (!e->empty)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -343,14 +343,10 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip, h
             TRY(litryn_font_outline_coordinate(bottom, (*style).materialized_size, 1, 1,
                                                (*style).units_per_em, true, g->block_origin,
                                                &o.bottom));
-            int64_t axes[4];
-            litryn_result mapped = LITRYN_OK;
-            if (litryn_text_draw_style_matrix(style, axes, &mapped))
+            if (litryn_text_draw_style_turned(style))
             {
-                /* Turned, or leaning (LANGUAGE §6): the hull of its corners mapped. */
-                TRY(turned_hull(axes, g->inline_origin, g->block_origin, &o));
+                TRY(turned_hull(style->axes, g->inline_origin, g->block_origin, &o));
             }
-            TRY(mapped);
         }
         out[i] = o;
     }

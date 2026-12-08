@@ -18,10 +18,6 @@ struct litryn_source_history_entry
     litryn_u64 after;
     void *attachment; /* Owned; released with the entry. */
     void (*release)(void *);
-    /* A typed edit's further steps, owned until accept places them; `join`: this step replaces the
-     * newest one, whose text it continues. */
-    litryn_source_history_entry *next;
-    bool join;
 };
 
 struct litryn_source_history
@@ -97,19 +93,18 @@ litryn_result litryn_source_history_create(litryn_allocator allocator, size_t st
 
 void litryn_source_history_discard(litryn_source_history_entry *e)
 {
-    while (e)
+    if (!e)
     {
-        litryn_source_history_entry *next = e->next;
-        if (e->attachment)
-        {
-            e->release(e->attachment);
-        }
-        litryn_deallocate(e->allocator, e->forward, e->count * 2 * sizeof(*e->forward),
-                          _Alignof(litryn_source_edit));
-        litryn_deallocate(e->allocator, e->payload, e->payload_bytes, 1);
-        litryn_deallocate(e->allocator, e, sizeof(*e), _Alignof(litryn_source_history_entry));
-        e = next;
+        return;
     }
+    if (e->attachment)
+    {
+        e->release(e->attachment);
+    }
+    litryn_deallocate(e->allocator, e->forward, e->count * 2 * sizeof(*e->forward),
+                      _Alignof(litryn_source_edit));
+    litryn_deallocate(e->allocator, e->payload, e->payload_bytes, 1);
+    litryn_deallocate(e->allocator, e, sizeof(*e), _Alignof(litryn_source_history_entry));
 }
 
 void litryn_source_history_destroy(litryn_source_history *h)
@@ -362,292 +357,6 @@ litryn_result litryn_source_history_prepare_attached(
     return LITRYN_OK;
 }
 
-/* One typed step: at `start`, `removed` (read from the Source when NULL) replaced by `head` then
- * `tail`. Its payload is laid out as entry_make's: the insertion, then the removed bytes. */
-static litryn_result typed_step(litryn_allocator allocator, const litryn_source *source,
-                                litryn_u64 revision, size_t start, const unsigned char *removed,
-                                size_t removed_length, const unsigned char *head,
-                                size_t head_length, const unsigned char *tail, size_t tail_length,
-                                size_t storage, litryn_source_history_entry **out)
-{
-    const size_t inserted = head_length + tail_length;
-    const size_t payload = inserted + removed_length;
-    void *memory = NULL;
-    litryn_result r = litryn_allocate(allocator, sizeof(litryn_source_history_entry),
-                                      _Alignof(litryn_source_history_entry), &memory);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    litryn_source_history_entry *e = memory;
-    *e = (litryn_source_history_entry){.allocator = allocator,
-                                       .count = 1,
-                                       .inverse_count = 1,
-                                       .payload_bytes = payload,
-                                       .storage_bytes = storage};
-    memory = NULL;
-    r = litryn_allocate(allocator, 2 * sizeof(litryn_source_edit), _Alignof(litryn_source_edit),
-                        &memory);
-    e->forward = memory;
-    if (r == LITRYN_OK)
-    {
-        e->inverse = e->forward + 1;
-        memory = NULL;
-        r = litryn_allocate(allocator, payload, 1, &memory);
-        e->payload = memory;
-    }
-    if (r == LITRYN_OK)
-    {
-        memcpy(e->payload, head, head_length);
-        if (tail_length)
-        {
-            memcpy(e->payload + head_length, tail, tail_length);
-        }
-        if (removed)
-        {
-            memcpy(e->payload + inserted, removed, removed_length);
-        }
-        else if (removed_length)
-        {
-            r = litryn_source_copy(source, revision, start, removed_length, e->payload + inserted);
-        }
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_source_history_discard(e);
-        return r;
-    }
-    e->forward[0] = (litryn_source_edit){start, removed_length, e->payload, inserted};
-    e->inverse[0] = (litryn_source_edit){
-        start, inserted, removed_length ? e->payload + inserted : NULL, removed_length};
-    *out = e;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_source_history_prepare_typed(litryn_source_history *h,
-                                                  const litryn_source *source, litryn_u64 revision,
-                                                  const litryn_source_edit *edit, unsigned command,
-                                                  bool join, const size_t *cuts, size_t cut_count,
-                                                  litryn_source_history_entry **out)
-{
-    if (!h || !out || !edit || (!cuts && cut_count))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    size_t payload = 0;
-    size_t fixed = 0;
-    bool same = false;
-    litryn_result r = checked(source, revision, edit, 1, &payload, &fixed, &same);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if (same)
-    {
-        *out = NULL;
-        return LITRYN_OK;
-    }
-    if (!edit->insert_length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    for (size_t i = 0; i < cut_count; ++i)
-    {
-        if (!cuts[i] || cuts[i] >= edit->insert_length || (i && cuts[i] <= cuts[i - 1]))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    const litryn_source_history_entry *top = h->info.cursor ? h->entries[h->info.cursor - 1] : NULL;
-    if (join &&
-        (!top || h->info.cursor != h->info.steps || top->count != 1 || top->attachment ||
-         edit->delete_length || top->forward[0].start > SIZE_MAX - top->forward[0].insert_length ||
-         top->forward[0].start + top->forward[0].insert_length != edit->start))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Each step's storage is one entry, its two edits and its payload; a joined first step also
-     * holds the step it replaces's insertion and removed bytes. */
-    const size_t step_fixed = sizeof(litryn_source_history_entry) + 2 * sizeof(litryn_source_edit);
-    const size_t pieces = cut_count + 1;
-    const size_t joined =
-        join ? top->payload_bytes : 0; /* That step's insertion and removed bytes. */
-    if (pieces > (SIZE_MAX - payload) / step_fixed ||
-        joined > SIZE_MAX - payload - step_fixed * pieces)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    if (h->next_content > UINT64_MAX - pieces)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t total = step_fixed * pieces + payload + joined;
-    size_t retained = h->info.storage_bytes;
-    for (size_t i = h->info.cursor; i < h->info.steps; ++i)
-    {
-        retained -= h->entries[i]->storage_bytes;
-    }
-    if (join)
-    {
-        retained -= top->storage_bytes;
-    }
-    const size_t kept = h->info.cursor - (join ? 1 : 0);
-    size_t evict = 0;
-    while (evict < kept &&
-           (h->max_steps - (kept - evict) < pieces || total > h->max_bytes - retained))
-    {
-        retained -= h->entries[evict++]->storage_bytes;
-    }
-    if (pieces > h->max_steps - (kept - evict) || total > h->max_bytes - retained ||
-        evict > SIZE_MAX - h->info.truncated)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    litryn_source_history_entry *head = NULL;
-    litryn_source_history_entry **link = &head;
-    size_t at = 0;
-    for (size_t i = 0; r == LITRYN_OK && i < pieces; ++i)
-    {
-        const size_t end = i < cut_count ? cuts[i] : edit->insert_length;
-        const unsigned char *bytes = edit->insert;
-        litryn_source_history_entry *step = NULL;
-        if (i == 0 && join)
-        {
-            const litryn_source_edit *was = top->forward;
-            r = typed_step(h->allocator, source, revision, was->start, top->inverse[0].insert,
-                           was->delete_length, was->insert, was->insert_length, bytes, end,
-                           step_fixed + joined + end, &step);
-        }
-        else
-        {
-            r = typed_step(h->allocator, source, revision, edit->start + at, NULL,
-                           i ? 0 : edit->delete_length, bytes + at, end - at, NULL, 0,
-                           step_fixed + (i ? 0 : edit->delete_length) + end - at, &step);
-        }
-        if (r == LITRYN_OK)
-        {
-            step->command = command;
-            step->before =
-                i == 0 ? (join ? top->before : h->info.content) : h->next_content + i - 1;
-            step->after = h->next_content + i;
-            *link = step;
-            link = &step->next;
-        }
-        at = end;
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_source_history_discard(head);
-        return r;
-    }
-    head->evict = evict;
-    head->join = join;
-    *out = head;
-    return LITRYN_OK;
-}
-
-litryn_result
-litryn_source_history_prepare_deleted(litryn_source_history *h, const litryn_source *source,
-                                      litryn_u64 revision, const litryn_source_edit *edit,
-                                      unsigned command, litryn_source_history_entry **out)
-{
-    if (!h || !out || !edit)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    size_t payload = 0;
-    size_t fixed = 0;
-    bool same = false;
-    litryn_result r = checked(source, revision, edit, 1, &payload, &fixed, &same);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const litryn_source_history_entry *top = h->info.cursor ? h->entries[h->info.cursor - 1] : NULL;
-    if (same || edit->insert_length || !edit->delete_length || !top ||
-        h->info.cursor != h->info.steps || top->count != 1 || top->attachment ||
-        top->forward[0].insert_length || !top->forward[0].delete_length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t was = top->forward[0].start;
-    const bool backward = was >= edit->delete_length && edit->start == was - edit->delete_length;
-    if (!backward && edit->start != was)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t before =
-        top->forward[0].delete_length; /* Its removed bytes, held by its inverse. */
-    if (before > SIZE_MAX - edit->delete_length)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const size_t removed = before + edit->delete_length;
-    const size_t step_fixed = sizeof(litryn_source_history_entry) + 2 * sizeof(litryn_source_edit);
-    if (removed > SIZE_MAX - step_fixed)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const size_t total = step_fixed + removed;
-    size_t retained = h->info.storage_bytes - top->storage_bytes;
-    size_t evict = 0;
-    const size_t kept = h->info.cursor - 1;
-    while (evict < kept && total > h->max_bytes - retained)
-    {
-        retained -= h->entries[evict++]->storage_bytes;
-    }
-    if (total > h->max_bytes - retained || evict > SIZE_MAX - h->info.truncated)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    void *memory = NULL;
-    r = litryn_allocate(h->allocator, sizeof(litryn_source_history_entry),
-                        _Alignof(litryn_source_history_entry), &memory);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    litryn_source_history_entry *e = memory;
-    *e = (litryn_source_history_entry){.allocator = h->allocator,
-                                       .count = 1,
-                                       .inverse_count = 1,
-                                       .payload_bytes = removed,
-                                       .storage_bytes = total};
-    memory = NULL;
-    r = litryn_allocate(h->allocator, 2 * sizeof(litryn_source_edit), _Alignof(litryn_source_edit),
-                        &memory);
-    e->forward = memory;
-    if (r == LITRYN_OK)
-    {
-        e->inverse = e->forward + 1;
-        memory = NULL;
-        r = litryn_allocate(h->allocator, removed, 1, &memory);
-        e->payload = memory;
-    }
-    if (r == LITRYN_OK)
-    {
-        /* The bytes in source order: Backspace's before the step's, Delete's after them. */
-        memcpy(e->payload + (backward ? edit->delete_length : 0), top->inverse[0].insert, before);
-        r = litryn_source_copy(source, revision, edit->start, edit->delete_length,
-                               e->payload + (backward ? 0 : before));
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_source_history_discard(e);
-        return r;
-    }
-    const size_t start = backward ? edit->start : was;
-    e->forward[0] = (litryn_source_edit){start, removed, NULL, 0};
-    e->inverse[0] = (litryn_source_edit){start, 0, e->payload, removed};
-    e->command = command;
-    e->before = top->before;
-    e->after = h->next_content;
-    e->evict = evict;
-    e->join = true;
-    *out = e;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_source_history_entry_create(litryn_allocator allocator,
                                                  const litryn_source *source, litryn_u64 revision,
                                                  const litryn_source_edit *edits, size_t count,
@@ -706,28 +415,15 @@ void litryn_source_history_accept(litryn_source_history *h, litryn_source_histor
         h->info.storage_bytes -= h->entries[i]->storage_bytes;
         litryn_source_history_discard(h->entries[i]);
     }
-    size_t kept = h->info.cursor - e->evict;
+    const size_t kept = h->info.cursor - e->evict;
     memmove(h->entries, h->entries + e->evict, kept * sizeof(*h->entries));
+    h->entries[kept] = e;
+    h->info.steps = kept + 1;
+    h->info.cursor = kept + 1;
     h->info.truncated += e->evict;
-    if (e->join)
-    {
-        /* The typed step continues the newest one: it replaces it whole. */
-        --kept;
-        h->info.storage_bytes -= h->entries[kept]->storage_bytes;
-        litryn_source_history_discard(h->entries[kept]);
-    }
-    while (e)
-    {
-        litryn_source_history_entry *next = e->next;
-        e->next = NULL;
-        h->entries[kept++] = e;
-        h->info.storage_bytes += e->storage_bytes;
-        h->info.content = e->after;
-        ++h->next_content;
-        e = next;
-    }
-    h->info.steps = kept;
-    h->info.cursor = kept;
+    h->info.storage_bytes += e->storage_bytes;
+    h->info.content = e->after;
+    ++h->next_content;
 }
 
 litryn_result litryn_source_history_replay(const litryn_source_history *h, bool redo,

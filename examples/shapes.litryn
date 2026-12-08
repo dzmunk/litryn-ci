@@ -19,7 +19,8 @@
   },
   porthole: \ellipse(width: 22mm, height: 22mm))
 
-\document(font-size: 11pt)
+\style(basic, font-size: 11pt)
+\document(style: basic)
 
 \page(plate, size: a6){
   \rectangle(area: page, fill: dusk)
@@ -49,7 +50,7 @@ rectangle the size of the page, filled with a gradient.}
     \ellipse(x: 5mm, y: 5mm, width: 8mm, height: 8mm)
   }
   \group(x: 12mm, y: 36mm, clip: porthole){
-    \rectangle(width: 22mm, height: 11mm, fill: sand)
+    \rectangle(x: 0mm, y: 0mm, width: 22mm, height: 11mm, fill: sand)
     \rectangle(x: 0mm, y: 11mm, width: 22mm, height: 11mm, fill: rust)
   }
 }

@@ -94,7 +94,7 @@ static bool reads_declarations(void)
                   r.result, (litryn_command_bytes){(const unsigned char *)"z", 1}) == SIZE_MAX);
         litryn_vector json;
         CHECK(litryn_vector_init(&json, litryn_allocator_system(), 1, 1) == LITRYN_OK);
-        CHECK(litryn_command_manifest_json_libraries(&r, NULL, 0, 1 << 16, &json) == LITRYN_OK);
+        CHECK(litryn_command_manifest_json(&r, 1 << 16, &json) == LITRYN_OK);
         static const char *const facts[] = {
             "{\"name\":\"note\",\"takes\":\"inline\",\"returns\":\"inline\",\"subject\":\"kind\","
             "\"inputs\":[",
@@ -119,7 +119,7 @@ static bool reads_declarations(void)
             CHECK(strstr(json.data, facts[i]) != NULL);
         }
         litryn_vector_clear(&json);
-        CHECK(litryn_command_manifest_json_libraries(&r, NULL, 0, 8, &json) == LITRYN_ERROR_LIMIT);
+        CHECK(litryn_command_manifest_json(&r, 8, &json) == LITRYN_ERROR_LIMIT);
         litryn_vector_destroy(&json);
         litryn_command_manifest_destroy(r.result);
     }
@@ -274,7 +274,7 @@ static bool refuses_located(void)
               r.origin.start + r.origin.length <= strlen(source));
         litryn_vector json;
         CHECK(litryn_vector_init(&json, litryn_allocator_system(), 1, 1) == LITRYN_OK);
-        CHECK(litryn_command_manifest_json_libraries(&r, NULL, 0, 1 << 16, &json) == LITRYN_OK);
+        CHECK(litryn_command_manifest_json(&r, 1 << 16, &json) == LITRYN_OK);
         CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
         CHECK(strstr(json.data, "\"problem\":{\"from\":") != NULL);
         CHECK(strstr(json.data, "\"commands\":[]") != NULL);
@@ -296,39 +296,6 @@ static bool refuses_located(void)
     }
     CHECK(litryn_command_reserved((const unsigned char *)"command", 7));
     puts("PASS declaration refusals are located, explained and published as schema problems");
-    return true;
-}
-
-/* One reserved list (LANGUAGE §12 "Names"): every built-in command's name and every planned one
- * is refused as a command's, and an ordinary name is not. */
-static bool reserves_every_built_in(void)
-{
-    static const char *const names[] = {
-#define NAME(name, subject) name,
-        LITRYN_BUILT_IN_COMMANDS(NAME)
-#undef NAME
-#define PLANNED(name) name,
-            LITRYN_PLANNED_COMMANDS(PLANNED)
-#undef PLANNED
-                "tide-table"};
-    const size_t count = sizeof(names) / sizeof(names[0]);
-    for (size_t i = 0; i < count; ++i)
-    {
-        char source[128];
-        CHECK(snprintf(source, sizeof(source), "\\command(%s){ }", names[i]) > 0);
-        fixture f;
-        CHECK(create(&f, source, 0));
-        litryn_command_manifest_report r;
-        CHECK(collect(&f, &r));
-        const bool reserved = i + 1 < count;
-        if (reserved != (r.outcome == LITRYN_COMMAND_MANIFEST_NAME))
-        {
-            fprintf(stderr, "\\command(%s): outcome %d\n", names[i], (int)r.outcome);
-        }
-        CHECK(reserved == (r.outcome == LITRYN_COMMAND_MANIFEST_NAME));
-        litryn_command_manifest_destroy(r.result);
-        destroy(&f);
-    }
     return true;
 }
 
@@ -362,7 +329,7 @@ static bool bounded_and_atomic(void)
     CHECK(litryn_command_manifest_collect(litryn_allocator_system(), f.source, source_id,
                                           f.authored, l, &r) == LITRYN_ERROR_INVALID_ARGUMENT);
     /* The schema limits bound each declaration: a budget enough for one admits three hundred
-     * (DEVELOPMENT "No artificial limits"). */
+     * (ROADMAP D11). */
     {
         fixture one;
         CHECK(create(&one, "\\command(c0, inputs: (gap: 6pt)){ }\n", 0));
@@ -550,7 +517,7 @@ static bool evaluates_value_functions(void)
     return true;
 }
 
-/* The input kinds beyond quantities (LANGUAGE §12 "Inputs"): types, list and colour defaults,
+/* The input kinds beyond quantities (LANGUAGE_12 §12 "Inputs"): types, list and colour defaults,
  * and every kind of result (§9a), each in the schema consumers read. */
 static bool reads_input_kinds(void)
 {
@@ -622,7 +589,7 @@ static bool reads_input_kinds(void)
           e.result_integer);
     litryn_vector json;
     CHECK(litryn_vector_init(&json, litryn_allocator_system(), 1, 1) == LITRYN_OK);
-    CHECK(litryn_command_manifest_json_libraries(&r, NULL, 0, 1 << 16, &json) == LITRYN_OK);
+    CHECK(litryn_command_manifest_json(&r, 1 << 16, &json) == LITRYN_OK);
     CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
     static const char *const facts[] = {
         "{\"name\":\"swatch\",\"takes\":\"none\",\"returns\":\"length\",",
@@ -653,8 +620,7 @@ static bool reads_input_kinds(void)
 int main(void)
 {
     if (!reads_declarations() || !binds_with_declared_schema() || !refuses_located() ||
-        !reserves_every_built_in() || !bounded_and_atomic() || !evaluates_value_functions() ||
-        !reads_input_kinds())
+        !bounded_and_atomic() || !evaluates_value_functions() || !reads_input_kinds())
         return 1;
     puts("PASS non-executing command manifest");
     return 0;

@@ -1,11 +1,9 @@
 /* The core-only target links no Lua VM, so reading a library cannot execute anything:
  * each library here also carries Lua that would fail if it ever ran. */
 #include "command_fixture.h"
-#include "graph_problems.h"
 #include "library.h"
 #include "typography.h"
 #include <stdio.h>
-#include <string.h>
 
 static const char house[] = "\\lua{error('library setup must not run')}\n"
                             "\\style(body, font-size: 11pt, language: "
@@ -26,7 +24,6 @@ static litryn_publishing_report graph(const fixture *f, const litryn_library_ban
     litryn_publishing_report report = {.outcome = LITRYN_PUBLISHING_GEOMETRY};
     (void)litryn_publishing_build_libraries(litryn_allocator_system(), f->source, source_id,
                                             f->authored, NULL, bank, &report);
-    graph_first_problem(&report);
     return report; /* No fixture expects GEOMETRY: an operational failure fails the test. */
 }
 
@@ -111,13 +108,10 @@ static bool admission_refuses_in_the_library_bytes(void)
         /* A library holds no pictures: \\resource is no declaration of any kind. */
         {"\\resource(id: r, path: \"r.png\")\n", "\\resource", LITRYN_LIBRARY_ADMISSION},
         {"\\lua{}\n\\lua{}\n", "\\lua{}\n", LITRYN_LIBRARY_ADMISSION},
-        {"\\style(a, base: gone)\n", "gone", LITRYN_LIBRARY_DECLARATION},
+        {"\\style(a, base: gone)\n", "(a", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, font-size: true)\n", "true", LITRYN_LIBRARY_DECLARATION},
-        /* A paragraph box's value is one it takes, read in the library's own names, where the
-         * library declares it. */
-        {"\\style(a, font-size: 9pt, corner: 1em)\n", "1em", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, fill: 3pt)\n", "3pt", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, box-width: wide)\n", "wide", LITRYN_LIBRARY_DECLARATION},
+        /* The paragraph box is not yet a library style's. */
+        {"\\style(a, font-size: 9pt, fill: black)\n", "fill:", LITRYN_LIBRARY_DECLARATION},
         /* A text property's value is one it takes, as in a document. */
         {"\\style(a, caps: big)\n", "big", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, tracking: 2pt)\n", "2pt", LITRYN_LIBRARY_DECLARATION},
@@ -131,24 +125,6 @@ static bool admission_refuses_in_the_library_bytes(void)
         {"\\style(a, text-stroke: 1pt)\n", "1pt", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, overprint: true)\n", "true", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, overprint: ink)\n", "ink", LITRYN_LIBRARY_DECLARATION},
-        /* A character transform is its kind, in source's range. */
-        {"\\style(a, slant: 86deg)\n", "86deg", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, horizontal-scale: 0%)\n", "0%", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, baseline-shift: 50%)\n", "50%", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, vertical-scale: 2pt)\n", "2pt", LITRYN_LIBRARY_DECLARATION},
-        /* A weight is a whole number from 1 to 1000 and a width a Ratio in thousandths. */
-        {"\\style(a, font-weight: 0)\n", "0", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, font-weight: 450.5)\n", "450.5", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, font-width: 87.55%)\n", "87.55%", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, font-width: 2pt)\n", "2pt", LITRYN_LIBRARY_DECLARATION},
-        /* Italic is true, false or toggle. */
-        {"\\style(a, italic: flip)\n", "flip", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, italic: 1)\n", "1", LITRYN_LIBRARY_DECLARATION},
-        /* `features` is a list of tags no other property sets, each once. */
-        {"\\style(a, features: [\"liga\"])\n", "[\"liga\"]", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, features: [\"zero\", \"-zero\"])\n", "[\"zero\"", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, features: \"zero\")\n", "\"zero\"", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, features: [zero])\n", "[zero]", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, font-size: \\lua{return 1})\n", "\\lua{return 1}", LITRYN_LIBRARY_DECLARATION},
         {"\\command(lua){ return nil }\n", "\\command(lua)", LITRYN_LIBRARY_MANIFEST},
         {"\\style(a\n", "", LITRYN_LIBRARY_SYNTAX},
@@ -321,7 +297,7 @@ static bool library_outlines_arrive_qualified(void)
 }
 
 /* A library's colours, spot inks, lines, strings and records arrive whole and qualified
- * (LANGUAGE §12 "Names"): its spot ink is the document's ink of that name, once, and a record's
+ * (LANGUAGE_12 §12 "Names"): its spot ink is the document's ink of that name, once, and a record's
  * fields read as `house.card.width`. Its styles take every text property its document's do. */
 static bool library_values_arrive_whole(void)
 {
@@ -330,7 +306,7 @@ static bool library_values_arrive_whole(void)
         "gold: (spot: \"Gold\", fallback: (c: 0%, m: 20%, y: 90%, k: 0%)), "
         "rule: (paint: gold, width: 0.5pt), edition: \"Third\", "
         "card: (width: 2in, ink: rust, edge: rule))\n"
-        "\\style(lead-in, caps: small, tracking: 0.05em, stylistic-sets: [1, 3], color: gold, "
+        "\\style(label, caps: small, tracking: 0.05em, stylistic-sets: [1, 3], color: gold, "
         "underline: rule, strike: true, for: \\footnote)\n"
         "\\style(outlined, text-stroke: (paint: gold, width: 0.6pt, join: round), "
         "overprint: both)\n"
@@ -365,7 +341,7 @@ static bool library_values_arrive_whole(void)
     CHECK(gold && gold->ink.space == LITRYN_INK_SPOT && gold->ink.spot == 0);
     CHECK(rule && rule->kind == LITRYN_PUBLISHING_VALUE_LINE && rule->line.ink.spot == 0);
     CHECK(edition && edition->kind == LITRYN_PUBLISHING_VALUE_STRING &&
-          !strcmp(view.strings + edition->string, "Third"));
+          !strcmp(edition->string, "Third"));
     CHECK(width && width->kind == LITRYN_PUBLISHING_VALUE_QUANTITY &&
           &view.values[width->record] == value_named(view.values, view.value_count, "house.card"));
     CHECK(value_named(view.fields, view.field_count, "house.card.edge")->kind ==
@@ -403,71 +379,6 @@ static bool library_values_arrive_whole(void)
           outlined->typed[1].as.choice == 3);
     CHECK(plain->typed_count == 2 && !plain->lined[3] && !plain->typed[0].as.boolean &&
           plain->typed[1].as.choice == 0);
-    litryn_library_module_release(m);
-
-    /* A weight other than 400 and 700, and a width, as source writes them; italic's toggle. */
-    static const char heavy[] =
-        "\\style(heavy, font-weight: 530, font-width: 87.5%)\n\\style(flip, italic: toggle)\n"
-        "\\style(upright, italic: false)\n";
-    CHECK(litryn_library_module_create(litryn_allocator_system(), heavy, strlen(heavy), &m) ==
-          LITRYN_OK);
-    const litryn_library_view hv = litryn_library_module_view(m);
-    CHECK(hv.problem.outcome == LITRYN_LIBRARY_VALID && hv.styles[0].typed_count == 2);
-    CHECK(hv.styles[0].typed[0].kind == LITRYN_PRESENTATION_STRONG &&
-          hv.styles[0].typed[0].as.choice == 530 &&
-          hv.styles[0].typed[1].kind == LITRYN_PRESENTATION_FONT_WIDTH &&
-          hv.styles[0].typed[1].as.size.as.ratio.numerator == 7 &&
-          hv.styles[0].typed[1].as.size.as.ratio.denominator == 8);
-    CHECK(hv.style_count == 3 && hv.styles[1].typed_count == 1 &&
-          hv.styles[1].typed[0].kind == LITRYN_PRESENTATION_EMPHASIS &&
-          hv.styles[1].typed[0].as.choice == LITRYN_CONTENT_ITALIC_TOGGLE &&
-          hv.styles[2].typed[0].as.choice == LITRYN_CONTENT_UPRIGHT);
-    litryn_library_module_release(m);
-
-    /* Its OpenType feature list, canonical as source's: sorted, `+` or `-` and each tag. */
-    static const char featured[] = "\\style(slashed, features: [\"zero\", \"-calt\", "
-                                   "\"case\"])\n\\style(plain, features: [])\n"
-                                   "\\style(spaced, kerning: optical)\n";
-    CHECK(litryn_library_module_create(litryn_allocator_system(), featured, strlen(featured), &m) ==
-          LITRYN_OK);
-    const litryn_library_view fv = litryn_library_module_view(m);
-    CHECK(fv.problem.outcome == LITRYN_LIBRARY_VALID && fv.style_count == 3 &&
-          fv.styles[0].typed_count == 1 && fv.styles[1].typed_count == 1);
-    CHECK(fv.styles[0].typed[0].kind == LITRYN_PRESENTATION_FEATURES &&
-          fv.styles[0].typed[0].as.text.length == 15 &&
-          !memcmp(fv.styles[0].typed[0].as.text.data, "-calt+case+zero", 15));
-    CHECK(fv.styles[1].typed[0].kind == LITRYN_PRESENTATION_FEATURES &&
-          fv.styles[1].typed[0].as.text.length == 0);
-    /* `kerning: optical`, the word's index as source reads it (metrics, none, optical). */
-    CHECK(fv.styles[2].typed_count == 1 &&
-          fv.styles[2].typed[0].kind == LITRYN_PRESENTATION_KERNING &&
-          fv.styles[2].typed[0].as.choice == 2);
-    litryn_library_module_release(m);
-
-    /* Its character transforms, each its exact quantity. */
-    static const char leaning[] = "\\style(leaning, slant: 12deg, horizontal-scale: 80%, "
-                                  "vertical-scale: 150%, baseline-shift: -0.2em)\n";
-    CHECK(litryn_library_module_create(litryn_allocator_system(), leaning, strlen(leaning), &m) ==
-          LITRYN_OK);
-    const litryn_library_view tv = litryn_library_module_view(m);
-    CHECK(tv.problem.outcome == LITRYN_LIBRARY_VALID && tv.style_count == 1 &&
-          tv.styles[0].typed_count == 4);
-    for (size_t k = 0; k < 4; ++k)
-    {
-        const litryn_content_property *t = &tv.styles[0].typed[k];
-        const litryn_quantity_rational r =
-            t->kind == LITRYN_PRESENTATION_BASELINE_SHIFT ? t->as.size.as.length.em
-            : t->kind == LITRYN_PRESENTATION_SLANT        ? t->as.size.as.angle
-                                                          : t->as.size.as.ratio;
-        CHECK(t->kind == LITRYN_PRESENTATION_SLANT ? t->as.size.kind == LITRYN_QUANTITY_ANGLE &&
-                                                         r.numerator == 12 && r.denominator == 1
-              : t->kind == LITRYN_PRESENTATION_HORIZONTAL_SCALE
-                  ? r.numerator == 4 && r.denominator == 5
-              : t->kind == LITRYN_PRESENTATION_VERTICAL_SCALE
-                  ? r.numerator == 3 && r.denominator == 2
-                  : t->kind == LITRYN_PRESENTATION_BASELINE_SHIFT && r.numerator == 1 &&
-                        r.denominator == 5 && r.negative);
-    }
     litryn_library_module_release(m);
 
     /* A spot name has one fallback: the document's other Gold is the colour problem where it is
@@ -591,8 +502,7 @@ static bool bank_reuses_by_digest_and_graphs_retain(void)
     litryn_publishing_destroy(before.result);
     litryn_publishing_destroy(after.result);
     destroy(&f);
-    /* No library ceiling (DEVELOPMENT "No artificial limits"): past the former 16 every file is
-     * admitted; a refused path.
+    /* No library ceiling (ROADMAP D11): past the former 16 every file is admitted; a refused path.
      */
     for (int i = 0; i < 40; ++i)
     {
@@ -642,7 +552,7 @@ static bool allocation_failure_is_clean(void)
     return true;
 }
 
-/* A book (LANGUAGE §7): composed from the bank's modules, each origin in its own file, the
+/* A book (LANGUAGE_12 §7): composed from the bank's modules, each origin in its own file, the
  * graph the same as for the text written in one file; every allocation failure of the
  * composition leaves nothing behind and an empty book. */
 static bool books_compose_and_fail_cleanly(void)
@@ -700,202 +610,6 @@ static bool books_compose_and_fail_cleanly(void)
     return true;
 }
 
-/* A face's file built from its tables: OS/2 (usWeightClass, usWidthClass, fsType, fsSelection),
- * a name table of the given records and, when `axis` is given, an fvar listing that one axis. */
-typedef struct name_record
-{
-    unsigned platform, encoding, language, id;
-    const char *text; /* UTF-16BE pairs for Windows, ASCII for Macintosh. */
-    size_t length;
-} name_record;
-
-static void put16(unsigned char *at, unsigned v)
-{
-    at[0] = (unsigned char)(v >> 8);
-    at[1] = (unsigned char)v;
-}
-
-static void put32(unsigned char *at, size_t v)
-{
-    put16(at, (unsigned)(v >> 16));
-    put16(at + 2, (unsigned)(v & 0xffff));
-}
-
-static size_t face_file(unsigned char *out, unsigned weight, unsigned width, unsigned type,
-                        unsigned selection, const name_record *names, size_t name_count,
-                        const char *axis)
-{
-    const size_t tables = axis ? 3 : 2, os2 = 12 + 16 * tables, name = os2 + 80;
-    memset(out, 0, 4096);
-    put32(out, 0x00010000);
-    put16(out + 4, (unsigned)tables);
-    memcpy(out + 12, "OS/2", 4);
-    put32(out + 12 + 8, os2);
-    put32(out + 12 + 12, 78);
-    put16(out + os2 + 4, weight);
-    put16(out + os2 + 6, width);
-    put16(out + os2 + 8, type);
-    put16(out + os2 + 62, selection);
-    size_t strings = 0;
-    put16(out + name + 2, (unsigned)name_count);
-    put16(out + name + 4, (unsigned)(6 + 12 * name_count));
-    for (size_t i = 0; i < name_count; ++i)
-    {
-        unsigned char *record = out + name + 6 + 12 * i;
-        put16(record, names[i].platform);
-        put16(record + 2, names[i].encoding);
-        put16(record + 4, names[i].language);
-        put16(record + 6, names[i].id);
-        put16(record + 8, (unsigned)names[i].length);
-        put16(record + 10, (unsigned)strings);
-        memcpy(out + name + 6 + 12 * name_count + strings, names[i].text, names[i].length);
-        strings += names[i].length;
-    }
-    const size_t name_length = 6 + 12 * name_count + strings;
-    memcpy(out + 28, "name", 4);
-    put32(out + 28 + 8, name);
-    put32(out + 28 + 12, name_length);
-    size_t end = name + name_length;
-    if (axis)
-    {
-        const size_t fvar = (end + 3) & ~(size_t)3;
-        memcpy(out + 44, "fvar", 4);
-        put32(out + 44 + 8, fvar);
-        put32(out + 44 + 12, 16 + 20);
-        put16(out + fvar, 1);
-        put16(out + fvar + 4, 16);
-        put16(out + fvar + 8, 1);
-        put16(out + fvar + 10, 20);
-        memcpy(out + fvar + 16, axis, 4);
-        end = fvar + 36;
-    }
-    return end;
-}
-
-/* A collection (`ttcf`, version 1) of two face files, each table's offset moved to where its face
- * now lies; its length. */
-static size_t collection_of(unsigned char *out, const unsigned char *first, size_t first_length,
-                            const unsigned char *second, size_t second_length)
-{
-    const size_t at[2] = {20, (20 + first_length + 3) & ~(size_t)3};
-    const unsigned char *face[2] = {first, second};
-    const size_t length[2] = {first_length, second_length};
-    memset(out, 0, at[1] + second_length);
-    memcpy(out, "ttcf", 4);
-    put32(out + 4, 0x00010000u);
-    put32(out + 8, 2);
-    for (size_t f = 0; f < 2; ++f)
-    {
-        put32(out + 12 + 4 * f, at[f]);
-        memcpy(out + at[f], face[f], length[f]);
-        const size_t tables = (size_t)face[f][4] << 8 | face[f][5];
-        for (size_t t = 0; t < tables; ++t)
-        {
-            unsigned char *record = out + at[f] + 12 + 16 * t;
-            put32(record + 8, ((size_t)record[8] << 24 | (size_t)record[9] << 16 |
-                               (size_t)record[10] << 8 | record[11]) +
-                                  at[f]);
-        }
-    }
-    return at[1] + second_length;
-}
-
-/* A font file describes the face a \font declares from it (LANGUAGE "Fonts"): its typographic
- * family, weight, width and style as written, and its licence's embedding permission. */
-static bool font_files_describe_their_faces(void)
-{
-    static unsigned char file[4096];
-    /* "Hōuse" in UTF-16BE, with a supplementary-plane letter after it. */
-    static const char house16[] = "\0H\x01\x4d\0u\0s\0e\0 \xd8\x35\xdc\x00";
-    const name_record names[] = {
-        {3, 1, 0x409, 1, "\0H\0o\0u\0s\0e\0 \0L", 14},
-        {3, 1, 0x409, 16, house16, sizeof(house16) - 1},
-        {1, 0, 0, 1, "Mac Name", 8},
-    };
-    litryn_font_file_face face;
-    size_t length = face_file(file, 300, 3, 0, 0x0001, names, 3, NULL);
-    CHECK(litryn_font_file_describe(file, length, 0, &face));
-    CHECK(!strcmp(face.family, "H\xc5\x8duse \xf0\x9d\x90\x80") &&
-          face.family_length == strlen(face.family));
-    CHECK(face.weight == 300 && face.width == 750 && face.italic &&
-          face.embedding == LITRYN_FONT_EMBEDDING_INSTALLABLE);
-    /* A variable axis covers its field; 400 and 100% are left unwritten; oblique is italic. */
-    length = face_file(file, 600, 7, 0, 0x0200, names + 2, 1, "wght");
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && !strcmp(face.family, "Mac Name") &&
-          face.weight == 0 && face.width == 1250 && face.italic);
-    length = face_file(file, 400, 5, 0, 0, names, 1, "wdth");
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && !strcmp(face.family, "House L") &&
-          face.weight == 0 && face.width == 0 && !face.italic);
-    /* The old hundreds' digit, and a class past 900. */
-    length = face_file(file, 7, 5, 0, 0, names, 1, NULL);
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && face.weight == 700);
-    length = face_file(file, 950, 5, 0, 0, names, 1, NULL);
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && face.weight == 900);
-
-    /* fsType: the least restrictive permission set, unless subsetting or outlines are refused. */
-    static const struct
-    {
-        unsigned type;
-        litryn_font_embedding embedding;
-    } types[] = {
-        {0x0000, LITRYN_FONT_EMBEDDING_INSTALLABLE}, {0x0002, LITRYN_FONT_EMBEDDING_RESTRICTED},
-        {0x0004, LITRYN_FONT_EMBEDDING_PREVIEW},     {0x0008, LITRYN_FONT_EMBEDDING_EDITABLE},
-        {0x0006, LITRYN_FONT_EMBEDDING_PREVIEW},     {0x000c, LITRYN_FONT_EMBEDDING_EDITABLE},
-        {0x0100, LITRYN_FONT_EMBEDDING_RESTRICTED},  {0x0208, LITRYN_FONT_EMBEDDING_RESTRICTED},
-    };
-
-    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i)
-    {
-        length = face_file(file, 400, 5, types[i].type, 0, names, 1, NULL);
-        CHECK(litryn_font_file_embedding(file, length, 0) == types[i].embedding);
-        CHECK(litryn_font_file_describe(file, length, 0, &face) &&
-              face.embedding == types[i].embedding);
-    }
-    /* No single face's directory, or no family name: nothing described, installable. */
-    length = face_file(file, 400, 5, 0x0002, 0, names, 1, NULL);
-    CHECK(!litryn_font_file_describe(file, 20, 0, &face) &&
-          litryn_font_file_embedding(file, 20, 0) == LITRYN_FONT_EMBEDDING_INSTALLABLE);
-    memcpy(file, "ttcf", 4);
-    CHECK(!litryn_font_file_describe(file, length, 0, &face) &&
-          litryn_font_file_embedding(file, length, 0) == LITRYN_FONT_EMBEDDING_INSTALLABLE);
-    /* A collection: each face described by its index, its tables where the file puts them. */
-    static unsigned char faces[2][4096], both[8192];
-    const size_t light = face_file(faces[0], 300, 5, 0x0004, 0, names, 1, NULL);
-    const size_t bold = face_file(faces[1], 700, 5, 0x0002, 0, names + 2, 1, NULL);
-    length = collection_of(both, faces[0], light, faces[1], bold);
-    CHECK(litryn_font_file_face_count(both, length) == 2 &&
-          litryn_font_file_face_count(faces[0], light) == 1 &&
-          !litryn_font_file_face_count(both, 11));
-    CHECK(litryn_font_file_describe(both, length, 0, &face) && !strcmp(face.family, "House L") &&
-          face.weight == 300 && face.embedding == LITRYN_FONT_EMBEDDING_PREVIEW);
-    CHECK(litryn_font_file_describe(both, length, 1, &face) && !strcmp(face.family, "Mac Name") &&
-          face.weight == 700 && face.embedding == LITRYN_FONT_EMBEDDING_RESTRICTED);
-    CHECK(litryn_font_file_has_table(both, length, 1, "name") &&
-          !litryn_font_file_has_table(both, length, 1, "MATH"));
-    CHECK(!litryn_font_file_describe(both, length, 2, &face) &&
-          !litryn_font_file_describe(faces[0], light, 1, &face));
-    /* A collection cut short in its second face's directory describes only the first. */
-    const size_t second = (20 + light + 3) & ~(size_t)3;
-    CHECK(litryn_font_file_describe(both, second + 8, 0, &face) &&
-          !litryn_font_file_describe(both, second + 8, 1, &face));
-    const name_record control[] = {{3, 1, 0x409, 1, "\0A\0\x07", 4}};
-    length = face_file(file, 400, 5, 0, 0, control, 1, NULL);
-    CHECK(!litryn_font_file_describe(file, length, 0, &face));
-    CHECK(!litryn_font_file_describe(NULL, 0, 0, &face) &&
-          litryn_font_file_embedding(NULL, 0, 0) == LITRYN_FONT_EMBEDDING_INSTALLABLE);
-    /* A real face: Tinos Bold Italic. */
-    FILE *f = fopen(LITRYN_TEST_ROOT "/dependencies/fonts/tinos/Tinos-BoldItalic.ttf", "rb");
-    CHECK(f != NULL);
-    static unsigned char tinos[1 << 20];
-    length = fread(tinos, 1, sizeof(tinos), f);
-    fclose(f);
-    CHECK(litryn_font_file_describe(tinos, length, 0, &face) && !strcmp(face.family, "Tinos") &&
-          face.weight == 700 && face.width == 0 && face.italic &&
-          face.embedding == LITRYN_FONT_EMBEDDING_INSTALLABLE);
-    puts("PASS font files describe their family, fields and embedding permission");
-    return true;
-}
-
 int main(void)
 {
     return paths_are_bounded() && module_keeps_its_own_identity() &&
@@ -903,7 +617,7 @@ int main(void)
                    qualified_value_functions() && library_outlines_arrive_qualified() &&
                    library_values_arrive_whole() && refusals_name_the_declaration() &&
                    bank_reuses_by_digest_and_graphs_retain() && allocation_failure_is_clean() &&
-                   books_compose_and_fail_cleanly() && font_files_describe_their_faces()
+                   books_compose_and_fail_cleanly()
                ? 0
                : 1;
 }
