@@ -1,0 +1,644 @@
+// Warm page reuse against cold recomputation of the same edits. Identical request
+// sequences drive three workers: all reuse off (the oracle), reuse on, and reuse on with the
+// worker's own cold serialization check. Every publication's sections, hit tests and
+// source mappings must equal the oracle's, while a one-character edit in the 14-page
+// report keeps every other page's bytes, and an edit moving every later line stays exact.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
+import { sections, sectionUnits, sectionsDelta } from '../apps/editor/host/sections.mjs';
+import os from 'node:os';
+import zlib from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { flatPacket, flatSnapshot } from './native_packet_oracle.mjs';
+import { OP } from '../apps/editor/host/protocol_constants.mjs';
+import { readerModule } from './inspection_reader.mjs';
+import vm from 'node:vm';
+import { temporaryDirectory } from './temporary_directory.mjs';
+// A name on the wire: its u64 byte length, then its bytes zero padded to a multiple of eight.
+const nameBytes = (name) => {
+    const bytes = Buffer.from(name);
+    const b = Buffer.alloc(8 + Math.ceil(bytes.length / 8) * 8);
+    b.writeBigUInt64BE(BigInt(bytes.length));
+    bytes.copy(b, 8);
+    return b;
+};
+const snapshotWindow = {};
+vm.runInNewContext(fs.readFileSync('cli/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+const paintWindow = {};
+vm.runInNewContext(fs.readFileSync('cli/native_presentation_reuse.js', 'utf8'), {
+    window: paintWindow,
+});
+// The page reader's partition from the body's units (litrynPaintUnits) equals its partition of
+// the whole body (litrynPaintParts): the same definitions, pages and text around them, and each
+// page keyed by its paint unit.
+function paintFromUnits(sectionsBytes) {
+    const bytes = Buffer.from(sectionsBytes),
+        body = sections(bytes).body.toString(),
+        end = 48 + sections(bytes).body.length;
+    const units = sectionUnits(sectionsBytes)
+        .filter((u) => u.end > u.start && u.end <= end)
+        .map((u) => {
+            const text = bytes.subarray(u.start, u.end).toString();
+            return { key: createHash('sha256').update(text).digest('hex'), text };
+        });
+    const fromUnits = paintWindow.litrynPaintUnits(units);
+    assert(fromUnits, 'Body units have the page layout');
+    const begin = body.indexOf('<article id="document"'),
+        content = body.indexOf('>', begin) + 1,
+        close = body.indexOf('</article>', content);
+    const whole = paintWindow.litrynPaintParts(body.slice(content, close));
+    assert.equal(fromUnits.head, body.slice(0, content));
+    assert.equal(fromUnits.tail, body.slice(close));
+    assert.equal(fromUnits.definitions, whole.definitions);
+    // Compared as text: the partitions are the script's own objects, of another realm.
+    assert.equal(
+        JSON.stringify(fromUnits.pages.map(({ before, paint, after }) => [before, paint, after])),
+        JSON.stringify(whole.pages.map(({ before, paint, after }) => [before, paint, after])),
+    );
+    const pageUnits = units.filter((u) => u.text.startsWith('<svg class="page" '));
+    assert.equal(
+        JSON.stringify(fromUnits.pages.map((p) => p.key)),
+        JSON.stringify(pageUnits.map((u) => u.key)),
+    );
+}
+// The editor's snapshot from its units (litrynSnapshotParts): the parsed head, then complete,
+// equals the whole snapshot parsed at once, and so does what litrynSnapshot admits from it.
+function snapshotFromParts(sectionsBytes) {
+    const bytes = Buffer.from(sectionsBytes),
+        part = sections(bytes),
+        start = 48 + part.body.length,
+        end = start + part.snapshot.length;
+    const parts = sectionUnits(sectionsBytes)
+        .filter((u) => u.start >= start && u.end <= end && u.end > u.start)
+        .map((u) => ({ text: bytes.subarray(u.start, u.end).toString(), unit: u.kind === 3 }));
+    assert.equal(parts.map((p) => p.text).join(''), part.snapshot.toString());
+    const whole = JSON.parse(part.snapshot.toString()),
+        parsed = snapshotWindow.litrynSnapshotParts(parts);
+    const head = snapshotWindow.litrynSnapshotHead(parsed.data),
+        wholeHead = snapshotWindow.litrynSnapshotHead(JSON.parse(part.snapshot.toString()));
+    assert.deepEqual(JSON.stringify(head), JSON.stringify(wholeHead), 'Snapshot head from units');
+    const complete = parsed.complete();
+    assert.equal(JSON.stringify(complete), JSON.stringify(whole), 'Snapshot from units');
+    assert.equal(
+        JSON.stringify(snapshotWindow.litrynSnapshot(complete)),
+        JSON.stringify(snapshotWindow.litrynSnapshot(whole)),
+    );
+    // Admitting it leaves it as it was: the editor reads it again for the inspector.
+    assert.equal(JSON.stringify(complete), JSON.stringify(whole));
+}
+const executable = path.resolve(process.argv[2]),
+    inspection = path.resolve(process.argv[3]);
+const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
+    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+);
+const worker = (reuse, plans, snapshot) => {
+    const names = {
+        LITRYN_PUBLICATION_REUSE: reuse,
+        LITRYN_NATIVE_PLAN_REUSE: plans,
+        LITRYN_SNAPSHOT_SEGMENTS: snapshot,
+    };
+    const saved = Object.keys(names).map((name) => [name, process.env[name]]);
+    Object.assign(process.env, names);
+    const w = new EditorWorker(executable, ['Tinos', ...fonts]);
+    for (const [name, value] of saved)
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    return w;
+};
+const { default: createModule } = await import(
+    pathToFileURL(path.join(inspection, 'litryn_inspection.mjs'))
+);
+const create = async (...options) => readerModule(await createModule(...options));
+// Everything but the diagnostic reuse counters, which differ by design.
+function snapshotFacts(bytes) {
+    const data = flatSnapshot(JSON.parse(sections(bytes).snapshot.toString()));
+    delete data.planReuse;
+    delete data.storyReuse;
+    delete data.pageReuse;
+    delete data.paragraphEdits;
+    delete data.optimizerCpu;
+    return data;
+}
+async function pointQueries(wire, flat) {
+    const results = [];
+    for (const packet of [wire, flat]) {
+        const e = await create(),
+            at = e._malloc(packet.length);
+        e.HEAPU8.set(packet, at);
+        assert.equal(e._litryn_inspection_load(at, packet.length), 0, 'Reader import');
+        e._free(at);
+        const answers = [],
+            pages = e._litryn_inspection_count_field(0);
+        for (let page = 0; page < pages; page += 1 + (pages >> 3)) {
+            const width = Number(e._litryn_inspection_page_box_field(page, 0)) / 2 ** 32,
+                height = Number(e._litryn_inspection_page_box_field(page, 1)) / 2 ** 32;
+            for (let i = 1; i < 12; i++)
+                for (let j = 1; j < 12; j++) {
+                    const status = e._litryn_edit_pointer(
+                        page,
+                        (width * i) / 12,
+                        (height * j) / 12,
+                    );
+                    answers.push(status, status ? -1 : e._litryn_edit_outcome());
+                    if (!status && e._litryn_edit_outcome()) {
+                        const stop = e._litryn_edit_stop();
+                        answers.push(stop, e._litryn_edit_stop_field(stop, 0));
+                        answers.push(e._litryn_edit_stop_field(stop, 7));
+                    }
+                }
+        }
+        e._litryn_inspection_retire();
+        results.push(answers);
+    }
+    assert.deepEqual(results[0], results[1], 'Rebound and flat readers answer identically');
+    return results[0];
+}
+// Each page's head unit and line count from a publication packet's units (packet v16): bindings,
+// components, then per page its head unit (its line count at byte 64) and a unit per line.
+const packetPages = (units) => {
+    const pages = Number(
+            new DataView(units[0].buffer, units[0].byteOffset, units[0].byteLength).getBigUint64(
+                64,
+                true,
+            ),
+        ),
+        out = [];
+    let unit = 2;
+    for (let i = 0; i < pages; i++) {
+        const lines = units[unit].readUInt32LE(64);
+        out.push({ head: unit, lines });
+        unit += 1 + lines;
+    }
+    assert.equal(unit, units.length, 'Packet units laid out by page and line');
+    return out;
+};
+// What a generation answers a pointer: on a grid of each page, the page-wide query and the
+// frame-narrowed one the editor sends on a page with a transformed frame, for the first frames.
+// A changed-page load must answer as the complete load does.
+function pointerAnswers(module, generation) {
+    const answers = [],
+        pages = module._litryn_inspection_count_field(generation, 0),
+        frames = [0, 1, 2, 3, 4, 5];
+    const read = (status) => {
+        answers.push(status, status ? -1 : module._litryn_edit_outcome(generation));
+        if (!status && module._litryn_edit_outcome(generation)) {
+            const stop = module._litryn_edit_stop(generation);
+            answers.push(stop, module._litryn_edit_stop_field(generation, stop, 0));
+            answers.push(module._litryn_edit_stop_field(generation, stop, 7));
+        }
+    };
+    for (let page = 0; page < pages; page++) {
+        const width =
+                Number(module._litryn_inspection_page_box_field(generation, page, 0)) / 2 ** 32,
+            height =
+                Number(module._litryn_inspection_page_box_field(generation, page, 1)) / 2 ** 32;
+        for (let i = 1; i < 8; i++)
+            for (let j = 1; j < 8; j++) {
+                const x = (width * i) / 8,
+                    y = (height * j) / 8;
+                read(module._litryn_edit_pointer(generation, page, x, y));
+                for (const frame of frames)
+                    read(module._litryn_edit_frame_pointer(generation, frame, page, x, y));
+            }
+    }
+    return answers;
+}
+// The frame's own matching of lines to the base's (cli/native_geometry.js).
+const geometry = {};
+{
+    const source = fs.readFileSync('cli/native_geometry.js', 'utf8');
+    vm.runInNewContext(source.slice(0, source.indexOf('// Geometry adapter')), {
+        window: geometry,
+    });
+}
+// One reader module across a scenario's publications, as the editor keeps it: each publication
+// loads completely and by its changed pages from the last one, and both must hold the same records.
+function changedPageReader(module) {
+    let base = null;
+    const put = (parts) => {
+        const size = parts.reduce((n, part) => n + part.length, 0),
+            at = module._malloc(size);
+        let cursor = at;
+        for (const part of parts) {
+            module.HEAPU8.set(part, cursor);
+            cursor += part.length;
+        }
+        return [at, size];
+    };
+    return (sectionsBytes) => {
+        const bytes = Buffer.from(sectionsBytes),
+            units = sectionUnits(sectionsBytes)
+                .filter((u) => u.kind === 2)
+                .map((u) => bytes.subarray(u.start, u.end)),
+            decoded = units,
+            layout = packetPages(units),
+            keys = layout.flatMap((page) =>
+                units
+                    .slice(page.head + 1, page.head + 1 + page.lines)
+                    .map((u) => createHash('sha256').update(u).digest('hex')),
+            );
+        let [at, size] = put(decoded);
+        assert.equal(module._litryn_inspection_load(at, size), 0, 'Complete reader load');
+        module._free(at);
+        const complete = module._litryn_inspection_generation();
+        if (!base) {
+            base = { generation: complete, keys };
+            return keys.length;
+        }
+        const reused = geometry.litrynReusedLines(keys, base.keys);
+        const sent = [decoded[0], decoded[1]];
+        let line = 0;
+        for (const page of layout) {
+            sent.push(decoded[page.head]);
+            for (let k = 0; k < page.lines; k++, line++)
+                if (reused[line] === 0xffffffff) sent.push(decoded[page.head + 1 + k]);
+        }
+        // As the editor does once an edit commits: the shown publication retires before the next
+        // one loads, answering no query, and stays only as the base of that load.
+        module._litryn_inspection_retire(base.generation);
+        assert.notEqual(
+            module._litryn_inspection_point(base.generation, 0, 0, 0),
+            0,
+            'A retired generation answers no query',
+        );
+        [at, size] = put(sent);
+        const map = module._malloc(reused.length * 4 || 4);
+        new Uint32Array(module.HEAPU8.buffer, map, reused.length).set(reused);
+        const changedLoad = () =>
+            module._litryn_inspection_load_changed(base.generation, at, size, map, reused.length);
+        const status = changedLoad();
+        assert.equal(status, 0, 'Changed-page reader load from the retired base');
+        const changed = module._litryn_inspection_generation();
+        assert.notEqual(changedLoad(), 0, 'A base serves one load: the new generation is next');
+        module._free(at);
+        module._free(map);
+        assert.equal(
+            module._litryn_inspection_same(changed, complete),
+            1,
+            "A changed-page load holds the complete packet's records",
+        );
+        assert.deepEqual(
+            pointerAnswers(module, changed),
+            pointerAnswers(module, complete),
+            'A changed-page load answers pointers as the complete load does',
+        );
+        module._litryn_inspection_retire(complete);
+        base = { generation: changed, keys };
+        return reused.filter((j) => j === 0xffffffff).length;
+    };
+}
+// `files` are the project paths its images name, read beside the example.
+async function scenario(file, edits, files = []) {
+    const source = fs.readFileSync(file, 'utf8');
+    const workers = [
+        worker('off', 'off', 'off'),
+        worker('on', 'on', 'on'),
+        worker('verify', 'on', 'on'),
+    ];
+    const totals = [];
+    const load = changedPageReader(await createModule());
+    try {
+        let revision = 1,
+            sequence = 1;
+        for (const w of workers) {
+            const bytes = Buffer.from(source);
+            const opened = await w.request(OP.open, 1, 0, 0, bytes);
+            assert.equal(opened.status, 0);
+            for (const name of files) {
+                const at = Buffer.from(name),
+                    head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(at.length));
+                const png = fs.readFileSync(path.join(path.dirname(file), name));
+                const supplied = await w.request(
+                    OP.library_supply,
+                    1,
+                    0,
+                    1,
+                    Buffer.concat([head, at, png]),
+                );
+                assert.equal(supplied.status, 0);
+            }
+            assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        }
+        const publish = async (label) => {
+            const replies = [];
+            for (const w of workers) {
+                const r = await w.request(19, 1, 0, revision);
+                assert.equal(r.renderStatus, 0, `${file} ${label} ${r.diagnostic}`);
+                replies.push(r);
+            }
+            const [cold, warm, checked] = replies;
+            // Units a response refers to in order from one earlier response stay one view, so
+            // the views grow with the changed ranges and are never joined for their count.
+            const views = warm.sectionView.parts;
+            assert(
+                !views.some(
+                    (p, i) =>
+                        i &&
+                        views[i - 1].bytes.buffer === p.bytes.buffer &&
+                        views[i - 1].bytes.byteOffset + views[i - 1].bytes.length ===
+                            p.bytes.byteOffset,
+                ),
+                `${file} ${label}: contiguous views are one`,
+            );
+            for (const r of [warm, checked]) {
+                const a = sections(cold.sections),
+                    b = sections(r.sections);
+                assert(a.body.equals(b.body), `${file} ${label}: paint equals cold`);
+                assert(a.packet.equals(b.packet), `${file} ${label}: packet equals cold`);
+                const reusable = (sectionsBytes) =>
+                    sectionUnits(sectionsBytes)
+                        .filter((u) => u.kind === 1 || u.kind === 2)
+                        .map((u) => [u.kind, u.end - u.start]);
+                assert.deepEqual(
+                    reusable(r.sections),
+                    reusable(cold.sections),
+                    `${file} ${label}: directory equals cold`,
+                );
+                assert.deepEqual(
+                    snapshotFacts(r.sections),
+                    snapshotFacts(cold.sections),
+                    `${file} ${label}: snapshot and source mappings equal cold`,
+                );
+                assert.equal(r.source, cold.source);
+                // A warm edit may skip the sizing pass when its counts prove exact; only the
+                // pass count differs. Everything published equals cold.
+                assert.deepEqual({ ...r.flow, passes: 0 }, { ...cold.flow, passes: 0 });
+            }
+            snapshotFromParts(warm.sections);
+            paintFromUnits(warm.sections);
+            const wire = sections(warm.sections).packet,
+                flat = Buffer.from(flatPacket(wire));
+            await pointQueries(wire, flat);
+            const loadedPages = load(warm.sections);
+            const bytes = sectionUnits(warm.sections).reduce((n, u) => n + u.end - u.start, 0);
+            // Page paint units whose bytes changed; the first paint unit is the outlines.
+            const paint = (r) =>
+                sectionUnits(r.sections)
+                    .filter((u) => u.kind === 1)
+                    .slice(1)
+                    .map((u) => Buffer.from(r.sections).subarray(u.start, u.end));
+            const now = paint(warm);
+            const changedPages = previousPaint
+                ? now.filter((unit, i) => !previousPaint[i]?.equals(unit)).length
+                : now.length;
+            previousPaint = now;
+            totals.push({
+                label,
+                bytes,
+                reused: warm.sectionReusedBytes,
+                changedPages,
+                loadedPages,
+                // An image scenario's sections, for the wire's size against its files'.
+                sections: files.length ? Buffer.from(warm.sections) : null,
+            });
+            return warm;
+        };
+        let previousPaint = null;
+        await publish('cold');
+        for (const { label, at, text = '', remove = 0, undo = false, command } of edits) {
+            for (const w of workers) {
+                const r = undo
+                    ? await w.request(4, 1, sequence + 1, revision)
+                    : command
+                      ? await w.request(command.op, 1, sequence + 1, revision, command.payload)
+                      : await w.request(
+                            2,
+                            1,
+                            sequence + 1,
+                            revision,
+                            encodeChanges([{ from: at(source), to: at(source) + remove, text }]),
+                            1,
+                        );
+                assert.equal(r.status, 0, label);
+            }
+            sequence++;
+            revision++;
+            await publish(label);
+        }
+    } finally {
+        for (const w of workers) w.close();
+    }
+    console.log(JSON.stringify({ file, totals }));
+    return totals;
+}
+const start = (needle) => (source) => source.indexOf(needle);
+const report = await scenario('tests/fixtures/flow/uniform-report.litryn', [
+    { label: 'one-character', at: start('Continuation places'), text: 'Z' },
+    { label: 'undo', undo: true },
+    { label: 'placement', at: start('Continuation places'), text: '\\blankline{}\n\n' },
+    { label: 'undo-placement', undo: true },
+    {
+        label: 'line-added',
+        at: start('Continuation places'),
+        text: 'with enough inserted words to lengthen this paragraph by a whole line ',
+    },
+]);
+const row = (label) => report.find((r) => r.label === label);
+assert(
+    row('one-character').reused > row('one-character').bytes * 0.8,
+    'A one-character edit keeps every other page',
+);
+assert(row('undo').reused > row('undo').bytes * 0.8, 'Undo returns to retained bytes');
+// Several stories on a page, images, figures, generated pages, rules and headings.
+const prose = (source) => {
+    const lines = source.split('\n').filter((line) => !line.startsWith('--'));
+    const phrase = lines.join('\n').match(/[A-Z][a-z]+ [a-z]+ [a-z]+ [a-z]+/)[0];
+    return source.indexOf(phrase);
+};
+const end = { label: 'one-character', at: prose, text: 'Z' };
+for (const file of ['typography-styles', 'publishing-keeps', 'continuation', 'technical-article'])
+    await scenario(`examples/${file}.litryn`, [end, { label: 'undo', undo: true }]);
+const fieldNotes = await scenario(
+    'examples/field-notes.litryn',
+    [
+        { label: 'one-character', at: start('The river begins here'), text: 'Z' },
+        { label: 'undo', undo: true },
+        { label: 'placement', at: start('The river begins here'), text: '\\blankline{}\n\n' },
+        { label: 'undo-placement', undo: true },
+        { label: 'later-character', at: start('The pale strip makes'), text: 'Z' },
+        { label: 'undo-later', undo: true },
+    ],
+    ['resources/river.png'],
+);
+// A file's picture travels once (PUBLISHING "Update transport"): placed on three pages it
+// is one definition, before the pages, that each placement refers to by its digest, and a
+// keystroke sends it on neither wire, worker to host nor host to browser.
+{
+    // 600 by 400 pixels of noise, stored: its base64 can hide in no other unit.
+    const width = 600,
+        height = 400,
+        rows = Buffer.alloc((width * 3 + 1) * height);
+    let seed = 12345;
+    for (let i = 0; i < rows.length; i++) {
+        seed = (seed * 1103515245 + 12345) >>> 0;
+        rows[i] = i % (width * 3 + 1) ? seed >>> 24 : 0;
+    }
+    const chunk = (type, data) => {
+        const head = Buffer.alloc(8),
+            crc = Buffer.alloc(4);
+        head.writeUInt32BE(data.length);
+        head.write(type, 4, 'latin1');
+        crc.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])));
+        return Buffer.concat([head, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr.set([8, 2, 0, 0, 0], 8);
+    const png = Buffer.concat([
+        Buffer.from('89504e470d0a1a0a', 'hex'),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', zlib.deflateSync(rows, { level: 0 })),
+        chunk('IEND', Buffer.alloc(0)),
+    ]);
+    const directory = temporaryDirectory('litryn-image-transport-');
+    const file = path.join(directory, 'transport.litryn');
+    const place = (name) =>
+        `\\page(${name}, width: 6in, height: 8in){\n \\image("noise.png", x: 1in, y: 1in, width: 4in)\n${
+            name === 'one' ? ' \\frame(text, x: 1in, y: 5in, width: 4in, height: 2in)\n' : ''
+        }}\n`;
+    fs.writeFileSync(path.join(directory, 'noise.png'), png);
+    fs.writeFileSync(
+        file,
+        '\\style(note, font-size: 10pt, leading: 13pt)\n' +
+            '\\story(notes, through: [text]){\\block(note){\nThe river begins here, under noise.\n}}\n' +
+            ['one', 'two', 'three'].map(place).join(''),
+    );
+    let transport;
+    try {
+        transport = await scenario(
+            file,
+            [
+                { label: 'one-character', at: start('The river begins here'), text: 'Z' },
+                { label: 'undo', undo: true },
+            ],
+            ['noise.png'],
+        );
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+    const encoded = png.toString('base64'),
+        digest = createHash('sha256').update(png).digest('hex');
+    const count = (text, needle) => text.split(needle).length - 1;
+    const body = (bytes) => sections(bytes).body.toString('latin1');
+    const cold = transport[0];
+    assert.equal(count(body(cold.sections), encoded), 1, 'one definition of the file');
+    assert.equal(count(body(cold.sections), `href="#litryn-image-${digest}"`), 3);
+    assert.equal(count(body(cold.sections), `<symbol id="litryn-image-${digest}"`), 1);
+    for (let k = 1; k < transport.length; k++) {
+        const { label, bytes, reused, sections: now } = transport[k];
+        const worker = bytes - reused,
+            browser = sectionsDelta(transport[k - 1].sections, 1, now).bytes.length;
+        console.log(JSON.stringify({ label, png: png.length, worker, browser }));
+        assert(worker < png.length / 4, `${label}: the worker sends ${worker} bytes`);
+        assert(browser < png.length / 4, `${label}: the browser receives ${browser} bytes`);
+    }
+}
+// The page box Properties writes (LANGUAGE §5, §7): the paper's colour, which only the
+// preview paints, the slug and one bleed edge of a paginate, each a command, warm equal to cold.
+const identity = (field, value) => {
+    const head = Buffer.alloc(8);
+    head.writeBigUInt64BE(BigInt(field));
+    return { op: OP.document_identity, payload: Buffer.concat([head, Buffer.from(value)]) };
+};
+const bleedEdge = (flow, edge, numerator, denominator) => {
+    const tail = Buffer.alloc(32);
+    tail.writeBigUInt64BE(BigInt(9 + edge));
+    tail.writeBigUInt64BE(BigInt(numerator), 8);
+    tail.writeBigUInt64BE(BigInt(denominator), 16);
+    return { op: OP.flow_set, payload: Buffer.concat([nameBytes(flow), tail]) };
+};
+await scenario('examples/page-settings.litryn', [
+    { label: 'paper', command: identity(7, 'white') },
+    { label: 'paper-none', command: identity(7, '') },
+    { label: 'undo-paper', undo: true },
+    { label: 'one-character', at: start('This essay says'), text: 'Z' },
+    { label: 'slug', command: identity(8, '0.25') },
+    { label: 'bleed-edge', command: bleedEdge('essay', 1, 1, 8) },
+    { label: 'undo-bleed', undo: true },
+]);
+// A side break (LANGUAGE §7): removing the second chapter's heading removes the blank page
+// before it, and undo brings it back; the pages a break opens take first:. Warm equals cold.
+const heading = '\\heading{Spreads}\n\n';
+await scenario('examples/facing-pages.litryn', [
+    { label: 'one-character', at: start('Inside and outside'), text: 'Z' },
+    { label: 'undo', undo: true },
+    { label: 'no-break', at: start(heading), remove: heading.length },
+    { label: 'undo-break', undo: true },
+]);
+// A written page before side breaks: lengthening the text before it moves it, and so the sides
+// of every page after it, which sizing settles; warm equals cold through the edit and its undo.
+await scenario('tests/fixtures/side-settling.litryn', [
+    {
+        label: 'written-page-moves',
+        at: start('One.'),
+        text: 'More words fill the first page until it runs on. '.repeat(30),
+    },
+    { label: 'undo-move', undo: true },
+    { label: 'one-character', at: start('Four.'), text: 'Z' },
+]);
+await scenario('tests/fixtures/spread-settling.litryn', [
+    {
+        label: 'spread-moves',
+        at: start('One.'),
+        text: 'More words fill the first page until it runs on. '.repeat(30),
+    },
+    { label: 'undo-spread-move', undo: true },
+    { label: 'spread-character', at: start('Three.'), text: 'Z' },
+]);
+// Page producers without ids are @paginateN and @pageN in source order: a paginate written before
+// them renumbers every one, and warm equals cold through it, typing and both undos.
+await scenario('tests/fixtures/idless-producers.litryn', [
+    { label: 'paginate-before', at: start('\\paginate{\nOne.'), text: '\\paginate{Zero.}\n' },
+    // Offsets are the fixture's: the paginate written before shifts the text after it.
+    {
+        label: 'idless-character',
+        at: (source) => source.indexOf('Three.') + '\\paginate{Zero.}\n'.length,
+        text: 'Z',
+    },
+    { label: 'undo-character', undo: true },
+    { label: 'undo-paginate', undo: true },
+]);
+// Any number of stories: 4100 in one publication, each placed in a frame of the one page, its
+// snapshot read from units equal to the whole and admitted.
+{
+    const w = worker('on', 'on', 'on');
+    try {
+        const count = 4100;
+        let frames = '',
+            stories = '';
+        for (let k = 0; k < count; ++k) {
+            frames += `\\frame(f${k}, x: 1pt, y: 1pt, width: 20pt, height: 20pt)`;
+            stories += `\\story(s${k}, through: [f${k}]){x}\n`;
+        }
+        const bytes = Buffer.from(`\\page(p, size: a6){${frames}}\n${stories}`);
+        assert.equal((await w.request(OP.open, 1, 0, 0, bytes)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        const r = await w.request(19, 1, 0, 1);
+        assert.equal(r.renderStatus, 0, r.diagnostic);
+        const head = snapshotWindow.litrynSnapshotHead(
+            JSON.parse(sections(r.sections).snapshot.toString()),
+        );
+        assert.equal(head.stories.length, count);
+        snapshotFromParts(r.sections);
+    } finally {
+        w.close();
+    }
+}
+// The article's pages also paint furniture from other stories. Tuples are relative to each
+// frame's own draws, so an edit that moves no page break changes only the edited page.
+for (const [rows, labels] of [
+    [report, ['one-character', 'undo']],
+    [fieldNotes, ['later-character', 'undo-later']],
+])
+    for (const label of labels)
+        assert.equal(
+            rows.find((r) => r.label === label).changedPages,
+            1,
+            `${label}: only the edited page's paint changes`,
+        );
+console.log('PASS warm page reuse equals cold recomputation: paint, packet, snapshot, hit tests');

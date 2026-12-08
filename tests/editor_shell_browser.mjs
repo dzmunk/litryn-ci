@@ -1,0 +1,187 @@
+import path from 'node:path';
+import { launchEditor } from '../tools/editor.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    closeSourcePane,
+} from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
+    process.argv.slice(2);
+const app = await launchEditor({
+    worker,
+    editorAssets: process.env.LITRYN_EDITOR_ASSETS || 'build-editor-app',
+    inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
+    family: 'Tinos',
+    fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+    ),
+});
+try {
+    await withEditorBrowser(browser, async (b) => {
+        await b.viewport(1440, 900);
+        await b.navigate(app.url);
+        await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
+        await openSourcePane(b);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+            ),
+        );
+        const click = async (selector) => {
+            await b.reveal(selector);
+            await b.clickElement(selector);
+        };
+        const initial = {
+            revision: app.snapshot().revision,
+            publication: app.snapshot().publication,
+            steps: app.snapshot().steps,
+        };
+        const snap = async (name) =>
+            b.screenshot(
+                `/tmp/litryn-editor-shell-${b.firefox ? 'firefox' : 'chrome'}-${name}.png`,
+            );
+        const fits = () =>
+            b.evaluate(
+                `document.documentElement.scrollWidth<=innerWidth&&document.querySelector(${jsHook('workspace.main')}).getBoundingClientRect().height>100`,
+            );
+        check(await fits(), 'Desktop layout fits');
+        await snap('1440');
+        await click(hook('view.splitter'));
+        await b.key('ArrowRight');
+        check(
+            (await b.evaluate(
+                `document.querySelector(${jsHook('view.splitter')}).getAttribute("aria-valuenow")`,
+            )) === '47',
+            'Keyboard splitter moves two percent',
+        );
+        await openSourcePane(b);
+        await b.evaluate(`document.querySelector('.cm-content').focus()`);
+        const keyboardIn = () =>
+            b.evaluate(
+                `document.activeElement===document.querySelector(${jsHook('preview.frame')})?'page':document.querySelector('.cm-content').contains(document.activeElement)?'source':'elsewhere'`,
+            );
+        await b.key('F6');
+        check((await keyboardIn()) === 'page', 'F6 moves the keyboard to the page');
+        await snap('document');
+        await b.key('F6');
+        check((await keyboardIn()) === 'source', 'F6 returns the keyboard to the source pane');
+        await closeSourcePane(b);
+        await b.key('F6');
+        check(
+            (await b.evaluate(
+                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
+            )) === 'open' && (await keyboardIn()) === 'source',
+            'F6 opens a closed source pane',
+        );
+        await b.key('f', ['Control']);
+        check(
+            await b.evaluate(`!!document.querySelector(${jsHook('search.panel')})`),
+            'Source Find opens',
+        );
+        await b.key('Escape');
+        await snap('source');
+        await openSourcePane(b);
+        await b.viewport(1024, 768);
+        check(await fits(), '1024 layout fits');
+        await snap('1024');
+        const pageWidth = await b.evaluate(
+            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+        );
+        await click(hook('view.fit-width'));
+        await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
+        await b.key('Home');
+        for (let i = 0; i < 8; i++) await b.key('ArrowDown');
+
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="2"`),
+        );
+        const zoomed = await b.evaluate(
+            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+        );
+        check(
+            Math.abs(zoomed - pageWidth * 2) < 1,
+            'Document 200% zoom scales native viewport only',
+        );
+        await snap('document-200-percent');
+        check(await fits(), 'Document zoom keeps shell usable');
+        await click(hook('view.fit-width'));
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="fit"`),
+        );
+        const fitted = () =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentDocument.querySelector('svg.page').getBoundingClientRect().width;return Math.abs(w-(f.clientWidth-48))<1;})()`,
+            );
+        check(await fitted(), 'Fit width replaces fixed 200% zoom and reports automatic mode');
+        await click(hook('view.splitter'));
+        await b.key('ArrowRight');
+        await b.wait(fitted);
+        await b.viewport(1440, 900);
+        await b.wait(fitted);
+        await closeSourcePane(b);
+        await b.wait(fitted);
+        await openSourcePane(b);
+        await b.wait(fitted);
+        await click(hook('view.fit-width'));
+        await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
+        await b.key('Home');
+        for (let i = 0; i < 5; i++) await b.key('ArrowDown');
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="1"`),
+        );
+        check(
+            await b.evaluate(
+                `document.querySelector(${jsHook('view.fit-width')}).getAttribute("aria-pressed")==="false"`,
+            ),
+            'Fixed zoom exits fit-width mode',
+        );
+        await b.viewport(1024, 768);
+        check(
+            Math.abs(
+                (await b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+                )) - pageWidth,
+            ) < 1,
+            'Fixed 100% stays fixed after resize',
+        );
+        console.log(
+            'UNRUN: browser-chrome 200% UI zoom; injected content key events do not activate browser chrome zoom. Narrow viewport and document zoom are separate tested controls.',
+        );
+        await b.viewport(720, 450);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane==="open"&&document.querySelector(${jsHook('preview.pane')}).getBoundingClientRect().width===0`,
+            ),
+        );
+        check(await fits(), 'Narrow single pane fits');
+        await snap('narrow');
+        await closeSourcePane(b);
+        check(await fits(), 'Narrow document fits');
+        await snap('narrow-document');
+        await click(hook('about.open'));
+        check(
+            await b.evaluate(`document.querySelector(${jsHook('about.dialog')}).open`),
+            'About dialog opens',
+        );
+        await b.key('Escape');
+        check(
+            app.snapshot().revision === initial.revision && app.snapshot().steps === initial.steps,
+            'Viewport and shell controls perform zero source/history work',
+        );
+        check(!b.errors.length, JSON.stringify(b.errors));
+        console.log(
+            JSON.stringify({
+                browser: b.version,
+                keyboardSplitter: true,
+                paneFocus: true,
+                find: true,
+                viewportOnly: true,
+                screenshots: 7,
+            }),
+        );
+    });
+} finally {
+    await app.close();
+}
