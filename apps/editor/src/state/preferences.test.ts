@@ -10,7 +10,7 @@ const memory = () => {
     };
 };
 
-test('the workspace, theme, declaration format and collapsed sections survive a reload', () => {
+test('the workspace, theme, declaration format, left tab and collapsed sections survive a reload', () => {
     const storage = memory();
     const kept = {
         workspace: 'review',
@@ -19,6 +19,7 @@ test('the workspace, theme, declaration format and collapsed sections survive a 
         declarations: 'compact',
         steadyCaret: true,
         animateCaret: false,
+        leftTab: 'outline',
         collapsed: ['Page:Composition'],
     } as const;
     savePreferences(storage, kept);
@@ -27,7 +28,10 @@ test('the workspace, theme, declaration format and collapsed sections survive a 
 
 test('an unknown or unreadable choice is left at its default', () => {
     const storage = memory();
-    storage.setItem('litryn-workspace', '{"workspace":"writing","theme":"sepia"}');
+    storage.setItem(
+        'litryn-workspace',
+        '{"workspace":"writing","theme":"sepia","leftTab":"styles"}',
+    );
     assert.deepEqual(loadPreferences(storage), {});
     storage.setItem('litryn-workspace', 'not json');
     assert.deepEqual(loadPreferences(storage), {});
@@ -59,6 +63,7 @@ test('storage that refuses a write keeps the tab working', () => {
         declarations: 'readable',
         steadyCaret: false,
         animateCaret: true,
+        leftTab: 'pages',
         collapsed: [],
     });
 });

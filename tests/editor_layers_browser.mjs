@@ -89,6 +89,14 @@ try {
         };
         const row = (key) => `${hook('layers.list')} [data-layer=${JSON.stringify(key)}]`;
         const pick = async (name) => click(`${row(await key(name))} ${hook('layers.select')}`);
+        // A verb of a row's context menu, opened by Shift+F10 on the row.
+        const rowMenu = async (layer, item) => {
+            const at = `${row(layer)} ${hook('layers.select')}`;
+            await b.reveal(at);
+            await b.evaluate(`document.querySelector(${JSON.stringify(at)}).focus()`);
+            await b.key('F10', ['Shift']);
+            await click(item);
+        };
         // Rows read front first, as the panel shows them.
         const rows = async () => {
             const names = await labels();
@@ -268,7 +276,7 @@ try {
 
         stage = 'reveal selects the declaration in source';
         await pick('b');
-        await click(hook('object.reveal-source'));
+        await rowMenu(await key('b'), hook('layers.menu-reveal'));
         await b.wait(() =>
             b.evaluate(
                 `document.querySelector('.cm-content')?.ownerDocument.getSelection()?.toString().includes('-- [b]')`,
@@ -520,7 +528,7 @@ try {
 
         stage = 'the hide follows its frame through a restack';
         await pick('o');
-        await click(hook('arrange.back'));
+        await rowMenu('o', hook('layers.menu-back'));
         await hasRows('u', 'o');
         await ready();
         await b.wait(async () => (await ink()).length === underAlone.length);
@@ -539,7 +547,7 @@ try {
         await open(shapeFirst);
         await click(`${hook('pages.list')} button`);
         await pick('blank');
-        await click(hook('arrange.front'));
+        await click(hook('object-menu.front'));
         await hasRows('blank', 'o', 'u');
         await ready();
         await click(`${row('o')} ${hook('layers.visibility')}`);

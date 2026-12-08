@@ -24,6 +24,7 @@ export const menuBar: readonly MenuLayout[] = [
             '-',
             'file.export',
             'file.document-settings',
+            'file.document-info',
             '-',
             'file.project-files',
             'file.keep-languages-offline',
@@ -151,7 +152,15 @@ export const menuBar: readonly MenuLayout[] = [
     {
         label: 'Window',
         test: 'menu.window',
-        items: ['window.pages', 'window.properties', 'window.styles', '-', 'window.problems'],
+        items: [
+            'window.pages',
+            'window.layers',
+            'window.outline',
+            'window.properties',
+            'window.styles',
+            '-',
+            'window.problems',
+        ],
     },
     { label: 'Help', test: 'menu.help', items: ['help.about'] },
 ];
