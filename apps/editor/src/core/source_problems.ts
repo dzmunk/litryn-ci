@@ -3,7 +3,8 @@
 // clears the marks until the next acknowledgement.
 import { StateEffect, StateField, type EditorState } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
-import { VALUE_CONTEXT, VALUE_KIND, valueNote } from '../edits/problem_fixes';
+import { VALUE_CONTEXT, VALUE_KIND } from '../edits/problem_codes';
+import { problemHelp } from '../edits/problem_help';
 import type { Problem } from '../protocol';
 import { problemName } from './problem_names';
 
@@ -12,8 +13,17 @@ export const problemUpdate = StateEffect.define<Problem[]>();
 
 const isWarning = (p: Problem) => p.code >= 4000;
 
+/** Whether `p`'s mark says what its option takes, once the problem help is fetched. */
+const noted = (p: Problem) => p.code === VALUE_KIND || p.code === VALUE_CONTEXT;
+
+/** Runs `again` once the problem help arrives, where a mark of `problems` waits for it to say what
+ * a value's option takes. */
+export function whenNoted(problems: readonly Problem[], again: () => void) {
+    if (problems.some(noted)) problemHelp(again);
+}
+
 function mark(p: Problem, state: EditorState, text: () => string) {
-    const note = p.code === VALUE_KIND || p.code === VALUE_CONTEXT ? valueNote(text(), p) : '';
+    const note = noted(p) ? (problemHelp()?.valueNote(text(), p) ?? '') : '';
     const title = note ? `${problemName(p)}; ${note}` : problemName(p);
     if (p.from === p.to)
         return Decoration.line({

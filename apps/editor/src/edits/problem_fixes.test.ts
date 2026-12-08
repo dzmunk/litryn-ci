@@ -5,7 +5,6 @@ import {
     MATH_NAME,
     problemFixes,
     problemNote,
-    utf16Offset,
     UNKNOWN_COMMAND,
     UNKNOWN_COMMAND_VALUE,
     UNKNOWN_OPTION,
@@ -200,12 +199,8 @@ test('an unknown option is removed with its separator, and the parentheses with 
     assert.equal(apply(only, alone!), '\\strong{t}');
 });
 
-test('other problems offer no fix, and byte offsets map to UTF-16', () => {
+test('other problems offer no fix', () => {
     assert.deepEqual(problemFixes('x', { code: 1, from: 0, to: 1 }, names), []);
-    const text = 'é😀\\x';
-    assert.equal(utf16Offset(text, 2), 1);
-    assert.equal(utf16Offset(text, 6), 3);
-    assert.equal(utf16Offset(text, 99), text.length);
 });
 
 test('a reference to an unnumbered target numbers it, numbers its kind, or shows its title', () => {
