@@ -33,6 +33,9 @@ export interface PublicationService {
     retire(keepPaint?: boolean): void;
     /** Whether the frame shows the session's current publication, with nothing pending. */
     upToDate(): boolean;
+    /** The shown current publication's pages left pending (PUBLISHING "Pending pages"): the exact
+     * ones before the first pending page, of how many; null when it has none or is not shown. */
+    pendingPages(): { exact: number; pages: number } | null;
     /** Shows the publication at `url`: installed in place when the frame can, else loaded. */
     prepareFrame(url: string): void;
     /** The update a command's exchange carries for `rendered`'s publication, which its
@@ -119,6 +122,10 @@ export function createPublicationService(deps: PublicationDeps): PublicationServ
         cancelInstallation: () => cancelInstallation(p),
         retire: (keepPaint) => retire(p, keepPaint),
         upToDate: () => upToDate(p),
+        pendingPages: () =>
+            upToDate(p)
+                ? (state.frame.contentWindow?.litrynPreview?.pendingPages?.() ?? null)
+                : null,
         prepareFrame: (url) => prepareFrame(p, url),
         carry: (rendered, update) => {
             state.carried = rendered.artifact

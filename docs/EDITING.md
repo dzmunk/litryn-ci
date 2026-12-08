@@ -249,9 +249,9 @@ Enter, and Backspace or Delete at a paragraph's edge, are planned by
 supplied scope: the split stage (`paragraph_break_plan`) or the join stage
 (`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
 by default, immutable; the session requests the document's first line ending); existing bytes are
-untouched and sufficient separation is reused. Text written beside a `\quote`, `\block` or heading
-with no blank line between is one source paragraph with it; Enter at that text's edge beside the
-block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
+untouched and sufficient separation is reused. Text written beside a `\quote` or `\block` with no
+blank line between is one source paragraph with it; Enter at that text's edge beside the block
+writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
 next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
 place has no stop, stands at the first stop after it.
 
@@ -290,12 +290,8 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
 
 - A heading closes at the caret and the rest becomes the next ordinary paragraph after a blank line
   (document line ending, heading indent). At its text's end an empty paragraph follows and takes
-  the caret; at its start one precedes. A heading ends the paragraph before it and starts the one
-  after it wherever it is written (LANGUAGE "Blocks inside a paragraph"), so text may stand on the
-  lines beside it with no blank line between: the paragraph Enter writes beside the heading gets
-  the line endings that set it apart from that text (`\heading{Ti|tle}⏎One` →
-  `\heading{Ti}⏎⏎tle⏎⏎One`). Text beside such a heading is a paragraph of its own: Enter at its
-  edge beside the heading writes an empty paragraph between, as beside a `\block`.
+  the caret; at its start one precedes. A heading not standing as its own paragraph refuses
+  (UNSUPPORTED_STRUCTURED_BOUNDARY).
 - An item's rest becomes the next item, with the item's header (`\item(…){`) and leading spaces. At
   its end an empty `\item{}` follows and takes the caret; at its start one precedes. An item of
   several paragraphs splits alike. Enter on an empty item's caret line ends the list there: the
@@ -313,7 +309,7 @@ mark, across scopes, or inside a fixed scope of an ordinary paragraph refuses.
 
 Backspace and Delete at a caret take the split back (`litryn_authored_container_join_plan`, tried
 first): Backspace at an item's text's start joins it to the previous item (Delete at its end the
-next); Backspace at the start of an ordinary paragraph after a heading, or Delete at the
+next); Backspace at the start of an ordinary paragraph after a standalone heading, or Delete at the
 heading's end, moves the heading's closing to the paragraph's end (inline content only); Backspace
 on an empty item's caret line removes it (on the first item it ends the list). Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
