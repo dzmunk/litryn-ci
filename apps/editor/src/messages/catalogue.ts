@@ -103,7 +103,11 @@ export const MESSAGES = Object.freeze({
     "edits.fraction": "A fraction needs a denominator above zero.",
     "edits.frame-flat": "This frame is flattened to a line or a point on the page, so it has no room for a caret: use Show in Source to edit its text.",
     "edits.hanging-zero": "A hanging indent is more than zero.",
+    "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
+    "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
+    "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
     "edits.heading-plain": "Select one line of plain text to make it a heading.",
+    "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
@@ -585,7 +589,11 @@ export interface MessageValues {
     "edits.fraction": {};
     "edits.frame-flat": {};
     "edits.hanging-zero": {};
+    "edits.heading-bottom": {};
+    "edits.heading-caret": {};
+    "edits.heading-level": {};
     "edits.heading-plain": {};
+    "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};

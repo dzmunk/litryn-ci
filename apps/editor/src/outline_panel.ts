@@ -92,6 +92,8 @@ export function createOutlinePanel(ports: Ports) {
         subject = $('semantic-subject'),
         placement = $('semantic-placement'),
         goto = $<HTMLButtonElement>('semantic-goto'),
+        promote = $<HTMLButtonElement>('outline-promote'),
+        demote = promote.nextElementSibling as HTMLButtonElement,
         form = $<HTMLFormElement>('semantic-label-form'),
         input = $<HTMLInputElement>('semantic-label'),
         figureForm = $<HTMLFormElement>('semantic-figure-form'),
@@ -267,6 +269,10 @@ export function createOutlinePanel(ports: Ports) {
         placement.textContent = owner
             ? `${owner.kind === 'heading' ? 'In' : 'Follows text in'} story ${storyName(owner.story)}${owner.reading ? '' : ', outside the reading order (no numbers, no outline entry in output)'}`
             : '';
+        // Promote and Demote step the written heading under the caret, within levels 1 to 6.
+        const level = owner?.kind === 'heading' && !owner.generated ? owner.level : 0;
+        promote.disabled = level < 2;
+        demote.disabled = !level || level > 5;
         // A generated entry has no source of its own: Reveal goes to its call, nothing renames it.
         form.hidden = owner?.generated || (!owner?.label && owner?.kind !== 'figure');
         const next = owner?.label ?? '';

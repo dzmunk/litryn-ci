@@ -475,7 +475,7 @@ try {
             await b.key('Enter');
             await b.key('Enter');
             await until(`${before.slice(0, closing)}\n\n${before.slice(closing)}`);
-            await click(hook('insert.table-contents'));
+            await click(hook('menu.table-contents'));
             const listed = `${before.slice(0, closing)}\n\n\\contents(\\table, page-numbers: true)${before.slice(closing)}`;
             await until(listed);
             for (let k = 0; k < 4 && (await source()) !== before; ++k) {
