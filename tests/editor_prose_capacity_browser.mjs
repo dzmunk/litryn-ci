@@ -4,7 +4,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    downloadCheck,
     clickExample,
     withEditorBrowser,
     awaitPublication,
@@ -278,14 +277,18 @@ for (const row of selected) {
                     ? hook('file.save-source')
                     : hook('file.download-source'),
             );
-            const whole = downloadCheck(
-                b.downloadDir,
-                beforeFiles,
-                '.litryn',
-                Buffer.byteLength(row.source),
-            );
-            let downloadedFile;
-            await wait(async () => !!(downloadedFile = await whole()));
+            let downloaded;
+            await wait(async () => {
+                downloaded = (await fs.readdir(b.downloadDir)).find(
+                    (n) => n.endsWith('.litryn') && !beforeFiles.has(n),
+                );
+                return (
+                    downloaded &&
+                    (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
+                        Buffer.byteLength(row.source)
+                );
+            });
+            const downloadedFile = path.join(b.downloadDir, downloaded);
             check(
                 (await fs.readFile(downloadedFile, 'utf8')) === row.source,
                 'Exact source Download',

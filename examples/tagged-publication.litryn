@@ -16,7 +16,7 @@
 }
 
 \story(article, through: [one, two]){\block(align: start){
-\heading(opening, level: 1){What a reader is told}
+\heading(opening){What a reader is told}
 
 Read on to \link(details){the details on the next page}, or see the
 \link("https://example.org/litryn"){project page, whose words here run on across a wrapped line of this frame}.
