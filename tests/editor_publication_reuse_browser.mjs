@@ -75,11 +75,14 @@ try {
             console.error('Publication host at navigation failure:', JSON.stringify(endpoint));
             throw error;
         }
-        const ready = () =>
+        // Ready: the page shows the current revision, every page of it exact unless `whole` is
+        // false (pages left pending complete once the session is quiet, PUBLISHING "Pending
+        // pages").
+        const ready = (whole = true) =>
             b
                 .wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                     ),
                 )
                 .catch(async (error) => {
@@ -292,6 +295,92 @@ try {
         });
         assert.deepEqual(changeOnly.state.selection, whole.state.selection, 'The same caret');
         assert.deepEqual(changeOnly.landed, whole.landed, 'Clicks land where a full one has them');
+        // A pending page (PUBLISHING "Update transport"): a publication whose page table
+        // marks every page after the second pending keeps those pages' shown paint as it stands,
+        // marked, with no caret on them; a press on one waits, and the completing generation of
+        // the same publication takes it there.
+        const pendingFrom = 2;
+        // The full publication above loaded a frame whole, which has no installed paint to keep
+        // (a pending page there shows what the publication carries): an edit and its Undo install
+        // in place first.
+        {
+            const start = await pageAt(0.3, 0.15),
+                revision = app.snapshot().revision;
+            await b.click(start.x, start.y);
+            await b.type('P');
+            await b.wait(() => app.snapshot().revision !== revision);
+            await ready();
+            const typed = app.snapshot().revision;
+            await click(hook('edit.undo'));
+            await b.wait(() => app.snapshot().revision !== typed);
+            await ready();
+        }
+        // The synthetic pending pages stay pending while the checks below look at them.
+        await b.evaluate('window.litrynCompletionHeld=true');
+        await b.evaluate(
+            `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,installer=w.litrynPreviewInstallation;window.__partial={svgs:[...w.document.querySelectorAll('svg.page')]};w.litrynPreviewInstallation={...installer,stage:(html,url,expected)=>{w.litrynPreviewInstallation=installer;if(typeof html!=='string'&&html.pages){window.__partial.staged={html,url,expected,states:html.pages.states.slice()};html.pages.states.fill(0,${pendingFrom});}return installer.stage(html,url,expected);}};})()`,
+        );
+        {
+            const start = await pageAt(0.3, 0.15),
+                revision = app.snapshot().revision;
+            await b.click(start.x, start.y);
+            await b.type('P');
+            await b.wait(() => app.snapshot().revision !== revision);
+            await ready(false);
+        }
+        const partial = await b.evaluate(
+            `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,d=w.document,q=window.__partial,sections=[...d.querySelectorAll('#document > section[data-page]')];return {staged:!!q.staged,pages:sections.length,marked:q.staged?[...q.staged.html.pages.states].flatMap((v,i)=>v&1?[]:[i]):null,pending:sections.filter(s=>s.hasAttribute('data-pending')).map(s=>Number(s.dataset.page)),kept:sections.slice(${pendingFrom}).every((s,i)=>s.querySelector('svg.page')===q.svgs[${pendingFrom}+i]),focusPage:w.litrynPreview.selectionState().focusPage};})()`,
+        );
+        check(partial.staged, 'The edit was installed from its sections and page table');
+        // The table marks every page from the third pending, and any the worker left pending.
+        check(
+            partial.marked.at(-1) === partial.pages - 1 &&
+                partial.marked.includes(pendingFrom) &&
+                !partial.marked.includes(0),
+            'The page table marks the pages from the third pending: ' + JSON.stringify(partial),
+        );
+        assert.deepEqual(
+            partial.pending,
+            partial.marked,
+            'Every page the table marks pending, and no other, is marked',
+        );
+        check(partial.kept, 'A pending page keeps the shown paint as it stands');
+        check(partial.focusPage === 0, 'The caret stays on the exact page it was typed on');
+        const pendingAt = await b.evaluate(
+            `(()=>{const f=document.querySelector(${frameQuery}),s=f.contentDocument.querySelectorAll('svg.page')[${pendingFrom}];s.scrollIntoView({block:'start'});const r=f.getBoundingClientRect(),q=s.getBoundingClientRect();return {x:r.left+q.left+q.width*0.5,y:r.top+q.top+q.height*0.3};})()`,
+        );
+        const selectionBefore = JSON.stringify((await installed()).selection);
+        await b.click(pendingAt.x, pendingAt.y);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${frameQuery}).contentDocument.documentElement.hasAttribute('data-press-waiting')`,
+            ),
+        );
+        check(
+            JSON.stringify((await installed()).selection) === selectionBefore &&
+                (await b.evaluate(
+                    `!document.querySelector(${frameQuery}).contentDocument.querySelector('#document > section[data-pending] [data-native-edit]')`,
+                )),
+            'A press on a pending page places no caret and draws nothing there',
+        );
+        // Released, the quiet session completes the pages: the publication in which the pressed
+        // page is exact takes the waiting press there.
+        await b.evaluate('(delete window.litrynCompletionHeld,delete window.__partial)');
+        await ready();
+        const completed = await b.evaluate(
+            `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,d=w.document;return {pending:d.querySelectorAll('#document > section[data-pending]').length,waiting:d.documentElement.hasAttribute('data-press-waiting'),focusPage:w.litrynPreview.selectionState().focusPage};})()`,
+        );
+        check(
+            completed.pending === 0 && !completed.waiting && completed.focusPage === pendingFrom,
+            'The complete publication takes the waiting press on its page: ' +
+                JSON.stringify(completed),
+        );
+        {
+            const revision = app.snapshot().revision;
+            await click(hook('edit.undo'));
+            await b.wait(() => app.snapshot().revision !== revision);
+            await ready();
+        }
         url = new URL(app.snapshot().artifact.url, app.url).href;
         // Failed native association and wrong selected revision leave current paint and
         // authority unchanged. Direct staging is read-only and cannot commit source.

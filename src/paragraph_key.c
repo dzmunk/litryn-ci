@@ -285,7 +285,6 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     size_t item_at = 0;
     size_t mapping_at = 0;
     size_t scope = SIZE_MAX;
-    size_t previous = SIZE_MAX;
     for (size_t i = 0; i < ip->item_count; ++i)
     {
         const litryn_text_item it_value = litryn_text_item_at(&items, &item_at, ip->first_item + i);
@@ -296,11 +295,6 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         }
         N(it->kind);
         N(it->suppression);
-        /* Whether it is in the \\nobreak body of the item before: bodies side by side keep the
-         * break between them (LANGUAGE "its edges stay as they are"). */
-        N(previous != SIZE_MAX &&
-          litryn_typography_nobreak_joins(items.typography, previous, it->context));
-        previous = it->context;
         if (!spans)
         {
             N(it->logical_start - start);

@@ -57,7 +57,7 @@ try {
             ['letter-spacing.max', '0%'],
             ['protrusion', 1],
             ['scoring.line-penalty', 10],
-            ['scoring.auto-hyphen-penalty', 100],
+            ['scoring.auto-hyphen-penalty', 50],
         ],
     });
     assert(!preset.trusted);
@@ -65,8 +65,7 @@ try {
     assert.equal(presetDifference.remove, 0);
     const presetSettings = await engine.typography(expected(preset), { style: 'BookBody' });
     assert.equal(presetSettings.settings.justify, true);
-    // Its hyphen penalty, 100, is what justified text resolves without one, so it is not written.
-    assert.equal(presetSettings.settings.scopes[17], 0);
+    assert.equal(presetSettings.settings.scopes[17], 3);
     state = await mutation(engine, preset, { kind: 'undo' });
     assert.deepEqual(state.source, source);
     const association = nextCommand(state);

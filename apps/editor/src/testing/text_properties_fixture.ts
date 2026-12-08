@@ -69,7 +69,7 @@ export function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
                 place: ['t'],
                 state: state as never,
                 fields: { align: supplier(3), hyphenate: supplier(4), ...fields },
-                scopes: [{ own: true, cell: false, after: true, style: 'Body', fields: own }],
+                scopes: [{ own: true, cell: false, style: 'Body', fields: own }],
                 list,
                 counted,
                 given,

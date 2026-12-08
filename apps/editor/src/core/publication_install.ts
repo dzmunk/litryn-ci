@@ -7,6 +7,7 @@ import {
     type PublicationSections,
     type PublicationTransfer,
     type SectionBytes,
+    type SectionUnits,
 } from '../publication';
 import { ConnectionLost, fault, say } from '../messages/say';
 import { observeInstallation, type InstallationObservation } from '../publication_observation';
@@ -192,7 +193,6 @@ function commit(
                       publication: association.publication,
                       sections: html.sections,
                       units: html.units,
-                      decoded: html.decoded,
                   };
         state.installation = null;
         state.installationUrl = '';
@@ -278,7 +278,7 @@ function admitTransfer<T>(
 
 function offerBase(
     { state }: Publication,
-    complete: { sections: SectionBytes; units: Map<number, Uint8Array> },
+    complete: { sections: SectionBytes; units: SectionUnits },
     association: { document: string; publication: string },
 ) {
     if (

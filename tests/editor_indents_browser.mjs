@@ -1,13 +1,11 @@
 // First and end indents in the running editor, through visible UI and real input only. The Indents
-// example opens from the gallery with its first lines indented, except the first after a heading
-// and the one after the pull quote, its glossary hanging and its pull quote narrowed from both
-// sides. Styles → Edit style sets the document's First-line indent to 12 points, `first-indent:
-// 12pt` as typed, one Undo step; the glossary's set to -20mm hangs past its start indent, which the
-// document refuses until Undo; the pull quote's End indent set to 0 and then inherited widens it.
-// Properties' Indent the next paragraph, ticked on the pull quote, indents the paragraph after it,
-// one Undo step. A letter typed at the start of an indented first line keeps the indent, and
-// Backspace restores. Every step checks the exact source bytes; read-only geometry from the
-// installed packet checks where each line starts, in inches.
+// example opens from the gallery with its first lines indented, its glossary hanging and its pull
+// quote narrowed from both sides. Styles → Edit style sets the book style's First-line indent to 12
+// points, `first-indent: 12pt` as typed, one Undo step; -12 writes a hanging indent the book paragraphs
+// have no start indent for, which the document refuses until Undo; the pull quote's End indent set
+// to 0 and then inherited widens it. A letter typed at the start of an indented first line keeps
+// the indent, and Backspace restores. Every step checks the exact source bytes; read-only geometry
+// from the installed packet checks where each line starts, in inches.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -26,7 +24,7 @@ import {
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -43,10 +41,9 @@ const app =
               ),
           });
 const indents = await fs.readFile('examples/indents.litryn', 'utf8');
-const opening = 'margin: 20mm, first-indent: 6mm)';
-const glossary = '\\style(glossary, start-indent: 12mm, first-indent: -12mm,';
+const book = '\\style(book, first-indent: 6mm)';
 const pull = '\\style(pull, start-indent: 15mm, end-indent: 15mm,';
-assert(indents.includes(opening) && indents.includes(glossary) && indents.includes(pull));
+assert(indents.includes(book) && indents.includes(pull));
 const directory = temporaryDirectory('litryn-indents-');
 let stage = 'startup';
 try {
@@ -167,26 +164,23 @@ try {
         };
         const mm = 1 / 25.4;
         const near = (a, b, what) => assert(Math.abs(a - b) < 0.002, `${what}: ${a} against ${b}`);
-        // Heading, the first after it, two more, pull, the one after it, heading, glossary × 3: the
-        // two paragraphs' first lines stand `first` in from the column's edge (`after` the one after
-        // the pull quote), the glossary's later lines 12mm in.
-        const drawn = async (first, after = 0) => {
+        // Heading, plain, book, book, pull, heading, glossary × 3: the book paragraphs' first lines
+        // stand `first` in from the column's edge, the glossary's later lines 12mm in.
+        const drawn = async (first) => {
             let shown;
             await b.wait(async () => {
                 shown = await paragraphs();
-                return shown.length === 10;
+                return shown.length === 9;
             });
             const edge = shown[1].starts[0];
-            shown[1].starts.forEach((x, i) => near(x, edge, `first line ${i}`));
-            near(shown[5].starts[0], edge + after, 'after the pull quote');
-            shown[5].starts.slice(1).forEach((x, i) => near(x, edge, `after the quote ${i + 1}`));
+            shown[1].starts.forEach((x, i) => near(x, edge, `plain line ${i}`));
             for (const p of [2, 3]) {
-                near(shown[p].starts[0], edge + first, `paragraph ${p} first line`);
+                near(shown[p].starts[0], edge + first, `book ${p} first line`);
                 shown[p].starts
                     .slice(1)
-                    .forEach((x, i) => near(x, edge, `paragraph ${p} line ${i + 1}`));
+                    .forEach((x, i) => near(x, edge, `book ${p} line ${i + 1}`));
             }
-            for (const p of [7, 8, 9]) {
+            for (const p of [6, 7, 8]) {
                 near(shown[p].starts[0], edge, `glossary ${p} first line`);
                 shown[p].starts
                     .slice(1)
@@ -244,10 +238,10 @@ try {
             await drawn(6 * mm);
             await quoted(15 * mm);
 
-            stage = "Edit Style sets the document's first-line indent to 12 points";
-            await openEditStyle(b, '#document');
+            stage = 'Edit Style sets the book first-line indent to 12 points';
+            await openEditStyle(b, 'book');
             assert.equal(await styleOrigin(b, 'first-indent'), 'Written on this style');
-            const twelve = indents.replace(opening, 'margin: 20mm, first-indent: 12pt)');
+            const twelve = indents.replace(book, '\\style(book, first-indent: 12pt)');
             const step = (await state()).cursor;
             await setStyleField(b, 'first-indent', '12pt');
             await until(twelve);
@@ -258,11 +252,11 @@ try {
             await until(indents);
             await drawn(6 * mm);
 
-            // Its paragraphs' call stands as its bytes, a problem (3302), until Undo.
-            stage = 'a first line hanging past its start indent is a problem until Undo';
-            await openEditStyle(b, 'glossary');
-            await setStyleField(b, 'first-indent', '-20mm');
-            const hanging = indents.replace(glossary, glossary.replace('-12mm', '-20mm'));
+            // Its paragraphs' calls stand as their bytes, each a problem (3302), until Undo.
+            stage = 'a hanging first line with no start indent is a problem until Undo';
+            await openEditStyle(b, 'book');
+            await setStyleField(b, 'first-indent', '-12pt');
+            const hanging = indents.replace(book, '\\style(book, first-indent: -12pt)');
             await b.wait(async () => (await source()) === hanging);
             await b.wait(async () => (await state()).problems?.some((p) => p.code === 3302));
             assert.equal((await state()).cursor, step + 1, 'one history step');
@@ -298,27 +292,6 @@ try {
             await until(indents);
             await quoted(15 * mm);
 
-            // The pull quote's style says false; ticked, the quote's own option says true.
-            stage = 'Indent the next paragraph, ticked on the pull quote, indents the one after it';
-            const tick = `${hookKey('paragraph.field', 'indent-after')} input`;
-            const quote = (await drawn(6 * mm))[4].first;
-            await b.click(quote.at.x, quote.at.y);
-            await b.reveal(tick);
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(tick)});return !!e&&!e.disabled&&!e.checked&&!e.indeterminate&&e.getBoundingClientRect().width>0})()`,
-                ),
-            );
-            const ticked = (await state()).cursor;
-            await b.clickElement(tick);
-            const indented = indents.replace('\\block(pull){', '\\block(pull,indent-after:true){');
-            await until(indented);
-            assert.equal((await state()).cursor, ticked + 1, 'one history step');
-            await drawn(6 * mm, 6 * mm);
-            await click(hook('edit.undo'));
-            await until(indents);
-            await drawn(6 * mm);
-
             stage = 'a letter typed at an indented first line keeps the indent';
             const before = (await drawn(6 * mm))[2].first;
             await b.click(before.at.x, before.at.y);
@@ -326,7 +299,7 @@ try {
                 preview(`?.selectionState()`).then((s) => s?.nativeSelection?.collapsed === true),
             );
             await b.type('A');
-            const typed = indents.replace('\n\nBoats leave', '\n\nABoats leave');
+            const typed = indents.replace('\\block(book){Boats', '\\block(book){ABoats');
             await until(typed);
             await drawn(6 * mm);
             await b.key('Backspace');
@@ -335,8 +308,7 @@ try {
             assert.deepEqual(b.errors, []);
             console.log(
                 'PASS indents draw; First-line indent sets 12 points and a hanging one is refused ' +
-                    'until Undo; End indent sets 0 and inherits; Indent the next paragraph indents ' +
-                    'the one after the quote; typing keeps the first line indented',
+                    'until Undo; End indent sets 0 and inherits; typing keeps the first line indented',
             );
         }
     });

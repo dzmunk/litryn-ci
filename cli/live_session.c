@@ -119,17 +119,6 @@ struct litryn_live_session
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
     size_t refusal_start, refusal_length;
-    /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
-     * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
-     * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
-     * next edit may write them around typed text there when `keep_style`
-     * (litryn_live_keep_style); `kept_written` the header and closer bytes while that edit is
-     * applied. */
-    litryn_vector kept_style;
-    size_t kept_open, kept_at;
-    litryn_u64 kept_revision;
-    bool keep_style;
-    size_t kept_written[2];
     /* The current publication's recorded flow outcome, for explanation queries. */
     unsigned flow_outcome;
     size_t flow_failed;
@@ -153,9 +142,11 @@ struct litryn_live_session
     litryn_u64 book_revision, book_generation;
     bool book_valid;
     snapshot good, candidate;
-    /* The graph font selection built for this preparation, with no occurrence counts: the
-     * compile's own minimum graph, handed to it rather than built again. */
+    /* The graph font selection built for this preparation, handed to the compile rather than
+     * built again: at the occurrences its speculation tries first when font_counted (its
+     * request's `counted`), else with no occurrence counts (its `minimum`). */
     litryn_publishing_report font_graph;
+    bool font_counted;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
      * revision it was composed from; 0 when not recorded. */
@@ -229,6 +220,7 @@ struct litryn_live_session
     litryn_u64 flow_revision;
     bool flow_valid;
     bool flow_ready; /* flow_counts came from a ready composition, whatever its revision. */
+    bool flow_calls; /* That composition evaluated calls for document semantics. */
     /* flow_count of them, then flow_after_count places of pages written inside paginate text, in
      * flow_capacity (DEVELOPMENT "No artificial limits": no table). */
     unsigned *flow_counts;
@@ -1537,7 +1529,6 @@ void litryn_live_destroy(litryn_live_session *s)
     litryn_vector_destroy(&s->composed_missing);
     litryn_held_text_destroy(&s->composed_text);
     litryn_vector_destroy(&s->composed_problems);
-    litryn_vector_destroy(&s->kept_style);
     if (s->flow_counts)
     {
         litryn_deallocate(s->allocator, s->flow_counts, s->flow_capacity * sizeof(unsigned),
@@ -3157,26 +3148,107 @@ static void face_key(const litryn_publishing_font *f, unsigned char key[FACE_KEY
     }
 }
 
-/* Which faces this source composes with: what it declares, else the host's. Bytes are found by
- * digest, so two families of one file and a restored Undo reuse one provider. */
-static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *report)
+/* The last ready composition's occurrences, which the compile's speculation tries first. Cache-off
+ * stays the independent cold route. */
+static void expected_fields(const litryn_live_session *s, litryn_publication_compile_request *q)
 {
-    /* Declared faces do not depend on occurrence counts, so the minimum graph serves. */
+    const bool ready = s->flow_ready && s->policy.native->reuse_plans;
+    q->expected_counts = ready ? s->flow_counts : NULL;
+    q->expected_count = ready ? s->flow_count : 0;
+    q->expected_after = ready ? s->flow_counts + s->flow_count : NULL;
+    q->expected_after_count = ready ? s->flow_after_count : 0;
+    q->expected_marks = ready ? s->flow_marks.marks : NULL;
+    q->expected_mark_count = ready ? s->flow_marks.count : 0;
+    q->expected_grown = ready ? s->flow_grown : NULL;
+    q->expected_grown_count = ready ? s->flow_grown_count : 0;
+    q->expected_places = s->flow_places;
+    q->expected_place_count = s->flow_place_count;
+    q->expected_placed = ready;
+    q->expected_wraps = s->flow_valid && s->flow_wrap_count && s->policy.native->reuse_plans;
+}
+
+/* The graph at the occurrences the compile's speculation tries first, for a complete
+ * publication whose last ready composition continued a flow, grew a frame or placed text, stood
+ * no object with a wrap and evaluated no calls: its composition then reads no other graph
+ * (litryn_publication_compile_request.counted). The control takes the minimum graph. */
+static litryn_result fonts_graph(litryn_live_session *s, bool complete, bool trusted,
+                                 litryn_publishing_report *out)
+{
+    litryn_publication_compile_request q = {0};
+    expected_fields(s, &q);
+    litryn_publishing_occurrences at;
+    litryn_publication_compile_expected(&q, &at);
+    s->font_counted = complete && q.expected_placed && !q.expected_wraps && !s->flow_calls &&
+                      (q.expected_count || q.expected_grown_count || q.expected_place_count) &&
+                      !s->policy.native->paragraph_edits_full;
+    if (s->font_counted)
+    {
+        const litryn_result r = litryn_preview_graph_composing(
+            s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), &at,
+            s->libraries, trusted, NULL, out);
+        /* Counts that no longer fit the source refuse as invalid (a flow added or taken away):
+         * the minimum graph then stands, and says what refuses. */
+        if ((r != LITRYN_OK && r != LITRYN_ERROR_INVALID_ARGUMENT) ||
+            (r == LITRYN_OK && out->outcome == LITRYN_PUBLISHING_READY))
+        {
+            return r;
+        }
+        litryn_publishing_destroy(out->result);
+        *out = (litryn_publishing_report){0};
+        s->font_counted = false;
+    }
+    return litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
+                                          document_authored(s), NULL, s->libraries, trusted, NULL,
+                                          out);
+}
+
+/* Under verify, the faces the minimum graph declares must be those the counted graph read. */
+static litryn_result fonts_counted_verify(litryn_live_session *s, bool trusted,
+                                          const litryn_publishing_view *counted)
+{
+    litryn_publishing_report minimum = {0};
+    litryn_result r = litryn_preview_graph_composing(
+        s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), NULL,
+        s->libraries, trusted, NULL, &minimum);
+    litryn_publishing_view view = {0};
+    r = r == LITRYN_OK && minimum.outcome == LITRYN_PUBLISHING_READY
+            ? litryn_publishing_get(minimum.result, &view)
+            : (r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r);
+    r = r == LITRYN_OK && view.font_count != counted->font_count ? LITRYN_ERROR_INVALID_ARGUMENT
+                                                                 : r;
+    for (size_t k = 0; r == LITRYN_OK && k < counted->font_count; ++k)
+    {
+        unsigned char a[FACE_KEY], b[FACE_KEY];
+        face_key(&counted->fonts[k], a);
+        face_key(&view.fonts[k], b);
+        r = memcmp(a, b, FACE_KEY) ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
+    }
+    litryn_publishing_destroy(minimum.result);
+    return r;
+}
+
+/* Which faces this source composes with: what it declares, else the host's. Bytes are found by
+ * digest, so two families of one file and a restored Undo reuse one provider. Declared faces do
+ * not depend on occurrence counts, so the graph a complete publication composes with serves
+ * (fonts_graph). */
+static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_live_report *report)
+{
     s->faces_kept = false;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     litryn_publishing_report graph = {0};
     bool trusted = false;
     litryn_result r = lua_reached_trusted(s, &trusted);
-    r = r == LITRYN_OK
-            ? litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
-                                             document_authored(s), NULL, s->libraries, trusted,
-                                             NULL, &graph)
-            : r;
+    r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &graph) : r;
     litryn_publishing_view view = {0};
     if (r == LITRYN_OK && graph.result)
     {
         r = litryn_publishing_get(graph.result, &view);
+    }
+    if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY && s->font_counted &&
+        s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
+    {
+        r = fonts_counted_verify(s, trusted, &view);
     }
     if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY)
     {
@@ -3500,7 +3572,21 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             return created;
         }
     }
-    const litryn_publication_compile_request q = {
+    /* The edit's end and the caret's ends, whose pages are exact as the viewport's are
+     * (PUBLISHING "Pending pages"). */
+    size_t sources[3];
+    size_t source_count = 0;
+    if (s->local.stated && s->local.edited && s->local.revision == request.revision)
+    {
+        sources[source_count++] = s->local.end;
+    }
+    if (s->post.revision == request.revision &&
+        s->post.source_id.value == request.document.source_id.value)
+    {
+        sources[source_count++] = s->post.start;
+        sources[source_count++] = s->post.start + s->post.length;
+    }
+    litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
         .publication = report->publication,
@@ -3517,6 +3603,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .stories = s->stories,
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
+        .exact_pages = s->policy.native->exact_pages,
+        .exact_sources = source_count ? sources : NULL,
+        .exact_source_count = source_count,
+        .painted_pages = litryn_publication_retention_painted(
+            s->retention,
+            litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts))),
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
         .local = s->local.stated && s->local.revision == request.revision
@@ -3528,25 +3620,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                                        ? s->policy.native->capture_limits->inspection.part_regions
                                        : 0,
         .libraries = s->libraries,
-        /* Cache-off stays the independent cold route. */
-        .expected_counts = s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts : NULL,
-        .expected_count = s->flow_ready && s->policy.native->reuse_plans ? s->flow_count : 0,
-        .expected_after =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts + s->flow_count : NULL,
-        .expected_after_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_after_count : 0,
-        .expected_marks =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.marks : NULL,
-        .expected_mark_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.count : 0,
-        .expected_grown = s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown : NULL,
-        .expected_grown_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown_count : 0,
-        .expected_places = s->flow_places,
-        .expected_place_count = s->flow_place_count,
-        .expected_placed = s->flow_ready && s->policy.native->reuse_plans,
-        .expected_wraps = s->flow_valid && s->flow_wrap_count && s->policy.native->reuse_plans,
-        .minimum = s->font_graph.result && s->policy.native->reuse_plans ? &s->font_graph : NULL};
+        .minimum = s->font_graph.result && s->policy.native->reuse_plans && !s->font_counted
+                       ? &s->font_graph
+                       : NULL,
+        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
+    expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     litryn_publication_compile_report c = {0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &c);
@@ -3879,6 +3957,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             s->flow_revision = s->state.revision;
             s->flow_valid = true;
             s->flow_ready = flow->outcome == LITRYN_NATIVE_FLOW_READY;
+            s->flow_calls = c.semantic_calls != 0;
         }
         else if (c.sized)
         {
@@ -4217,7 +4296,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     }
     if (r == LITRYN_OK)
     {
-        r = fonts_select(s, &report);
+        r = fonts_select(s, !story_id, &report);
     }
     litryn_publishing_report graph = {0};
     size_t story = SIZE_MAX;
@@ -5342,15 +5421,11 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
             shared = i != index && !proof.view.paragraphs[i].list_marker && other < count &&
                      contexts[other].paragraph_scope == at;
         }
-        litryn_live_paragraph_scope scope = {
-            .call = c->owner,
-            .style = c->paragraph_style,
-            .own = !shared,
-            .cell = construct.core_form == LITRYN_AUTHORED_CORE_CELL,
-            .after =
-                (unsigned char)(!litryn_publishing_indent_after_element(construct.core_form) ? 0
-                                : c->unindent_next                                           ? 2
-                                                                                             : 1)};
+        litryn_live_paragraph_scope scope = {.call = c->owner,
+                                             .style = c->paragraph_style,
+                                             .own = !shared,
+                                             .cell =
+                                                 construct.core_form == LITRYN_AUTHORED_CORE_CELL};
         if (r == LITRYN_OK)
         {
             r = litryn_vector_append(out, &scope, 1);
@@ -5433,18 +5508,6 @@ litryn_result litryn_live_paragraph_counted(litryn_live_session *s, litryn_live_
                                             litryn_authored_handle *counted)
 {
     return paragraph_owner(s, id, core_counted, source, counted);
-}
-
-static bool core_caption(litryn_authored_core_form form)
-{
-    return form == LITRYN_AUTHORED_CORE_CAPTION;
-}
-
-litryn_result litryn_live_paragraph_caption(litryn_live_session *s, litryn_live_edit_target id,
-                                            litryn_source_id *source,
-                                            litryn_authored_handle *caption)
-{
-    return paragraph_owner(s, id, core_caption, source, caption);
 }
 
 litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_target id,
@@ -6347,123 +6410,6 @@ litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *s, 
     return s->refusal;
 }
 
-void litryn_live_keep_style(litryn_live_session *s, bool kept)
-{
-    if (s)
-    {
-        s->keep_style = kept;
-    }
-}
-
-void litryn_live_kept_spelling(const litryn_live_session *s, size_t *open, size_t *close)
-{
-    *open = s ? s->kept_written[0] : 0;
-    *close = s ? s->kept_written[1] : 0;
-}
-
-/* A deletion `edit` of all of the text `selection` with the formatting around it, nothing else
- * (EDITING "Inside fixed formatting"): its headers [edit start, selection) and closers (selection,
- * edit end), kept for typing at its caret; a link goes with its target and is not kept. Called
- * before the deletion is applied, while its bytes stand. */
-static litryn_result kept_style_record(litryn_live_session *s,
-                                       litryn_authored_edit_selection selection,
-                                       const litryn_source_edit *edit)
-{
-    s->kept_revision = 0;
-    const size_t end = edit->start + edit->delete_length;
-    const size_t text_end = selection.start + selection.length;
-    if (edit->insert_length || !selection.length || edit->start >= selection.start ||
-        text_end >= end || selection.start - edit->start < 2)
-    {
-        return LITRYN_OK;
-    }
-    if (!s->kept_style.element_size)
-    {
-        litryn_result r = litryn_vector_init(&s->kept_style, s->allocator, 1, 1);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    const size_t open = selection.start - edit->start, close = end - text_end;
-    litryn_vector_clear(&s->kept_style);
-    litryn_result r = litryn_vector_reserve(&s->kept_style, open + close);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    unsigned char *bytes = s->kept_style.data;
-    r = litryn_source_copy(s->source, s->state.revision, edit->start, open, bytes);
-    r = r == LITRYN_OK
-            ? litryn_source_copy(s->source, s->state.revision, text_end, close, bytes + open)
-            : r;
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    /* Headers each end at their `{` and closers are `}` alone; a \link's does not carry over. */
-    bool kept = bytes[open - 1] == '{';
-    for (size_t i = 0; kept && i < close; ++i)
-    {
-        kept = bytes[open + i] == '}';
-    }
-    static const char link[] = "\\link";
-    for (size_t i = 0; kept && i + sizeof(link) - 1 <= open; ++i)
-    {
-        kept = memcmp(bytes + i, link, sizeof(link) - 1) != 0;
-    }
-    if (kept)
-    {
-        s->kept_style.length = open + close;
-        s->kept_open = open;
-        s->kept_at = edit->start;
-        s->kept_revision = UINT64_MAX; /* Set to the deletion's revision once it commits. */
-    }
-    return LITRYN_OK;
-}
-
-/* Typed text `edit` at the caret a kept style's deletion left, its caret unmoved
- * (litryn_live_keep_style): rewritten into *buffer (the caller's to free) with the style's headers
- * before and closers after it, the caret after the text inside them. *buffer stays NULL where the
- * style does not apply. */
-static litryn_result kept_style_write(litryn_live_session *s, bool keep, litryn_u64 revision,
-                                      litryn_source_edit *edit,
-                                      litryn_authored_edit_post_selection *post,
-                                      unsigned char **buffer, size_t *buffer_size)
-{
-    *buffer = NULL;
-    *buffer_size = 0;
-    if (!keep || !s->kept_revision || s->kept_revision != revision || edit->delete_length ||
-        !edit->insert_length || edit->start != s->kept_at)
-    {
-        return LITRYN_OK;
-    }
-    const size_t open = s->kept_open, close = s->kept_style.length - open;
-    if (edit->insert_length > SIZE_MAX - s->kept_style.length)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const size_t size = s->kept_style.length + edit->insert_length;
-    litryn_result r = litryn_allocate(s->allocator, size, 1, (void **)buffer);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const unsigned char *style = s->kept_style.data;
-    memcpy(*buffer, style, open);
-    memcpy(*buffer + open, edit->insert, edit->insert_length);
-    memcpy(*buffer + open + edit->insert_length, style + open, close);
-    *buffer_size = size;
-    post->start = edit->start + open + edit->insert_length;
-    post->length = 0;
-    post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-    edit->insert = *buffer;
-    edit->insert_length = size;
-    s->kept_written[0] = open;
-    s->kept_written[1] = close;
-    return LITRYN_OK;
-}
-
 /* The displayed paragraph holding logical `at`: the last whose text reaches it from before
  * (`before`), else the first whose text starts at or holds it. SIZE_MAX for none. */
 static size_t displayed_paragraph(const litryn_evaluated_snapshot *v, size_t at, bool before)
@@ -6809,8 +6755,6 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
-    const bool keep = s->keep_style;
-    s->keep_style = false;
     native_selection proved;
     litryn_result r = native_selection_get(s, id, &proved);
     if (r == LITRYN_OK && id.anchor != id.focus &&
@@ -7078,22 +7022,6 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         post.length = 0;
         post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }
-    /* Typing at once where a deletion took formatting away writes it again around the text; a
-     * deletion that takes it away keeps it for that (EDITING "Inside fixed formatting"). */
-    unsigned char *styled = NULL;
-    size_t styled_size = 0;
-    const bool typed_kept = r == LITRYN_OK && edit_count == 1 &&
-                            action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length && !selection.length;
-    if (typed_kept)
-    {
-        r = kept_style_write(s, keep, id.revision, edits, &post, &styled, &styled_size);
-    }
-    const bool deleting =
-        r == LITRYN_OK && edit_count == 1 && !length && action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK;
-    if (deleting)
-    {
-        r = kept_style_record(s, selection, edits);
-    }
     if (r == LITRYN_OK)
     {
         r = litryn_live_apply(s, id.epoch, id.revision, edits, edit_count, out);
@@ -7101,15 +7029,6 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         {
             s->post = post;
         }
-    }
-    const bool recorded = deleting && s->kept_revision == UINT64_MAX;
-    s->kept_revision = recorded && r == LITRYN_OK && out->committed ? s->state.revision
-                       : recorded                                   ? 0
-                                                                    : s->kept_revision;
-    s->kept_written[0] = s->kept_written[1] = 0;
-    if (styled)
-    {
-        litryn_deallocate(s->allocator, styled, styled_size, 1);
     }
     litryn_deallocate(s->allocator, edits, edit_storage, _Alignof(litryn_source_edit));
     litryn_authored_text_edit_plan_destroy(plan);

@@ -158,29 +158,18 @@ static bool latin_profiles(void)
     return true;
 }
 
-/* microtype's default protrusion (TEXT_COMPOSITION "Optical margin alignment"), in thousandths of
- * the edge cluster's advance, rounded down: letters, digits, quotes, punctuation, hyphens and
- * dashes, accented letters as their base letter; nothing for other letters, straight quotes,
- * brackets, a cluster of several scalars or an overlong form. */
 static bool optical_table(void)
 {
     static const struct
     {
         const char *text;
         int left, right;
-    } rows[] = {
-        {"A", 50, 50},        {"T", 50, 50},        {"V", 50, 50},        {"W", 50, 50},
-        {"Y", 50, 50},        {"F", 0, 50},         {"J", 50, 0},         {"L", 0, 50},
-        {"r", 0, 50},         {"v", 50, 50},        {"y", 0, 50},         {"1", 50, 50},
-        {"7", 50, 50},        {"2", 0, 0},          {"\u00c1", 50, 50},   {"\u00ff", 0, 50},
-        {"\u0141", 0, 50},    {"\u00c6", 50, 0},    {"\u2018", 300, 400}, {"\u2019", 300, 400},
-        {"\u201c", 300, 300}, {"\u201d", 300, 300}, {"\u201e", 400, 400}, {"\u00ab", 200, 200},
-        {"(", 100, 0},        {")", 0, 200},        {",", 0, 500},        {".", 0, 700},
-        {":", 0, 500},        {";", 0, 300},        {"!", 0, 100},        {"?", 0, 100},
-        {"-", 500, 500},      {"\u00ad", 500, 500}, {"\u2010", 500, 500}, {"\u2013", 200, 200},
-        {"\u2014", 150, 150}, {"a", 0, 0},          {"\"", 0, 0},         {"'", 0, 0},
-        {"[", 0, 0},          {"..", 0, 0},         {" ", 0, 0},          {"--", 0, 0},
-        {"\u201ca", 0, 0},    {"A\u0301", 0, 0},    {"\xc1\x81", 0, 0},   {"\xe0\x81\x81", 0, 0}};
+    } rows[] = {{"\"", 3, 3},     {"'", 3, 3},  {"(", 3, 0}, {"[", 3, 0}, {"{", 3, 0},
+                {"‘", 3, 0},      {"“", 3, 0},  {")", 0, 3}, {"]", 0, 3}, {"}", 0, 3},
+                {"’", 0, 3},      {"”", 0, 3},  {",", 0, 6}, {".", 0, 6}, {":", 0, 3},
+                {";", 0, 3},      {"!", 0, 3},  {"?", 0, 3}, {"-", 0, 6}, {"\u00ad", 0, 6},
+                {"\u2010", 0, 6}, {"–", 2, 2},  {"—", 1, 1}, {"a", 0, 0}, {"..", 0, 0},
+                {" ", 0, 0},      {"--", 0, 0}, {"“a", 0, 0}};
 
     for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); ++i)
     {
@@ -191,37 +180,20 @@ static bool optical_table(void)
                 .display_length = strlen(rows[i].text),
                 .geometry = {.script = {{'L', 'a', 't', 'n'}},
                              .face = {1},
-                             .natural_advance = 1000,
+                             .natural_advance = 13,
                              .side = side ? LITRYN_MARGIN_PROTRUSION_RIGHT
                                           : LITRYN_MARGIN_PROTRUSION_LEFT}};
             litryn_margin_protrusion_limit limit;
             CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK);
             const int amount = side ? rows[i].right : rows[i].left;
             CHECK(limit.amount == amount && limit.enabled == (amount != 0));
-            /* Rounded down: 13 units of a full stop hang 9 (9.1), of a hyphen 6 (6.5). */
-            q.geometry.natural_advance = 13;
-            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK &&
-                  limit.amount == 13 * amount / 1000);
             q.geometry.natural_advance = 0;
             CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && !limit.enabled);
-            q.geometry.natural_advance = 1000;
+            q.geometry.natural_advance = 13;
             memcpy(q.geometry.script.tag, "Arab", 4);
             CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && !limit.enabled);
-            memcpy(q.geometry.script.tag, "Zyyy", 4);
-            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && limit.amount == amount);
         }
     }
-    /* No product is formed: a huge advance hangs its exact share. */
-    litryn_margin_protrusion_policy_request q = {
-        .display_utf8 = (const unsigned char *)".",
-        .display_length = 1,
-        .geometry = {.script = {{'L', 'a', 't', 'n'}},
-                     .face = {1},
-                     .natural_advance = INT64_MAX,
-                     .side = LITRYN_MARGIN_PROTRUSION_RIGHT}};
-    litryn_margin_protrusion_limit limit;
-    CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK &&
-          limit.amount == INT64_MAX / 1000 * 700 + INT64_MAX % 1000 * 700 / 1000);
     return true;
 }
 
