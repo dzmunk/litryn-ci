@@ -1973,6 +1973,19 @@ try {
         );
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(refused.stderr, /chapters\/lua\.litryn:3:24: command evaluation refused/);
+        // A call's message is said whole, here naming a 999-byte global.
+        await fs.writeFile(
+            path.join(book, 'chapters', 'lua.litryn'),
+            `\\command(bad){ return ${'w'.repeat(999)}() }\n` + '\\paginate(river){River \\bad.}\n',
+        );
+        refused = compile(
+            path.join(book, 'lua-book.litryn'),
+            '-o',
+            path.join(book, 'r.pdf'),
+            '--evaluate',
+        );
+        assert.equal(refused.status, 3, refused.stderr);
+        assert(refused.stderr.includes(`global '${'w'.repeat(999)}'`));
     }
 
     console.log('PASS litryn compile exit classes');

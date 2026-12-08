@@ -121,6 +121,10 @@ test('a value is checked as the field spells it, before the session', () => {
     assert.deepEqual(compositionValue('scoring.line-penalty', '1000000'), { value: 1000000 });
     assert.equal(typeof compositionValue('scoring.line-penalty', '-1'), 'string');
     assert.deepEqual(compositionValue('language', ' da '), { value: 'da' });
+    // A tag of any length: the engine checks it.
+    const tag = ['da', 'x', ...Array<string>(50).fill('abcdefgh')].join('-');
+    assert.deepEqual(compositionValue('language', tag), { value: tag });
+    assert.equal(typeof compositionValue('language', ' '), 'string');
 });
 
 test('a range keeps min ≤ desired ≤ max against the parts as they stand', () => {

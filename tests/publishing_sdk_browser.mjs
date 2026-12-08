@@ -418,6 +418,23 @@ try {
                 (await fs.readFile(path.join(b.downloadDir, 'proof.pdf'))).equals(editorial.pdf),
                 'readable four-page native/Wasm PDF',
             );
+            // A file of any size opens: a source past 8 MiB, its last 9 MiB a comment.
+            stage = 'large-open';
+            const largeSource = Buffer.concat([
+                Buffer.from('\\paginate(t){Large.}\n-- '),
+                Buffer.alloc(9 * 1048576, 'x'),
+                Buffer.from('\n'),
+            ]);
+            const largeFile = path.join(scratch, 'Large.litryn');
+            await fs.writeFile(largeFile, largeSource);
+            await b.files('#open', [largeFile]);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.getElementById('source').value.length===${largeSource.length}`,
+                ),
+            );
+            await settled();
+            await noError();
             console.log(
                 JSON.stringify({
                     browser: b.version,

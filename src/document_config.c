@@ -267,38 +267,44 @@ static litryn_result root_style(const litryn_source *source, litryn_source_id id
 litryn_result litryn_document_style_local_chain(const litryn_source *source, litryn_source_id id,
                                                 const litryn_authored_result *authored,
                                                 const litryn_document_config *config,
-                                                litryn_flow_budget *budget,
-                                                litryn_authored_handle *chain, size_t *count)
+                                                litryn_flow_budget *budget, litryn_vector *chain)
 {
-    *count = 0;
+    if (!chain || chain->element_size != sizeof(litryn_authored_handle))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector_clear(chain);
     if (!config || !litryn_authored_handle_is_valid(config->declaration))
     {
         return LITRYN_OK;
     }
-    chain[(*count)++] = config->declaration;
+    TRY(litryn_vector_append(chain, &config->declaration, 1));
     litryn_authored_origin name = {0};
     if (litryn_authored_handle_is_valid(config->style_value))
     {
         TRY(name_at(authored, config->style_value, budget, &name));
     }
-    while (name.length && *count < LITRYN_PUBLISHING_STYLE_DEPTH)
+    while (name.length)
     {
         litryn_authored_handle h;
         TRY(root_style(source, id, authored, budget, name, &h));
         if (!litryn_authored_handle_is_valid(h))
         {
-            *count = 0; /* Not this source's own: only the publishing graph resolves it. */
+            litryn_vector_clear(chain); /* Not this source's own: only the graph resolves it. */
             return LITRYN_OK;
         }
-        for (size_t k = 0; k < *count; ++k)
+        /* A style met again is a cycle, which the graph reports; the look is charged. */
+        TRY(litryn_flow_charge(budget, LITRYN_FLOW_LIMIT_VISITS, chain->length));
+        const litryn_authored_handle *met = chain->data;
+        for (size_t k = 0; k < chain->length; ++k)
         {
-            if (litryn_authored_handle_equal(chain[k], h))
+            if (litryn_authored_handle_equal(met[k], h))
             {
-                *count = 0; /* A cycle; the graph reports it. */
+                litryn_vector_clear(chain);
                 return LITRYN_OK;
             }
         }
-        chain[(*count)++] = h;
+        TRY(litryn_vector_append(chain, &h, 1));
         name = (litryn_authored_origin){0};
         litryn_authored_node_info n;
         TRY(litryn_authored_result_node(authored, h, &n));
@@ -401,14 +407,24 @@ litryn_result litryn_page_spec_validate(const litryn_page_spec *spec)
     return LITRYN_OK;
 }
 
+unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *s)
+{
+    /* Squared at each hyphen (TEXT_COMPOSITION "Scoring"): 5 lets ragged text hyphenate where that
+     * saves a line about a quarter of its measure short, 50 (TeX's) keeps justified text from
+     * hyphenating where its ranges set the lines well without (PARAGRAPH_OPTIMIZATION "Hyphen
+     * frequency"). */
+    return s->scoring[1] != LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET ? s->scoring[1]
+           : s->justify                                             ? 50u
+                                                                    : 5u;
+}
+
 litryn_composition_spec litryn_composition_defaults(void)
 {
     /* Hyphenation on, where the text's language has patterns (LANGUAGE §6); word spacing 80% to
-     * 133%; glyph scaling and letter spacing off; a hyphen
-     * costs 5, squared: ragged text hyphenates where that saves a line about a quarter of its
-     * measure short (TEXT_COMPOSITION "Scoring"). */
+     * 133%; glyph scaling and letter spacing off; the hyphen penalty by alignment
+     * (litryn_composition_hyphen_penalty). */
     return (litryn_composition_spec){.hyphenation = true,
-                                     .scoring = {10, 5},
+                                     .scoring = {10, LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET},
                                      .word_spacing = {80, 100, 133},
                                      .glyph_scaling = {1000000, 1000000, 1000000},
                                      .letter_spacing = {0, 0, 0}};
@@ -424,7 +440,8 @@ litryn_document_config_outcome litryn_composition_validate(const litryn_composit
     }
     for (size_t i = 0; i < sizeof(s->scoring) / sizeof(*s->scoring); ++i)
     {
-        if (s->scoring[i] > 1000000)
+        if (s->scoring[i] > 1000000 &&
+            !(i == 1 && s->scoring[i] == LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET))
         {
             return LITRYN_DOCUMENT_CONFIG_BOUNDS;
         }
@@ -1205,72 +1222,98 @@ static litryn_result find_style(const litryn_publishing_view *model, const char 
     return LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-/* The style `root` (SIZE_MAX for none) and the styles it builds on, from base to leaf, at
- * `scope`. A library's record is read from its own source; its handles stop here. */
-static litryn_result cascade_style(composition_reader *b, const litryn_publishing_view *model,
-                                   size_t root, litryn_composition_scope scope)
+/* One style of a chain at the reader's scope. A library's record is read from its own source; its
+ * handles stop here. */
+static litryn_result cascade_one(composition_reader *b, const litryn_publishing_style *style)
 {
-    size_t chain[LITRYN_PUBLISHING_STYLE_DEPTH];
-    size_t count = 0;
-    for (size_t at = root; at != SIZE_MAX; at = model->styles[at].base)
-    {
-        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-        if (at >= model->style_count || count == LITRYN_PUBLISHING_STYLE_DEPTH)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        chain[count++] = at;
-    }
-    b->scope = scope;
     const litryn_source *source = b->source;
     const litryn_source_id id = b->id;
     const litryn_authored_result *authored = b->authored;
     const litryn_publishing *publishing = b->publishing;
-    while (count && b->result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+    const litryn_authored_handle record =
+        style->library ? style->library->composition : style->composition;
+    if (!litryn_authored_handle_is_valid(record))
     {
-        const litryn_publishing_style *style = &model->styles[chain[--count]];
-        const litryn_authored_handle record =
-            style->library ? style->library->composition : style->composition;
-        if (!litryn_authored_handle_is_valid(record))
-        {
-            continue;
-        }
-        if (!style->library)
-        {
-            TRY(cascade_record(b, record, true));
-            continue;
-        }
-        const litryn_authored_handle subject = b->result.subject;
-        const litryn_library_view library = litryn_library_module_view(style->library->module);
-        b->source = library.source;
-        b->id = library.source_id;
-        b->authored = library.authored;
-        b->publishing = NULL;
-        b->record = record;
-        const unsigned inherited = b->result.specified;
-        b->result.specified = 0;
-        bool writes = true;
-        TRY(writes_composition(b, record, &writes));
-        b->result.spec.present = b->result.spec.present || writes;
-        b->result.spec.optimized = b->result.spec.optimized || writes;
-        b->result.subject = record;
-        TRY(composition_record(b, record, LITRYN_COMPOSITION_FIELD_COUNT));
-        for (size_t field = 0; field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
-        {
-            if (b->result.specified & (1u << field))
-            {
-                b->result.records[field] = b->result.bindings[field] = b->result.values[field] =
-                    litryn_authored_handle_null();
-            }
-        }
-        b->result.subject = subject;
-        b->source = source;
-        b->id = id;
-        b->authored = authored;
-        b->publishing = publishing;
-        settle(b, inherited);
+        return LITRYN_OK;
     }
+    if (!style->library)
+    {
+        return cascade_record(b, record, true);
+    }
+    const litryn_authored_handle subject = b->result.subject;
+    const litryn_library_view library = litryn_library_module_view(style->library->module);
+    b->source = library.source;
+    b->id = library.source_id;
+    b->authored = library.authored;
+    b->publishing = NULL;
+    b->record = record;
+    const unsigned inherited = b->result.specified;
+    b->result.specified = 0;
+    bool writes = true;
+    TRY(writes_composition(b, record, &writes));
+    b->result.spec.present = b->result.spec.present || writes;
+    b->result.spec.optimized = b->result.spec.optimized || writes;
+    b->result.subject = record;
+    TRY(composition_record(b, record, LITRYN_COMPOSITION_FIELD_COUNT));
+    for (size_t field = 0; field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
+    {
+        if (b->result.specified & (1u << field))
+        {
+            b->result.records[field] = b->result.bindings[field] = b->result.values[field] =
+                litryn_authored_handle_null();
+        }
+    }
+    b->result.subject = subject;
+    b->source = source;
+    b->id = id;
+    b->authored = authored;
+    b->publishing = publishing;
+    settle(b, inherited);
     return LITRYN_OK;
+}
+
+/* The style `root` (SIZE_MAX for none) and the styles it builds on, from base to leaf, at
+ * `scope`: a chain of any length, held while it is applied. */
+static litryn_result cascade_style(composition_reader *b, const litryn_publishing_view *model,
+                                   size_t root, litryn_composition_scope scope)
+{
+    size_t count = 0;
+    for (size_t at = root; at != SIZE_MAX; at = model->styles[at].base)
+    {
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+        if (at >= model->style_count || count == model->style_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Not a row, or a cycle. */
+        }
+        ++count;
+    }
+    b->scope = scope;
+    if (!count)
+    {
+        return LITRYN_OK;
+    }
+    /* Walked base first: a chain of up to 16 in place, as most are, a deeper one held. */
+    size_t small[16], *chain = small;
+    if (count > sizeof(small) / sizeof(*small))
+    {
+        TRY(litryn_allocate(b->allocator, count * sizeof(*chain), _Alignof(size_t),
+                            (void **)&chain));
+    }
+    size_t n = 0;
+    for (size_t at = root; at != SIZE_MAX; at = model->styles[at].base)
+    {
+        chain[n++] = at;
+    }
+    litryn_result r = LITRYN_OK;
+    while (r == LITRYN_OK && n && b->result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+    {
+        r = cascade_one(b, &model->styles[chain[--n]]);
+    }
+    if (chain != small)
+    {
+        litryn_deallocate(b->allocator, chain, count * sizeof(*chain), _Alignof(size_t));
+    }
+    return r;
 }
 
 /* A scope a script made (doc.block): its composition as typography resolved it already holds
@@ -1314,10 +1357,9 @@ resolve_composition(litryn_allocator a, const litryn_source *source, litryn_sour
         /* Without a paragraph style this is the document's style alone. */
         if (paragraph_style)
         {
-            litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
-            size_t count;
+            size_t named;
             TRY(litryn_publishing_named_style(publishing, source, id, authored, paragraph_style,
-                                              records, &count, NULL));
+                                              &named, NULL));
         }
         TRY(litryn_document_config_collect(source, id, authored, budget, &config));
     }
@@ -1349,20 +1391,25 @@ resolve_composition(litryn_allocator a, const litryn_source *source, litryn_sour
     {
         /* Without the graph, the document's style is this source's own declaration chain,
          * applied from base to leaf exactly as the graph's walk applies it. */
-        litryn_authored_handle chain[LITRYN_PUBLISHING_STYLE_DEPTH];
-        size_t count = 0;
-        TRY(litryn_document_style_local_chain(source, id, authored, &config, budget, chain,
-                                              &count));
-        if (!count)
+        litryn_vector chain;
+        TRY(litryn_vector_init(&chain, a, sizeof(litryn_authored_handle),
+                               _Alignof(litryn_authored_handle)));
+        litryn_result r =
+            litryn_document_style_local_chain(source, id, authored, &config, budget, &chain);
+        size_t count = r == LITRYN_OK ? chain.length : 0;
+        if (r == LITRYN_OK && !count)
         {
             b.result.outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
             b.result.subject = config.style_value;
         }
         b.scope = LITRYN_COMPOSITION_DOCUMENT_SCOPE;
-        while (count && b.result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+        const litryn_authored_handle *records = chain.data;
+        while (r == LITRYN_OK && count && b.result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
         {
-            TRY(cascade_record(&b, chain[--count], true));
+            r = cascade_record(&b, records[--count], true);
         }
+        litryn_vector_destroy(&chain);
+        TRY(r);
     }
     if (b.result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && publishing)
     {
@@ -1466,8 +1513,8 @@ litryn_result litryn_composition_style_writes(const litryn_source *source, litry
         TRY(litryn_flow_charge(budget, LITRYN_FLOW_LIMIT_VISITS, 1));
         ++at;
     }
-    for (unsigned steps = 0;
-         !*out && steps < LITRYN_PUBLISHING_STYLE_DEPTH && at < model.style_count;
+    /* An acyclic chain of any length. */
+    for (size_t steps = 0; !*out && steps < model.style_count && at < model.style_count;
          ++steps, at = model.styles[at].base)
     {
         const litryn_publishing_style *s = &model.styles[at];
@@ -1563,23 +1610,80 @@ litryn_composition_resolve_over(litryn_allocator a, const litryn_source *source,
                                NULL, 0, paragraph_style, local, NULL, NULL);
 }
 
-litryn_result litryn_document_language_resolve(
-    litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
-    const litryn_authored_result *authored, const litryn_document_config *config,
-    const litryn_publishing *publishing, litryn_flow_budget *budget, litryn_document_language *out)
+/* Its tag, `length` bytes copied from `bytes` (or left for the caller to write, when NULL),
+ * in place of any before. */
+static litryn_result language_hold(litryn_document_language *language, const void *bytes,
+                                   size_t length)
 {
-    if (!source || !authored || !config || !out)
+    litryn_deallocate(language->allocator, language->text, language->length, 1);
+    language->text = NULL;
+    language->length = 0;
+    if (!length)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        return LITRYN_OK;
     }
-    TRY(litryn_authored_result_validate_source(authored, 0, id, source));
+    TRY(litryn_allocate(language->allocator, length, 1, (void **)&language->text));
+    if (bytes)
+    {
+        memcpy(language->text, bytes, length);
+    }
+    language->length = length;
+    return LITRYN_OK;
+}
 
-    litryn_document_language r = {.outcome = config->outcome,
-                                  .value = litryn_authored_handle_null()};
-    if (r.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED ||
+void litryn_document_language_destroy(litryn_document_language *language)
+{
+    if (language)
+    {
+        litryn_deallocate(language->allocator, language->text, language->length, 1);
+        language->text = NULL;
+        language->length = 0;
+    }
+}
+
+/* The nearest style of a local chain, leaf first, that sets `language`, kept in *record. */
+static litryn_result local_language(const litryn_source *source, litryn_source_id id,
+                                    const litryn_authored_result *authored,
+                                    litryn_flow_budget *budget, const litryn_authored_handle *chain,
+                                    size_t count, litryn_authored_handle *record)
+{
+    for (size_t k = 0; k < count && !litryn_authored_handle_is_valid(*record); ++k)
+    {
+        litryn_authored_node_info n;
+        TRY(litryn_authored_result_node(authored, chain[k], &n));
+        for (size_t i = 0; i < n.entry_count; ++i)
+        {
+            litryn_authored_entry e;
+            litryn_authored_node_info target;
+            char key[16];
+            TRY(litryn_authored_result_entry(authored, chain[k], i, &e));
+            TRY(litryn_authored_result_node(authored, e.target, &target));
+            if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT || target.kind != LITRYN_AUTHORED_BINDING)
+            {
+                continue;
+            }
+            TRY(spelling(source, id, authored, e.target, budget, key, sizeof(key)));
+            if (!strcmp(key, "language"))
+            {
+                *record = chain[k];
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result language_resolve(const litryn_source *source, litryn_source_id id,
+                                      const litryn_authored_result *authored,
+                                      const litryn_document_config *config,
+                                      const litryn_publishing *publishing,
+                                      litryn_flow_budget *budget, litryn_allocator allocator,
+                                      litryn_document_language *out)
+{
+    TRY(litryn_authored_result_validate_source(authored, 0, id, source));
+    out->outcome = config->outcome;
+    if (out->outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED ||
         !litryn_authored_handle_is_valid(config->declaration))
     {
-        *out = r;
         return LITRYN_OK;
     }
     /* The nearest style of the document style's chain that sets `language` supplies it. */
@@ -1587,36 +1691,20 @@ litryn_result litryn_document_language_resolve(
     if (!publishing)
     {
         /* Without the graph: this source's own chain, leaf first. */
-        litryn_authored_handle chain[LITRYN_PUBLISHING_STYLE_DEPTH];
-        size_t count = 0;
-        TRY(litryn_document_style_local_chain(source, id, authored, config, budget, chain, &count));
-        if (!count)
+        litryn_vector chain;
+        TRY(litryn_vector_init(&chain, allocator, sizeof(litryn_authored_handle),
+                               _Alignof(litryn_authored_handle)));
+        litryn_result r =
+            litryn_document_style_local_chain(source, id, authored, config, budget, &chain);
+        if (r == LITRYN_OK && !chain.length)
         {
-            r.outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
+            out->outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
         }
-        for (size_t k = 0; k < count && !litryn_authored_handle_is_valid(record); ++k)
-        {
-            litryn_authored_node_info n;
-            TRY(litryn_authored_result_node(authored, chain[k], &n));
-            for (size_t i = 0; i < n.entry_count; ++i)
-            {
-                litryn_authored_entry e;
-                litryn_authored_node_info target;
-                char key[16];
-                TRY(litryn_authored_result_entry(authored, chain[k], i, &e));
-                TRY(litryn_authored_result_node(authored, e.target, &target));
-                if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
-                    target.kind != LITRYN_AUTHORED_BINDING)
-                {
-                    continue;
-                }
-                TRY(spelling(source, id, authored, e.target, budget, key, sizeof(key)));
-                if (!strcmp(key, "language"))
-                {
-                    record = chain[k];
-                }
-            }
-        }
+        r = r == LITRYN_OK
+                ? local_language(source, id, authored, budget, chain.data, chain.length, &record)
+                : r;
+        litryn_vector_destroy(&chain);
+        TRY(r);
     }
     litryn_publishing_view view = {.document_style = SIZE_MAX};
     if (publishing)
@@ -1632,16 +1720,14 @@ litryn_result litryn_document_language_resolve(
             for (size_t k = 0; k < style->library->typed_count; ++k)
             {
                 const litryn_content_property *p = &style->library->typed[k];
-                if (p->kind == LITRYN_PRESENTATION_LANGUAGE && p->as.text.length < sizeof(r.text))
+                if (p->kind == LITRYN_PRESENTATION_LANGUAGE)
                 {
-                    r.present = true; /* A library's: no source origin here to edit. */
-                    memcpy(r.text, p->as.text.data, p->as.text.length);
-                    r.length = p->as.text.length;
+                    out->present = true; /* A library's: no source origin here to edit. */
+                    TRY(language_hold(out, p->as.text.data, p->as.text.length));
                 }
             }
-            if (r.present)
+            if (out->present)
             {
-                *out = r;
                 return LITRYN_OK;
             }
             continue;
@@ -1654,7 +1740,6 @@ litryn_result litryn_document_language_resolve(
     }
     if (!litryn_authored_handle_is_valid(record))
     {
-        *out = r;
         return LITRYN_OK;
     }
     litryn_authored_node_info call;
@@ -1676,33 +1761,39 @@ litryn_result litryn_document_language_resolve(
         {
             continue;
         }
-        r.present = true;
-        TRY(field(authored, entry, LITRYN_AUTHORED_ENTRY_ARGUMENT, budget, &r.outcome, &r.value));
-        if (r.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+        out->present = true;
+        TRY(field(authored, entry, LITRYN_AUTHORED_ENTRY_ARGUMENT, budget, &out->outcome,
+                  &out->value));
+        if (out->outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
         {
             break;
         }
         litryn_authored_node_info value;
-        TRY(litryn_authored_result_node(authored, r.value, &value));
+        TRY(litryn_authored_result_node(authored, out->value, &value));
         if (!clean(value) || value.child_count || value.entry_count || value.reference_count)
         {
-            r.outcome = LITRYN_DOCUMENT_CONFIG_STRUCTURE;
+            out->outcome = LITRYN_DOCUMENT_CONFIG_STRUCTURE;
             break;
         }
         for (size_t j = 0; j < value.origin_count; ++j)
         {
             litryn_authored_origin origin;
             TRY(litryn_flow_charge(budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-            TRY(litryn_authored_result_origin(authored, r.value, j, &origin));
+            TRY(litryn_authored_result_origin(authored, out->value, j, &origin));
             if (origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
             {
-                r.origin = origin;
+                out->origin = origin;
             }
         }
         if (value.kind == LITRYN_AUTHORED_SYMBOL)
         {
-            TRY(spelling(source, id, authored, r.value, budget, (char *)r.text, sizeof(r.text)));
-            r.length = strlen((const char *)r.text);
+            litryn_authored_origin written;
+            TRY(name_at(authored, out->value, budget, &written));
+            TRY(language_hold(out, NULL, written.length));
+            if (written.length)
+            {
+                TRY(litryn_authored_result_copy_origin(authored, &written, id, source, out->text));
+            }
         }
         else if (value.kind == LITRYN_AUTHORED_STRING_LITERAL)
         {
@@ -1710,22 +1801,15 @@ litryn_result litryn_document_language_resolve(
             TRY(litryn_vector_init(&decoded, allocator, 1, 1));
             bool valid = false;
             size_t copied = 0;
-            litryn_result status = litryn_authored_decode_string(source, id, authored, r.value,
+            litryn_result status = litryn_authored_decode_string(source, id, authored, out->value,
                                                                  budget, &decoded, &copied, &valid);
-            if (status == LITRYN_OK)
+            if (status == LITRYN_OK && !valid)
             {
-                if (!valid || decoded.length >= sizeof(r.text))
-                {
-                    r.outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
-                }
-                else
-                {
-                    r.length = decoded.length;
-                    if (r.length)
-                    {
-                        memcpy(r.text, decoded.data, r.length);
-                    }
-                }
+                out->outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
+            }
+            else if (status == LITRYN_OK)
+            {
+                status = language_hold(out, decoded.data, decoded.length);
             }
             litryn_vector_destroy(&decoded);
             if (status != LITRYN_OK)
@@ -1735,20 +1819,41 @@ litryn_result litryn_document_language_resolve(
         }
         else
         {
-            r.outcome = LITRYN_DOCUMENT_CONFIG_TYPE;
+            out->outcome = LITRYN_DOCUMENT_CONFIG_TYPE;
         }
-        if (r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
-            !litryn_presentation_language(r.text, r.length))
+        if (out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+            !litryn_presentation_language(out->text, out->length))
         {
-            r.outcome = LITRYN_DOCUMENT_CONFIG_TYPE;
+            out->outcome = LITRYN_DOCUMENT_CONFIG_TYPE;
         }
-        if (r.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+        if (out->outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
         {
             break;
         }
     }
-    *out = r;
     return LITRYN_OK;
+}
+
+litryn_result litryn_document_language_resolve(
+    litryn_allocator allocator, const litryn_source *source, litryn_source_id id,
+    const litryn_authored_result *authored, const litryn_document_config *config,
+    const litryn_publishing *publishing, litryn_flow_budget *budget, litryn_document_language *out)
+{
+    if (!source || !authored || !config || !out || !litryn_allocator_is_valid(allocator))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_document_language r = {.allocator = allocator, .value = litryn_authored_handle_null()};
+    const litryn_result status =
+        language_resolve(source, id, authored, config, publishing, budget, allocator, &r);
+    if (status != LITRYN_OK)
+    {
+        litryn_document_language_destroy(&r);
+        r = (litryn_document_language){.allocator = allocator,
+                                       .value = litryn_authored_handle_null()};
+    }
+    *out = r;
+    return status;
 }
 
 litryn_result litryn_composition_value_text(litryn_composition_field key, long value, char out[64])
@@ -1847,8 +1952,9 @@ long litryn_composition_value(const litryn_composition_spec *s, litryn_compositi
         case LITRYN_COMPOSITION_COMPOSER:
             return (long)s->composer;
         case LITRYN_COMPOSITION_LINE_PENALTY:
+            return (long)s->scoring[0];
         case LITRYN_COMPOSITION_AUTOMATIC_PENALTY:
-            return (long)s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY];
+            return (long)litryn_composition_hyphen_penalty(s);
         default:
             return range_key((size_t)key)
                        ? range_get(s, range_owner((size_t)key), key - range_owner((size_t)key) - 1)
@@ -2162,10 +2268,8 @@ litryn_result litryn_composition_style_plan(
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
-    size_t count;
-    TRY(litryn_publishing_named_style(publishing, source, id, authored, style_id, records, &count,
-                                      NULL));
+    size_t named;
+    TRY(litryn_publishing_named_style(publishing, source, id, authored, style_id, &named, NULL));
     litryn_publishing_view view;
     TRY(litryn_publishing_get(publishing, &view));
     const litryn_publishing_style *style = NULL;
@@ -2211,7 +2315,7 @@ litryn_result litryn_composition_scope_plan(litryn_allocator allocator, const li
          construct.core_form != LITRYN_AUTHORED_CORE_ITEM &&
          construct.core_form != LITRYN_AUTHORED_CORE_CAPTION &&
          construct.core_form != LITRYN_AUTHORED_CORE_CELL) ||
-        !construct.complete || node.entry_count > 64)
+        !construct.complete)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }

@@ -1202,7 +1202,7 @@ static bool decimal_stops_measured_on_page(void)
             litryn_line_compose_destroy(r.result);
         }
         cleanup(&s);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
     }
     puts("PASS decimal stops: the line search measures a decimal stop's text as the composed "
          "line places it, in either direction");

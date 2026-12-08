@@ -524,7 +524,7 @@ static bool frame_thread(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing thread: real native lines, exact columns, width mismatch, overset and failure "
          "atomicity");
     return true;
@@ -668,7 +668,7 @@ static bool frame_transitions(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing transitions: exact column/frame/page destinations, spacing and overset");
     return true;
 }
@@ -815,7 +815,7 @@ static bool column_top_spacing(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing spacing: column tops drop before-space except after a page break, kept "
          "parts stay, spacing is cut at a column's end");
     return true;
@@ -918,7 +918,7 @@ static bool balanced_columns(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing balance: a balanced frame's extent holds for fit and tops; a limit the "
          "lines exceed, or on another frame, is refused");
     return true;
@@ -1058,7 +1058,7 @@ static bool split_plans(void)
         litryn_line_compose_destroy(cr.result);
     }
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing split: lanes from the band's top, left or right, in a column or a cell's "
          "content, boxed per lane; out of order, off place, mismeasured, widthless or cell lanes "
          "outside a cell refused");
@@ -1194,7 +1194,7 @@ static bool span_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing span: band regions boxed and tiled, a span's before-space kept below a band; "
          "overlaps, edges, short bands, overruns, widths, classes and frames refused");
     return true;
@@ -1324,7 +1324,7 @@ static bool grid_plans(void)
         release(&c);
         litryn_line_compose_destroy(cr.result);
         cleanup(&s);
-        litryn_publishing_destroy(model.result);
+        litryn_publishing_report_destroy(&model);
     }
     puts("publishing grid: aligned lines on the model's grid, unaligned ones where the column "
          "reached; off-grid, one unit off, misaligned, short and gridless plans refused");
@@ -1445,7 +1445,7 @@ static bool table_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing tables: rows break between columns at their floors, cells at their row's "
          "top; cells apart, off their row, unfloored, overrunning or kept rows refused");
     return true;
@@ -1586,7 +1586,7 @@ static bool table_repeat_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts(
         "publishing repeated rows: a part continues below its header's extent and holds its "
         "footer's below its last row; rows at the top, unexplained room or no footer room refused");
@@ -1763,7 +1763,7 @@ static bool footnote_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing footnotes: areas at their columns' feet; a non-maximal area, a first line "
          "away from its mark, a note with the text overset, notes and text out of their columns "
          "and a wrong height refused; a note's drop cap holds its missing lines");
@@ -1875,7 +1875,7 @@ static bool table_row_span_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing row spans: the next row at the first's foot beside the spanning cell, ending "
          "no higher than it; a row at the first's top, the span counted in its first row, or the "
          "next row in another column with the span open, refused");

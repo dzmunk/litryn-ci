@@ -150,7 +150,7 @@ static bool index_calls(const char *text, bool expected)
     {
         story_calls = story_calls || stories[i].calls;
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -200,7 +200,7 @@ static bool semantics(const char *text, size_t entries, size_t issues, const cha
         }
         CHECK(e && !strcmp(e->number, number) && !strcmp(e->title, title));
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -572,7 +572,7 @@ static bool note_labels(const char *text, const char *labels, size_t uncollected
         fprintf(stderr, "notes [%s] issues %zu of %zu: %s\n", got, loose, x->issues.length, text);
     }
     CHECK(!strcmp(got, labels) && loose == uncollected && loose == x->issues.length);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -1266,7 +1266,7 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
         fprintf(stderr, "figure write r=%d: %s\n", (int)r, text);
     }
     litryn_vector_destroy(&bytes);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -1609,6 +1609,50 @@ static bool placement_acceptance(void)
         }
     }
 
+    /* An alt text of any length: 3000 bytes, a quote every tenth, written escaped, then replaced
+     * by another as long; two Undo steps restore the bytes. */
+    {
+        size_t size = 0;
+        const unsigned char *now = litryn_editor_session_bytes(s, &size);
+        const size_t original = size;
+        static char alt[2][3001];
+        for (size_t k = 0; k < 2; ++k)
+        {
+            for (size_t i = 0; i < 3000; ++i)
+            {
+                alt[k][i] = i % 10 == 9 ? '"' : (char)('a' + (i + k) % 26);
+            }
+            const litryn_u64 before = litryn_editor_session_state(s).revision;
+            litryn_editor_command set = {.sequence = ++sequence,
+                                         .revision = before,
+                                         .kind = LITRYN_EDITOR_FIGURE_SET,
+                                         .furniture_field = LITRYN_SEMANTIC_FIGURE_ALT,
+                                         .text = alt[k],
+                                         .length = 3000};
+            CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            now = litryn_editor_session_bytes(s, &size);
+            /* The escaped text: 3000 bytes and a backslash before each of its 300 quotes. */
+            bool found = false;
+            for (size_t at = 0; !found && at + 3302 <= size; ++at)
+            {
+                found = !memcmp(now + at, "alt:\"", 5) && now[at + 5 + 3300] == '"' &&
+                        now[at + 5] == alt[k][0] && now[at + 5 + 9] == '\\';
+            }
+            CHECK(found);
+        }
+        for (size_t k = 0; k < 2; ++k)
+        {
+            litryn_editor_command undo = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        (void)litryn_editor_session_bytes(s, &size);
+        CHECK(size == original);
+    }
+
     /* The document's identity: a checked write into \document (added when absent), one Undo
      * step per field; replay is exact and a changed payload under the same sequence refused. */
     {
@@ -1667,10 +1711,16 @@ static bool placement_acceptance(void)
             CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
                   receipt.status == LITRYN_OK && litryn_editor_session_state(s).revision > before);
         }
-        /* A value longer than any field holds is refused, changing nothing. */
+        /* A field has no length limit: a description of 4096 bytes, every eighth a quote, is
+         * written whole, escaped, in one step that one Undo takes back. */
         static char longest[4097];
-        memset(longest, 'a', sizeof(longest) - 1);
+        for (size_t k = 0; k + 1 < sizeof(longest); ++k)
+        {
+            longest[k] = k % 8 == 7 ? '"' : 'a';
+        }
         const litryn_u64 before = litryn_editor_session_state(s).revision;
+        size_t size_before = 0;
+        (void)litryn_editor_session_bytes(s, &size_before);
         litryn_editor_command set = {.sequence = ++sequence,
                                      .revision = before,
                                      .kind = LITRYN_EDITOR_DOCUMENT_IDENTITY,
@@ -1678,7 +1728,23 @@ static bool placement_acceptance(void)
                                      .text = longest,
                                      .length = sizeof(longest) - 1};
         CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
-              receipt.status != LITRYN_OK && litryn_editor_session_state(s).revision == before);
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t size = 0;
+        const unsigned char *now = litryn_editor_session_bytes(s, &size);
+        static const char escaped[] = "aaaaaaa\\\"aaaaaaa\\\"";
+        size_t found = 0;
+        for (size_t at = 0; at + sizeof(escaped) - 1 <= size; ++at)
+        {
+            found += !memcmp(now + at, escaped, sizeof(escaped) - 1);
+        }
+        CHECK(size >= size_before + 4096 + 512 && found == 4096 / 8 - 1);
+        litryn_editor_command undo = {.sequence = ++sequence,
+                                      .revision = litryn_editor_session_state(s).revision,
+                                      .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        (void)litryn_editor_session_bytes(s, &size);
+        CHECK(size == size_before);
     }
 
     /* Page numbering and counter styles: checked writes, one Undo step each, exact replay and a
@@ -1802,7 +1868,7 @@ static bool placement_acceptance(void)
                 snprintf(art, sizeof(art), "#%zu", i);
             }
         }
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         CHECK(art[0]);
     }
     litryn_publishing_tree_request removal = {
@@ -2722,10 +2788,12 @@ static bool non_printing_layers(void)
     litryn_editor_receipt receipt;
     litryn_u64 sequence = 1;
     const litryn_u64 before = litryn_editor_session_state(s).revision;
+    static const size_t notes[] = {1}, missing[] = {2}, twice[] = {1, 1};
     litryn_editor_command set = {.sequence = ++sequence,
                                  .revision = before,
                                  .kind = LITRYN_EDITOR_NON_PRINTING,
-                                 .composition_value = 2u};
+                                 .layers = notes,
+                                 .layer_count = 1};
     CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK && litryn_editor_session_state(s).revision > before);
     size_t length = 0;
@@ -2745,21 +2813,28 @@ static bool non_printing_layers(void)
     const char *ref = strstr(copy, "\\ref(hidden)");
     CHECK(ref && report.semantic_issues[0].origin.start <= (size_t)(ref - copy) + 5 &&
           (size_t)(ref - copy) <= report.semantic_issues[0].origin.start);
-    /* The same set again is no edit; a layer that does not exist refuses. */
+    /* The same set again is no edit; a layer that does not exist, or one named twice, refuses. */
     const litryn_u64 written = litryn_editor_session_state(s).revision;
     litryn_editor_command again = {.sequence = ++sequence,
                                    .revision = written,
                                    .kind = LITRYN_EDITOR_NON_PRINTING,
-                                   .composition_value = 2u};
+                                   .layers = notes,
+                                   .layer_count = 1};
     CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK && litryn_editor_session_state(s).revision == written);
     again.sequence = ++sequence;
-    again.composition_value = 4u;
+    again.layers = missing;
+    CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
+          receipt.status != LITRYN_OK && litryn_editor_session_state(s).revision == written);
+    again.sequence = ++sequence;
+    again.layers = twice;
+    again.layer_count = 2;
     CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
           receipt.status != LITRYN_OK && litryn_editor_session_state(s).revision == written);
     /* None removes the field, and Undo twice restores the original bytes exactly. */
     again.sequence = ++sequence;
-    again.composition_value = 0u;
+    again.layers = NULL;
+    again.layer_count = 0;
     CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK);
     bytes = litryn_editor_session_bytes(s, &length);

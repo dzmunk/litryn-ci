@@ -1627,7 +1627,7 @@ try {
             const final = await composed();
             const revision = state.revision,
                 history = state.history.cursor;
-            state = await engine.mutate(nextCommand(state), { kind: 'non-printing', value: 1 });
+            state = await engine.mutate(nextCommand(state), { kind: 'non-printing', layers: [0] });
             assert.notEqual(state.result.status, 0, 'no layers to leave out');
             assert.equal(text(), witness.plain);
             state = await engine.snapshot();

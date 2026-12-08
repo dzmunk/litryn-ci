@@ -2234,7 +2234,7 @@ static bool generated_visuals_equal_cold(bool reuse)
         CHECK(nodes >= 10);
         for (size_t k = 0; k < nodes; ++k)
             CHECK(view.nodes[k].generated == (k + 1 < nodes));
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
     }
     for (size_t node = 0; node < nodes; ++node)
     {
@@ -2653,6 +2653,59 @@ static bool generated_note_forward_typing(void)
     return true;
 }
 
+/* A call's message of any length (DEVELOPMENT "No artificial limits"), here over 1000 bytes, is the
+ * refusal's diagnostic whole: from a cold open and after an edit, in the live report and in a
+ * response to the host. */
+static bool long_lua_message(void)
+{
+    /* The call names a global of 999 bytes that is nil: its message quotes it. */
+    char expected[1003];
+    expected[0] = '\'';
+    memset(expected + 1, 'w', 999);
+    memcpy(expected + 1000, "'", 2);
+    char original[1100];
+    CHECK(snprintf(original, sizeof(original),
+                   "\\command(bad){ return %.999s() }\n\\paginate(t){Text \\bad{} more.}\n",
+                   expected + 1) > 0);
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, strlen(original), NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_editor_receipt receipt;
+    litryn_editor_command trust = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(s).revision,
+                                   .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    for (unsigned round = 0; round < 2; ++round)
+    {
+        if (round)
+        {
+            const size_t at = (size_t)(strstr(original, "Text") - original);
+            const litryn_editor_source_change change = {at, at, "More ", 5};
+            litryn_editor_command edit = {.sequence = 2,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+        CHECK(report.status != LITRYN_OK && report.document.outcome == LITRYN_DOCUMENT_CALL &&
+              report.document.runtime.diagnostic_length >= 1000 && report.document.diagnostic &&
+              strstr((const char *)report.document.diagnostic, expected) != NULL);
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    puts("PASS a call's message of over 1000 bytes is its refusal's diagnostic whole, cold and "
+         "after an edit");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -2702,6 +2755,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(wrap_stand_ins_equal_cold(false));
     SESSION_CASE(wrap_stand_ins_equal_cold(true));
     SESSION_CASE(text_stand_ins_equal_cold());
+    SESSION_CASE(long_lua_message());
     return passed;
 }
 

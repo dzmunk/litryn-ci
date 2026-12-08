@@ -103,3 +103,32 @@ for (const row of rows) {
         workers.forEach((w) => w.close());
     }
 }
+// A packet of any size: one story of 24,000 words in short paragraphs publishes whole, its
+// inspection packet past 16,000,000 bytes.
+{
+    const w = new EditorWorker(executable, [
+        'Tinos',
+        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+        ),
+    ]);
+    try {
+        const text = ('Word '.repeat(40) + '\n\n').repeat(600);
+        assert.equal(
+            (await w.request(1, 1, 0, 0, Buffer.from(`\\paginate(s){${text}}\n`))).status,
+            0,
+        );
+        const full = await w.request(6, 1, 0, 1);
+        assert.equal(full.renderStatus, 0);
+        const data = JSON.parse(
+            full.html.match(
+                /<script type="application\/json" id="snapshot">([\s\S]*?)<\/script>/,
+            )[1],
+        );
+        const packet = Buffer.from(data.native.packet, 'base64');
+        assert(packet.length > 16000000, `packet of ${packet.length} bytes`);
+        console.log(JSON.stringify({ case: 'large packet', packetBytes: packet.length }));
+    } finally {
+        w.close();
+    }
+}

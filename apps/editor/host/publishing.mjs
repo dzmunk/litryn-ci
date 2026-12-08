@@ -142,7 +142,7 @@ export function decodePublishing(bytes, sourceLength) {
                 nodes * (RECORD.publishing_node + 32) +
                 layers * RECORD.publishing_layer +
                 shapes * 8 +
-                fonts * RECORD.publishing_font +
+                fonts * (RECORD.publishing_font + 8) +
                 values * (RECORD.publishing_value + 8) +
                 bindings * (RECORD.publishing_binding + 8) +
                 (outcome === 0 ? 32 + 80 : 0) ||
@@ -341,7 +341,7 @@ export function decodePublishing(bytes, sourceLength) {
             spread,
             label,
             numbering,
-            start: bounded(at + 120, 99999) || null,
+            start: bounded(at + 120, 4294967295) || null,
         });
     }
     for (let i = 0; i < stories; i++, at += RECORD.publishing_story) {
@@ -526,12 +526,16 @@ export function decodePublishing(bytes, sourceLength) {
             ]),
         });
     }
+    // A chain of any length and no cycle: each style is walked once, marked with the walk that
+    // reached it first, so a walk meeting its own mark has closed a circle.
+    const walk = new Array(styles).fill(0);
     for (let i = 0; i < styles; i++) {
-        const visited = new Set();
-        for (let style = i; style !== null; style = result.styles[style].base) {
-            if (visited.has(style) || visited.size === 16) invalid();
-            visited.add(style);
+        let style = i;
+        while (style !== null && !walk[style]) {
+            walk[style] = i + 1;
+            style = result.styles[style].base;
         }
+        if (style !== null && walk[style] === i + 1) invalid();
     }
     for (const objects of [
         result.pages,
@@ -1076,11 +1080,10 @@ export function decodePublishing(bytes, sourceLength) {
         return raw.subarray(0, end < 0 ? size : end).toString('latin1');
     };
     for (let i = 0; i < fonts; ++i, at += RECORD.publishing_font) {
-        const raw = bytes.subarray(at, at + 128),
-            end = raw.indexOf(0);
+        const family = takeName();
         result.fonts.push({
-            family: raw.subarray(0, end < 0 ? 128 : end).toString('utf8'),
-            face: ['regular', 'bold', 'italic', 'bold-italic'][bounded(at + 128, 3)],
+            family,
+            face: ['regular', 'bold', 'italic', 'bold-italic'][bounded(at, 3)],
         });
     }
     for (let i = 0; i < values; ++i, at += RECORD.publishing_value) {
@@ -1111,8 +1114,8 @@ export function decodePublishing(bytes, sourceLength) {
     }
     // A ready graph ends with the document's identity, its CMYK profile's path and its
     // hyphenation exceptions: six lengths, then each value's bytes padded to eight; then its
-    // layers, bottom first: their count, the non-printing ones' bits, and each name; then its
-    // baseline grid.
+    // layers, bottom first: their count, then each one's name and its word, 1 when it is
+    // non-printing; then its baseline grid.
     result.documentLayers = [];
     if (outcome === 0) {
         const lengths = [0, 1, 2, 3, 4, 5].map((k) => bounded(at + k * 8, bytes.length));
@@ -1133,15 +1136,16 @@ export function decodePublishing(bytes, sourceLength) {
             cmykProfile,
             exceptions: hyphenationExceptions(listed),
         };
-        if (at + 16 > bytes.length) invalid();
-        const count = bounded(at, 16),
-            nonPrinting = bounded(at + 8, 2 ** count - 1);
-        at += 16;
-        for (let k = 0; k < count; ++k)
-            result.documentLayers.push({
-                name: id(takeName()),
-                nonPrinting: (nonPrinting & (1 << k)) !== 0,
-            });
+        if (at + 8 > bytes.length) invalid();
+        // Each layer takes at least its word and its name's length.
+        const count = bounded(at, Math.floor((bytes.length - at - 8) / 16));
+        at += 8;
+        for (let k = 0; k < count; ++k) {
+            const name = id(takeName());
+            if (at + 8 > bytes.length) invalid();
+            result.documentLayers.push({ name, nonPrinting: bounded(at, 1) === 1 });
+            at += 8;
+        }
         for (const layer of result.layers)
             if (layer.part !== null && layer.part >= count) invalid();
         // The baseline grid: its increment and start in inches, exact (a zero increment: none).

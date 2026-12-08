@@ -38,7 +38,7 @@ typedef struct doc
 
 static void doc_close(doc *d)
 {
-    litryn_publishing_destroy(d->report.result);
+    litryn_publishing_report_destroy(&d->report);
     litryn_authored_result_destroy(d->authored);
     litryn_syntax_tree_destroy(d->syntax);
     litryn_token_stream_destroy(d->tokens);
@@ -318,7 +318,7 @@ static void supply_pictures(litryn_library_bank *bank)
 static bool doc_build(doc *d, const litryn_publishing_occurrences *counts)
 {
     litryn_allocator a = litryn_allocator_system();
-    litryn_publishing_destroy(d->report.result);
+    litryn_publishing_report_destroy(&d->report);
     litryn_authored_result_destroy(d->authored);
     d->report = (litryn_publishing_report){0};
     d->authored = NULL;
@@ -881,6 +881,41 @@ static bool admission_hints(void)
                                        faces[i].weight, faces[i].italic, &face);
             CHECK(face == faces[i].face);
         }
+        /* A family of any length, here 300 bytes, named quoted or by its words. */
+        static char family[301], quoted[303], spaced[700];
+        size_t length = 0, spaced_length = 0;
+        for (unsigned k = 0; k < 30; ++k)
+        {
+            length += (size_t)snprintf(family + length, sizeof(family) - length, "%sWord %03u",
+                                       k ? " " : "", k);
+        }
+        memset(family + length, 'z', 300 - length);
+        length = 300;
+        family[length] = 0;
+        spaced[spaced_length++] = ' ';
+        for (size_t k = 0; k < length; ++k)
+        {
+            if (family[k] == ' ')
+            {
+                memcpy(spaced + spaced_length, " \t ", 3);
+                spaced_length += 3;
+                continue;
+            }
+            const char c = family[k];
+            spaced[spaced_length++] = k % 2 && c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+        }
+        memcpy(spaced + spaced_length, "  , Notes", 10);
+        snprintf(quoted, sizeof(quoted), "'%s'", family);
+        fonts[2] = (litryn_publishing_font){.family = family, .family_length = length};
+        size_t face = 0;
+        litryn_publishing_svg_face(fonts, 3, quoted, strlen(quoted), 400, false, &face);
+        CHECK(face == 2);
+        face = 0;
+        litryn_publishing_svg_face(fonts, 3, spaced, strlen(spaced), 400, false, &face);
+        CHECK(face == 2);
+        quoted[150] = 'x';
+        litryn_publishing_svg_face(fonts, 3, quoted, strlen(quoted), 400, false, &face);
+        CHECK(face == SIZE_MAX);
     }
 
     /* Each refusal at the image naming the page, with its own hint. */
@@ -1392,7 +1427,7 @@ static bool admission_graph(void)
     CHECK(litryn_publishing_build_libraries(test_allocator_make(&memory), d.source, ID, d.authored,
                                             NULL, bank, &counted) == LITRYN_OK &&
           counted.result);
-    litryn_publishing_destroy(counted.result);
+    litryn_publishing_report_destroy(&counted);
     const size_t attempts = memory.attempts;
     CHECK(!memory.live_count);
     for (size_t i = 1; i <= attempts; ++i)
@@ -2055,7 +2090,9 @@ static bool materialize_actions(void)
     memcpy(long_text, "\\let(cut:", 9);
     memcpy(long_text + 9, edit->insert, edit->insert_length);
     strcpy(long_text + 9 + edit->insert_length, ")\n");
-    CHECK(!strncmp(edit->insert, "\\path{\\move(x:", 14) && !strstr(edit->insert, " "));
+    /* The insertion is its length, not a string. */
+    CHECK(edit->insert_length > 14 && !memcmp(edit->insert, "\\path{\\move(x:", 14) &&
+          !memchr(edit->insert, ' ', edit->insert_length));
     litryn_publishing_arrange_plan_destroy(&plan);
     CHECK(ready_doc(&after, long_text));
     ring = &before.view.shapes[0];
@@ -2298,6 +2335,44 @@ static bool unnamed_actions(void)
 #undef PICTURE
 #undef LEAF
     puts("PASS unnamed objects: every tree action by node; Rename has no name to change");
+    return true;
+}
+
+/* Indentation of any width (DEVELOPMENT "No artificial limits"), here 100 spaces, is kept whole:
+ * a new group opens and closes at it, a node moved before a sibling takes it, a group moved into
+ * an empty body indents its children by it and two spaces more, and Ungroup restores the text. */
+static bool wide_indent_actions(void)
+{
+#define LEAF(x) "\\rectangle(x:" x ",y:1in,width:1in,height:1in," COLOR ")"
+#define PICTURE "\\image(\"r.png\",x:3in,y:1in,width:1in)"
+#define I10 "          "
+#define I100 I10 I10 I10 I10 I10 I10 I10 I10 I10 I10
+    static const char wide[] =
+        PAGE "{\n" I100 LEAF("1in") "\n" I100 LEAF("2in") "\n" I100 PICTURE "\n}\n";
+    static const char grouped[] = PAGE
+        "{\n" I100 "\\group{\n" I100 LEAF("1in") "\n" I100 LEAF("2in") "\n" I100 "}\n" I100 PICTURE
+                                                                       "\n}\n";
+    tree t;
+    tree_init(&t, LITRYN_PUBLISHING_TREE_GROUP, "#0", "#1");
+    CHECK(plan_is(wide, &t.q, grouped, NULL));
+    tree_init(&t, LITRYN_PUBLISHING_TREE_UNGROUP, "#0", NULL);
+    CHECK(plan_is(grouped, &t.q, wide, NULL));
+    tree_init(&t, LITRYN_PUBLISHING_TREE_BACK, "#2", NULL);
+    CHECK(plan_is(wide, &t.q,
+                  PAGE "{\n" I100 PICTURE "\n" I100 LEAF("1in") "\n" I100 LEAF("2in") "\n}\n",
+                  NULL));
+    /* Into an empty group of its own, written at the wide indent. */
+    tree_init(&t, LITRYN_PUBLISHING_TREE_MOVE, "#2", NULL);
+    strcpy(t.target, "#0");
+    CHECK(plan_is(
+        PAGE "{\n" I100 "\\group{}\n" I100 LEAF("1in") "\n" I100 LEAF("2in") "\n}\n", &t.q,
+        PAGE "{\n" I100 "\\group{\n" I100 "  " LEAF("2in") "\n" I100 "}\n" I100 LEAF("1in") "\n}\n",
+        NULL));
+#undef I100
+#undef I10
+#undef PICTURE
+#undef LEAF
+    puts("PASS a 100-space indentation is kept whole by Group, Ungroup and moves");
     return true;
 }
 
@@ -3659,7 +3734,8 @@ static bool non_printing_graph(void)
                                          "2in,height:2in)" RECT "}}\n";
     doc d;
     CHECK(ready_doc(&d, source));
-    CHECK(d.view.document_layer_count == 2 && d.view.non_printing == 2u);
+    CHECK(d.view.document_layer_count == 2 && !d.view.non_printing_layers[0] &&
+          d.view.non_printing_layers[1]);
     size_t flagged = 0, rows = 0;
     for (size_t i = 0; i < d.view.layer_count; ++i)
     {
@@ -5289,6 +5365,25 @@ static bool artwork_paint_inputs(void)
     CHECK(refused_at("\\let(wide:4mm)\n" TAG("size:\\choice([narrow,wide])", SQUARE("fill:black"))
                          BODY(""),
                      no, LITRYN_PUBLISHING_HINT_CHOICE_MIX, "\\choice([narrow"));
+    /* A choice of any number of words (LANGUAGE "Limits"): seventy, the last given by a use. */
+    {
+        char words[1024] = "";
+        for (int k = 0; k < 70; ++k)
+        {
+            char word[16];
+            snprintf(word, sizeof word, "%sw%d", k ? "," : "", k);
+            strcat(words, word);
+        }
+        char text[2048];
+        snprintf(text, sizeof text,
+                 "\\artwork(tag,inputs:(side:\\choice([%s]))){" SQUARE(
+                     "fill:black") "}\n" PAGE "{\\tag(x:1in,y:1in,side:w69)\\tag(x:3in,y:1in)}\n",
+                 words);
+        doc d;
+        CHECK(ready_doc(&d, text));
+        CHECK(drawn_leaf(&d, 0, 0) && drawn_leaf(&d, 1, 0));
+        doc_close(&d);
+    }
     /* A command's choice alike; one of words alone is free beside a value of another name. */
     CHECK(refused_at("\\let(warn:2mm)\n\\command(note,inputs:(kind:\\choice([info,warn])),"
                      "takes:inline){return doc.text('x')}\n" BODY(""),
@@ -5462,7 +5557,7 @@ int main(void)
                    placement_from_source() && translate_actions() && ungroup_actions() &&
                    reparent_actions() && set_actions() && materialize_actions() &&
                    rename_actions() && leaf_set_actions() && unnamed_actions() &&
-                   inline_mask_admission() && reflection_and_matrix() &&
+                   wide_indent_actions() && inline_mask_admission() && reflection_and_matrix() &&
                    reparent_keeps_appearance() && fit_admission() && fit_matrices() &&
                    arrange_places() && arrange_actions() && clip_outline() &&
                    fit_matches_picture_fit() && fit_actions() && image_tool_actions() &&

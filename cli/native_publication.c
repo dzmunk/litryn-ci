@@ -1378,6 +1378,30 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
     return true;
 }
 
+/* A story's evaluation report as the publication report's: its diagnostic held again with the
+ * caller's allocator, which outlives the publication's own that held it. */
+static litryn_result report_document(litryn_allocator caller, litryn_document_report *into,
+                                     const litryn_document_report *from)
+{
+    litryn_document_report_release(into);
+    *into = *from;
+    into->result = NULL;
+    into->diagnostic = NULL;
+    into->runtime.diagnostic_length = 0;
+    litryn_held_text_init(&into->text, caller);
+    const char *held = "";
+    const litryn_result r = from->runtime.diagnostic_length
+                                ? litryn_held_text_hold(&into->text, from->diagnostic,
+                                                        from->runtime.diagnostic_length, &held)
+                                : LITRYN_OK;
+    if (r == LITRYN_OK)
+    {
+        into->diagnostic = (const unsigned char *)held;
+        into->runtime.diagnostic_length = from->runtime.diagnostic_length;
+    }
+    return r;
+}
+
 /* The oracle for kept paragraphs and a taken realization: the same story evaluated without them
  * itemizes alike, and without the last realization realizes alike. */
 static litryn_result verify_kept(litryn_allocator a, const litryn_document_request *request,
@@ -1420,6 +1444,7 @@ static litryn_result verify_kept(litryn_allocator a, const litryn_document_reque
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_document_destroy(fresh.result);
+    litryn_document_report_release(&fresh);
     return r;
 }
 
@@ -2371,19 +2396,44 @@ static litryn_result story_key(const litryn_native_publication_request *q,
          * recomposes the stories it wraps. */
         for (size_t column = 0; column < f->columns; ++column)
         {
-            litryn_publishing_wrap_block blocks[64];
+            /* Every one, however many: up to 16 read in place, as most columns are, more
+             * counted and then read whole. */
+            litryn_publishing_wrap_block small[16], *blocks = small;
             size_t count = 0;
-            TRY(litryn_publishing_wraps(q->document.document.publishing, at, column, blocks, 64,
-                                        &count));
+            TRY(litryn_publishing_wraps(q->document.document.publishing, at, column, small,
+                                        sizeof(small) / sizeof(*small), &count));
             TRY(key_word(key, count));
-            for (size_t k = 0; k < count && k < 64; ++k)
+            litryn_result read = LITRYN_OK;
+            if (count > sizeof(small) / sizeof(*small))
             {
-                TRY(key_word(key, (size_t)blocks[k].top));
-                TRY(key_word(key, (size_t)blocks[k].bottom));
-                TRY(key_word(key, (size_t)blocks[k].left));
-                TRY(key_word(key, (size_t)blocks[k].right));
-                TRY(key_word(key, blocks[k].column));
+                if (count > SIZE_MAX / sizeof(*blocks))
+                {
+                    return LITRYN_ERROR_OVERFLOW;
+                }
+                blocks = NULL;
+                read = litryn_allocate(key->allocator, count * sizeof(*blocks),
+                                       _Alignof(litryn_publishing_wrap_block), (void **)&blocks);
+                size_t written = 0;
+                read = read == LITRYN_OK
+                           ? litryn_publishing_wraps(q->document.document.publishing, at, column,
+                                                     blocks, count, &written)
+                           : read;
+                read = read == LITRYN_OK && written != count ? LITRYN_ERROR_INVALID_ARGUMENT : read;
             }
+            for (size_t k = 0; read == LITRYN_OK && k < count; ++k)
+            {
+                read = key_word(key, (size_t)blocks[k].top);
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].bottom) : read;
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].left) : read;
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].right) : read;
+                read = read == LITRYN_OK ? key_word(key, blocks[k].column) : read;
+            }
+            if (blocks && blocks != small)
+            {
+                litryn_deallocate(key->allocator, blocks, count * sizeof(*blocks),
+                                  _Alignof(litryn_publishing_wrap_block));
+            }
+            TRY(read);
             /* Its outline wraps: their rings in the frame's coordinates, gaps and sides. */
             litryn_vector rings, outlines;
             TRY(litryn_vector_init(&rings, key->allocator, sizeof(litryn_path_segment),
@@ -2850,6 +2900,7 @@ static litryn_result produce(litryn_native_publication *p,
             p->request.document.document.placements = &p->placements;
         }
         report->story = i;
+        litryn_document_report_release(&report->document);
         report->document = (litryn_document_report){0};
         report->native = (litryn_native_report){0};
         if (!document_available(&report->document_remaining) ||
@@ -2980,8 +3031,10 @@ static litryn_result produce(litryn_native_publication *p,
         }
         litryn_document_report document = {0};
         litryn_result r = litryn_document_evaluate(p->allocator, &request, &document);
-        report->document = document;
-        report->document.result = NULL;
+        if (r == LITRYN_OK)
+        {
+            r = report_document(p->caller, &report->document, &document);
+        }
         if (r == LITRYN_OK)
         {
             r = litryn_native_document_refusal(&document);
@@ -3146,6 +3199,7 @@ static litryn_result produce(litryn_native_publication *p,
                               &child, &report->native);
         }
         litryn_document_destroy(document.result);
+        litryn_document_report_release(&document);
         litryn_vector_destroy(&key);
         if (r == LITRYN_OK)
         {
@@ -3158,7 +3212,12 @@ static litryn_result produce(litryn_native_publication *p,
             if (r == LITRYN_OK && made)
             {
                 made->native = child;
+                /* A story kept evaluated whole: it holds no diagnostic, and none of the
+                 * report's text, which the report alone owns. */
                 made->document = report->document;
+                made->document.text = (litryn_held_text){0};
+                made->document.diagnostic = NULL;
+                made->document.runtime.diagnostic_length = 0;
                 made->report = report->native;
                 made->input = input;
                 owned.shared = made;
@@ -3564,6 +3623,7 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
             request.document.authored, q->publication, &policy, q->projection, &child, &native);
     }
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     if (r == LITRYN_OK)
     {
         /* The scene proves this is the display it already painted, before it reads it. */
@@ -3981,8 +4041,10 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
     {
         r = litryn_native_document_refusal(&document);
         flow->evaluation_refused = true;
-        flow->document = document;
+        litryn_document_report_release(&flow->document);
+        flow->document = document; /* Its text the flow report's now. */
         flow->document.result = NULL;
+        document.text = (litryn_held_text){0};
     }
     if (r == LITRYN_OK && q->pages == LITRYN_PUBLICATION_REUSE_VERIFY)
     {
@@ -4032,6 +4094,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
     }
     litryn_native_presentation_destroy(&child);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     return r;
 }
 
@@ -4066,22 +4129,35 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                                                   .anchor_wraps = base->anchor_wraps,
                                                   .anchor_wrap_count = base->anchor_wrap_count};
         litryn_publishing_report sizing = {0};
-        r = litryn_preview_graph_composing(a, context->source, context->source_id,
-                                           context->authored, &resolved, base->libraries,
-                                           !q->document.untrusted, context->pictures, &sizing);
-        unsigned capacity = floor;
-        if (r == LITRYN_OK && sizing.outcome == LITRYN_PUBLISHING_READY)
+        /* The capacity is known from the counts while the pages stay far from the page numbers'
+         * end: a graph has at most two pages for each page it declares (the page, and the blank
+         * before a spread's first) and one for each occurrence, so the graph at these counts has
+         * at most `bound` pages. Only nearer the end is it built to count them. */
+        size_t bound = base->page_count <= SIZE_MAX / 2 ? 2 * base->page_count : SIZE_MAX;
+        for (size_t k = 0; k < base->sequence_count; ++k)
         {
-            litryn_publishing_view view;
-            r = litryn_publishing_get(sizing.result, &view);
-            capacity = litryn_publishing_sequence_capacity(&view, t);
+            bound = bound <= SIZE_MAX - report->counts[k] ? bound + report->counts[k] : SIZE_MAX;
         }
-        else if (r == LITRYN_OK)
+        unsigned capacity = litryn_publishing_flow_capacity(floor, bound);
+        if (capacity != litryn_publishing_flow_capacity(floor, 0))
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            r = litryn_preview_graph_composing(a, context->source, context->source_id,
+                                               context->authored, &resolved, base->libraries,
+                                               !q->document.untrusted, context->pictures, &sizing);
+            ++report->graphs;
+            if (r == LITRYN_OK && sizing.outcome == LITRYN_PUBLISHING_READY)
+            {
+                litryn_publishing_view view;
+                r = litryn_publishing_get(sizing.result, &view);
+                capacity = litryn_publishing_sequence_capacity(&view, t);
+            }
+            else if (r == LITRYN_OK)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            litryn_publishing_report_destroy(&sizing);
+            sizing = (litryn_publishing_report){0};
         }
-        litryn_publishing_destroy(sizing.result);
-        sizing = (litryn_publishing_report){0};
         memcpy(counts, report->counts, base->sequence_count * sizeof(unsigned));
         /* Lay the flow out into its capacity; while it fills it and is still overset, double the
          * capacity and lay it out again (DEVELOPMENT "No artificial limits"). Plans from the pass
@@ -4109,6 +4185,7 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
             r = litryn_preview_graph_composing(a, context->source, context->source_id,
                                                context->authored, &resolved, base->libraries,
                                                !q->document.untrusted, context->pictures, &sizing);
+            ++report->graphs;
             if (r == LITRYN_OK && sizing.outcome != LITRYN_PUBLISHING_READY)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -4174,7 +4251,7 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                     }
                 }
             }
-            litryn_publishing_destroy(sizing.result);
+            litryn_publishing_report_destroy(&sizing);
             sizing = (litryn_publishing_report){0};
         }
     }
@@ -4239,7 +4316,7 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
             {
                 r = capacity_pass(a, q, sizing.result, frame->story, &layout, report);
             }
-            litryn_publishing_destroy(sizing.result);
+            litryn_publishing_report_destroy(&sizing);
             if (r != LITRYN_OK)
             {
                 break;
@@ -4421,11 +4498,20 @@ litryn_result litryn_native_flow_report_anchor_wraps(litryn_native_flow_report *
     return LITRYN_OK;
 }
 
+void litryn_native_publication_report_release(litryn_native_publication_report *report)
+{
+    if (report)
+    {
+        litryn_document_report_release(&report->document);
+    }
+}
+
 void litryn_native_flow_report_release(litryn_native_flow_report *report)
 {
     if (report)
     {
         litryn_native_page_marks_release(&report->marks);
+        litryn_document_report_release(&report->document);
     }
     if (report && report->anchor_wraps)
     {
@@ -6523,7 +6609,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_native_html_story *stories = story_list.data;
     const publication_child *children = p->children.data;
     size_t matches = 0;
-    size_t nearest = SIZE_MAX; /* The best rank of a caret's next stops. */
     /* Where each fresh story's chunks land, to keep them for its next capture. */
     litryn_vector *chunk_ranges = NULL;
     const size_t chunk_children = p->children.length;
@@ -6650,25 +6735,13 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                                  (litryn_inspection_scratch){0}, NULL, 0, &count,
                                                  &visits) == LITRYN_OK;
             }
-            /* A caret with no stop at its place takes the next of all stories (EDITING "Enter"),
-             * and a restored caret its first place with one (EDITING "Undo and Redo"): the best
-             * rank, the first story's of equal ones; a stop at the position itself always
-             * first. */
-            const bool exact = !local.relocation_rank;
-            bool take = false;
-            if (r == LITRYN_OK && range)
-            {
-                matches += exact;
-                take = exact || (local.relocation_rank < nearest && !matches);
-                nearest =
-                    !exact && local.relocation_rank < nearest ? local.relocation_rank : nearest;
-            }
+            matches += r == LITRYN_OK && range;
             litryn_native_edit_stop stop;
-            if (take)
+            if (r == LITRYN_OK && range)
             {
                 r = litryn_native_edit_stop_get(scene.interaction, scene.identity, anchor, &stop);
             }
-            if (r == LITRYN_OK && take)
+            if (r == LITRYN_OK && range)
             {
                 parts.relocation_target = stop.target;
                 parts.relocation_stop = anchor;
@@ -6677,8 +6750,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
         }
     }
-    parts.relocated = matches == 1 || (!matches && nearest != SIZE_MAX);
-    parts.relocation_reveal = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
+    parts.relocated = matches == 1;
     const litryn_evaluated_identity identity = {scene.identity.frame,
                                                 scene.identity.evaluation,
                                                 scene.identity.revision,

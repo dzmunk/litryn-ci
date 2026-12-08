@@ -134,8 +134,7 @@ export function compositionValue(
     typed: string,
 ): { value: string | number } | string {
     const text = typed.trim();
-    if (field === 'language')
-        return text && text.length <= 255 ? { value: text } : say('edits.language-tag');
+    if (field === 'language') return text ? { value: text } : say('edits.language-tag');
     if (isRangePart(field)) {
         const value = rangeEntry(text.replace(/%$/, ''), field);
         const { decimals } = RANGE_PARTS[field];

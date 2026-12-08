@@ -59,7 +59,8 @@ static litryn_svg_refusal outcome(const unsigned char *bytes, size_t count, size
                     CHECK(it->count && it->first + it->count <= d.segment_count);
                     CHECK(d.segments[it->first].verb == LITRYN_PATH_MOVE);
                     CHECK(it->gradient.count == 0 ||
-                          (it->gradient.count >= 2 && it->gradient.count <= LITRYN_SVG_STOPS));
+                          (it->gradient.count >= 2 && it->gradient.first <= d.stop_count &&
+                           it->gradient.count <= d.stop_count - it->gradient.first));
                 }
                 if (it->kind == LITRYN_SVG_TEXT_RUN)
                 {
@@ -71,7 +72,8 @@ static litryn_svg_refusal outcome(const unsigned char *bytes, size_t count, size
                 {
                     CHECK(it->clip_first + it->clip_count <= d.segment_count);
                 }
-                CHECK(it->dash_count % 2 == 0 && it->dash_count <= 2 * LITRYN_SVG_DASHES);
+                CHECK(it->dash_count % 2 == 0 && it->dash_first <= d.dash_count &&
+                      it->dash_count <= d.dash_count - it->dash_first);
             }
             CHECK(depth == 0);
             litryn_svg_release(a, &d);
@@ -156,7 +158,7 @@ static uint64_t records(const litryn_svg_drawing *d)
                                   it->rgb[0],
                                   it->rgb[1],
                                   it->rgb[2],
-                                  it->gradient.count,
+                                  (int64_t)it->gradient.count,
                                   it->gradient.radial,
                                   it->gradient.geometry[0],
                                   it->gradient.geometry[1],
@@ -166,7 +168,7 @@ static uint64_t records(const litryn_svg_drawing *d)
                                   it->miter,
                                   it->cap,
                                   it->join,
-                                  it->dash_count};
+                                  (int64_t)it->dash_count};
         for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         {
             h = fold(h, fields[i]);
@@ -231,9 +233,9 @@ static uint64_t records(const litryn_svg_drawing *d)
                 }
             }
         }
-        for (unsigned i = 0; i < it->dash_count; ++i)
+        for (size_t i = 0; i < it->dash_count; ++i)
         {
-            h = fold(h, it->dash[i]);
+            h = fold(h, d->dashes[it->dash_first + i]);
         }
     }
     for (size_t k = 0; k < 6; ++k)
@@ -423,9 +425,61 @@ static void parsers(void)
                       "stroke-linejoin=\"round\"/><path d=\"M0 0h9\" stroke=\"#000\" "
                       "stroke-dasharray=\"0 0\"/>"));
     CHECK(d.item_count == 4 && d.items[1].kind == LITRYN_SVG_STROKE && d.items[1].dash_count == 6 &&
-          d.items[1].dash[3] == Q(1) && d.items[1].miter == Q(8) && d.items[1].cap == 2 &&
-          d.items[1].join == 1);
+          d.dashes[d.items[1].dash_first + 3] == Q(1) && d.items[1].miter == Q(8) &&
+          d.items[1].cap == 2 && d.items[1].join == 1);
     CHECK(d.items[3].dash_count == 0);
+    litryn_svg_release(litryn_allocator_system(), &d);
+    /* Any number of dashes and stops: a list of 21 lengths, doubled, held once for the two
+     * strokes naming it, and a gradient of 40 stops held once for the two shapes it fills. */
+    char many[4096];
+    int at = snprintf(many, sizeof many,
+                      "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+                      "<linearGradient id=\"g\">");
+    for (int k = 0; k < 40; ++k)
+    {
+        at += snprintf(many + at, sizeof many - (size_t)at,
+                       "<stop offset=\"%d%%\" stop-color=\"#%02x0000\"/>", k * 2, k);
+    }
+    at += snprintf(many + at, sizeof many - (size_t)at, "</linearGradient>");
+    for (int shape = 0; shape < 2; ++shape)
+    {
+        at += snprintf(many + at, sizeof many - (size_t)at,
+                       "<rect fill=\"url(#g)\" width=\"4\" height=\"4\"/><path d=\"M0 0h9\" "
+                       "stroke=\"#000\" fill=\"none\" stroke-dasharray=\"1 2 3 4 5 6 7 8 9 1 2 3 "
+                       "4 5 6 7 8 9 1 2 3\"/>");
+    }
+    snprintf(many + at, sizeof many - (size_t)at, "</svg>");
+    d = read_kept(many);
+    CHECK(d.item_count == 4 && d.items[0].kind == LITRYN_SVG_FILL &&
+          d.items[0].gradient.count == 40 &&
+          d.items[2].gradient.first == d.items[0].gradient.first && d.stop_count == 40 &&
+          d.stops[d.items[0].gradient.first + 39].rgb[0] == 39 &&
+          d.stops[d.items[0].gradient.first + 39].at_numerator == 78);
+    CHECK(d.items[1].kind == LITRYN_SVG_STROKE && d.items[1].dash_count == 42 &&
+          d.items[3].dash_first == d.items[1].dash_first && d.dash_count == 42 &&
+          d.dashes[d.items[1].dash_first + 20] == Q(3) &&
+          d.dashes[d.items[1].dash_first + 21] == Q(1));
+    litryn_svg_release(litryn_allocator_system(), &d);
+    /* An id of any length: a gradient and a clip named past 256 bytes are found whole. */
+    char named[4096];
+    char id[401];
+    memset(id, 'g', 400);
+    id[400] = 0;
+    snprintf(named, sizeof named,
+             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+             "<linearGradient id=\"%s\"><stop offset=\"0\" stop-color=\"#f00\"/>"
+             "<stop offset=\"1\" stop-color=\"#00f\"/></linearGradient>"
+             "<clipPath id=\"c%s\"><rect width=\"2\" height=\"2\"/></clipPath>"
+             "<rect fill=\"url(#%s)\" clip-path=\"url('#c%s')\" width=\"4\" height=\"4\"/>"
+             "</svg>",
+             id, id, id, id);
+    d = read_kept(named);
+    bool filled = false;
+    for (size_t k = 0; k < d.item_count; ++k)
+    {
+        filled |= d.items[k].kind == LITRYN_SVG_FILL && d.items[k].gradient.count == 2;
+    }
+    CHECK(filled && d.item_count > 1);
     litryn_svg_release(litryn_allocator_system(), &d);
 }
 
@@ -567,9 +621,6 @@ static void refusals(void)
          LITRYN_SVG_MALFORMED},
         {"<linearGradient id=\"g\"><stop/><stop offset=\"1\" stop-opacity=\"0.5\"/>"
          "</linearGradient><rect fill=\"url(#g)\" width=\"1\" height=\"1\"/>",
-         LITRYN_SVG_UNSUPPORTED},
-        {"<linearGradient id=\"g\"><stop/><stop/><stop/><stop/><stop/><stop/><stop/><stop/>"
-         "<stop/></linearGradient><rect fill=\"url(#g)\" width=\"1\" height=\"1\"/>",
          LITRYN_SVG_UNSUPPORTED},
         {"<linearGradient id=\"g\"><stop/><stop offset=\"1\"/></linearGradient>"
          "<path d=\"M0 0h1\" stroke=\"url(#g)\"/>",
@@ -837,27 +888,27 @@ static void text_gradients(void)
     bool none = false;
     litryn_svg_refusal why = LITRYN_SVG_ADMITTED;
     const double box[4] = {10, 20, 110, 70};
-    CHECK(litryn_svg_gradient_place(&d.gradients[0], box, &g, rgb, &none, &why) && !none &&
+    CHECK(litryn_svg_gradient_place(&d.gradients[0], d.stops, box, &g, rgb, &none, &why) && !none &&
           g.count == 2 && g.geometry[0] == Q(10) && g.geometry[1] == Q(20) &&
           g.geometry[2] == Q(10) && g.geometry[3] == Q(70));
     litryn_svg_box_gradient turned = d.gradients[0];
     /* From (0, 0) to (1, 1) of the box: its lines of equal colour, along (-100, 50) in user
      * units, at right angles to a vector from (10, 20) to the line through (110, 70), (50, 100). */
     turned.geometry[2] = 1;
-    CHECK(litryn_svg_gradient_place(&turned, box, &g, rgb, &none, &why) && !none &&
+    CHECK(litryn_svg_gradient_place(&turned, d.stops, box, &g, rgb, &none, &why) && !none &&
           g.geometry[0] == Q(10) && g.geometry[1] == Q(20) && g.geometry[2] == Q(50) &&
           g.geometry[3] == Q(100));
     const double flat[4] = {10, 20, 110, 20};
-    CHECK(litryn_svg_gradient_place(&d.gradients[0], flat, &g, rgb, &none, &why) && none);
+    CHECK(litryn_svg_gradient_place(&d.gradients[0], d.stops, flat, &g, rgb, &none, &why) && none);
     /* A radial one on the box 100 by 50 is the ellipse of radii 50 and 25 about its centre; on
      * a square one a circle, its radii (r, 0) and (0, r). */
     turned.stops.radial = true;
     turned.geometry[0] = turned.geometry[1] = turned.geometry[2] = 0.5;
-    CHECK(litryn_svg_gradient_place(&turned, box, &g, rgb, &none, &why) && !none && g.radial &&
-          g.geometry[0] == Q(60) && g.geometry[1] == Q(45) && g.geometry[2] == Q(50) &&
+    CHECK(litryn_svg_gradient_place(&turned, d.stops, box, &g, rgb, &none, &why) && !none &&
+          g.radial && g.geometry[0] == Q(60) && g.geometry[1] == Q(45) && g.geometry[2] == Q(50) &&
           g.geometry[3] == 0 && g.geometry[4] == 0 && g.geometry[5] == Q(25));
     const double square[4] = {0, 0, 4, 4};
-    CHECK(litryn_svg_gradient_place(&turned, square, &g, rgb, &none, &why) && g.radial &&
+    CHECK(litryn_svg_gradient_place(&turned, d.stops, square, &g, rgb, &none, &why) && g.radial &&
           g.geometry[0] == Q(2) && g.geometry[1] == Q(2) && g.geometry[2] == Q(2) &&
           g.geometry[3] == 0 && g.geometry[4] == 0 && g.geometry[5] == Q(2));
     litryn_svg_release(litryn_allocator_system(), &d);

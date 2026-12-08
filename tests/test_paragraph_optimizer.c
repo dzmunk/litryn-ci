@@ -954,8 +954,9 @@ static bool automatic(void)
 typedef struct oracle_score
 {
     /* The tolerance passes (PARAGRAPH_OPTIMIZATION "Tolerance passes"): over each mandatory
-     * segment (a flow's paragraph is one), the furthest any of its lines is from tolerance, 0 to
-     * 2, summed. The least sum is each segment at its least, as the passes select. */
+     * segment (a flow's paragraph is one), the first pass that admits it, 0 (with
+     * unhyphenated_first, every line WITHIN and no automatic hyphen) to 3 (a line BEYOND), summed.
+     * The least sum is each segment at its least, as the passes select. */
     unsigned tolerance;
     uint64_t score, overflow;
     size_t automatic, discretionary, lines;
@@ -1266,6 +1267,7 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         int fitness = 1;
         bool previous = false;
         unsigned segment_tolerance = 0;
+        bool segment_automatic = false;
         for (size_t i = 0; i < count; ++i)
         {
             bool terminal = lines[i].end == LITRYN_LINEFLOW_PARAGRAPH_END;
@@ -1279,6 +1281,14 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                        s->text.utf8[lines[i].consumed_boundary - 2] == 0xc2 &&
                        s->text.utf8[lines[i].consumed_boundary - 1] == 0xad;
             bool discretionary = !ragged && (auto_break || shy);
+            /* A soft break after a hard hyphen or en dash ends its line in a hyphen too. */
+            const size_t end = lines[i].consumed_boundary;
+            const unsigned char *u = s->text.utf8;
+            const bool hard =
+                !auto_break && lines[i].end == LITRYN_LINEFLOW_SOFT_WRAP && end >= 1 &&
+                (u[end - 1] == '-' || (end >= 3 && u[end - 3] == 0xe2 && u[end - 2] == 0x80 &&
+                                       (u[end - 1] == 0x90 || u[end - 1] == 0x93)));
+            const bool hyphenated = discretionary || hard;
             int64_t target = jv.lines[i].target_advance;
             {
                 int64_t final = q->tracking_policy    ? tv.lines[i].final_advance
@@ -1290,29 +1300,31 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
             uint64_t wanted = (uint64_t)(demand < 0 ? -demand : demand);
             uint64_t cap =
                 (uint64_t)(demand < 0 ? jv.lines[i].total_shrink : jv.lines[i].total_stretch);
-            if (q->expansion_policy && !ragged)
+            /* Glyph scaling takes its share first, then word spacing, then letter spacing, and
+             * the line is measured against all three capacities. */
+            const uint64_t spaces = cap;
+            uint64_t scaled = 0;
+            if (q->expansion_policy && !ragged && !q->start_aligned)
             {
                 const litryn_font_expansion_line *x = &ev.lines[i];
                 uint64_t xc = (uint64_t)(demand < 0 ? x->total_shrink : x->total_stretch);
-                if (wanted > cap)
-                    cap += xc;
-                uint64_t used = (uint64_t)(x->applied_expansion < 0 ? -x->applied_expansion
-                                                                    : x->applied_expansion);
-                if (used)
+                cap += xc;
+                scaled = wanted < xc ? wanted : xc;
+                if (scaled)
                 {
-                    uint64_t ratio = used * 65536 / xc;
+                    uint64_t ratio = scaled * 65536 / xc;
                     uint64_t xb = 100 * ratio * ratio * ratio / UINT64_C(281474976710656);
                     score.score += xb * q->scoring.font_expansion_badness_demerits * 65536;
                 }
             }
-            if (q->tracking_policy && !ragged)
+            if (q->tracking_policy && !ragged && !q->start_aligned)
             {
                 const litryn_tracking_line *t = &tv.lines[i];
                 uint64_t tc = (uint64_t)(demand < 0 ? t->total_shrink : t->total_stretch);
-                if (wanted > cap)
-                    cap += tc;
-                uint64_t used = (uint64_t)(t->applied_tracking < 0 ? -t->applied_tracking
-                                                                   : t->applied_tracking);
+                cap += tc;
+                const uint64_t spaced = wanted - scaled < spaces ? wanted - scaled : spaces;
+                const uint64_t rest = wanted - scaled - spaced;
+                uint64_t used = rest < tc ? rest : tc;
                 if (used)
                 {
                     uint64_t ratio = used * 65536 / tc;
@@ -1337,12 +1349,20 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                                       : (uint64_t)(target > 0 ? target : 0) / 4;
                     level = wanted <= allowed ? 0 : wanted - allowed <= allowed ? 1 : 2;
                 }
+                /* With unhyphenated_first, a first pass takes WITHIN lines and no automatic
+                 * hyphen. */
+                ++level;
                 segment_tolerance = level > segment_tolerance ? level : segment_tolerance;
+                segment_automatic = segment_automatic || auto_break;
                 if (!q->line_oriented && (lines[i].end != LITRYN_LINEFLOW_SOFT_WRAP) &&
                     (!(q->flow || q->line_measure_count) || i + 1 == count))
                 {
+                    if (q->scoring.unhyphenated_first && segment_tolerance == 1 &&
+                        !segment_automatic)
+                        segment_tolerance = 0;
                     score.tolerance += segment_tolerance;
                     segment_tolerance = 0;
+                    segment_automatic = false;
                 }
             }
             if (q->start_aligned && demand >= 0)
@@ -1397,7 +1417,7 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
             int difference = current - fitness;
             if (difference > 1 || difference < -1)
                 score.score += q->scoring.adjacent_fitness_demerits * 65536;
-            if (previous && discretionary)
+            if (previous && hyphenated)
                 score.score += q->scoring.double_discretionary_demerits * 65536;
             if (terminal && previous)
                 score.score += q->scoring.final_discretionary_demerits * 65536;
@@ -1405,7 +1425,7 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
             score.discretionary += discretionary;
             prefix[i] = score;
             prefix[i].lines = i + 1;
-            previous = discretionary;
+            previous = hyphenated;
             fitness = current;
             if (forced)
             {

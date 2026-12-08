@@ -261,7 +261,7 @@ size_t litryn_command_list_count(litryn_command_bytes list)
 /* A list's bytes are whole items, each valid: quantities of their kind, strict UTF-8 text. */
 static bool list_valid(litryn_command_bytes list)
 {
-    size_t cursor = 0, count = 0;
+    size_t cursor = 0;
     litryn_command_value item;
     while (litryn_command_list_next(list, &cursor, &item))
     {
@@ -271,8 +271,7 @@ static bool list_valid(litryn_command_bytes list)
                   (litryn_quantity_kind)(item.type - LITRYN_COMMAND_SCALAR))) ||
             (bytes_valued(item.type) &&
              !litryn_presentation_valid_text(item.as.string.data, item.as.string.length, false,
-                                             NULL)) ||
-            ++count > LITRYN_COMMAND_MAX_LIST_ITEMS)
+                                             NULL)))
         {
             return false;
         }
@@ -311,8 +310,7 @@ static bool quantity_of_field(litryn_command_field f, litryn_quantity value)
 
 static bool constraints_valid(litryn_command_field f)
 {
-    if ((f.choice_count != 0 && (f.type != LITRYN_COMMAND_SYMBOL || f.choices == NULL ||
-                                 f.choice_count > LITRYN_COMMAND_MAX_CHOICES)) ||
+    if ((f.choice_count != 0 && (f.type != LITRYN_COMMAND_SYMBOL || f.choices == NULL)) ||
         (f.integer && f.type != LITRYN_COMMAND_SCALAR) || (f.subject && f.ordered))
     {
         return false;
@@ -1090,10 +1088,6 @@ static litryn_result decode_list(litryn_command_binding *b, const litryn_command
         n.child_count != 0)
     {
         return refuse(b, LITRYN_COMMAND_TYPE_ERROR, foreign ? spelled : h);
-    }
-    if (n.entry_count > LITRYN_COMMAND_MAX_LIST_ITEMS)
-    {
-        return refuse(b, LITRYN_COMMAND_LIMIT, foreign ? spelled : h);
     }
     for (size_t i = 0; i < n.entry_count; ++i)
     {

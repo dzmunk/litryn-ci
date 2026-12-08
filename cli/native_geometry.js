@@ -464,7 +464,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         };
         const values = () => {
             const count = engine._litryn_inspection_count();
-            if (count > 200000) throw Error('Inspection output exceeds host bound');
             return Array.from({ length: count }, (_, i) => engine._litryn_inspection_value(i));
         };
         const charged = () => {

@@ -249,8 +249,11 @@ export function createEditStyle(ui: UiContext): EditStyle {
         test: 'edit-style.dialog',
         closeTest: 'edit-style.close',
         body: [body],
+        // The close event is a task of its own: one that arrives after the dialog opened again
+        // (on another style) leaves it open.
         onClose: () => {
-            if (ui.store.get().workspace.editingStyle) void ui.commands.run('style.close-editor');
+            if (!frame.element.open && ui.store.get().workspace.editingStyle)
+                void ui.commands.run('style.close-editor');
         },
     });
     const show = (view: StyleView) => {

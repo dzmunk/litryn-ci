@@ -159,6 +159,19 @@ class CiLaneTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("not the inventory once", text)
 
+    def test_a_result_counts_ctest_in_both_its_forms(self):
+        with tempfile.TemporaryDirectory(prefix="litryn-ci-result-") as directory:
+            logs = Path(directory)
+            (logs / "a.log").write_text("100% tests passed out of 126\n")
+            (logs / "b.log").write_text("98% tests passed, 7 tests failed out of 323\n")
+            args = argparse.Namespace(
+                lane="arm64", shard="", outcome="failure", started=0.0, logs=directory
+            )
+            with patch.object(sys, "stdout"):
+                ci_lanes.result(args)
+            record = json.loads((logs / "result.json").read_text())
+        self.assertEqual((record["ctest_passed"], record["ctest_failed"]), (442, 7))
+
     def test_summary_fails_a_failed_or_missing_lane(self):
         needs = {"checks": {"result": "failure"}}
         status, text = self.summarize([], needs)
@@ -187,6 +200,27 @@ class CiLaneTests(unittest.TestCase):
             self.assertEqual(
                 ci_lanes.scope(argparse.Namespace(scope="full", base=None, lanes="nothing")), 2
             )
+
+    def test_a_selected_lane_brings_the_lanes_its_job_needs(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), patch.object(sys, "stdout", output):
+            self.assertEqual(
+                ci_lanes.scope(
+                    argparse.Namespace(scope="full", base=None, lanes="browser-journeys")
+                ),
+                0,
+            )
+        self.assertIn('lanes=["assets", "wasm", "browser-journeys"]', output.getvalue())
+        # REQUIRES is the workflow's own needs, less plan and the summary's.
+        for name, block in jobs(WORKFLOW.read_text()).items():
+            if name in ci_lanes.LANES:
+                needs = re.search(r"^    needs: \[([^\]]*)\]", block, re.M)
+                listed = [n.strip() for n in needs.group(1).split(",")] if needs else []
+                self.assertEqual(
+                    sorted(n for n in listed if n != "plan"),
+                    sorted(ci_lanes.REQUIRES.get(name, [])),
+                    name,
+                )
 
     def test_workflow_runs_only_in_the_mirror_with_pinned_actions(self):
         text = WORKFLOW.read_text()

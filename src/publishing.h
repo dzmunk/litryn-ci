@@ -25,9 +25,6 @@
 /* Page numbers and flow occurrences are 32-bit: a representation width, not a page ceiling
  * (DEVELOPMENT "No artificial limits"). */
 #define LITRYN_PUBLISHING_PAGE_NUMBERS UINT32_MAX
-#define LITRYN_PUBLISHING_FAMILY_BYTES 128
-#define LITRYN_PUBLISHING_PATH_BYTES 256
-#define LITRYN_PUBLISHING_STYLE_DEPTH 16
 /* The ordered page tree: every group and leaf in one document, and its bodies. */
 #define LITRYN_PUBLISHING_GROUP_DEPTH 16
 /* Outlines (geometry values), and what one boolean may spend. A `\path` holds at most
@@ -67,18 +64,25 @@ typedef enum litryn_publishing_dependency_kind
     LITRYN_PUBLISHING_DEPENDENCY_INCLUDED /* An included file's own bytes are refused. */
 } litryn_publishing_dependency_kind;
 
-/* A refused \use or \include, copied so it outlives the bank. LIBRARY and INCLUDED locate a
- * problem in that file's own bytes, never in the document's. */
+/* A refused \use or \include. LIBRARY and INCLUDED locate a problem in that file's own bytes,
+ * never in the document's. Its texts are its owner's, whole however long: a report's held by the
+ * report, a graph's missing files by the graph; a record copied into another owner holds them
+ * again there (litryn_publishing_dependency_hold). */
 typedef struct litryn_publishing_dependency
 {
     litryn_publishing_dependency_kind kind;
-    bool asset;   /* A file an \\image or \\font locates, not a library. */
-    bool include; /* A file an \\include names: a `.litryn` module as a library is. */
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
-    size_t start, length, line, column;       /* One-based line and column; LIBRARY, INCLUDED. */
-    const char *message;                      /* Static; LIBRARY, INCLUDED. */
-    char chain[LITRYN_PUBLISHING_PATH_BYTES]; /* A cycle's files, "a > b > a"; else "". */
+    bool asset;       /* A file an \\image or \\font locates, not a library. */
+    bool include;     /* A file an \\include names: a `.litryn` module as a library is. */
+    const char *path; /* The file's project path; "" or NULL for none. */
+    size_t start, length, line, column; /* One-based line and column; LIBRARY, INCLUDED. */
+    const char *message;                /* Static; LIBRARY, INCLUDED. */
+    const char *chain;                  /* A cycle's files, "a > b > a"; "" or NULL else. */
 } litryn_publishing_dependency;
+
+/* `from`'s texts held again in `text`, into *out; a failure leaves *out as it was. */
+litryn_result litryn_publishing_dependency_hold(litryn_held_text *text,
+                                                const litryn_publishing_dependency *from,
+                                                litryn_publishing_dependency *out);
 
 /* A located problem of the document, its declarations or its files. It travels as problem
  * LITRYN_PUBLISHING_HINT_PROBLEM_BASE + hint, whose text is the problem catalogue's
@@ -232,7 +236,7 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_MATH_FONT,
     /* A turned table cell with what it cannot turn yet (3155). */
     LITRYN_PUBLISHING_HINT_CELL_TURN,
-    /* Books: past LITRYN_LIBRARY_INCLUDE_DEPTH or _FILES (3156); an included file's session whose
+    /* Books: past LITRYN_LIBRARY_INCLUDE_DEPTH (3156); an included file's session whose
      * book's main file no longer reaches it (3157). */
     LITRYN_PUBLISHING_HINT_INCLUDE_LIMIT,
     LITRYN_PUBLISHING_HINT_BOOK_DETACHED,
@@ -800,8 +804,8 @@ typedef enum litryn_publishing_numbering_style
     LITRYN_PUBLISHING_NUMBERING_NONE, /* The page counts and shows no number. */
 } litryn_publishing_numbering_style;
 
-/* The largest `start:`. */
-#define LITRYN_PUBLISHING_START_MAX 99999u
+/* The largest `start:`, a page number's width. */
+#define LITRYN_PUBLISHING_START_MAX UINT_MAX
 
 typedef struct litryn_publishing_numbering
 {
@@ -1948,7 +1952,7 @@ typedef struct litryn_publishing_value_binding
  * row by path (a PDF's first page and crop box). */
 typedef struct litryn_publishing_resource
 {
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *path; /* Held by the graph, whole. */
     bool pinned;
     unsigned char digest[32];
     /* Its pixels as shown, and pixels per inch on each axis, exactly: a PNG's pHYs in metres times
@@ -2013,13 +2017,13 @@ typedef enum litryn_font_embedding
  * the face a family states first; a document declaring any uses declared faces alone. */
 typedef struct litryn_publishing_font
 {
-    char family[LITRYN_PUBLISHING_FAMILY_BYTES];
+    const char *family; /* Held by the graph, whole: `family_length` bytes, then NUL. */
     size_t family_length;
     /* `weight:` (1 to 1000) and `width:` (thousandths of the normal width) as written, each zero
      * where unwritten: then a static face's is 400 and 100%, and a variable face covers its axis's
      * range (LANGUAGE §6, font_opentype.h). */
     unsigned weight, width, italic;
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *path; /* Held by the graph, whole. */
     /* `index:`, the face of a collection the file holds (zero for a single face's file). */
     litryn_u32 index;
     bool pinned;
@@ -2255,8 +2259,7 @@ bool litryn_publishing_effect_is_neutral(const litryn_publishing_effect *);
 /* Neutral, except perhaps for a translation: its children can carry its meaning themselves. */
 bool litryn_publishing_effect_is_translation(const litryn_publishing_effect *);
 
-/* At most this many document layers; a node in the default layer records this marker. */
-#define LITRYN_PUBLISHING_LAYERS 16u
+/* A node in the default document layer records this marker; a document declares fewer layers. */
 #define LITRYN_PUBLISHING_LAYER_DEFAULT 0xffffffffu
 
 typedef struct litryn_publishing_node
@@ -2400,10 +2403,11 @@ typedef struct litryn_publishing_placement
      * name, where the editor writes its wrap or an input; empty for a bare name, whose
      * `artwork_origin` it is. */
     litryn_authored_origin options;
-    /* A decoration's, or a spread's own children's, document layers (LANGUAGE §7): bit k when
-     * its artwork has a top-level child on layer k, each painted in its layer; zero without
-     * layers, and for a use, which paints whole in its own `layer:`. */
-    unsigned layers;
+    /* A decoration's, or a spread's own children's, document layers (LANGUAGE §7): those its
+     * artwork's top-level children are on, each painted in its layer, as `layer_count` rows of the
+     * view's `placement_layers` from `first_layer`, lowest first; none without layers, and for a
+     * use, which paints whole in its own `layer:`. */
+    size_t first_layer, layer_count;
     /* A spread's own children over one of its pages (`@spreadN`, a use with no call). */
     bool spread;
     /* A use's options are checked before its artwork is known: a refusal waits here, and stands
@@ -2491,7 +2495,7 @@ static inline bool litryn_publishing_override_on(const litryn_publishing_placeme
 typedef struct litryn_publishing_use
 {
     const char *library;
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *path;         /* Held by the graph, whole. */
     bool pinned;              /* sha256 is authored: an immutable dependency. Otherwise writable. */
     unsigned char digest[32]; /* The resolved bytes, equal to the pin when pinned. */
     const litryn_library_module *module; /* Retained by the graph. */
@@ -2585,9 +2589,13 @@ typedef struct litryn_publishing_view
     /* The document's layers, bottom first, and the default's index (none without them). */
     const char *const *document_layers;
     size_t document_layer_count, default_layer;
-    /* `\\document(non-printing: [...])`: bit k for document layer k. Its content lays out, but is
-     * not painted in output, not tagged and no reference target (LANGUAGE §7, §12). */
-    unsigned non_printing;
+    /* `\\document(non-printing: [...])`: one flag a document layer, set for one listed. Its
+     * content lays out, but is not painted in output, not tagged and no reference target
+     * (LANGUAGE §7, §12). */
+    const bool *non_printing_layers;
+    /* The placements' document layers (litryn_publishing_placement.first_layer). */
+    const unsigned *placement_layers;
+    size_t placement_layer_count;
     /* The document's identity, \\document(title:, author:, description:, keywords: [...])
      * (LANGUAGE §7): UTF-8, keywords joined with ", "; empty when absent. Written into PDF. */
     const char *identity[4];
@@ -2657,7 +2665,7 @@ typedef struct litryn_publishing_view
     size_t spot_count;
     /* `\document(cmyk-profile: "file.icc")`: the CMYK ICC profile its CMYK colours are in, and
      * its bytes' digest at this build; an empty path without one (device CMYK). */
-    char cmyk_profile[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *cmyk_profile; /* Held by the graph; "" without one. */
     unsigned char cmyk_profile_digest[32];
     litryn_authored_origin cmyk_profile_origin; /* The option's value; empty without one. */
     /* `\document(paper:)` (LANGUAGE §5): the paper's colour, which the editor's preview paints
@@ -2676,11 +2684,16 @@ typedef struct litryn_publishing_view
 typedef struct litryn_publishing_report
 {
     litryn_publishing_outcome outcome;
-    litryn_publishing *result; /* Only READY; caller destroys. */
+    litryn_publishing *result; /* Only READY. */
     litryn_authored_origin origin;
     litryn_publishing_hint hint;             /* The problem a refusal names, or none. */
-    litryn_publishing_dependency dependency; /* Set with DEPENDENCY. */
+    litryn_publishing_dependency dependency; /* Set with DEPENDENCY; its texts held in `text`. */
+    litryn_held_text text;
 } litryn_publishing_report;
+
+/* Gives back its graph and the texts it holds, and leaves it empty; a copy of a report is
+ * destroyed once. */
+void litryn_publishing_report_destroy(litryn_publishing_report *);
 
 /* For a library file: `path:` values wait for the document using it, whose bank locates them. */
 litryn_result litryn_publishing_build_module(litryn_allocator, const litryn_source *,
@@ -2779,9 +2792,9 @@ typedef struct litryn_publishing_occurrences
     size_t anchor_wrap_count;
 } litryn_publishing_occurrences;
 
-/* Closed admission of the one source language, with no count limit but a style's `base:` chain
- * of at most 16 (LITRYN_PUBLISHING_STYLE_DEPTH). Quantities use a bounded flow budget. Semantic
- * refusals publish a diagnostic, never a partial graph. Operational failures leave *out unchanged.
+/* Closed admission of the one source language, with no count limit: a style's `base:` chain is
+ * of any length, a cycle refused. Quantities use a bounded flow budget. Semantic refusals publish
+ * a diagnostic, never a partial graph. Operational failures leave *out unchanged.
  * Every flow gets its minimum occurrences (one first page), or those `occurrences` (optional)
  * resolved. Root admission is decided here from the nodes alone: text, Content or calls with no
  * receiver refuse, located, with nothing evaluated. Empty source is a ready graph with no story,
@@ -2884,6 +2897,8 @@ litryn_result litryn_publishing_build_values(
     litryn_publishing_lua_values *, const litryn_publishing_pictures *, litryn_publishing_report *);
 /* Pages the flow could occupy with every other flow unchanged. */
 unsigned litryn_publishing_sequence_capacity(const litryn_publishing_view *, size_t sequence_index);
+/* The same for a flow of `occurrences` in a graph of `page_count` pages. */
+unsigned litryn_publishing_flow_capacity(unsigned occurrences, size_t page_count);
 /* True when root Content child `index` is a declaration, configuration or setup. */
 void litryn_publishing_destroy(litryn_publishing *);
 /* The stage-2 semantic index of this graph's source; lives with the graph. */
@@ -2958,16 +2973,16 @@ litryn_result litryn_publishing_text_input(const litryn_publishing *, const litr
                                            size_t story, litryn_authored_handle node, bool *out,
                                            const char **text);
 
-/* Resolve a current named Style to borrowed property records, nearest first. A style from a
- * library has a null record: read its typed values through the view's chain instead.
- * The optional paragraph output copies inherited leading and spacing values.
+/* Resolve a current named Style: *style is its row in the view. Its chain, nearest first, is that
+ * row and each `base` row after it, acyclic and of any length; each row's `properties` is its
+ * borrowed property record, null for a library's style (read its typed values through the view's
+ * chain instead). The optional paragraph output copies inherited leading and spacing values.
  * Requires the original source/authored association. No evaluation/allocation.
  * Missing names and stale owners refuse with unchanged caller outputs. */
-litryn_result
-litryn_publishing_named_style(const litryn_publishing *, const litryn_source *, litryn_source_id,
-                              const litryn_authored_result *, const char *name,
-                              litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH],
-                              size_t *count, litryn_publishing_paragraph *paragraph);
+litryn_result litryn_publishing_named_style(const litryn_publishing *, const litryn_source *,
+                                            litryn_source_id, const litryn_authored_result *,
+                                            const char *name, size_t *style,
+                                            litryn_publishing_paragraph *paragraph);
 
 /* Set or clear a text owner's starting style, its `text-style:` (LANGUAGE §6): written after
  * the owner's other options, replaced, or removed with its comma. Empty style means none; an
@@ -3076,6 +3091,9 @@ litryn_result litryn_publishing_for_styles(const litryn_publishing *, const char
 bool litryn_publishing_element_paragraph(const litryn_publishing *, litryn_authored_handle node,
                                          litryn_publishing_paragraph *out);
 
+/* One field of a record written as `name: spelling`, or removed for `inherit`: at most two edits,
+ * what they insert written into `bytes`, which holds `capacity` bytes and is the caller's room for
+ * the spelling however long (LITRYN_ERROR_LIMIT when it is too small). */
 litryn_result litryn_publishing_record_plan(
     const litryn_source *, litryn_u64 revision, litryn_authored_origin owner,
     litryn_authored_origin record, const litryn_authored_origin *values,
@@ -3088,7 +3106,7 @@ typedef struct litryn_publishing_property_change
     litryn_presentation_property field;
     bool inherit, boolean;
     litryn_quantity_length size; /* UI assignment uses positive exact absolute size. */
-    const unsigned char *text;   /* Family/language, strict UTF-8, at most 255 bytes. */
+    const unsigned char *text;   /* Family/language, strict UTF-8, of any length. */
     size_t length;
     unsigned unit; /* The size's unit as typed (litryn_publishing_unit), DERIVED for none. */
 } litryn_publishing_property_change;
@@ -3096,11 +3114,10 @@ typedef struct litryn_publishing_property_change
 /* A text property's value as a style or a paragraph writes it (LANGUAGE §5, §6), checked as
  * litryn_publishing_style_property checks it: a size in inches, a colour as a record or a paint's
  * name, a family or language quoted (a `font-family` list of several as a list of them), every
- * other value as its spelling. NUL-terminated. */
-#define LITRYN_PUBLISHING_PROPERTY_SPELLING 1024
-litryn_result
-litryn_publishing_property_spelling(litryn_publishing_property_change,
-                                    char spelling[LITRYN_PUBLISHING_PROPERTY_SPELLING]);
+ * other value as its spelling. Appended to `spelling` whole, however long; a refusal leaves it as
+ * it was. */
+litryn_result litryn_publishing_property_spelling(litryn_publishing_property_change,
+                                                  litryn_spelling *spelling);
 
 /* Checked literal property assignment/reset. Uses existing property validation;
  * family/language are safely quoted, never interpreted as source. Unchanged
@@ -3371,7 +3388,10 @@ typedef struct litryn_publishing_tree_request
 } litryn_publishing_tree_request;
 
 /* The project path the editor gives an image it acquires: stable for its bytes, `.png`, `.jpg`,
- * `.pdf`, `.svg` or `.tif` by its format. */
+ * `.pdf`, `.svg` or `.tif` by its format, `images/` and 16 hexadecimal digits before it. Room
+ * for it, NUL included, is LITRYN_PUBLISHING_RESOURCE_PATH_SIZE: the size of that one spelling,
+ * no bound on any other path. */
+#define LITRYN_PUBLISHING_RESOURCE_PATH_SIZE 28
 void litryn_publishing_resource_path(const unsigned char digest[32],
                                      litryn_publishing_file_format format, char *out, size_t size);
 
@@ -3650,9 +3670,6 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *, const li
                                              char *bytes, size_t capacity,
                                              litryn_source_edit out[3], size_t *count);
 
-/* The longest value of one identity field, in bytes. */
-#define LITRYN_PUBLISHING_IDENTITY_BYTES 1024u
-
 /* Write one field of the document's identity (0 title, 1 author, 2 description, 3 keywords,
  * given as "a, b"), its CMYK profile (4 `cmyk-profile`, a project path ending in .icc or .icm,
  * LANGUAGE §5) or its baseline grid (5 `baseline-grid`, 6 `baseline-grid-start`, LANGUAGE
@@ -3669,12 +3686,13 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *, con
                                                   char *bytes, size_t capacity,
                                                   litryn_source_edit *);
 
-/* Write `\\document(non-printing: [...])`: bit k names document layer k. None removes the field.
- * The document must declare layers. An unchanged set is no edit. */
+/* Write `\\document(non-printing: [...])`: the `count` document layers `layers` names by index,
+ * each once, in any order, spelled bottom first. None removes the field. The document must declare
+ * layers. An unchanged set is no edit. */
 litryn_result litryn_publishing_document_non_printing(const litryn_publishing *,
                                                       const litryn_source *, litryn_source_id,
-                                                      litryn_u64 revision, unsigned layers,
-                                                      char *bytes, size_t capacity,
+                                                      litryn_u64 revision, const size_t *layers,
+                                                      size_t count, char *bytes, size_t capacity,
                                                       litryn_source_edit *);
 
 litryn_result litryn_publishing_owner_decorations(const litryn_publishing *, const litryn_source *,

@@ -6,6 +6,7 @@
 #include "authored_plan_build.h"
 #include "authored_wrapper.h"
 #include "command_names.h"
+#include "held_text.h"
 #include "presentation_value.h"
 #include "source_cursor.h"
 #include "syntax_internal.h"
@@ -6148,9 +6149,9 @@ static litryn_result paragraph_scope_range_create(
     }
     composition_only = element || (!row && !style_option && !value.length && !composition_scope &&
                                    (options || construct.core_form != LITRYN_AUTHORED_CORE_BLOCK));
-    if ((!composition && composition_only) || value.length > 63 ||
-        !litryn_authored_handle_is_valid(body) || value.source_entry ||
-        (value.length && value.start < whole.start) || value.start > whole.start + whole.length ||
+    if ((!composition && composition_only) || !litryn_authored_handle_is_valid(body) ||
+        value.source_entry || (value.length && value.start < whole.start) ||
+        value.start > whole.start + whole.length ||
         (value.length && value.length > whole.start + whole.length - value.start))
     {
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
@@ -9096,10 +9097,10 @@ static bool style_name_valid(const unsigned char *name, size_t length)
     if (dot)
     {
         const size_t first = (size_t)(dot - name);
-        return length <= 63 && litryn_name_valid(name, first, false) &&
+        return litryn_name_valid(name, first, false) &&
                litryn_name_valid(dot + 1, length - first - 1, false);
     }
-    return length <= 63 && litryn_name_valid(name, length, false) &&
+    return litryn_name_valid(name, length, false) &&
            !(length == 4 && (!memcmp(name, "none", 4) || !memcmp(name, "true", 4))) &&
            !(length == 5 && !memcmp(name, "false", 5));
 }
@@ -9115,18 +9116,23 @@ litryn_result litryn_authored_named_style_range_plan(
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    unsigned char opening[80];
-    static const unsigned char prefix[] = "\\format(";
-    memcpy(opening, prefix, sizeof(prefix) - 1);
-    memcpy(opening + sizeof(prefix) - 1, name, length);
-    memcpy(opening + sizeof(prefix) - 1 + length, "){", 2);
-    const litryn_authored_wrapper_facts spelling = {
-        .opening = opening, .opening_length = sizeof(prefix) - 1 + length + 2};
-    /* Named formatting is an explicit inner contribution, not a toggle of the
-     * fixed Strong/Emphasis masks. Batch finalization owns a copy of the spelling. */
-    return format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
-                             LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, out_plan, out_disposition,
-                             out_capability, out_measurement);
+    litryn_spelling opening;
+    litryn_spelling_init(&opening, allocator);
+    litryn_result status = litryn_spelling_add(&opening, "\\format(");
+    status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
+    status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
+    if (status == LITRYN_OK)
+    {
+        const litryn_authored_wrapper_facts spelling = {
+            .opening = (const unsigned char *)opening.bytes, .opening_length = opening.length};
+        /* Named formatting is an explicit inner contribution, not a toggle of the
+         * fixed Strong/Emphasis masks. Batch finalization owns a copy of the spelling. */
+        status = format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
+                                   LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, out_plan,
+                                   out_disposition, out_capability, out_measurement);
+    }
+    litryn_spelling_destroy(&opening);
+    return status;
 }
 
 /* Whether Content `body` holds a paragraph separator among its children. */
@@ -9403,15 +9409,15 @@ static litryn_result style_option_plan(litryn_allocator allocator,
             call = origin;
         }
     }
-    unsigned char opening[96];
     /* `style: ` and `, ` round the name. */
     if (arguments.source_entry || call.source_entry || (!arguments.length && !call.length) ||
-        !length || length > sizeof(opening) - 9)
+        !length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_spelling opening;
+    litryn_spelling_init(&opening, allocator);
     size_t at;
-    size_t used;
     if (arguments.length)
     {
         /* Spaced when the options it goes before are: a colon followed by a space. */
@@ -9429,32 +9435,33 @@ static litryn_result style_option_plan(litryn_allocator allocator,
             spaced = list[i] == ':' && list[i + 1] == ' ';
         }
         static const char spaced_key[] = "style: ", key[] = "style:";
-        const char *k = spaced ? spaced_key : key;
-        const size_t k_length = strlen(k);
-        memcpy(opening, k, k_length);
-        memcpy(opening + k_length, name, length);
-        memcpy(opening + k_length + length, spaced ? ", " : ",", spaced ? 2 : 1);
-        used = k_length + length + (spaced ? 2 : 1);
+        status = litryn_spelling_add(&opening, spaced ? spaced_key : key);
+        status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
+        status = status == LITRYN_OK ? litryn_spelling_add(&opening, spaced ? ", " : ",") : status;
         at = arguments.start + 1;
     }
     else
     {
-        static const char key[] = "(style:";
-        memcpy(opening, key, sizeof(key) - 1);
-        memcpy(opening + sizeof(key) - 1, name, length);
-        opening[sizeof(key) - 1 + length] = ')';
-        used = sizeof(key) + length;
+        status = litryn_spelling_add(&opening, "(style:");
+        status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
+        status = status == LITRYN_OK ? litryn_spelling_add(&opening, ")") : status;
         at = call.start + call.length;
     }
-    const litryn_authored_plan_edit edit = {at, 0, opening, used};
-    return litryn_authored_plan_batch(
-        allocator,
-        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                     r->expected_length},
-        &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
-        r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
-        LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
-        out_disposition, out_capability, out_measurement);
+    if (status == LITRYN_OK)
+    {
+        const litryn_authored_plan_edit edit = {at, 0, (const unsigned char *)opening.bytes,
+                                                opening.length};
+        status = litryn_authored_plan_batch(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
+            r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
+            LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
+            out_disposition, out_capability, out_measurement);
+    }
+    litryn_spelling_destroy(&opening);
+    return status;
 }
 
 litryn_result litryn_authored_paragraph_style_range_plan(
@@ -9503,15 +9510,26 @@ litryn_result litryn_authored_paragraph_style_range_plan(
     if (range->paragraph_style.length)
     {
         const litryn_authored_origin original = range->paragraph_style;
-        unsigned char previous[63];
-        status = litryn_source_copy(r->source, r->expected_revision, original.start,
-                                    original.length, previous);
-        if (status != LITRYN_OK)
+        /* The name written there, however long, against the one asked for. */
+        bool equal = original.length == length;
+        if (equal)
         {
-            return status;
+            litryn_spelling previous;
+            litryn_spelling_init(&previous, allocator);
+            char *bytes = NULL;
+            status = litryn_spelling_extend(&previous, original.length, &bytes);
+            status = status == LITRYN_OK
+                         ? litryn_source_copy(r->source, r->expected_revision, original.start,
+                                              original.length, bytes)
+                         : status;
+            equal = status == LITRYN_OK && !memcmp(bytes, name, length);
+            litryn_spelling_destroy(&previous);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            work.context_bytes_inspected += original.length;
         }
-        work.context_bytes_inspected += original.length;
-        const bool equal = original.length == length && !memcmp(previous, name, length);
         const litryn_authored_plan_edit edit = {.start = original.start,
                                                 .delete_length = original.length,
                                                 .insert = name,
@@ -9557,18 +9575,25 @@ litryn_result litryn_authored_paragraph_style_range_plan(
                 continue;
             }
             /* The style becomes the block's subject, written first without its name. */
-            unsigned char opening[80];
-            memcpy(opening, name, length);
-            opening[length] = ',';
-            const litryn_authored_plan_edit edit = {origin.start + 1, 0, opening, 1 + length};
-            return litryn_authored_plan_batch(
-                allocator,
-                (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                             r->expected_length},
-                &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
-                r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
-                LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
-                out_disposition, out_capability, out_measurement);
+            litryn_spelling opening;
+            litryn_spelling_init(&opening, allocator);
+            status = litryn_spelling_append(&opening, name, length);
+            status = status == LITRYN_OK ? litryn_spelling_add(&opening, ",") : status;
+            if (status == LITRYN_OK)
+            {
+                const litryn_authored_plan_edit edit = {
+                    origin.start + 1, 0, (const unsigned char *)opening.bytes, opening.length};
+                status = litryn_authored_plan_batch(
+                    allocator,
+                    (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                                 r->expected_length},
+                    &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
+                    r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
+                    LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
+                    out_disposition, out_capability, out_measurement);
+            }
+            litryn_spelling_destroy(&opening);
+            return status;
         }
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -9599,12 +9624,6 @@ litryn_result litryn_authored_paragraph_style_range_plan(
         whole.start = inner_start;
         whole.length = inner_end - inner_start;
     }
-    unsigned char opening[84];
-    static const unsigned char prefix[] = "\\block(";
-    const size_t opening_length = sizeof(prefix) - 1 + length + 2;
-    memcpy(opening, prefix, sizeof(prefix) - 1);
-    memcpy(opening + sizeof(prefix) - 1, name, length);
-    memcpy(opening + sizeof(prefix) - 1 + length, "){", 2);
     size_t end;
     bool comment;
     status = paragraph_closer(r, whole.start, whole.start + whole.length, &end, &comment, &work);
@@ -9612,34 +9631,46 @@ litryn_result litryn_authored_paragraph_style_range_plan(
     {
         return status;
     }
+    litryn_spelling opening;
+    litryn_spelling_init(&opening, allocator);
+    status = litryn_spelling_add(&opening, "\\block(");
+    status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
+    status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
     const litryn_authored_plan_edit edits[] = {
-        {.start = whole.start, .insert = opening, .insert_length = opening_length},
+        {.start = whole.start,
+         .insert = (const unsigned char *)opening.bytes,
+         .insert_length = opening.length},
         {.start = end,
          .insert = (const unsigned char *)(comment ? "\n}" : "}"),
          .insert_length = comment ? 2 : 1}};
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-    status = litryn_edit_command_batch_check(r->source, r->syntax, edits, 2, &work, &capability);
-    if (status != LITRYN_OK)
+    status = status == LITRYN_OK ? litryn_edit_command_batch_check(r->source, r->syntax, edits, 2,
+                                                                   &work, &capability)
+                                 : status;
+    size_t post = 0;
+    if (status == LITRYN_OK && capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        return status;
+        status = litryn_edit_unsupported(capability, work, out_plan, out_disposition,
+                                         out_capability, out_measurement);
     }
-    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    else if (status == LITRYN_OK &&
+             !litryn_edit_add_size(r->selection.start, opening.length, &post))
     {
-        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
-                                       out_measurement);
+        status = LITRYN_ERROR_OVERFLOW;
     }
-    size_t post;
-    if (!litryn_edit_add_size(r->selection.start, opening_length, &post))
+    else if (status == LITRYN_OK)
     {
-        return LITRYN_ERROR_OVERFLOW;
+        status = litryn_authored_plan_batch(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            edits, 2, whole.start, end, post, r->selection.length, r->selection.start_affinity,
+            r->selection.end_affinity, LITRYN_AUTHORED_SELECTION_TEXT,
+            LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan, out_disposition, out_capability,
+            out_measurement);
     }
-    return litryn_authored_plan_batch(
-        allocator,
-        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                     r->expected_length},
-        edits, 2, whole.start, end, post, r->selection.length, r->selection.start_affinity,
-        r->selection.end_affinity, LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT,
-        work, out_plan, out_disposition, out_capability, out_measurement);
+    litryn_spelling_destroy(&opening);
+    return status;
 }
 
 litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_format_range *range)

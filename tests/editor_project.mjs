@@ -1132,10 +1132,12 @@ if (!process.argv.includes('--profile-inventory')) {
             fs.link = realLink;
         }
         assert.equal(await fs.readFile(competing, 'utf8'), 'other writer');
-        await assert.rejects(
-            writeOutputFile(path.join(root, 'too-large'), new Uint8Array(16777217)),
-            /output bytes limit/,
-        );
+        // An output of any size: past 16 MiB, written whole.
+        const large = path.join(root, 'large-proof');
+        await writeOutputFile(large, new Uint8Array(16777217).fill(7));
+        const written = await fs.readFile(large);
+        assert(written.length === 16777217 && written.every((b) => b === 7));
+        await fs.unlink(large);
         const imagePath = portable.manifest.assets[0].path;
         await fs.rename(path.join(folder, 'assets'), path.join(root, 'saved-assets'));
         await fs.symlink(outside, path.join(folder, 'assets'));
