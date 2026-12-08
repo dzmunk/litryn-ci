@@ -1,0 +1,54 @@
+-- A publication whose PDF says what it is: headings (its bookmarks), lists, a quotation, a described
+-- figure, links, a footnote read at its mark, words in another language, and furniture and decoration
+-- marked apart, in a reading order the page's stacking does not decide.
+-- Its closing \quote is a block: typed into, deleted in, broken, joined and formatted in place.
+\document(reading-order: [article, sidebar], title: "Tagged publication",
+  author: "Litryn examples", description: "Headings, lists, a quotation, a figure and links",
+  keywords: ["tagged PDF", "reading order"])
+
+
+\style(link, for: \link, color: (r: 20, g: 60, b: 160), underline: true)
+\style(quiet, font-size: 9pt, composer: line)
+\style(turn, break-before: page)
+
+\artwork(running){
+ \frame(head, x: 1in, y: 0.4in, width: 4in, height: 0.4in, text-style: quiet){The tagged publication}
+}
+
+\story(article, through: [one, two]){\block(align: start){
+\heading(opening, level: 1){What a reader is told}
+
+Read on to \link(details){the details on the next page}, or see the
+\link("https://example.org/litryn"){project page, whose words here run on across a wrapped line of this frame}.
+
+\list(kind: numbered){
+\item{A numbered item whose marker is its label.}
+\item{Another, holding a list.
+\list{\item{A nested point.}}}
+}
+
+\figure(fig-gradient){
+\group(width: 2in, height: 1in, fit: contain, alt: "A gradient from dark to light"){\image("resources/gradient.png", sha256: "27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019")}
+\caption{The gradient, described for a reader who cannot see it.}
+}
+
+\block(turn){The next page opens here.}
+
+\heading(details, level: 2){The details}
+
+\ref(fig-gradient) has alternative text\footnote{Written as its picture's alt.}, and
+\ref(opening, show: title) is where this began, \format(language: fr){comme il se doit}.
+
+\quote{A quotation is set in from the text and read as one.}
+}}
+
+\story(sidebar, through: [aside]){A sidebar painted first and read last.}
+
+\page(first, width: 6in, height: 9in, decorations: [running]){
+ \rectangle(width: 6in, height: 0.25in, fill: (r: 228, g: 236, b: 244))
+ \frame(aside, x: 1in, y: 7.5in, width: 4in, height: 1in)
+ \frame(one, x: 1in, y: 1in, width: 4in, height: 6in)
+}
+\page(second, width: 6in, height: 9in, decorations: [running]){
+ \frame(two, x: 1in, y: 1in, width: 4in, height: 6in)
+}

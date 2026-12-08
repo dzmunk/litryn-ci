@@ -1,0 +1,236 @@
+#ifndef LITRYN_GLYPH_GEOMETRY_H
+#define LITRYN_GLYPH_GEOMETRY_H
+#include "pagination.h"
+
+/* Private immutable page-local Q31.32-inch geometry: +x right, +y down.
+ * No drawing, clipping, ink bounds, resource tokens or policy callbacks. */
+typedef struct litryn_glyph_geometry_line litryn_glyph_geometry_line;
+typedef struct litryn_glyph_geometry_page litryn_glyph_geometry_page;
+/* Called for each page once its lines are placed, before its clusters: the page record has its
+ * lines and cluster counts, and the lines all but their glyphs. Naming a page of an earlier
+ * result whose records are equal to this one's (previous_lines, its lines) leaves this page's
+ * clusters and glyphs unwritten: its lines take their glyph counts from previous_lines, and the
+ * caller writes the records (litryn_glyph_geometry_view.reused). SIZE_MAX builds the page. */
+typedef litryn_result (*litryn_glyph_geometry_reuse_fn)(
+    void *user, size_t page, const litryn_glyph_geometry_page *, const litryn_glyph_geometry_line *,
+    size_t *previous_page, const litryn_glyph_geometry_line **previous_lines);
+/* Called, after the page's, for each line of a page that named no earlier page: naming a line of
+ * an earlier result whose records equal this one's once translated (by the difference of their
+ * baselines and of their inline origins) leaves the line's clusters and glyphs unwritten; it takes
+ * its glyph count from that line, and the caller writes the records
+ * (litryn_glyph_geometry_view.reused_lines). SIZE_MAX builds the line. */
+typedef litryn_result (*litryn_glyph_geometry_line_reuse_fn)(
+    void *user, size_t line, const litryn_glyph_geometry_line *, size_t *previous_line,
+    const litryn_glyph_geometry_line **previous);
+
+typedef struct litryn_glyph_geometry_request
+{
+    const litryn_pagination_result *pagination;
+    bool logical_start; /* Opt-in: use native Paragraph base direction. */
+    /* Alternative to uniform pagination; every attempted width must match. */
+    const litryn_publishing_flow_result *flow;
+    /* Optional per-input-paragraph start indents and hanging marker ends. Lines keep
+     * their narrowed measure; only their inline origin moves. Start edge is left for
+     * left-to-right paragraphs; right-to-left lines end at the narrowed measure. */
+    const litryn_layout_unit *indents, *hanging_ends;
+    size_t indent_count;
+    /* Optional with indents, two per input paragraph: the left and right insets its indent
+     * holds. A left-to-right line moves by its indent less the right inset, a right-to-left one
+     * by the left inset, a hanging marker by the left inset too. NULL: none. */
+    const litryn_layout_unit *insets;
+    /* Optional with indents, two per input paragraph (LANGUAGE §4): its first line's indent,
+     * signed, which narrows that line and moves a left-to-right one's start, and its end indent,
+     * which its indent holds and which moves a right-to-left paragraph's lines. NULL: none. */
+    const litryn_layout_unit *line_indents;
+    /* Optional per-input-paragraph placement of unjustified lines: 0 start, 1 center, 2 end. */
+    const unsigned char *placements;
+    size_t placement_count;
+    /* Optional per-input-paragraph drop caps (LANGUAGE §4, litryn_paragraph_flow.cap_lines),
+     * left-to-right only: a cap's lines after its first are narrowed by its width and start
+     * after it; its glyphs stand at its first line's start edge whatever the placement, on the
+     * baseline its lines less one pitch below. */
+    const unsigned char *cap_lines;
+    const litryn_layout_unit *cap_widths, *cap_pitches;
+    size_t cap_count;
+    /* Optional per-input-paragraph table cells (LANGUAGE §8, litryn_publishing_flow_plan.cells):
+     * a row's cells stand side by side, each opening at its row's top. NULL: none. */
+    const unsigned char *cells;
+    /* Optional with cells: per input paragraph, the rows its cell spans past one (zero: one). Its
+     * lines stand beside the rows it spans: the rows after them start below its lines. */
+    const unsigned *row_spans;
+    /* Optional with cells, both or none: per input paragraph its cell's quarter turns
+     * counter-clockwise (`rotation`, LANGUAGE §8; zero: none), and two per input paragraph,
+     * the start and end of its cell's content from its column's left. A turned cell's lines are
+     * placed unturned; then the block they make, from its first line's start to its last line's
+     * end and between those edges, is turned half about its centre: each glyph's origin (x, y)
+     * stands at (start + end - x, top + bottom - y), turned to (-1, 0). A quarter-turned cell's
+     * lines are measured at cell_measures (its block is that long), stacked from its first line's
+     * top t: with u = x - start and v = y - t, a glyph a quarter turn counter-clockwise stands at
+     * (start + v, t + measure - u), turned to (0, -1), its first line at the cell's left; three
+     * quarters, at (end - v, t + u), turned to (0, 1), its first line at the right. Its lines are
+     * turned (litryn_glyph_geometry_line.turned) and carry that measure (turn_measure). */
+    const unsigned char *cell_turns;
+    const litryn_layout_unit *cell_edges;
+    const litryn_layout_unit *cell_measures; /* With cell_turns; zero but for quarter turns. */
+    /* Optional, per input paragraph: nonzero for an object at its column's top or bottom
+     * (litryn_publishing_flow_plan.anchors), moved there by the flow, which checks its place: its
+     * lines stand out of their order, and every other line of its column still runs down in
+     * order. NULL: none. */
+    const unsigned char *anchors;
+    /* Optional, two per input paragraph: how far right and down its lines stand from where the
+     * flow placed them, which it placed as without it (a figure's caption moved with its picture
+     * by the figure's `x` and `y`, LANGUAGE §5); its lines' blocks, baselines, origins, glyphs
+     * and carets all move. NULL: none. */
+    const litryn_layout_unit *nudges;
+    litryn_glyph_geometry_reuse_fn reuse;           /* Optional. */
+    litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
+    void *reuse_user;
+} litryn_glyph_geometry_request;
+
+struct litryn_glyph_geometry_page
+{
+    size_t input_page, first_line, line_count, first_cluster, cluster_count, first_glyph,
+        glyph_count;
+    litryn_layout_unit block_extent;
+    bool blank, overfull;
+};
+
+struct litryn_glyph_geometry_line
+{
+    size_t input_line, composition_line, page, paragraph;
+    size_t logical_start, logical_length; /* Exact composed interval, including empty hard lines. */
+    litryn_layout_unit block_start, baseline, block_end;
+    litryn_layout_unit logical_inline_advance, optical_inline_advance;
+    litryn_layout_unit inline_origin; /* Positional; advances remain origin-independent. */
+    litryn_layout_unit left_protrusion, right_protrusion;
+    size_t first_cluster, cluster_count, first_glyph, glyph_count;
+    /* Set on a path frame's line, bent onto the path, and on a turned
+     * table cell's line (litryn_glyph_geometry_request.cell_turns): its glyphs stand turned
+     * (litryn_glyph_geometry_view.turns); its clusters' intervals and its block extents stay
+     * those of the line unturned, which no caret or region may read. */
+    bool turned;
+    /* A quarter-turned table cell's line: its cell's measure (litryn_glyph_geometry_request
+     * .cell_measures), the length of the block its lines turn in; zero on every other line. */
+    litryn_layout_unit turn_measure;
+    /* Its paragraph's base direction is right to left: its start edge is the right one. */
+    bool right_to_left;
+    /* How far right and down it stands from the place the flow gave it
+     * (litryn_glyph_geometry_request.nudges), already in its origin, block and baseline: its
+     * place in its column is those less this. Zero unless nudged. */
+    litryn_layout_unit nudge[2];
+};
+
+/* Cluster, glyph, page and line indexes are 32-bit, a representation width like the
+ * composition's (LITRYN_LINE_COMPOSE_NONE): geometry refuses with LITRYN_ERROR_LIMIT past it.
+ * Positions stay full width. */
+typedef struct litryn_glyph_geometry_cluster
+{
+    /* tracking_delta is justification's residual letter spacing; fixed_tracking the authored
+     * `tracking` (LANGUAGE §6), after the glyphs of a left-to-right cluster and before those of
+     * a right-to-left one, zero for its line's last tracked cluster. desired_word_space is a word
+     * space's desired word spacing, after its glyphs, and desired_letter_spacing the desired letter
+     * spacing it takes with the next cluster, placed as fixed_tracking is (litryn_desired_cluster).
+     * Each is its own term. math_glue_delta is what inline maths' spaces in the cluster take in a
+     * justified line (LANGUAGE "Maths"), its glyphs moved by litryn_math_glue_shift. */
+    litryn_layout_unit inline_start, shape_advance, word_space_delta, tracking_delta,
+        fixed_tracking, desired_word_space, desired_letter_spacing, inline_end;
+    litryn_u32 source_cluster, page, line, visual_ordinal, first_glyph, glyph_count;
+    bool suppressed, display_empty;
+    litryn_layout_unit math_glue_delta;
+} litryn_glyph_geometry_cluster;
+
+typedef struct litryn_glyph_geometry_glyph
+{
+    litryn_typesetting_face face;
+    litryn_layout_unit inline_origin, block_origin, inline_advance, block_advance;
+    litryn_u64 horizontal_scale_numerator, horizontal_scale_denominator;
+    litryn_u32 source_glyph, source_cluster, page, line, cluster, glyph;
+} litryn_glyph_geometry_glyph;
+
+typedef struct litryn_glyph_geometry_work
+{
+    size_t pages, lines, visual_clusters, effective_clusters, suppressed_clusters,
+        empty_display_clusters;
+    size_t measurement_fragments, expanded_fragments, glyphs, suppressed_glyphs;
+    size_t spacing_adjustments, expansion_adjustments, tracking_adjustments, backtracking_clusters;
+    size_t reused_pages, reused_lines;
+    size_t peak_clusters_per_line, peak_glyphs_per_line;
+} litryn_glyph_geometry_work;
+typedef struct litryn_glyph_geometry_result litryn_glyph_geometry_result;
+
+typedef struct litryn_glyph_geometry_report
+{
+    litryn_glyph_geometry_result *result;
+    litryn_glyph_geometry_work work;
+} litryn_glyph_geometry_report;
+
+/* How a turned glyph stands: `axes` are the images (a, b) of its inline
+ * axis and (c, d) of its block axis, Q31.32: a rotation (t, n) on a path's rainbow and in a turned
+ * table cell, another frame for a path's other effects (litryn_publishing_path_effect); `anchor`
+ * is a point of its line unturned, its cluster's advance midpoint (its start plus half its
+ * advance, truncated toward zero) on the line's anchor line, and `place` where that point stands.
+ * Every point (x, y) of its cluster, unturned, stands at place + litryn_turn_apply(axes,
+ * x - anchor x, y - anchor y): its glyphs' origins exactly, and its caret edges and cell
+ * (OUTPUT, turned cells). All zero for an upright glyph; a stair's axes are the
+ * identity. */
+typedef struct litryn_glyph_turn
+{
+    litryn_layout_unit axes[4], place[2], anchor[2];
+} litryn_glyph_turn;
+
+typedef struct litryn_glyph_geometry_view
+{
+    const litryn_pagination_result *pagination;
+    const litryn_publishing_flow_result *flow;
+    const litryn_block_layout_result *layout; /* Borrowed common lower owner. */
+    const litryn_glyph_geometry_page *pages;
+    size_t page_count;
+    const litryn_glyph_geometry_line *lines;
+    size_t line_count;
+    const litryn_glyph_geometry_cluster *clusters;
+    size_t cluster_count;
+    const litryn_glyph_geometry_glyph *glyphs;
+    size_t glyph_count;
+    /* With a reuse callback, per page: the earlier page it named, or SIZE_MAX. Such a page's
+     * clusters and glyphs are unwritten. NULL without one. */
+    const size_t *reused;
+    /* With a line reuse callback, per line: the earlier line it named, or SIZE_MAX (always on a
+     * page that named an earlier page). Such a line's clusters and glyphs are unwritten. */
+    const size_t *reused_lines;
+    /* With a turned line (litryn_glyph_geometry_line.turned), one per glyph (litryn_glyph_turn),
+     * zero for an upright glyph; NULL when no line is turned. A turned glyph's origin is already
+     * where it stands. */
+    const litryn_glyph_turn *turns;
+} litryn_glyph_geometry_view;
+
+/* Borrows the complete pagination chain. Owns pre-sized geometry only; temporary
+ * cluster indexes are released before publication. All failures preserve report.
+ * Suppressed clusters retain provenance but emit no glyphs. Exact cumulative
+ * fragment transforms preserve rounding; additive deltas are never scaled.
+ * Exactly one of pagination/flow is required. Flow emits its placed prefix in
+ * authored page order, then frame z/ID and column order; composition identities
+ * remain source-order identities. Overset emits no geometry. Coordinates already
+ * include frame translation. Destroy before the selected placement owner.
+ * No callback or lower-result mutation occurs. */
+litryn_result litryn_glyph_geometry_build(litryn_allocator, const litryn_glyph_geometry_request *,
+                                          litryn_glyph_geometry_report *);
+void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *);
+litryn_result litryn_glyph_geometry_get(const litryn_glyph_geometry_result *,
+                                        litryn_glyph_geometry_view *);
+/* A path frame's line's paragraph box: an outline `in` (MOVE,
+ * LINE, CUBIC and CLOSE segments) drawn on the line unbent, bent onto its path as the line's glyphs
+ * are (`bend`), appended to `out` (of litryn_path_segment). A point (x, y) stands at P + axes(0,
+ * y - anchor): P the path's place at path-start + (x - left) (path-end - (x - left) read backwards,
+ * before its start or past its end its first or last chord followed on), axes those the path's
+ * effect gives there, `anchor` the line's anchor line; so a cluster's midpoint stands where its
+ * glyphs' anchor does. At a vertex between two chords a point stands at the mean, toward negative
+ * infinity, of its images by the chord either side (litryn_turn_mean), so the bent outline neither
+ * gaps nor overlaps there; a straight segment is cut at every vertex it crosses, the point there
+ * on the segment (truncated toward zero) and so placed. A curve's points are each placed: exact
+ * while the curve lies along one chord. */
+litryn_result litryn_glyph_geometry_path_outline(const litryn_publishing_path *path,
+                                                 const litryn_path_chord *chords, size_t count,
+                                                 int64_t left, int64_t anchor,
+                                                 const litryn_path_segment *in, size_t in_count,
+                                                 litryn_vector *out);
+#endif

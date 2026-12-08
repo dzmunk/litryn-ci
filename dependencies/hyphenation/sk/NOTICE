@@ -1,0 +1,9 @@
+Hyphenation patterns for Slovak (sk), version 2.0 1992-04-24.
+Copyright (C) 1992 Jana Chlebíková
+Authors: Jana Chlebíková.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-sk.tex is the original source, and upstream/hyph-sk.pat.txt and upstream/hyph-sk.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/sk.hyph is generated from hyph-sk.pat.txt and hyph-sk.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: MIT; see LICENSE.

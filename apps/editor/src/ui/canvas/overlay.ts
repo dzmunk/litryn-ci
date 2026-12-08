@@ -1,0 +1,198 @@
+// The canvas overlay on the page frame: temporary SVG controls drawn over the current
+// publication's pages for the active tool (handles, guides, a drawing surface or the Crop tool),
+// and the gesture under way. It owns nothing else: the native graph stays read-only, and the
+// session's checked command owns all source and history work.
+import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
+import { say } from '../../messages/say';
+import { installCrop } from './crop_tool';
+import { installDrawTool } from './draw_tool';
+import { baselineGridLayers, frameGuides, inchRulers } from './guides';
+import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
+import { installHandles } from './object_handles';
+import { svgFactory } from './svg';
+
+export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
+
+const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
+const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
+    !!a && IDENTITY.every((field) => a[field] === b[field]);
+const selecting = (context: CanvasContext) =>
+    !context.guidesOnly && (!context.tool || context.tool === 'select');
+
+class CanvasOverlay {
+    private installed: CanvasContext | null = null;
+    private lifetime: AbortController | null = null;
+    private layers: SVGGElement[] = [];
+    private documentId = '';
+    private shape = '';
+    private ordinals = '';
+    private readonly gestures: Gestures;
+
+    constructor(private readonly ports: CanvasPorts) {
+        this.gestures = {
+            drag: null,
+            crop: null,
+            waiting: null,
+            selected: '',
+            focusFrame: '',
+            starts: new Map(),
+            release: (message) => this.release(message),
+        };
+    }
+
+    /** Draws the controls for `context`, or with null retires them. A refresh (`keepPaint`)
+     * keeps inert handles while a query runs; `mode` is the tool and view it keeps them for. */
+    sync(
+        context: CanvasContext | null,
+        keepPaint = false,
+        mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>,
+    ) {
+        if (!context) return this.retire(keepPaint, mode);
+        // A preview retired and installed again under the same publication may have dropped
+        // the layers: then they are drawn again.
+        const installed = this.installed;
+        if (same(installed, context) && this.layers.every((layer) => layer.isConnected)) {
+            if (selecting(installed!)) this.take(installed!);
+            return;
+        }
+        this.clear();
+        this.forget(context);
+        this.install(context);
+    }
+
+    /** A press waiting on its object or a drag under way: a session read now would end it. */
+    gesturing() {
+        return !!this.gestures.drag || !!this.gestures.waiting;
+    }
+
+    // Keep inert handles through publication refresh. Event handlers recheck the context;
+    // retained outlines never authorize an object edit. A tool change is not a refresh:
+    // unchanged pages keep their SVG nodes, so stale handles must be removed explicitly. The
+    // press itself can start a short query (focus left the text), which must not cancel a
+    // gesture that has not moved.
+    private retire(keepPaint: boolean, mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>) {
+        const { installed } = this;
+        const drag = this.gestures.drag;
+        if (
+            keepPaint &&
+            installed &&
+            (!drag || (!drag.dx && !drag.dy)) &&
+            (!mode || (mode.tool === installed.tool && mode.guidesOnly === installed.guidesOnly))
+        )
+            return;
+        this.release(say('canvas.select-again'));
+        this.clear();
+    }
+
+    // A new document forgets the selection. An object with no id is `#N` of one revision: after
+    // the tree changes shape, N may be another object, so that choice is dropped; an id-less
+    // frame's `@frameN` likewise, once an id-less one is written before it.
+    private forget(context: CanvasContext) {
+        const g = this.gestures;
+        if (this.documentId !== context.document) {
+            g.selected = g.focusFrame = '';
+            this.documentId = context.document;
+        }
+        const shape = treeShape(context.graph);
+        if (
+            shape !== this.shape ||
+            (g.selected.startsWith('#') && context.selected !== g.selected)
+        ) {
+            if (g.selected.startsWith('#')) g.selected = '';
+            if (g.focusFrame.startsWith('#')) g.focusFrame = '';
+            this.shape = shape;
+        }
+        const numbered = ordinalShape(context.graph);
+        if (
+            numbered !== this.ordinals ||
+            (ordinalKey(g.selected) && context.selected !== g.selected)
+        ) {
+            if (ordinalKey(g.selected)) g.selected = '';
+            if (ordinalKey(g.focusFrame)) g.focusFrame = '';
+            this.ordinals = numbered;
+        }
+    }
+
+    private install(context: CanvasContext) {
+        this.installed = context;
+        // Another tool the person chose ends a waiting press without a word.
+        if (!selecting(context)) this.release();
+        this.lifetime = new AbortController();
+        const inst: Installation = {
+            context,
+            pages: [...context.root.querySelectorAll<SVGSVGElement>('svg.page')],
+            signal: this.lifetime.signal,
+            svg: svgFactory(context.root),
+            ports: this.ports,
+            report: (message) => this.ports.report(message, context),
+            current: () => same(this.ports.context(), context),
+            add: (layer) => this.layers.push(layer),
+        };
+        if (context.gridLines)
+            this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
+        if (context.guidesOnly) return frameGuides(inst);
+        if (context.tool === 'crop') return installCrop(inst, this.gestures);
+        if (context.tool && context.tool !== 'select') return installDrawTool(inst);
+        const groups = installHandles(inst, this.gestures);
+        if (!groups) {
+            this.clear();
+            inst.report(say('editor.still-updating'));
+            return;
+        }
+        inchRulers(inst);
+        const host = context.root.defaultView?.frameElement;
+        const focus = this.gestures.focusFrame;
+        if (focus && host && host.ownerDocument.activeElement === host)
+            groups.get(focus)?.focus({ preventScroll: true });
+        this.gestures.focusFrame = '';
+        this.take(context);
+    }
+
+    private clear() {
+        const { installed, gestures } = this;
+        if ((gestures.drag || gestures.crop) && installed)
+            this.ports.report(say('editor.changed-meanwhile'), installed);
+        gestures.drag = gestures.crop = null;
+        this.lifetime?.abort();
+        this.lifetime = null;
+        for (const layer of this.layers) layer.remove();
+        this.layers = [];
+        gestures.starts = new Map();
+        this.installed = null;
+    }
+
+    private release(message = '') {
+        const press = this.gestures.waiting;
+        if (!press) return;
+        this.gestures.waiting = null;
+        clearTimeout(press.timer);
+        press.restore();
+        if (message) this.ports.report(message, press.context);
+    }
+
+    // A press that waited is taken by `context`, the current installation of the select tool,
+    // once it is still current after the sync that made it so (a fresh installation, or the same
+    // one current again after a query ended).
+    private take(context: CanvasContext) {
+        const press = this.gestures.waiting;
+        if (!press) return;
+        queueMicrotask(() => {
+            if (this.gestures.waiting !== press || this.installed !== context) return;
+            if (!same(this.ports.context(), context)) return;
+            this.release();
+            if (press.document !== context.document) return;
+            const reshaped =
+                (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
+                (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
+            const start = reshaped ? undefined : this.gestures.starts.get(press.key);
+            if (start) start(press);
+            else this.ports.report(say('canvas.select-again'), context);
+        });
+    }
+}
+
+/** The canvas overlay of the page frame; `sync` follows the session's publication and tool. */
+export function createCanvasOverlay(ports: CanvasPorts) {
+    const overlay = new CanvasOverlay(ports);
+    return { sync: overlay.sync.bind(overlay), gesturing: overlay.gesturing.bind(overlay) };
+}

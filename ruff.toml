@@ -1,0 +1,3 @@
+# Python formatting for project tools and tests: `ruff format` with these settings.
+line-length = 100
+extend-exclude = ["dependencies", "apps/editor/node_modules"]
