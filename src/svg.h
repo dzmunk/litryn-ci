@@ -97,21 +97,24 @@ typedef enum litryn_svg_skip_ink
 /* Most items a placed SVG's drawing holds: each shape's fill and stroke, and each scope. */
 #define LITRYN_SVG_ITEMS 4096u
 
-#define LITRYN_SVG_STOPS 8u
-#define LITRYN_SVG_DASHES 8u
+/* A gradient's stop: its colour at an exact fraction of the way along. */
+typedef struct litryn_svg_stop
+{
+    unsigned char rgb[3];
+    uint64_t at_numerator, at_denominator;
+} litryn_svg_stop;
 
 /* A gradient in its shape's user units: a linear one from (geometry[0], geometry[1]) to
  * (geometry[2], geometry[3]); a radial one the unit circle's image under the map
  * (geometry[2], geometry[3], geometry[4], geometry[5], geometry[0], geometry[1]), (x, y) to
  * (g2 x + g4 y + g0, g3 x + g5 y + g1): an ellipse about (g0, g1), and a circle of radius r
- * written (r, 0, 0, r); padded beyond. Stops at exact fractions, never decreasing. */
+ * written (r, 0, 0, r); padded beyond. Its stops are `count` of the drawing's `stops` from
+ * `first`, never decreasing. */
 typedef struct litryn_svg_gradient
 {
-    unsigned count; /* Two to eight; zero for none. */
+    size_t first, count; /* Two or more; zero for none. */
     bool radial;
     int64_t geometry[6]; /* Q31.32 user units; a linear one's last two zero. */
-    unsigned char rgb[LITRYN_SVG_STOPS][3];
-    uint64_t at_numerator[LITRYN_SVG_STOPS], at_denominator[LITRYN_SVG_STOPS];
 } litryn_svg_gradient;
 
 /* A gradient fill as read before it is placed onto its object (SVG 1.1 §13.2): its stops
@@ -127,16 +130,16 @@ typedef struct litryn_svg_box_gradient
     double transform[6], geometry[4];
 } litryn_svg_box_gradient;
 
-/* Places `g` onto `box` (left, top, right, bottom in the object's user units; unread for user
- * units): *out with explicit geometry in user units, or `out->count` zero and `rgb` its one colour
- * (a single stop, or a linear one of no length: its last stop's), or *none (no stops, or a box of
- * no area under box units, a map with no area). A radial one under a map that keeps no circle is
- * the ellipse that map makes of it (the gradient's geometry is in the space its gradientTransform
- * and box units map); one of radius zero is its last stop's colour (SVG 1.1 §13.2.3). False with
- * *why (BOUND: geometry past Q31.32). */
-bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const double box[4],
-                               litryn_svg_gradient *out, unsigned char rgb[3], bool *none,
-                               litryn_svg_refusal *why);
+/* Places `g`, its stops read from `stops`, onto `box` (left, top, right, bottom in the object's
+ * user units; unread for user units): *out with explicit geometry in user units, or `out->count`
+ * zero and `rgb` its one colour (a single stop, or a linear one of no length: its last stop's), or
+ * *none (no stops, or a box of no area under box units, a map with no area). A radial one under a
+ * map that keeps no circle is the ellipse that map makes of it (the gradient's geometry is in the
+ * space its gradientTransform and box units map); one of radius zero is its last stop's colour
+ * (SVG 1.1 §13.2.3). False with *why (BOUND: geometry past Q31.32). */
+bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_svg_stop *stops,
+                               const double box[4], litryn_svg_gradient *out, unsigned char rgb[3],
+                               bool *none, litryn_svg_refusal *why);
 
 typedef struct litryn_svg_item
 {
@@ -154,11 +157,11 @@ typedef struct litryn_svg_item
     unsigned char rgb[3];
     litryn_svg_gradient gradient; /* FILL only; count zero for a colour. */
     /* STROKE: width, the miter limit (Q31.32; 4 is SVG's default), caps and joins as PDF numbers
-     * them (butt, round, square; miter, round, bevel) and dashes (an even count). */
+     * them (butt, round, square; miter, round, bevel) and dashes: an even count of the drawing's
+     * `dashes` from dash_first. */
     int64_t width, miter;
     unsigned char cap, join;
-    unsigned dash_count;
-    int64_t dash[2 * LITRYN_SVG_DASHES];
+    size_t dash_first, dash_count;
     /* TEXT_RUN: a `text`'s or a `tspan`'s characters, which its document sets in one line, filled
      * with rgb: text_length bytes of UTF-8 from text_first of the drawing's `text`, white space
      * collapsed as SVG's default xml:space has it (tab, line feed and carriage return are spaces;
@@ -274,6 +277,10 @@ typedef struct litryn_svg_drawing
     size_t fit_count;
     const litryn_svg_box_gradient *gradients; /* Its texts' box gradients. */
     size_t gradient_count;
+    const litryn_svg_stop *stops; /* Its gradients' stops. */
+    size_t stop_count;
+    const int64_t *dashes; /* Its strokes' dash lengths, Q31.32 user units. */
+    size_t dash_count;
     /* The TEXT_RUN items read, kept or not, and the first one's element (SIZE_MAX for none). */
     size_t text_runs, text_at;
     size_t peak_bytes;
@@ -286,8 +293,10 @@ typedef struct litryn_svg_drawing
     litryn_svg_text_path *owned_paths;
     litryn_svg_fit *owned_fits;
     litryn_svg_box_gradient *owned_gradients;
+    litryn_svg_stop *owned_stops;
+    int64_t *owned_dashes;
     size_t item_capacity, segment_capacity, text_capacity, place_capacity, path_capacity,
-        fit_capacity, gradient_capacity;
+        fit_capacity, gradient_capacity, stop_capacity, dash_capacity;
 } litryn_svg_drawing;
 
 /* Whether bytes may be SVG: after an optional UTF-8 byte order mark and whitespace, `<`. No PNG,

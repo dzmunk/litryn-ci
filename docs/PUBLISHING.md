@@ -92,7 +92,7 @@ identity, and library edits reach dependents at their next prepare, with no revi
 or Undo in the document. A library's artwork is used as the document's own are, its inputs given in
 the document's names and its body read in the library's. Composition settings, `composer:`
 included, resolve field by field by [LANGUAGE's resolution](LANGUAGE.md#resolution). A style's
-chain is bounded at 16 levels (`LITRYN_PUBLISHING_STYLE_DEPTH`); cycles and dangling bases refuse.
+chain is of any length; cycles and dangling bases refuse.
 
 **Books.** `\include` stands for the file's root declarations in order
 ([LANGUAGE](LANGUAGE.md#books-included-files)). The model stays one graph, one page sequence and one
@@ -207,7 +207,9 @@ checks it uses exactly those. Regions are consumed monotonically under keep, wid
 rules; no search repeats with one more guessed frame. Sizing starts from the current occurrences plus a
 quarter (at least sixteen) and, while a paginate fills its capacity and is still overset, at least
 doubles it (more when its placed lines' rate implies more, an eighth spare), reusing the last pass's
-plans, each pass composing the whole text. A pass placing no more lines than the one before stops growth
+plans, each pass composing the whole text on one capacity graph built for it. The first capacity is
+known from the counts (a graph has at most two pages a declared page and one an occurrence); only a
+graph that could near the 32-bit page numbers' end is built first to count its pages. A pass placing no more lines than the one before stops growth
 (3091). Under a binding, written pages are placed where the last pass found them and composition repeats,
 at most once more than there are written pages, until their sides settle. Each prepare reports
 `ready`, `unplaceable` (a line fits no region; the rest is overset) or `limit` (more pages than a 32-bit page number counts), with
@@ -403,13 +405,15 @@ is 3053. Layers and the canvas do not move or resize such a leaf.
 
 ### Layers
 
-`\document(layers:, default-layer:)` (LANGUAGE §7): a nested `layer:`, an undeclared name, layers
-without a default, or children out of the declared order is problem 3054. Each page paints layer by
-layer, in each its decorations then its own content or its paginate's text (default layer unless
-`\paginate(layer:)` says otherwise); a decoration paints each top-level child of its artwork in that
-child's layer, one row per layer reached (`[mix/notes]`); a use (`\name(layer: …)`) paints whole in its
-layer. Document layers in Layers lists each layer's top-level objects and pages; its Hide and Lock act
-on every page as workspace state.
+`\document(layers:, default-layer:)` (LANGUAGE §7) declares any number of layers, each name once: a
+nested `layer:`, an undeclared or repeated name, layers without a default, or children out of the
+declared order is problem 3054. A name is found among the layers sorted by name, and a page visits
+only the layers its content paints on, so many layers cost what their content does. Each page paints
+layer by layer, in each its decorations then its own content or its paginate's text (default layer
+unless `\paginate(layer:)` says otherwise); a decoration paints each top-level child of its artwork
+in that child's layer, one row per layer reached (`[mix/notes]`); a use (`\name(layer: …)`) paints
+whole in its layer. Document layers in Layers lists each layer's top-level objects and pages; its
+Hide and Lock act on every page as workspace state.
 
 **Non-printing layers.** `non-printing:` names declared layers, once each (else 3054, also without
 `layers:`); there is no other output switch. It applies to a page's top-level child on such a layer, a decoration painting there and a paginate whose `layer:` is
@@ -1059,8 +1063,8 @@ constraint.
 - **Colours** (each its ink and the sRGB previewing it, [OUTPUT](OUTPUT.md#print-colour)): sRGB
   channels whole numbers 0 to 255; CMYK in the document's `cmyk-profile` (device CMYK without) and
   `(gray: p)`, each share 0% to 100% in whole hundredths, a finer one refused rather than rounded;
-  Lab under D50, L 0 to 100, a and b −128 to 127, in whole hundredths; a spot ink, its name 1 to 63
-  bytes of UTF-8 without NUL, neither `All` nor `None`, its CMYK fallback required, each name once in
+  Lab under D50, L 0 to 100, a and b −128 to 127, in whole hundredths; a spot ink, its name 1 to 127
+  bytes of UTF-8 without NUL (PDF's limit for the name its separation is written as), neither `All` nor `None`, its CMYK fallback required, each name once in
   the document (another fallback refused where read; across libraries 3195 at the `\use`); the
   built-in `black` (K100), `white`, `paper` and `registration`, names no `\let` takes.
   `\tint(colour, amount:)` takes that share of the ink: each channel of grey and CMYK, a spot's or
@@ -1629,8 +1633,8 @@ Enlarged translucent-image resampling, commercial print and tagged output keep t
   costs without it. List items and indented paragraphs use their composer at their own measure; a
   marker is one line.
 - **Page tree.** 15 levels of group with a leaf as the 16th; a drawn outline's 4,096 segments within
-  ±4096in; a boolean's 16 operands at depth 8; a style chain's 16 levels; PDF forms 64 deep at PDF
-  export; the effect raster's arithmetic (3133).
+  ±4096in; a boolean's 16 operands at depth 8; PDF forms 64 deep at PDF export; the effect raster's
+  arithmetic (3133).
 - **Not implemented**, each refused where written: a boxed block in a boxed block or a quarter-turned
   cell; the anchored-object and wrap combinations under [Objects in text](#objects-in-text); a list in
   a turned cell and the turned-cell cases of [Tables](#tables); a story read partly on non-printing

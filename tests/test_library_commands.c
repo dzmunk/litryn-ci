@@ -87,7 +87,7 @@ static bool refusal_kind(const char *source, const char *library, bool trust,
         named = view.uses[report.document.library - 1].library;
     }
     CHECK(!strcmp(named, library_name));
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     /* Located at the document's \\use, never at offsets in the library's own bytes. */
     if (library_name[0])
     {
@@ -1089,7 +1089,7 @@ static bool library_object_properties(void)
               w->gap.v[0].absolute.denominator == 4);
         w = litryn_publishing_shape_wrap(&v, &v.graphics[5]);
         CHECK(w->kind == 1 && !w->binding.length && w->gap_binding.length);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
     }
     CHECK(open_session(written, library, &other, &b, false) == LITRYN_OK);
     CHECK(facts_of(a, &x));
@@ -1188,6 +1188,7 @@ static bool library_object_properties(void)
                     (int)graph.outcome, (int)graph.hint, graph.origin.start, graph.origin.length);
             return false;
         }
+        litryn_publishing_report_destroy(&graph);
         litryn_editor_session_destroy(a);
     }
     {
@@ -1197,6 +1198,7 @@ static bool library_object_properties(void)
                                &memory, &a, &graph));
         CHECK(graph.outcome == LITRYN_PUBLISHING_DEPENDENCY &&
               graph.dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_LIBRARY);
+        litryn_publishing_report_destroy(&graph);
         litryn_editor_session_destroy(a);
     }
 
@@ -1243,7 +1245,7 @@ static bool library_object_properties(void)
                 CHECK(v.warnings[k].kind != LITRYN_PUBLISHING_WARNING_STYLE_PROPERTY);
             }
         }
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         litryn_editor_session_destroy(a);
     }
     CHECK(!memory.live_count && !memory.metadata_error && !other.live_count &&
@@ -1479,7 +1481,7 @@ static bool lua_values_in_options(void)
         CHECK(!ready ||
               (view.warning_count == 1 &&
                view.warnings[0].kind == LITRYN_PUBLISHING_WARNING_NEEDS_TRUST) == !cases[i].trust);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         litryn_editor_session_destroy(s);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
@@ -1838,6 +1840,19 @@ static bool declared_languages_are_read(void)
           receipt.status == LITRYN_OK && receipt.update.committed);
     CHECK(litryn_editor_session_languages(s, &again) == LITRYN_OK);
     CHECK(again.length == tags.length && has_tag(&again, "fi") && !has_tag(&again, "sv"));
+    /* A tag of any length is read whole: 438 bytes, past the line it starts on. */
+#define EIGHT "abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-"
+    static const char tag[] = "fi-x-" EIGHT EIGHT EIGHT EIGHT EIGHT EIGHT "z";
+#undef EIGHT
+    const litryn_editor_source_change longer = {at, at + 2, tag, sizeof(tag) - 1};
+    edit.sequence = 2;
+    edit.revision = litryn_editor_session_state(s).revision;
+    edit.changes = &longer;
+    CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_languages(s, &again) == LITRYN_OK);
+    CHECK(has_tag(&again, tag) && !has_tag(&again, "fi") &&
+          again.length == tags.length - 3 + sizeof(tag));
     litryn_vector_destroy(&again);
     /* A failure anywhere in a first reading leaves no tags, and the next reading is whole. */
     for (size_t attempt = 1;; ++attempt)

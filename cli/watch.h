@@ -1,5 +1,6 @@
 #ifndef LITRYN_WATCH_H
 #define LITRYN_WATCH_H
+#include "held_text.h"
 #include "litryn/vector.h"
 #include <stdbool.h>
 #include <sys/stat.h>
@@ -11,14 +12,15 @@
  * file over it changes. The engine knows nothing of it: watching is the command line's. */
 typedef struct litryn_watch
 {
-    litryn_vector files; /* litryn_watch_file, each path once. */
+    litryn_vector files;    /* litryn_watch_file, each path once. */
+    litryn_held_text paths; /* Their paths, whole. */
 } litryn_watch;
 
 /* Begins an empty list over `allocator`. */
 litryn_result litryn_watch_init(litryn_watch *, litryn_allocator allocator);
 
 /* Records `path` as read, standing as `status` (NULL when it could not be read): the first record
- * of a path is kept. A path too long to keep is not watched. */
+ * of a path is kept, whole, however long. */
 litryn_result litryn_watch_note(litryn_watch *, const char *path, const struct stat *status);
 
 /* Forgets every file, for the next run's reads. */

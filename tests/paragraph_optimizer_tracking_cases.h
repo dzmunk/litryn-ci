@@ -505,8 +505,8 @@ static bool tracking_work(size_t words, bool liang, bool reference)
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
     uint64_t expected = !liang        ? UINT64_C(0x338612158b3bb327)
-                        : words == 64 ? UINT64_C(0x4eb80e393c0aab9e)
-                                      : UINT64_C(0x69bc57786a820dc2);
+                        : words == 64 ? UINT64_C(0x7e138ad1860174a1)
+                                      : UINT64_C(0x774a0ea1f2026873);
     CHECK(tracking_fingerprint(&v) == expected);
     if (reference)
     {
@@ -915,11 +915,9 @@ static bool tracking_arithmetic(void)
             CHECK(next.tracking_records[0].applied == (negative ? -cases[i][3] : cases[i][3]));
             CHECK(next.tracking_records[0].post_residual ==
                   (negative ? -cases[i][4] : cases[i][4]));
-            uint64_t cap = (uint64_t)cases[i][0];
-            if (10 > cap)
-                cap += (uint64_t)cases[i][1];
-            if (10 > cap)
-                cap += (uint64_t)cases[i][2];
+            /* Measured against every range's capacity. */
+            const uint64_t cap =
+                (uint64_t)cases[i][0] + (uint64_t)cases[i][1] + (uint64_t)cases[i][2];
             litryn_u32 bad;
             CHECK(litryn_paragraph_badness(10, cap, next.records[0].fitting_target, &bad) ==
                   LITRYN_OK);
@@ -955,6 +953,7 @@ static bool tracking_choice(void)
                                               .tracking_intrinsic_user = &t};
     size_t first[3];
     size_t counts[3];
+    unsigned long long scores[3];
     for (unsigned mode = 0; mode < 3; ++mode)
     {
         q.tracking_policy = mode ? track_policy : NULL;
@@ -967,14 +966,16 @@ static bool tracking_choice(void)
         CHECK(tracking_compare(&s, &q, &o, false, NULL));
         first[mode] = v.lines[0].selected.consumed_boundary;
         counts[mode] = v.line_count;
+        scores[mode] = (unsigned long long)v.paragraphs[0].demerits;
         CHECK(v.paragraphs[0].pass == 1 && !v.paragraphs[0].beyond_tolerance);
         printf("tracking choice mode=%u first=%zu lines=%zu score=%llu\n", mode, first[mode],
                v.line_count, (unsigned long long)v.paragraphs[0].demerits);
         litryn_paragraph_optimizer_destroy(r.result);
     }
-    /* Tracking moves the first break (every line within tolerance); its demerits move it back. */
-    CHECK(counts[0] == 2 && counts[1] == 2 && counts[2] == 2 && first[0] == 9 && first[1] == 12 &&
-          first[0] == first[2]);
+    /* Letter spacing's capacity counts in the fit even where it takes nothing (word spacing
+     * comes first): the same lines cost less, and its unused capacity costs no demerits. */
+    CHECK(counts[0] == 2 && counts[1] == 2 && counts[2] == 2 && first[0] == 9 && first[1] == 9 &&
+          first[2] == 9 && scores[0] == 3821 && scores[1] == 200 && scores[2] == 200);
     litryn_hyphenation_destroy(h);
     cleanup(&s);
     return true;
@@ -1322,8 +1323,8 @@ static bool tracking_aware_suite(void)
     printf("tracking optimizer fingerprints: output %016llx work %016llx\n",
            (unsigned long long)tracking_output_hash, (unsigned long long)tracking_work_hash);
 #ifdef LITRYN_TEST_LIANG
-    CHECK(tracking_output_hash == UINT64_C(0xe8c76e7ee8b03de0));
-    CHECK(tracking_work_hash == UINT64_C(0x5d8fa87ec820c50e));
+    CHECK(tracking_output_hash == UINT64_C(0x596dc404410787ea));
+    CHECK(tracking_work_hash == UINT64_C(0x779e344e91732d45));
 #endif
     /* After the pinned fingerprints, which these cases would change. */
     CHECK(tracking_one_sided());

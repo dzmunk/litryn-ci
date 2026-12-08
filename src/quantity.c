@@ -61,6 +61,12 @@ static int wide_compare(wide a, wide b)
  * handles the carried remainder modulo 2^64, yielding a remainder < divisor. */
 static wide wide_divide(wide value, litryn_u64 divisor, litryn_u64 *remainder)
 {
+    if (value.high == 0)
+    {
+        /* One limb, as nearly every length is: the machine's own division. */
+        *remainder = value.low % divisor;
+        return (wide){.high = 0, .low = value.low / divisor};
+    }
     wide quotient = {0};
     litryn_u64 rest = 0;
     for (unsigned i = 128; i-- > 0;)
@@ -87,8 +93,13 @@ static wide wide_divide(wide value, litryn_u64 divisor, litryn_u64 *remainder)
 
 static bool rational_valid(litryn_quantity_rational value)
 {
-    return value.denominator != 0 && gcd(value.numerator, value.denominator) == 1 &&
-           (value.numerator != 0 || !value.negative);
+    /* A whole number or zero needs no division to know it is in lowest terms. */
+    if (value.denominator == 1)
+    {
+        return value.numerator != 0 || !value.negative;
+    }
+    return value.denominator != 0 && value.numerator != 0 &&
+           gcd(value.numerator, value.denominator) == 1;
 }
 
 static bool rational_equal(litryn_quantity_rational a, litryn_quantity_rational b)
@@ -217,6 +228,12 @@ litryn_result litryn_quantity_compare(litryn_quantity left, litryn_quantity righ
 static litryn_quantity_outcome add(litryn_quantity_rational a, litryn_quantity_rational b,
                                    litryn_quantity_rational *out)
 {
+    /* Zero adds nothing: a length's em part, most often. */
+    if (a.numerator == 0 || b.numerator == 0)
+    {
+        *out = a.numerator == 0 ? b : a;
+        return LITRYN_QUANTITY_EVALUATED;
+    }
     const litryn_u64 common = gcd(a.denominator, b.denominator);
     const wide x = product(a.numerator, b.denominator / common);
     const wide y = product(b.numerator, a.denominator / common);

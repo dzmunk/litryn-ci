@@ -81,7 +81,7 @@ static bool native_named_composition(litryn_font_opentype *fonts)
     {
         litryn_native_presentation_destroy(&p[i]);
         litryn_document_destroy(document[i].result);
-        litryn_publishing_destroy(graph[i].result);
+        litryn_publishing_report_destroy(&graph[i]);
         destroy(&f[i]);
     }
     return true;
@@ -190,7 +190,8 @@ static bool native_paragraph_styles(litryn_font_opentype *fonts)
             litryn_native_presentation_destroy(&p);
         }
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     litryn_text_layout_reuse_destroy(reuse);
@@ -271,7 +272,8 @@ static bool native_region_tops(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     return true;
@@ -347,7 +349,8 @@ static bool native_column_balance(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     return true;
@@ -449,7 +452,8 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
             }
             litryn_native_presentation_destroy(&p);
             litryn_document_destroy(document.result);
-            litryn_publishing_destroy(graph.result);
+            litryn_document_report_release(&document);
+            litryn_publishing_report_destroy(&graph);
             destroy(&f);
             continue;
         }
@@ -482,7 +486,8 @@ static bool native_split_lanes(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     /* The paragraph's box across the column, from the band's top to its bottom. */
@@ -581,7 +586,8 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     fixture f;
@@ -614,7 +620,8 @@ static bool native_split_in_table(litryn_font_opentype *fonts)
     }
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     printf("PASS a table cell's lanes stand in its content, its row as deep as their band, a "
            "turned cell's paragraph set plain; a line after a band at its column's top "
@@ -716,7 +723,8 @@ static bool native_split_rounding(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     printf("PASS split lane rounding: a 1em gutter of the paragraph's own size, lanes rounded "
@@ -830,7 +838,8 @@ static bool native_span_bands(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     static const char boxed[] =
@@ -955,7 +964,8 @@ static bool native_span_edges(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     printf("PASS span edges: a title over columns a unit apart, right to left across the last two "
@@ -1018,7 +1028,8 @@ static bool native_span_tables(litryn_font_opentype *fonts)
           d.lines[4].block_start == d.lines[3].block_start);
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     printf("PASS span and tables: a cell spanning otherwise set as its table spans; tables in the "
            "bands "
@@ -1128,7 +1139,8 @@ static bool native_nested_list_first(litryn_font_opentype *fonts)
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     printf("PASS an item opening with a nested list: each marker at its own item's indent, all "
@@ -1251,7 +1263,8 @@ static bool native_baseline_grid(litryn_font_opentype *fonts)
 #undef ON_GRID
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     printf("PASS baseline grid from source: aligned lines on the grid and unaligned ones at their "
@@ -1304,7 +1317,8 @@ static bool native_paragraph_inheritance(litryn_font_opentype *fonts)
     CHECK(d.lines[4].block_end - d.lines[4].block_start < forty);
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     printf("PASS paragraph inheritance: the document style's first indent in every paragraph, a "
            "block's leading in a heading inside it, own styles first\n");
@@ -1415,7 +1429,8 @@ static bool native_paragraph_keeps(litryn_font_opentype *fonts)
                 litryn_vector_destroy(&cold);
                 litryn_text_layout_reuse_destroy(reuse);
                 litryn_document_destroy(document.result);
-                litryn_publishing_destroy(graph.result);
+                litryn_document_report_release(&document);
+                litryn_publishing_report_destroy(&graph);
                 destroy(&f);
             }
     return true;
@@ -1562,7 +1577,7 @@ static bool native_decorations(litryn_font_opentype *fonts)
     }
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     return true;
 }

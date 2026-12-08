@@ -140,7 +140,7 @@ refused at its bytes; Open never rewrites files. Kinds and ranges are the
 | `hyphenate` and LANGUAGE "Hyphenation rules" | true where the language has patterns |
 | `word-spacing`, `glyph-scaling`, `letter-spacing` | [Justification ranges](#justification-ranges) |
 | `protrusion` | false |
-| `scoring` (`line-penalty`, `auto-hyphen-penalty`) | 10, 5 ([Scoring](#scoring)) |
+| `scoring` (`line-penalty`, `auto-hyphen-penalty`) | 10; 50 justified, 5 otherwise ([Scoring](#scoring)) |
 
 There is no line-breaking field: the optimizer is the one line breaker. Glyph scaling and letter
 spacing admit only proved original Latin left-to-right clusters of a supplied face; other text is
@@ -191,12 +191,18 @@ document's defaults.
 Selection minimizes positive overflow, then demerits, then automatic and all discretionaries, lines
 and predecessor order
 ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#overflow-first-selection)). `line-penalty` (10)
-is squared with badness; `auto-hyphen-penalty` (5) is squared at a selected automatic or authored
-(`\-`) discretionary; each is a whole number from 0 to 1,000,000 in the plan key. The other terms
-(`fitness-demerits`, `consecutive-hyphen-demerits`, `final-hyphen-demerits`, `expansion-cost`,
-`tracking-cost`) are fixed at zero and naming one refuses; `src/paragraph_optimizer.h` keeps them
-for the numerical tests. A break in inline maths costs its [penalty](#maths) squared, counting as no
-discretionary. Badness (saturating from 10,000 to 100,000) and the ragged cost are
+is squared with badness; `auto-hyphen-penalty` (50 in justified text, 5 otherwise) is squared at a
+selected automatic or authored (`\-`) discretionary; each is a whole number from 0 to 1,000,000 in
+the plan key. A line ending in a hyphen (a discretionary, or a word's own `-`, U+2010 or en dash)
+right after another such line adds four times the hyphen penalty squared, and a hyphen ending the
+second-last line twice it, TeX's ratio of `\doublehyphendemerits` and `\finalhyphendemerits` to
+`\hyphenpenalty`. Justified text is first composed without automatic hyphens, as TeX's
+`\pretolerance` pass does, and hyphenated only where that finds no layout within tolerance
+([tolerance passes](PARAGRAPH_OPTIMIZATION.md#tolerance-passes)). These derive from the two named
+coefficients and are not settings; fitness demerits, expansion and tracking cost are zero;
+`src/paragraph_optimizer.h` keeps them for the numerical tests. The measured choices are in
+[hyphen frequency](PARAGRAPH_OPTIMIZATION.md#hyphen-frequency). A break in inline maths costs its
+[penalty](#maths) squared, counting as no discretionary. Badness (saturating from 10,000 to 100,000) and the ragged cost are
 [integer scoring](PARAGRAPH_OPTIMIZATION.md#integer-scoring),
 [ragged lines](PARAGRAPH_OPTIMIZATION.md#ragged-lines) and
 [hyphen frequency](PARAGRAPH_OPTIMIZATION.md#hyphen-frequency); final and forced lines stay ragged
@@ -553,10 +559,14 @@ frame-aware selection uses native heights.
 ### Justification ranges
 
 Every line is first set at the desired values. A justified line then takes the width it lacks or has
-too much from three ranges, separate contributions in this order: `word-spacing` (default 80%,
-100%, 133% of the space's natural advance), `glyph-scaling` (100%, off) and `letter-spacing` (0%,
-off); min and max are inert unless justified, and bounds, steps and bases are the
-[value matrix](VALUE_MATRIX.md)'s. min ≤ desired ≤ max is checked after each supplying record
+too much from three ranges, separate contributions: `word-spacing` (default 80%, 100%, 133% of the
+space's natural advance), `glyph-scaling` (100%, off) and `letter-spacing` (0%, off). Glyph scaling
+takes it first, up to its capacity, then word spacing, then letter spacing, and the line's fit and
+badness are measured against all three capacities together
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#expansion-aware-fit-and-replay)): a small
+adjustment keeps the spaces at their desired width, as TeX's font expansion does, and a line that
+glyph scaling helps fill is a better line. min and max are inert unless justified, and bounds, steps
+and bases are the [value matrix](VALUE_MATRIX.md)'s. min ≤ desired ≤ max is checked after each supplying record
 merges: a breaking record refuses at the part it wrote, all merged parts in the explanation; a part
 written twice conflicts.
 
@@ -606,8 +616,9 @@ capacities; uncertified states are evaluated exactly.
 
 ### Glyph scaling
 
-`litryn_font_expansion_build` scales retained glyph geometry after word spacing on SOFT_WRAP lines,
-one opportunity per `measurement_fragment`. The policy (`litryn_font_expansion_policy_fn`) returns
+`litryn_font_expansion_build` scales retained glyph geometry on SOFT_WRAP lines by what word spacing
+leaves (`litryn_justification_request.scaled_first` gives each line's share to it first: the paragraph
+composer passes the share it scored), one opportunity per `measurement_fragment`. The policy (`litryn_font_expansion_policy_fn`) returns
 ppm stretch and shrink (shrink below 1,000,000); capacity = floor(W × ppm / 1,000,000) through
 `litryn_integer_product_ratio`, distributed by cumulative floors. Each adjustment publishes the
 reduced ratio (W + delta)/W (102/100 becomes 51/50), applied to x positions, advances, offsets and
@@ -642,6 +653,14 @@ advance, rounded down):
 | U+0029, U+005D, U+007D, U+2019, U+201D | 0 | 1/4 |
 | U+002C, U+002E | 0 | 1/2 |
 | U+003A, U+003B, U+0021, U+003F | 0 | 1/4 |
+| U+002D, U+00AD, U+2010 | 0 | 1/2 |
+| U+2013 | 1/5 | 1/5 |
+| U+2014 | 1/7 | 1/7 |
+
+The hyphens and dashes are microtype's values for its default font set; a hyphen added at a
+discretionary break protrudes as a written one does. A line that opens a paragraph with a nonzero
+first-line indent does not protrude at its start: the indent already sets that edge in, and its
+opening quote aligns at the indent as pdfTeX's does. Letters do not protrude.
 
 Eligibility needs one-scalar punctuation clusters, proved nonjoining Latin or Common, a supplied
 face, physical order after bidi and suppression, positive advance and no backtracking; glyph IDs

@@ -404,9 +404,13 @@ litryn_result litryn_font_opentype_create_faces(litryn_allocator a, litryn_u64 i
     size_t bytes = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        if (!faces[i].family || !faces[i].family_length || faces[i].family_length > 1024)
+        if (!faces[i].family || !faces[i].family_length)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (faces[i].family_length > SIZE_MAX - names)
+        {
+            return LITRYN_ERROR_OVERFLOW;
         }
         names += faces[i].family_length;
         bool shared = false;

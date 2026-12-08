@@ -132,7 +132,6 @@ function languageField(
     const field = textField({
         label: 'Language',
         placeholder: 'en',
-        maxLength: 255,
         test: 'typography.language',
         onCommit,
     });

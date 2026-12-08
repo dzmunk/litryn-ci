@@ -62,6 +62,17 @@ test('close names come only from the vocabulary, nearest first, at most three', 
     assert.deepEqual(closeNames('zzzzzz', commands), []);
 });
 
+test('close names are found however long the names', () => {
+    const long = 'section-'.repeat(40);
+    const names = [long + 'intro', long + 'Intro', long + 'outro', long + 'intro-extra'];
+    // One swap away; the one equal in case comes before the one that differs only in case.
+    assert.deepEqual(closeNames(long + 'itnro', names), [long + 'intro', long + 'Intro']);
+    assert.deepEqual(closeNames(long + 'intro', names), []);
+    // Case aside it is one edit; in case, 300 more: still found, after the nearer one.
+    const upper = long.toUpperCase() + 'INTRO';
+    assert.deepEqual(closeNames(long + 'intrx', [upper, long + 'intro']), [long + 'intro', upper]);
+});
+
 test('close names tie as litryn compile breaks them: letter case, then byte order', () => {
     assert.deepEqual(closeNames('Strong', ['strong', 'Strung']), ['strong', 'Strung']);
     assert.deepEqual(closeNames('Strng', ['strong', 'Strong']), ['Strong', 'strong']);

@@ -32,13 +32,13 @@ struct litryn_library_module
 
 typedef struct bank_entry
 {
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    char *path; /* Its own, freed with it. */
     litryn_library_module *module;
 } bank_entry;
 
 typedef struct bank_asset
 {
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    char *path; /* Its own, freed with it. */
     unsigned char digest[32];
     unsigned char *bytes;
     size_t length;
@@ -78,6 +78,30 @@ static void drop_outline(litryn_library_bank *b, bank_asset *a)
             return status_; \
         } \
     } while (0)
+
+/* An entry's own copy of its path, whole: removing the entry frees it, so a file supplied and
+ * removed (a refused commit) leaves the bank as it was. */
+static litryn_result own_path(const litryn_library_bank *b, const char *path, char **out)
+{
+    const size_t length = strlen(path);
+    if (length == SIZE_MAX)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    char *copy = NULL;
+    TRY(litryn_allocate(b->allocator, length + 1, 1, (void **)&copy));
+    memcpy(copy, path, length + 1);
+    *out = copy;
+    return LITRYN_OK;
+}
+
+static void drop_path(const litryn_library_bank *b, char *path)
+{
+    if (path)
+    {
+        litryn_deallocate(b->allocator, path, strlen(path) + 1, 1);
+    }
+}
 
 static litryn_result problem(litryn_library_module *m, litryn_library_outcome outcome, size_t start,
                              size_t length, const char *message)
@@ -886,11 +910,14 @@ static litryn_result frontend(litryn_library_module *m, const void *bytes, size_
     {
         /* The graph's own sentence when it has one: the same words a document gets. */
         const char *hinted = litryn_publishing_hint_message(graph.hint);
-        return problem(m, LITRYN_LIBRARY_DECLARATION, graph.origin.start, graph.origin.length,
-                       hinted ? hinted
-                              : litryn_publishing_hint_message(LITRYN_PUBLISHING_HINT_FORM));
+        const char *said =
+            hinted ? hinted : litryn_publishing_hint_message(LITRYN_PUBLISHING_HINT_FORM);
+        const litryn_authored_origin at = graph.origin;
+        litryn_publishing_report_destroy(&graph);
+        return problem(m, LITRYN_LIBRARY_DECLARATION, at.start, at.length, said);
     }
     m->graph = graph.result;
+    litryn_held_text_destroy(&graph.text);
     litryn_command_manifest_report manifest = {0};
     const litryn_command_limits schema = {.fields = 1024,
                                           .bytes = 1048576,
@@ -1047,8 +1074,7 @@ litryn_library_view litryn_library_module_view(const litryn_library_module *m)
 static bool project_path_valid(const unsigned char *path, size_t length, const char *suffix)
 {
     const size_t n = strlen(suffix);
-    if (!path || length >= LITRYN_PUBLISHING_PATH_BYTES || length <= n ||
-        memcmp(path + length - n, suffix, n))
+    if (!path || length <= n || memcmp(path + length - n, suffix, n))
     {
         return false;
     }
@@ -1192,13 +1218,13 @@ litryn_font_embedding litryn_font_file_embedding(const unsigned char *bytes, siz
                             : LITRYN_FONT_EMBEDDING_INSTALLABLE;
 }
 
-/* A name record's string as UTF-8 into family: UTF-16BE (Windows Unicode) or ASCII (Macintosh
- * Roman, refused past ASCII). False for a control character, an unpaired surrogate or no room. */
-static bool font_name_text(const unsigned char *text, size_t length, bool wide,
-                           litryn_font_file_face *out)
+/* A name record's string as UTF-8: UTF-16BE (Windows Unicode) or ASCII (Macintosh Roman, refused
+ * past ASCII), into `family` unless it is NULL, its length in *written. False for a control
+ * character, an unpaired surrogate or an empty name. */
+static bool font_name_text(const unsigned char *text, size_t length, bool wide, char *family,
+                           size_t *written)
 {
-    char family[LITRYN_PUBLISHING_FAMILY_BYTES];
-    size_t written = 0;
+    size_t n = 0;
     for (size_t i = 0; i < length;)
     {
         unsigned long c;
@@ -1234,48 +1260,53 @@ static bool font_name_text(const unsigned char *text, size_t length, bool wide,
             }
         }
         unsigned char utf8[4];
-        size_t n = 0;
+        size_t bytes = 0;
         if (c < 0x20 || c == 0x7f)
         {
             return false;
         }
         if (c < 0x80)
         {
-            utf8[n++] = (unsigned char)c;
+            utf8[bytes++] = (unsigned char)c;
         }
         else if (c < 0x800)
         {
-            utf8[n++] = (unsigned char)(0xc0 | c >> 6);
-            utf8[n++] = (unsigned char)(0x80 | (c & 0x3f));
+            utf8[bytes++] = (unsigned char)(0xc0 | c >> 6);
+            utf8[bytes++] = (unsigned char)(0x80 | (c & 0x3f));
         }
         else if (c < 0x10000)
         {
-            utf8[n++] = (unsigned char)(0xe0 | c >> 12);
-            utf8[n++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
-            utf8[n++] = (unsigned char)(0x80 | (c & 0x3f));
+            utf8[bytes++] = (unsigned char)(0xe0 | c >> 12);
+            utf8[bytes++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
+            utf8[bytes++] = (unsigned char)(0x80 | (c & 0x3f));
         }
         else
         {
-            utf8[n++] = (unsigned char)(0xf0 | c >> 18);
-            utf8[n++] = (unsigned char)(0x80 | (c >> 12 & 0x3f));
-            utf8[n++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
-            utf8[n++] = (unsigned char)(0x80 | (c & 0x3f));
+            utf8[bytes++] = (unsigned char)(0xf0 | c >> 18);
+            utf8[bytes++] = (unsigned char)(0x80 | (c >> 12 & 0x3f));
+            utf8[bytes++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
+            utf8[bytes++] = (unsigned char)(0x80 | (c & 0x3f));
         }
-        if (n >= sizeof(family) - written)
+        if (family)
         {
-            return false;
+            memcpy(family + n, utf8, bytes);
         }
-        memcpy(family + written, utf8, n);
-        written += n;
+        n += bytes; /* At most twice the record's 65,535 bytes. */
     }
-    if (!written)
+    *written = n;
+    return n != 0;
+}
+
+void litryn_font_file_family(const litryn_font_file_face *face, char *family)
+{
+    size_t written = 0;
+    if (face->family_length &&
+        font_name_text(face->name, face->name_length, face->wide, family, &written))
     {
-        return false;
+        family[written] = 0;
+        return;
     }
-    memcpy(out->family, family, written);
-    out->family[written] = 0;
-    out->family_length = written;
-    return true;
+    family[0] = 0;
 }
 
 /* The family name: name ID 16, else 1; of each, a Windows Unicode record in US English, then any
@@ -1311,8 +1342,11 @@ static bool font_family(const unsigned char *bytes, size_t length, size_t index,
                                      : pass == 1 ? windows
                                                  : platform == 1 && encoding == 0 && language == 0);
                 if (wanted && text <= size && n <= size - text &&
-                    font_name_text(name + text, n, windows, out))
+                    font_name_text(name + text, n, windows, NULL, &out->family_length))
                 {
+                    out->name = name + text;
+                    out->name_length = n;
+                    out->wide = windows;
                     return true;
                 }
             }
@@ -1477,7 +1511,7 @@ litryn_result litryn_library_declared_uses(litryn_allocator allocator, const lit
         {
             continue;
         }
-        litryn_library_use use = {.library = "", .status = LITRYN_LIBRARY_USE_PATH};
+        litryn_library_use use = {.library = "", .path = "", .status = LITRYN_LIBRARY_USE_PATH};
         for (size_t k = 0; k < n.origin_count; ++k)
         {
             litryn_authored_origin o;
@@ -1531,8 +1565,10 @@ litryn_result litryn_library_declared_uses(litryn_allocator allocator, const lit
         }
         if (r == LITRYN_OK && valid && litryn_library_path_valid(decoded.data, decoded.length))
         {
-            memcpy(use.path, decoded.data, decoded.length);
-            use.path[decoded.length] = 0;
+            r = litryn_held_text_hold(names, decoded.data, decoded.length, &use.path);
+        }
+        if (r == LITRYN_OK && use.path && *use.path)
+        {
             use.module = litryn_library_bank_find(bank, use.path);
             use.status = !use.module ? LITRYN_LIBRARY_USE_MISSING
                          : use.module->problem.outcome != LITRYN_LIBRARY_VALID
@@ -1584,6 +1620,7 @@ void litryn_library_bank_destroy(litryn_library_bank *b)
         for (size_t i = 0; i < b->count; ++i)
         {
             litryn_library_module_release(b->entries[i].module);
+            drop_path(b, b->entries[i].path);
         }
         if (b->entries)
         {
@@ -1594,6 +1631,7 @@ void litryn_library_bank_destroy(litryn_library_bank *b)
         {
             litryn_deallocate(b->allocator, b->assets[i].bytes, b->assets[i].length, 1);
             drop_outline(b, &b->assets[i]);
+            drop_path(b, b->assets[i].path);
         }
         if (b->assets)
         {
@@ -1653,8 +1691,14 @@ litryn_result litryn_library_bank_supply(litryn_library_bank *b, const char *pat
     }
     if (at == b->count)
     {
-        size_t n = strlen(path);
-        memcpy(b->entries[at].path, path, n + 1);
+        char *held = NULL;
+        const litryn_result owned = own_path(b, path, &held);
+        if (owned != LITRYN_OK)
+        {
+            litryn_library_module_release(module);
+            return owned;
+        }
+        b->entries[at].path = held;
         b->entries[at].module = module;
         ++b->count;
         ++b->generation;
@@ -1724,7 +1768,7 @@ litryn_result litryn_library_bank_hold_asset(litryn_library_bank *b, const char 
                                              const void *bytes, size_t length,
                                              litryn_publishing_hint refusal)
 {
-    if (!b || !path || !bytes || !length || strlen(path) >= LITRYN_PUBLISHING_PATH_BYTES ||
+    if (!b || !path || !bytes || !length ||
         !(litryn_resource_path_valid((const unsigned char *)path, strlen(path)) ||
           litryn_font_path_valid((const unsigned char *)path, strlen(path)) ||
           litryn_profile_path_valid((const unsigned char *)path, strlen(path))))
@@ -1769,8 +1813,18 @@ litryn_result litryn_library_bank_hold_asset(litryn_library_bank *b, const char 
         b->assets = grown;
         b->asset_capacity = capacity;
     }
+    char *named = NULL;
+    if (!replacing)
+    {
+        TRY(own_path(b, path, &named));
+    }
     void *copy = NULL;
-    TRY(litryn_allocate(b->allocator, length, 1, &copy));
+    const litryn_result copied = litryn_allocate(b->allocator, length, 1, &copy);
+    if (copied != LITRYN_OK)
+    {
+        drop_path(b, named);
+        return copied;
+    }
     memcpy(copy, bytes, length);
     if (replacing)
     {
@@ -1779,7 +1833,7 @@ litryn_result litryn_library_bank_hold_asset(litryn_library_bank *b, const char 
     }
     else
     {
-        memcpy(b->assets[at].path, path, strlen(path) + 1);
+        b->assets[at].path = named;
         b->assets[at].outline = NULL;
         b->assets[at].outline_rows = 0;
         ++b->asset_count;
@@ -1802,6 +1856,7 @@ void litryn_library_bank_remove_asset(litryn_library_bank *b, const char *path)
             b->asset_bytes -= b->assets[i].length;
             litryn_deallocate(b->allocator, b->assets[i].bytes, b->assets[i].length, 1);
             drop_outline(b, &b->assets[i]);
+            drop_path(b, b->assets[i].path);
             memmove(b->assets + i, b->assets + i + 1,
                     (b->asset_count - i - 1) * sizeof(*b->assets));
             --b->asset_count;
@@ -2022,10 +2077,10 @@ static litryn_result root_name(const litryn_source *source, litryn_source_id id,
 /* `\include("path")`: exactly one string subject, no option and no body; *path is "" otherwise. */
 static litryn_result include_path(const litryn_source *source, litryn_source_id id,
                                   const litryn_authored_result *authored, litryn_authored_handle h,
-                                  litryn_allocator allocator,
-                                  char path[LITRYN_PUBLISHING_PATH_BYTES], bool *valid_path)
+                                  litryn_allocator allocator, litryn_held_text *paths,
+                                  const char **path, bool *valid_path)
 {
-    path[0] = 0;
+    *path = "";
     *valid_path = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, h, &n));
@@ -2078,18 +2133,10 @@ static litryn_result include_path(const litryn_source *source, litryn_source_id 
     if (r == LITRYN_OK && valid)
     {
         *valid_path = litryn_library_path_valid(decoded.data, decoded.length);
-        /* A path the rule refuses is still named, bounded, so the refusal can say which. */
-        const size_t kept = decoded.length < LITRYN_PUBLISHING_PATH_BYTES ? decoded.length : 0;
-        if (kept)
-        {
-            memcpy(path, decoded.data, kept);
-        }
-        path[kept] = 0;
-        if (!kept)
-        {
-            path[0] = '?';
-            path[1] = 0;
-        }
+        /* A path the rule refuses is still named, whole, so the refusal can say which; an empty
+         * one is "?". */
+        r = decoded.length ? litryn_held_text_hold(paths, decoded.data, decoded.length, path)
+                           : litryn_held_text_hold(paths, "?", 1, path);
     }
     litryn_vector_destroy(&decoded);
     return r;
@@ -2119,6 +2166,7 @@ typedef struct book_walk
     litryn_u32 chain[LITRYN_LIBRARY_INCLUDE_DEPTH + 2];
     litryn_publishing_report *report;
     bool refused;
+    litryn_held_text paths; /* The book's files' paths, which it takes when it composes. */
 } book_walk;
 
 static litryn_library_include *walk_file(book_walk *w, litryn_u32 entry)
@@ -2138,31 +2186,33 @@ static const char *walk_path(book_walk *w, litryn_u32 entry)
 /* A refusal at an \include. In the session's own file it stands at that \include; in another
  * file of the book it stands at `top` (the session's \include leading there, or the start of
  * the session's file), naming the file holding it with its line and column there. */
-static void walk_refuse(book_walk *w, litryn_authored_origin top, litryn_authored_origin at,
-                        litryn_publishing_outcome outcome, litryn_publishing_hint hint,
-                        litryn_publishing_dependency_kind dependency, const char *path)
+static litryn_result walk_refuse(book_walk *w, litryn_authored_origin top,
+                                 litryn_authored_origin at, litryn_publishing_outcome outcome,
+                                 litryn_publishing_hint hint,
+                                 litryn_publishing_dependency_kind dependency, const char *path)
 {
     litryn_publishing_report *report = w->report;
     w->refused = true;
+    const litryn_held_text text = report->text; /* The report's, kept across its reset. */
     const litryn_library_include *holder = walk_file(w, at.source_entry);
     if (!holder || dependency == LITRYN_PUBLISHING_DEPENDENCY_MISSING ||
         dependency == LITRYN_PUBLISHING_DEPENDENCY_INCLUDED)
     {
         *report = (litryn_publishing_report){
-            .outcome = outcome, .origin = holder ? top : at, .hint = hint};
+            .outcome = outcome, .origin = holder ? top : at, .hint = hint, .text = text};
         if (outcome == LITRYN_PUBLISHING_DEPENDENCY)
         {
             report->dependency.kind = dependency;
             report->dependency.include = true;
-            (void)snprintf(report->dependency.path, sizeof(report->dependency.path), "%s", path);
+            return litryn_held_text_copy(&report->text, path, &report->dependency.path);
         }
-        return;
+        return LITRYN_OK;
     }
     *report = (litryn_publishing_report){
-        .outcome = LITRYN_PUBLISHING_DEPENDENCY, .origin = top, .hint = hint};
+        .outcome = LITRYN_PUBLISHING_DEPENDENCY, .origin = top, .hint = hint, .text = text};
     report->dependency.kind = LITRYN_PUBLISHING_DEPENDENCY_INCLUDED;
     report->dependency.include = true;
-    (void)snprintf(report->dependency.path, sizeof(report->dependency.path), "%s", holder->path);
+    TRY(litryn_held_text_copy(&report->text, holder->path, &report->dependency.path));
     report->dependency.start = at.start;
     report->dependency.length = at.length;
     litryn_library_position(holder->module, at.start, &report->dependency.line,
@@ -2170,21 +2220,27 @@ static void walk_refuse(book_walk *w, litryn_authored_origin top, litryn_authore
     report->dependency.message = hint != LITRYN_PUBLISHING_HINT_NONE
                                      ? litryn_publishing_hint_message(hint)
                                      : "this \\include names no valid project path";
+    return LITRYN_OK;
 }
 
-/* The cycle's files, "a.litryn > b.litryn > a.litryn", bounded. */
-static void walk_chain(book_walk *w, size_t depth, const char *closing)
+/* The cycle's files, "a.litryn > b.litryn > a.litryn", whole, held by the report. */
+static litryn_result walk_chain(book_walk *w, size_t depth, const char *closing)
 {
-    char *out = w->report->dependency.chain;
-    const size_t capacity = sizeof(w->report->dependency.chain);
-    size_t used = 0;
-    for (size_t i = 0; i <= depth + 1 && used + 1 < capacity; ++i)
+    litryn_spelling chain;
+    litryn_spelling_init(&chain, w->allocator);
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i <= depth + 1; ++i)
     {
         const char *path = i <= depth ? walk_path(w, w->chain[i]) : closing;
-        const int n = snprintf(out + used, capacity - used, "%s%s", i ? " > " : "",
-                               path && *path ? path : "the main file");
-        used = n < 0 ? used : used + (size_t)n < capacity ? used + (size_t)n : capacity - 1;
+        r = litryn_spelling_add(&chain, i ? " > " : "");
+        r = r == LITRYN_OK ? litryn_spelling_add(&chain, path && *path ? path : "the main file")
+                           : r;
     }
+    r = r == LITRYN_OK ? litryn_held_text_hold(&w->report->text, chain.bytes, chain.length,
+                                               &w->report->dependency.chain)
+                       : r;
+    litryn_spelling_destroy(&chain);
+    return r;
 }
 
 /* Each root \include of one file of the book, depth first: the file it names is found (the
@@ -2222,19 +2278,20 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
         include.whole.source_entry = entry; /* Its own lowering's origins are entry 0. */
         const litryn_authored_origin here = entry ? top : include.whole;
         bool valid = false;
-        TRY(include_path(file->source, file->id, file->authored, h, w->allocator, include.path,
-                         &valid));
+        TRY(include_path(file->source, file->id, file->authored, h, w->allocator, &w->paths,
+                         &include.path, &valid));
         if (!include.path[0])
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_INCLUDE_FORM, LITRYN_PUBLISHING_DEPENDENCY_NONE, "");
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
+                            LITRYN_PUBLISHING_HINT_INCLUDE_FORM, LITRYN_PUBLISHING_DEPENDENCY_NONE,
+                            ""));
             break;
         }
         if (!valid)
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
-                        LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_PATH,
-                        include.path);
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
+                            LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_PATH,
+                            include.path));
             break;
         }
         /* A file its own chain holds closes a cycle: named before "included twice". */
@@ -2246,18 +2303,18 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
         }
         if (cycle)
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_INCLUDE_CYCLE, LITRYN_PUBLISHING_DEPENDENCY_NONE,
-                        "");
-            walk_chain(w, depth, include.path);
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
+                            LITRYN_PUBLISHING_HINT_INCLUDE_CYCLE, LITRYN_PUBLISHING_DEPENDENCY_NONE,
+                            ""));
+            TRY(walk_chain(w, depth, include.path));
             break;
         }
-        if (depth + 1 > LITRYN_LIBRARY_INCLUDE_DEPTH ||
-            w->files.length + 1 >= LITRYN_LIBRARY_INCLUDE_FILES)
+        /* A book's files are as many as it includes; a file's entry is 32 bits wide. */
+        if (depth + 1 > LITRYN_LIBRARY_INCLUDE_DEPTH || w->files.length + 1 >= UINT32_MAX)
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_INCLUDE_LIMIT, LITRYN_PUBLISHING_DEPENDENCY_NONE,
-                        "");
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
+                            LITRYN_PUBLISHING_HINT_INCLUDE_LIMIT, LITRYN_PUBLISHING_DEPENDENCY_NONE,
+                            ""));
             break;
         }
         const bool own = w->own && !strcmp(include.path, w->own);
@@ -2265,9 +2322,9 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
             own ? NULL : litryn_library_bank_find(w->bank, include.path);
         if (!own && !module)
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
-                        LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_MISSING,
-                        include.path);
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
+                            LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_MISSING,
+                            include.path));
             break;
         }
         bool repeated = own && w->own_reached;
@@ -2278,9 +2335,9 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
         }
         if (repeated)
         {
-            walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_INCLUDE_REPEATED, LITRYN_PUBLISHING_DEPENDENCY_NONE,
-                        "");
+            TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,
+                            LITRYN_PUBLISHING_HINT_INCLUDE_REPEATED,
+                            LITRYN_PUBLISHING_DEPENDENCY_NONE, ""));
             break;
         }
         book_file next = w->self;
@@ -2290,9 +2347,9 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
             const litryn_library_view view = litryn_library_module_view(module);
             if (view.problem.outcome == LITRYN_LIBRARY_SYNTAX || !view.authored)
             {
-                walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
-                            LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_INCLUDED,
-                            include.path);
+                TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_DEPENDENCY,
+                                LITRYN_PUBLISHING_HINT_NONE, LITRYN_PUBLISHING_DEPENDENCY_INCLUDED,
+                                include.path));
                 w->report->dependency.start = view.problem.start;
                 w->report->dependency.length = view.problem.length;
                 w->report->dependency.line = view.problem.line;
@@ -2338,6 +2395,7 @@ void litryn_library_book_destroy(litryn_library_book *b)
         litryn_deallocate(b->allocator, b->files, b->count * sizeof(*b->files),
                           _Alignof(litryn_library_include));
     }
+    litryn_held_text_destroy(&b->paths);
     *b = (litryn_library_book){0};
 }
 
@@ -2445,7 +2503,11 @@ static litryn_result book_libraries(book_walk *w)
             litryn_library_include library = {
                 .whole = u[k].whole, .parent = (litryn_u32)f, .module = u[k].module, .used = true};
             library.whole.source_entry = (litryn_u32)f;
-            memcpy(library.path, u[k].path, sizeof(library.path));
+            r = litryn_held_text_copy(&w->paths, u[k].path, &library.path);
+            if (r != LITRYN_OK)
+            {
+                break;
+            }
             litryn_library_module_retain((litryn_library_module *)u[k].module);
             r = litryn_vector_append(&w->files, &library, 1);
             if (r != LITRYN_OK)
@@ -2474,21 +2536,22 @@ litryn_result litryn_library_book_compose(litryn_allocator allocator, const litr
     }
     *out = (litryn_library_book){.allocator = allocator};
     *report = (litryn_publishing_report){.outcome = LITRYN_PUBLISHING_READY};
+    litryn_held_text_init(&report->text, allocator);
     book_walk w = {.allocator = allocator,
                    .bank = bank,
                    .own = own,
                    .self = {source, syntax, id, authored},
                    .own_parent = LITRYN_AUTHORED_SPLICE_ROOT,
                    .report = report};
-    TRY(litryn_vector_init(&w.files, allocator, sizeof(litryn_library_include),
-                           _Alignof(litryn_library_include)));
-    litryn_result r = LITRYN_OK;
-    if (!book)
+    litryn_held_text_init(&w.paths, allocator);
+    litryn_result r = litryn_vector_init(&w.files, allocator, sizeof(litryn_library_include),
+                                         _Alignof(litryn_library_include));
+    if (r == LITRYN_OK && !book)
     {
         w.chain[0] = 0; /* The main file: its own path is not known here. */
         r = walk(&w, &w.self, 0, 0, (litryn_authored_origin){0});
     }
-    else
+    else if (r == LITRYN_OK)
     {
         /* An included file within its book: the walk starts at the book's main file, read from
          * the bank and never edited here, and finds this file among the ones it includes. */
@@ -2496,23 +2559,25 @@ litryn_result litryn_library_book_compose(litryn_allocator allocator, const litr
         const litryn_library_view view =
             main ? litryn_library_module_view(main) : (litryn_library_view){0};
         litryn_library_include file = {.parent = LITRYN_AUTHORED_SPLICE_ROOT, .module = main};
-        (void)snprintf(file.path, sizeof(file.path), "%s", book);
-        if (!main || !litryn_library_path_valid((const unsigned char *)book, strlen(book)))
+        r = litryn_held_text_copy(&w.paths, book, &file.path);
+        if (r == LITRYN_OK &&
+            (!main || !litryn_library_path_valid((const unsigned char *)book, strlen(book))))
         {
-            walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
-                        LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_NONE,
-                        LITRYN_PUBLISHING_DEPENDENCY_MISSING, book);
+            r = walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
+                            LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_NONE,
+                            LITRYN_PUBLISHING_DEPENDENCY_MISSING, book);
         }
-        else if (view.problem.outcome == LITRYN_LIBRARY_SYNTAX || !view.authored)
+        else if (r == LITRYN_OK &&
+                 (view.problem.outcome == LITRYN_LIBRARY_SYNTAX || !view.authored))
         {
-            walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
-                        LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_NONE,
-                        LITRYN_PUBLISHING_DEPENDENCY_INCLUDED, book);
+            r = walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
+                            LITRYN_PUBLISHING_DEPENDENCY, LITRYN_PUBLISHING_HINT_NONE,
+                            LITRYN_PUBLISHING_DEPENDENCY_INCLUDED, book);
             report->dependency.line = view.problem.line;
             report->dependency.column = view.problem.column;
             report->dependency.message = view.problem.message;
         }
-        else
+        else if (r == LITRYN_OK)
         {
             litryn_library_module_retain(main);
             r = litryn_vector_append(&w.files, &file, 1);
@@ -2532,9 +2597,9 @@ litryn_result litryn_library_book_compose(litryn_allocator allocator, const litr
             }
             if (r == LITRYN_OK && !w.refused && !w.own_reached && !w.own_library)
             {
-                walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
-                            LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_BOOK_DETACHED,
-                            LITRYN_PUBLISHING_DEPENDENCY_NONE, "");
+                r = walk_refuse(&w, (litryn_authored_origin){0}, (litryn_authored_origin){0},
+                                LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_BOOK_DETACHED,
+                                LITRYN_PUBLISHING_DEPENDENCY_NONE, "");
             }
         }
     }
@@ -2593,8 +2658,14 @@ litryn_result litryn_library_book_compose(litryn_allocator allocator, const litr
     if (r != LITRYN_OK || w.refused || !composed.count)
     {
         litryn_library_book_destroy(&composed);
+        litryn_held_text_destroy(&w.paths);
+        if (r != LITRYN_OK)
+        {
+            litryn_publishing_report_destroy(report);
+        }
         return r;
     }
+    composed.paths = w.paths; /* The book's files' paths are its own now. */
     *out = composed;
     return LITRYN_OK;
 }

@@ -93,7 +93,6 @@ $('open').onchange = () => {
     const file = $('open').files[0];
     if (!file) return;
     void run(async () => {
-        if (file.size > 8 * 1048576) throw Error('File exceeds project limit');
         const token = nextCommand(current),
             bytes = new Uint8Array(await file.arrayBuffer());
         current = requireSuccess(
@@ -189,8 +188,8 @@ for (const format of ['pdf', 'svg'])
         void run(async () => {
             if (!current.layout.publication)
                 throw Error('A current complete publication is required');
-            if (format === 'svg' && (!Number.isInteger(page) || page < 1 || page > 32))
-                throw Error('Choose an SVG page from 1 to 32');
+            if (format === 'svg' && (!Number.isSafeInteger(page) || page < 1))
+                throw Error('Choose an SVG page from 1');
             const result = await engine.proof(
                 association(),
                 current.layout.publication.publication,

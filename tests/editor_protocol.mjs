@@ -190,13 +190,15 @@ const worker = new EditorWorker(workerPath, workerArguments);
         own.close();
     }
 }
-// Non-printing layers on the live path: operation 87 writes `non-printing:`, the next complete
-// publication's facts leave the layer's paint and text out, and Undo brings both back.
+// Non-printing layers on the live path: operation 87 writes `non-printing:` for the layers it
+// lists by index, the twentieth here, the next complete publication's facts leave the layer's paint
+// and text out, and Undo brings both back.
 {
     const own = new EditorWorker(workerPath, workerArguments);
     try {
+        const between = Array.from({ length: 18 }, (_, k) => `L${k + 1}`).join(', ');
         const layered = Buffer.from(
-            '\\document(layers: [art, notes], default-layer: art)\n' +
+            `\\document(layers: [art, ${between}, notes], default-layer: art)\n` +
                 '\\story(n, through: [g]){Hidden words.}\n' +
                 '\\page(p, width: 6in, height: 9in){\n' +
                 '  \\rectangle(x: 1in, y: 1in, width: 1in, height: 1in, fill: (r: 1, g: 2, b: 3))\n' +
@@ -227,12 +229,25 @@ const worker = new EditorWorker(workerPath, workerArguments);
         };
         const shown = await facts(opened.revision);
         assert(painted(shown, [44, 55, 66]) && shown.includes('Hidden words'));
-        const bits = Buffer.alloc(8);
-        bits.writeBigUInt64BE(2n);
-        const set = await own.request(OP.non_printing, 1, 2, opened.revision, bits);
+        const listed = async (revision) =>
+            (await own.request(OP.publishing_state, 1, 0, revision)).publishing.documentLayers;
+        const before = await listed(opened.revision);
+        assert.equal(before.length, 20);
+        assert.deepEqual(before[19], { name: 'notes', nonPrinting: false });
+        const notes = Buffer.alloc(8);
+        notes.writeBigUInt64BE(19n);
+        // A count its payload does not hold refuses.
+        const short = await own.request(OP.non_printing, 1, 99, opened.revision, notes, 2);
+        assert.notEqual(short.status, 0);
+        const set = await own.request(OP.non_printing, 1, 2, opened.revision, notes, 1);
         assert.equal(set.status, 0);
         assert(set.committed);
         assert(Buffer.from(set.source, 'base64').includes('non-printing:[notes]'));
+        const after = await listed(set.revision);
+        assert.deepEqual(
+            after.flatMap((l, k) => (l.nonPrinting ? [k] : [])),
+            [19],
+        );
         const hidden = await facts(set.revision);
         assert(painted(hidden, [1, 2, 3]));
         assert(!painted(hidden, [44, 55, 66]) && !hidden.includes('Hidden words'));
@@ -243,6 +258,45 @@ const worker = new EditorWorker(workerPath, workerArguments);
         assert(painted(back, [44, 55, 66]) && back.includes('Hidden words'));
         console.log(
             'PASS non-printing on the live path: one edit, facts without the layer, Undo restores',
+        );
+    } finally {
+        own.close();
+    }
+}
+// A \font's family of any length crosses the wire whole, as a name in the graph's font records,
+// before and after an edit.
+{
+    const own = new EditorWorker(workerPath, workerArguments);
+    try {
+        const family = `Harbour ${'Serif '.repeat(50)}Long`;
+        const opened = await own.request(
+            OP.open,
+            1,
+            0,
+            0,
+            Buffer.from(
+                `\\font("${family}", file: "fonts/long.ttf", font-weight: 700)\n` +
+                    `\\paginate(s){\\format(font-family: "${family}"){Text.}}\n`,
+            ),
+        );
+        assert.equal(opened.status, 0);
+        const fonts = async (revision) =>
+            (await own.request(OP.publishing_state, 1, 0, revision)).publishing.fonts;
+        assert.deepEqual(await fonts(opened.revision), [{ family, face: 'bold' }]);
+        const text = Buffer.from(opened.source, 'base64').toString('utf8').indexOf('Text.');
+        const typed = await own.request(
+            OP.source_edit,
+            1,
+            2,
+            opened.revision,
+            encodeChanges([{ from: text, to: text, text: 'More. ' }]),
+            1,
+        );
+        assert.equal(typed.status, 0);
+        assert(typed.committed);
+        assert.deepEqual(await fonts(typed.revision), [{ family, face: 'bold' }]);
+        console.log(
+            'PASS a font family of 312 bytes crosses the wire whole, before and after an edit',
         );
     } finally {
         own.close();
@@ -307,11 +361,24 @@ const worker = new EditorWorker(workerPath, workerArguments);
         const relative = Buffer.from('\\page(p,width:50%,height:9in)\n');
         const geometry = await own.request(1, 3, 2, reopened.revision, relative);
         assert.equal(geometry.status, 0);
-        assert.equal((await own.request(8, 3, 1, geometry.revision)).trusted, true);
+        const geometryTrust = await own.request(8, 3, 1, geometry.revision);
+        assert.equal(geometryTrust.trusted, true);
         const standing = await own.request(6, 3, 0, geometry.revision);
         assert.equal(standing.renderStatus, 0, standing.diagnostic);
         assert.equal(standing.diagnostic, '');
-        console.log('PASS declared command schema before trust, refused before setup after it');
+        // A call's message reaches the host whole, here naming a 999-byte global.
+        const failing = Buffer.from(
+            `\\command(bad){ return ${'w'.repeat(999)}() }\n` +
+                '\\paginate(s){Text \\bad{} more.}\n',
+        );
+        const calling = await own.request(1, 4, 2, geometryTrust.revision, failing);
+        assert.equal(calling.status, 0);
+        assert.equal((await own.request(8, 4, 1, calling.revision)).trusted, true);
+        const said = await own.request(6, 4, 0, calling.revision);
+        assert(said.diagnostic.includes(`global '${'w'.repeat(999)}'`));
+        console.log(
+            'PASS declared command schema before trust, refused before setup after it, a message whole',
+        );
     } finally {
         own.close();
     }
@@ -476,7 +543,9 @@ try {
     r = await worker.request(6, 3, 0, 8);
     assert.equal(r.renderStatus, 0);
     assert(r.html.length > 0);
-    const language = Buffer.concat([Buffer.alloc(8), Buffer.from('da')]);
+    // A tag of any length: 454 bytes, past every bound it once had.
+    const tag = ['da', 'x', ...Array(50).fill('abcdefgh')].join('-');
+    const language = Buffer.concat([Buffer.alloc(8), Buffer.from(tag)]);
     r = await worker.request(17, 3, 9, 8, language);
     assert.equal(r.status, 0);
     assert(r.committed);
@@ -487,11 +556,11 @@ try {
     assert.equal(r.source, declared);
     assert.equal(r.steps, languageSteps);
     r = await worker.request(15, 3, 0, 9);
-    assert.equal(r.composition.language.text, 'da');
+    assert.equal(r.composition.language.text, tag);
     assert(r.composition.language.revealable);
     assert.equal(
         r.projection.slice(r.composition.language.from, r.composition.language.to),
-        '"da"',
+        `"${tag}"`,
     );
     r = await worker.request(17, 3, 10, 9, language);
     assert.equal(r.status, 0);
@@ -530,7 +599,7 @@ try {
     assert.equal(r.status, 0);
     assert(r.committed);
     assert(!r.projection.includes('protrusion:')); // the reset removes the style's composition options
-    assert(r.projection.includes('language: "da"'));
+    assert(r.projection.includes(`language: "${tag}"`));
     r = await worker.request(4, 3, 14, 11);
     assert.equal(r.source, optical);
     r = await worker.request(6, 3, 0, 12);
@@ -1200,7 +1269,6 @@ try {
             property(3, 0, 1, 1n),
             property(2, 0, 0),
             property(1, 0, 0, 1n, 4n, 'bad'),
-            property(0, 0, 0, 0n, 1n, 'x'.repeat(256)),
         ]) {
             r = await worker.request(35, 8, 1, 1, bad);
             assert.notEqual(r.status, 0);
@@ -1939,6 +2007,20 @@ try {
             r = await worker.request(OP.library_get, 15, 0, 1, Buffer.alloc(8));
             assert.equal(r.status, 0);
             assert.equal(r.resource.bytes, png.toString('base64'));
+            {
+                // A path of any length (LANGUAGE "Limits"): supplied, listed and read back whole.
+                const deep = Buffer.from(
+                    `images/${Array.from({ length: 40 }, (_, i) => `segment-${i % 10}/`).join('')}b.png`,
+                );
+                assert(deep.length > 400);
+                r = await worker.request(OP.library_supply, 15, 0, 1, supply(deep, png));
+                assert.equal(r.status, 0);
+                assert.equal(r.filesGeneration, 2);
+                const listed = JSON.parse(
+                    (await worker.request(OP.library_state, 15, 0, 1)).commandSchema,
+                );
+                assert(listed.assets.some((asset) => asset.path === deep.toString()));
+            }
             r = await worker.request(8, 15, 1, 1);
             assert.equal(r.status, 0);
             r = await worker.request(6, 15, 0, 1);
@@ -1979,7 +2061,10 @@ try {
                         keptRevision,
                         payload,
                     );
-                const library = Buffer.from('styles/house.litryn'),
+                // A library at a path past 256 bytes opens with the rest, named whole.
+                const library = Buffer.from(
+                        `styles/${Array.from({ length: 40 }, (_, i) => `segment-${i % 10}/`).join('')}house.litryn`,
+                    ),
                     house = Buffer.from('\\style(note, font-size: 9pt)\n');
                 const good = withFiles(source, [
                     [library, house],
@@ -1990,7 +2075,7 @@ try {
                     [good.subarray(0, good.length - 1), null],
                     [Buffer.concat([good, Buffer.alloc(1)]), null],
                     [withFiles(source, [[Buffer.alloc(0), png]]), null],
-                    [withFiles(source, [[Buffer.alloc(256, 97), png]]), null],
+                    [withFiles(source, [[Buffer.alloc(256, 97), png]]), 0],
                     [
                         withFiles(source, [
                             [library, house],
@@ -2048,7 +2133,7 @@ try {
                 const state = JSON.parse(
                     (await worker.request(OP.library_state, 17, 0, 1)).commandSchema,
                 );
-                assert.deepEqual(state.files, ['styles/house.litryn']);
+                assert.deepEqual(state.files, [library.toString()]);
                 assert.deepEqual(
                     state.assets.map((asset) => asset.path),
                     [file.toString()],

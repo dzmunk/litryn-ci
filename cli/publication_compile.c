@@ -254,12 +254,13 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
     }
     if (r != LITRYN_OK)
     {
-        litryn_publishing_destroy(resolved.result);
+        litryn_publishing_report_destroy(&resolved);
         return r;
     }
     litryn_publishing_destroy(*minimum);
     *minimum = resolved.result;
     document->document.publishing = resolved.result;
+    litryn_held_text_destroy(&resolved.text);
     report->sized = true;
     return LITRYN_OK;
 }
@@ -365,6 +366,7 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .marks = marks,
         .wraps_settling = q->wraps_settling,
         .wraps_provisional = q->wraps_provisional};
+    litryn_native_publication_report_release(&report->produced);
     return litryn_native_publication_create(allocator, &request, publication, &report->produced);
 }
 
@@ -482,7 +484,8 @@ speculate_at(litryn_allocator allocator, const litryn_publication_compile_reques
     {
         litryn_native_flow_report_release(&flow);
         litryn_native_publication_destroy(publication);
-        litryn_publishing_destroy(resolved.result);
+        litryn_publishing_report_destroy(&resolved);
+        litryn_native_publication_report_release(&report->produced);
         report->produced = (litryn_native_publication_report){0};
         return r;
     }
@@ -579,6 +582,17 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     return true;
 }
 
+/* A refusal's file, its texts held by the report whole, in place of any before. */
+static litryn_result report_dependency(litryn_allocator allocator,
+                                       litryn_publication_compile_report *report,
+                                       const litryn_publishing_dependency *from)
+{
+    litryn_held_text_destroy(&report->text);
+    litryn_held_text_init(&report->text, allocator);
+    report->dependency = (litryn_publishing_dependency){0};
+    return litryn_publishing_dependency_hold(&report->text, from, &report->dependency);
+}
+
 /* A use of an artwork holding text written in text shows that text in each copy layout placed
  * (litryn_publishing_text_place): the composition at hand found where, the graph built with
  * those places composes each copy's text as the use's repeated text there, and that composition
@@ -621,9 +635,9 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
         report->graph = placed.outcome;
         report->origin = placed.origin;
         report->hint = placed.hint;
-        report->dependency = placed.dependency;
+        const litryn_result held = report_dependency(allocator, report, &placed.dependency);
         report->stage = LITRYN_PUBLICATION_COMPILE_GRAPH;
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
+        r = held != LITRYN_OK ? held : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_publishing_view view;
     r = r == LITRYN_OK ? litryn_publishing_get(placed.result, &view) : r;
@@ -659,7 +673,7 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
     if (r != LITRYN_OK)
     {
         litryn_native_publication_destroy(again);
-        litryn_publishing_destroy(placed.result);
+        litryn_publishing_report_destroy(&placed);
         return r;
     }
     litryn_native_publication_destroy(*publication);
@@ -667,6 +681,7 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
     *publication = again;
     *graph_owner = placed.result;
     document->document.publishing = placed.result;
+    litryn_held_text_destroy(&placed.text);
     *graph = view;
     report->sized = true;
     return LITRYN_OK;
@@ -704,11 +719,11 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     report->graph = minimum.outcome;
     report->origin = minimum.origin;
     report->hint = minimum.hint;
-    report->dependency = minimum.dependency;
     if (minimum.outcome != LITRYN_PUBLISHING_READY)
     {
-        litryn_publishing_destroy(minimum.result);
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        const litryn_result held = report_dependency(allocator, report, &minimum.dependency);
+        litryn_publishing_report_destroy(&minimum);
+        return held != LITRYN_OK ? held : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_publishing *graph_owner = minimum.result;
     document.document.publishing = graph_owner;
@@ -741,12 +756,12 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
             report->graph = drawn.outcome;
             report->origin = drawn.origin;
             report->hint = drawn.hint;
-            report->dependency = drawn.dependency;
+            const litryn_result held = report_dependency(allocator, report, &drawn.dependency);
             report->stage = LITRYN_PUBLICATION_COMPILE_GRAPH;
-            litryn_publishing_destroy(drawn.result);
+            litryn_publishing_report_destroy(&drawn);
             litryn_document_semantics_release(semantics);
             litryn_publishing_destroy(graph_owner);
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            return held != LITRYN_OK ? held : LITRYN_ERROR_INVALID_ARGUMENT;
         }
         if (r == LITRYN_OK)
         {
@@ -1184,7 +1199,10 @@ void litryn_publication_compile_report_release(litryn_publication_compile_report
     if (report)
     {
         litryn_native_flow_report_release(&report->flow);
+        litryn_native_publication_report_release(&report->produced);
         litryn_publication_pictures_release(&report->pictures);
+        litryn_held_text_destroy(&report->text);
+        report->dependency = (litryn_publishing_dependency){0};
     }
 }
 
@@ -1234,10 +1252,12 @@ litryn_result litryn_publication_pictures_copy(litryn_allocator allocator,
     return LITRYN_OK;
 }
 
-litryn_result litryn_publication_resolution_warnings(
-    const litryn_native_scene *scene, const litryn_publishing *graph, litryn_allocator allocator,
-    litryn_publishing_warning *warnings, uint32_t *lowest,
-    char (*paths)[LITRYN_PUBLISHING_PATH_BYTES], size_t cap, size_t *count)
+litryn_result litryn_publication_resolution_warnings(const litryn_native_scene *scene,
+                                                     const litryn_publishing *graph,
+                                                     litryn_allocator allocator,
+                                                     litryn_publishing_warning *warnings,
+                                                     uint32_t *lowest, const char **paths,
+                                                     size_t cap, size_t *count)
 {
     if (!scene || !graph || !count || (cap && !warnings))
     {
@@ -1315,7 +1335,7 @@ litryn_result litryn_publication_resolution_warnings(
             }
             if (paths)
             {
-                memcpy(paths[*count], path, strlen(path) + 1);
+                paths[*count] = path; /* The graph's. */
             }
         }
         ++*count;

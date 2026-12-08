@@ -365,8 +365,9 @@ export type PublishingChange =
           value?: TreeValue;
           part?: ShadePart;
       }
-    // `\document(non-printing: [...])`: bit k for document layer k, none removes the field.
-    | { kind: 'non-printing'; value: number }
+    // `\document(non-printing: [...])`: the document layers by index, bottom first from 0, each
+    // once; none removes the field.
+    | { kind: 'non-printing'; layers: number[] }
     | { kind: 'frame-thread'; story: string; order: string[] }
     | { kind: 'page-order'; order: string[] }
     // A declared page's or a flow's `decorations:`, artwork names in paint order.
@@ -1248,9 +1249,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.refusedFile !== undefined &&
         item.refusedFile !== null &&
-        (typeof item.refusedFile !== 'string' ||
-            !item.refusedFile.length ||
-            item.refusedFile.length > 255)
+        (typeof item.refusedFile !== 'string' || !item.refusedFile.length)
     )
         throw Error('Invalid refused file');
     if (item.recoveryFiles !== undefined && item.recoveryFiles !== null) {
@@ -1261,7 +1260,6 @@ export function parseSnapshot(value: unknown): Snapshot {
                 !entry ||
                 typeof entry.path !== 'string' ||
                 !entry.path.length ||
-                entry.path.length > 255 ||
                 paths.has(entry.path) ||
                 typeof entry.bytes !== 'string' ||
                 !entry.bytes.length ||

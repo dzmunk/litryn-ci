@@ -551,7 +551,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
 | push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
-| `workflow_dispatch` with `lanes` | only those, space-separated (`tools/ci_lanes.py` `LANES`) |
+| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
 
 | Lane | What it runs |
 | --- | --- |
