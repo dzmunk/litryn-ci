@@ -1,0 +1,225 @@
+#ifndef LITRYN_EVALUATED_VIEW_H
+#define LITRYN_EVALUATED_VIEW_H
+#include "command_binding.h"
+#include "content_realize.h"
+
+/* Detached inspection only. These IDs are not editable carets/source positions. */
+typedef struct litryn_evaluated_view litryn_evaluated_view;
+
+typedef struct litryn_evaluated_identity
+{
+    litryn_u64 publication, evaluation, revision;
+    litryn_source_id source_id;
+    size_t source_length;
+} litryn_evaluated_identity;
+
+typedef struct litryn_evaluated_limits
+{
+    size_t bytes, records, visits, depth, storage_bytes;
+} litryn_evaluated_limits;
+
+typedef struct litryn_evaluated_call_input
+{
+    const litryn_content_command *command;
+    const litryn_command_binding *binding;
+    litryn_content_generator setup;
+    bool problem; /* A problem's stand-in (LANGUAGE "Problems and their stand-ins"). */
+} litryn_evaluated_call_input;
+
+typedef struct litryn_evaluated_request
+{
+    const litryn_content_realization *realization;
+    const litryn_evaluated_call_input *calls;
+    size_t call_count;
+    litryn_evaluated_identity identity;
+    litryn_evaluated_limits limits; /* All positive. */
+    /* Optional selected-story producer association. All three present or absent.
+     * Content is copied; original Source/authored tokens are comparison-only.
+     * Editing requires those original owners still alive and current. */
+    const litryn_source *story_source;
+    const litryn_authored_result *story_authored;
+    const litryn_authored_handle *story_content;
+    /* Optional, borrowed during creation: the view whose realization the realization took but for
+     * one paragraph (litryn_content_realization_spliced). The view then takes that view's records
+     * but for the paragraph's and checks the paragraph's alone (PUBLISHING "The
+     * paragraph-local edit"); when they are not the records it took, it makes them all. */
+    const litryn_evaluated_view *last;
+} litryn_evaluated_request;
+
+typedef struct litryn_evaluated_bytes
+{
+    size_t offset, length; /* Within snapshot bytes, never a source origin. */
+} litryn_evaluated_bytes;
+
+typedef struct litryn_evaluated_field
+{
+    litryn_evaluated_bytes name, string, default_string;
+    litryn_command_type type;
+    bool ordered, has_default;
+    litryn_command_input input;         /* String pointer NULL: use string slice. */
+    litryn_command_value default_value; /* String pointer NULL: use default_string. */
+    size_t content_occurrences;         /* Actual placements, including read-only references. */
+} litryn_evaluated_field;
+
+typedef struct litryn_evaluated_definition
+{
+    litryn_evaluated_bytes name;
+    size_t ordinal;
+} litryn_evaluated_definition;
+
+typedef struct litryn_evaluated_call
+{
+    litryn_u64 identity;
+    litryn_authored_handle invocation;
+    litryn_authored_origin whole, name, header;
+    litryn_content_generator setup;            /* command pointer always NULL. */
+    size_t first_definition, definition_count; /* The called declaration, copied once. */
+    size_t first_field, field_count;
+    size_t occurrence_count;
+    bool problem; /* It stands in for a problem, which the editor marks where it is set. */
+} litryn_evaluated_call;
+
+typedef struct litryn_evaluated_component
+{
+    size_t call, occurrence, parent, outermost, end; /* Preorder subtree [self,end). */
+} litryn_evaluated_component;
+
+typedef struct litryn_evaluated_occurrence
+{
+    litryn_content_occurrence
+        source; /* Generator command pointer NULL; call indexes own metadata. */
+    size_t component, depth, forward;
+} litryn_evaluated_occurrence;
+
+typedef enum litryn_evaluated_forward_state
+{
+    LITRYN_EVALUATED_FORWARD_UNIQUE,
+    LITRYN_EVALUATED_FORWARD_REPEATED
+} litryn_evaluated_forward_state;
+
+typedef struct litryn_evaluated_forward
+{
+    size_t occurrence, component, call, field;
+    litryn_content_reference reference;
+    litryn_evaluated_forward_state state;
+} litryn_evaluated_forward;
+
+typedef struct litryn_evaluated_mapping
+{
+    litryn_text_mapping source;
+    size_t component; /* Nearest enclosing placement; SIZE_MAX for ordinary prose. */
+    size_t forward;   /* Explicit enclosing declaration, not inferred provenance. */
+} litryn_evaluated_mapping;
+
+typedef struct litryn_evaluated_work
+{
+    size_t bytes, records, visits, allocations, live_bytes, peak_bytes;
+} litryn_evaluated_work;
+
+/* The least of each value a chunk's records carry (UINT64_MAX or SIZE_MAX: none), which
+ * snapshot units are written relative to. Origins with a length are kept apart from empty
+ * ones, as only the former move with the story. */
+typedef struct litryn_evaluated_chunk_bases
+{
+    litryn_u64 source, empty_source;
+    size_t occurrence, construction, context;
+} litryn_evaluated_chunk_bases;
+
+typedef struct litryn_evaluated_snapshot
+{
+    litryn_evaluated_identity identity;
+    const litryn_source *story_source; /* Comparison-only, never dereferenced by this snapshot. */
+    const litryn_authored_result *story_authored;
+    litryn_authored_handle story_content; /* Null with no selected story. */
+    const unsigned char *bytes, *text;
+    size_t byte_count, text_length;
+    const litryn_text_paragraph *paragraphs;
+    size_t paragraph_count;
+    /* Items and mappings are the itemization's chunks, held by the view, not copies: read them
+     * through litryn_evaluated_item_at and litryn_evaluated_mapping_at. Unit i of the snapshot is
+     * chunk i (paragraph i and the records before it that no paragraph holds), and two views
+     * holding the same chunk hold the same records; only their suppliers can differ. */
+    litryn_text_itemization_view records; /* No typography: the view's contexts are its own. */
+    size_t item_count, mapping_count;
+    const litryn_evaluated_chunk_bases *bases; /* Per chunk. */
+    const litryn_text_boundary *boundaries;
+    size_t boundary_count;
+    /* The typography's contexts, which the view holds (litryn_typography_store): their text
+     * values (font family, language, maths font) address context_text. */
+    const litryn_typography_context *contexts;
+    size_t context_count;
+    const unsigned char *context_text;
+    size_t context_text_length;
+    const litryn_evaluated_occurrence *occurrences;
+    size_t occurrence_count;
+    const litryn_evaluated_forward *forwards;
+    size_t forward_count;
+    const litryn_evaluated_component *components;
+    size_t component_count;
+    const litryn_evaluated_call *calls;
+    size_t call_count;
+    const litryn_evaluated_field *fields;
+    size_t field_count;
+    const litryn_evaluated_definition *definitions;
+    size_t definition_count;
+    litryn_evaluated_work work;
+} litryn_evaluated_snapshot;
+
+typedef enum litryn_evaluated_outcome
+{
+    LITRYN_EVALUATED_PROJECTED,
+    LITRYN_EVALUATED_LIMIT
+} litryn_evaluated_outcome;
+
+typedef struct litryn_evaluated_report
+{
+    litryn_evaluated_outcome outcome;
+    litryn_evaluated_view *view;
+    litryn_evaluated_work work;
+    bool spliced; /* Its records taken from the request's last view but for one paragraph's. */
+} litryn_evaluated_report;
+
+/* Borrow everything only during creation. Own all exported records/bytes afterward, items and
+ * mappings by holding the itemization's chunks (whose allocator must outlive the view).
+ * Publication must be a nonreused host token, not an address/revision. Source
+ * handles/origins are metadata only. Caller allocator remains alive. Invalid
+ * descriptors and operational failures preserve *out; limits publish no view. */
+litryn_result litryn_evaluated_create(litryn_allocator allocator,
+                                      const litryn_evaluated_request *request,
+                                      litryn_evaluated_report *out);
+void litryn_evaluated_destroy(litryn_evaluated_view *view);
+litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
+                                   litryn_evaluated_snapshot *out);
+/* The realization a view was made from, as the view holds it: what a later realization of the
+ * same story may take (litryn_content_realize_splice). Borrowed from the view. */
+litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,
+                                        litryn_content_realized *out);
+/* Whether `view` took `last`'s records but for one paragraph (litryn_evaluated_request.last), and
+ * which: every other chunk is the one `last` held at its index, those past the paragraph moved by
+ * its differences, and the contexts and occurrences are `last`'s. */
+bool litryn_evaluated_taken_from(const litryn_evaluated_view *view,
+                                 const litryn_evaluated_view *last, size_t *paragraph);
+/* Whether two views hold the same records, contexts, occurrences, bases and charged work: the
+ * oracle for a view that took the last one's (litryn_evaluated_request.last). */
+bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b);
+/* Frame construction only: the original materialized input must still be alive.
+ * Detached read-only queries never consult this transient association token. */
+litryn_result litryn_evaluated_validate_input(const litryn_evaluated_view *,
+                                              const litryn_text_itemization *);
+
+static inline litryn_text_item litryn_evaluated_item_at(const litryn_evaluated_snapshot *s,
+                                                        size_t *at, size_t i)
+{
+    return litryn_text_item_at(&s->records, at, i);
+}
+
+/* Mapping i, its placement and declaration its occurrence's. `at` is a chunk cursor. */
+static inline litryn_evaluated_mapping
+litryn_evaluated_mapping_at(const litryn_evaluated_snapshot *s, size_t *at, size_t i)
+{
+    const litryn_text_mapping m = litryn_text_mapping_at(&s->records, at, i);
+    const litryn_evaluated_occurrence *o = &s->occurrences[m.owner.occurrence];
+    return (litryn_evaluated_mapping){
+        .source = m, .component = o->component, .forward = o->forward};
+}
+#endif

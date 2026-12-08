@@ -1,0 +1,9 @@
+Hyphenation patterns for Latvian (lv), version 0.3, 2005-09-14.
+Copyright (C) 2004-2005 Janis Vilims
+Authors: Janis Vilims.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-lv.tex is the original source, and upstream/hyph-lv.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/lv.hyph is generated from hyph-lv.pat.txt by tools/compile_hyphenation.py.
+
+Licence: LGPL-2.1-only, chosen among those the file offers (LGPL-2.1-only, GPL-2.0-or-later); see LICENSE.

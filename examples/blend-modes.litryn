@@ -1,0 +1,47 @@
+-- Blend modes: a group's `blend` says how the finished group composites into what is beneath it,
+-- last of its effects (after its transform and opacity). The same picture, an orange disc over
+-- the river photo and a blue band, blends in a different mode in each cell. Blending happens in
+-- RGB, in the PDF as in the preview.
+\style(note, font-size: 9pt, leading: 11pt)
+\style(headline, font-size: 14pt, leading: 17pt)
+
+\artwork(backdrop){
+  \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",
+    width: 1.6in)
+  \rectangle(x: 0in, y: 0.7in, width: 1.6in, height: 0.35in, fill: (r: 30, g: 80, b: 200))
+}
+
+\story(heading, text-style: headline, through: [head]){Blend modes}
+\story(notes, text-style: note, through: [note]){Each cell places the river and a blue band, then a
+group holding an orange disc with its own blend. Normal paints the disc over them; multiply
+darkens, screen lightens, difference inverts where the disc is light. The disc in the last cell
+sits in a clipped group, which blends within that clip in the PDF as in the preview.}
+
+\page(sheet, width: 6in, height: 8in){
+  \frame(head, x: 0.5in, y: 0.4in, width: 5in, height: 0.4in)
+  \group(x: 0.5in, y: 1in){
+    \backdrop
+    \group(blend: normal){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \group(x: 2.2in, y: 1in){
+    \backdrop
+    \group(blend: multiply){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \group(x: 3.9in, y: 1in){
+    \backdrop
+    \group(blend: screen){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \group(x: 0.5in, y: 2.6in){
+    \backdrop
+    \group(blend: overlay){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \group(x: 2.2in, y: 2.6in){
+    \backdrop
+    \group(blend: difference){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \group(x: 3.9in, y: 2.6in, width: 1.6in, height: 1.2in, clip: bounds){
+    \backdrop
+    \group(blend: luminosity){\ellipse(x: 0.3in, y: 0.15in, width: 1in, height: 1in, fill: (r: 240, g: 140, b: 30))}
+  }
+  \frame(note, x: 0.5in, y: 4.2in, width: 5in, height: 1.5in)
+}

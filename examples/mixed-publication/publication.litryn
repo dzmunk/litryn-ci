@@ -1,0 +1,57 @@
+-- One mixed publication with everything it needs beside it: this source, a library, images and
+-- fonts. It compiles the same from this directory, with no options, as from a portable project.
+\use(house, file: "styles/house.litryn")
+
+\let(paper-width: 6in)
+\let(paper-height: 9in)
+\let(margin: 0.75in)
+\let(measure: paper-width - 2 * margin)
+
+\font("Tinos", file: "fonts/Tinos-Regular.ttf")
+\font("Tinos", file: "fonts/Tinos-Bold.ttf", font-weight: 700)
+\font("Tinos", file: "fonts/Tinos-Italic.ttf", italic: true)
+\font("Source Serif", file: "fonts/SourceSerif4-Regular.ttf")
+
+\document(font-size: house.body-size, reading-order: [cover, article, colophon])
+
+\page(front, width: paper-width, height: paper-height){
+  \group(width: paper-width, height: paper-height / 2, fit: cover, clip: bounds){
+    \image("images/river.png")
+  }
+  \rectangle(x: margin, y: paper-height / 2 + margin / 2, width: measure,
+             height: house.rule, fill: (r: 40, g: 60, b: 80))
+  \frame(front-title, x: margin, y: paper-height / 2 + margin, width: measure,
+         height: 2in)
+}
+
+\artwork(page-tint){
+  \group(width: paper-width, height: margin / 2, fit: stretch){
+    \image("images/tint.png", height: margin / 2)
+  }
+}
+\paginate(article, width: paper-width, height: paper-height, margin: margin,
+      decorations: [page-tint], text-style: house.body){
+\heading(opening){What the shingle shows}
+
+A river in a dry year shows what it usually hides. The shingle bars come up first, then the old
+mooring posts, then the line of the channel it used before anyone wrote it down.
+
+\figure(fig-river){
+\group(width: measure, height: 2in, fit: contain, alt: "The river at dusk"){\image("images/river.png")}
+\caption{The bend below the mill.}
+}
+
+Everything on these pages comes from this directory or the file beside it. See \ref(fig-river)
+for the bend; its size is the shared measure, so it follows the margin wherever that goes.
+}
+
+\page(back, width: paper-width, height: paper-height){
+  \frame(colophon-text, x: margin, y: paper-height - 2 * margin, width: measure,
+         height: margin)
+}
+
+\story(cover, through: [front-title]){\block(house.lead){A river in a dry year}
+
+A mixed publication and its closure.}
+
+\story(colophon, through: [colophon-text]){\format(font-family: "Source Serif"){Set from the source, library, images and fonts beside this file.}}
