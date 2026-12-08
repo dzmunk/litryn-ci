@@ -1,0 +1,53 @@
+if(LITRYN_BUILD_EDITING OR LITRYN_BUILD_TYPESETTING)
+    add_library(litryn_utf8proc STATIC dependencies/utf8proc/utf8proc.c)
+    target_include_directories(litryn_utf8proc SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/utf8proc")
+    target_compile_definitions(litryn_utf8proc PUBLIC UTF8PROC_STATIC)
+    set_target_properties(litryn_utf8proc PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    if(LITRYN_ENABLE_SANITIZERS)
+        target_compile_options(litryn_utf8proc PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(litryn_utf8proc PUBLIC -fsanitize=address,undefined)
+    endif()
+endif()
+
+if(LITRYN_BUILD_TYPESETTING)
+    # Retained upstream C unity runtime only; no upstream project, C++, or tools.
+    add_library(litryn_sheenbidi STATIC dependencies/sheenbidi/Source/SheenBidi.c)
+    target_include_directories(litryn_sheenbidi SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/sheenbidi/Headers")
+    target_include_directories(litryn_sheenbidi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/sheenbidi/Source")
+    target_compile_definitions(litryn_sheenbidi PRIVATE SB_CONFIG_UNITY)
+    set_target_properties(litryn_sheenbidi PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    if(LITRYN_ENABLE_SANITIZERS)
+        target_compile_options(litryn_sheenbidi PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(litryn_sheenbidi PUBLIC -fsanitize=address,undefined)
+    endif()
+endif()
+
+if(LITRYN_BUILD_LINEBREAK)
+    # Only line-breaking runtime and its shared scalar/property lookup primitives.
+    add_library(litryn_libunibreak STATIC
+        dependencies/libunibreak/src/linebreak.c dependencies/libunibreak/src/linebreakdata.c
+        dependencies/libunibreak/src/linebreakdef.c dependencies/libunibreak/src/unibreakdef.c
+        dependencies/libunibreak/src/unibreakbase.c dependencies/libunibreak/src/eastasianwidthdef.c)
+    target_include_directories(litryn_libunibreak SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/dependencies")
+    set_target_properties(litryn_libunibreak PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    if(LITRYN_ENABLE_SANITIZERS)
+        target_compile_options(litryn_libunibreak PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(litryn_libunibreak PUBLIC -fsanitize=address,undefined)
+    endif()
+endif()
+
+if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
+    if(LITRYN_HARFBUZZ_PROVIDER STREQUAL "vendored")
+        enable_language(CXX)
+        add_subdirectory(cmake/harfbuzz)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(LITRYN_HARFBUZZ REQUIRED IMPORTED_TARGET "harfbuzz=14.5.0")
+        add_library(litryn_harfbuzz_dependency INTERFACE)
+        target_link_libraries(litryn_harfbuzz_dependency INTERFACE PkgConfig::LITRYN_HARFBUZZ)
+    endif()
+endif()
+
+if(LITRYN_BUILD_RASTER_PNG)
+    include(cmake/PNG.cmake)
+endif()

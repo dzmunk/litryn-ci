@@ -1,0 +1,31 @@
+.kit-menu-bar {
+    display: flex;
+    align-items: stretch;
+    align-self: stretch;
+}
+.kit-menu-bar__menu {
+    position: relative;
+    display: flex;
+}
+.kit-menu-bar__trigger {
+    min-height: 0;
+    height: 100%;
+    padding: 0 var(--s-4);
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: var(--fs-sm);
+}
+.kit-menu-bar__trigger:hover,
+.kit-menu-bar__trigger[aria-expanded='true'] {
+    background: var(--c-hover);
+}
+.kit-menu-bar__trigger:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-inset);
+}
+.kit-menu-bar__list {
+    top: 100%;
+    left: 0;
+    min-width: var(--kit-menu-bar-min);
+}

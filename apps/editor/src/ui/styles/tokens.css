@@ -1,0 +1,316 @@
+/* The design tokens (docs/EDITOR_APP.md, "Size, naming and styles"): the only file with colour
+   literals and raw pixel lengths. Type --fs-*, weights --w-*, spacing --s-* (a 4px grid with a 2px half-step),
+   sizes --h-* and --icon-*, radii --r-*; colours --c-* for the chrome, --k-* for marks drawn on
+   the page (the same in both themes), --x-* for the source pane. The light theme is the default;
+   the dark theme applies under data-theme="dark", and under the system's dark preference unless
+   data-theme="light" chooses light. The two dark blocks are equal (tests/editor_architecture.mjs). */
+
+/* The interface faces, served beside style.css (dependencies/inter, dependencies/jetbrains-mono):
+   Latin subsets; text outside their range falls back to the system faces. */
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url(inter-latin-400-normal.woff2) format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+        U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url(inter-latin-500-normal.woff2) format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+        U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url(inter-latin-600-normal.woff2) format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+        U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url(jetbrains-mono-latin-400-normal.woff2) format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+        U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url(jetbrains-mono-latin-500-normal.woff2) format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+        U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+    color-scheme: light;
+    /* type */
+    --font-ui: 'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --fs-xs: 11px;
+    --fs-sm: 12px;
+    --fs-md: 13px;
+    --fs-lg: 15px;
+    --w-regular: 400;
+    --w-medium: 500;
+    --w-strong: 600;
+    /* spacing: a 4px grid with a 2px half-step */
+    --s-1: 2px;
+    --s-2: 4px;
+    --s-3: 6px;
+    --s-4: 8px;
+    --s-5: 12px;
+    --s-6: 16px;
+    --s-7: 20px;
+    --s-8: 24px;
+    /* sizes */
+    --h-control: 22px;
+    --h-row: 24px;
+    --h-section: 26px;
+    --h-tab: 28px;
+    --h-menu-bar: 30px;
+    --h-action-bar: 34px;
+    --h-status-bar: 22px;
+    --h-status-control: 18px;
+    --icon: 16px;
+    --icon-sm: 14px;
+    --icon-xs: 12px;
+    --spinner: 10px;
+    --switch-width: 26px;
+    --switch-height: 14px;
+    --tree-indent: 14px;
+    --toast-max: 420px;
+    --line-width: 1px;
+    --r-1: 3px;
+    --r-2: 4px;
+    --r-3: 6px;
+    --focus-ring: 2px solid var(--c-focus);
+    --focus-ring-offset: 2px;
+    --focus-inset: -1px;
+    /* the source pane's caret and drop cursor */
+    --caret-width: 2px;
+    /* kit measures */
+    --kit-label-min: 64px;
+    --kit-count-min: 16px;
+    --kit-hex-width: 72px;
+    --kit-menu-min: 160px;
+    --kit-menu-bar-min: 220px;
+    --menu-bar-name: 240px;
+    --menu-bar-name-min: 90px;
+    --kit-tooltip-max: 280px;
+    --kit-notice-text: 200px;
+    --kit-dialog-width: 440px;
+    --kit-dialog-wide: 560px;
+    --kit-viewport-gutter: 32px;
+    /* the source pane's measures */
+    --completion-min: 220px;
+    --completion-max: 460px;
+    --completion-height: 220px;
+    --find-bar-field: 40px;
+    /* the page's find bar, over the top right of the pages */
+    --page-find-width: 360px;
+    /* the component gallery's measures */
+    --gallery-width: 1100px;
+    --gallery-column: 220px;
+    --gallery-panel: 240px;
+    --gallery-list: 120px;
+    --gallery-target-width: 120px;
+    --gallery-target-height: 64px;
+
+    /* light: the chrome is darker than the page, so the page is the brightest thing */
+    --c-paste: #c9cace;
+    --c-panel: #e9e9ec;
+    --c-bar: #e1e2e5;
+    --c-field: #f6f6f7;
+    --c-hover: #dcdde1;
+    --c-press: #cfd1d6;
+    --c-line: #cbccd1;
+    --c-line-soft: #d9dade;
+    --c-line-strong: #a9acb3;
+    --c-fg: #1b1c1f;
+    --c-fg-2: #44474e;
+    --c-fg-3: #5c5f67;
+    --c-accent: #2a5fcc;
+    --c-accent-press: #224fae;
+    --c-accent-weak: #d2ddf4;
+    --c-accent-faint: #e3e9f6;
+    --c-accent-line: #b7c8ea;
+    --c-accent-wash: #2a5fcc09;
+    --c-accent-tint: #2a5fcc22;
+    --c-accent-text: #1f4fb5;
+    --c-on-accent: #ffffff;
+    --c-focus: #2a5fcc;
+    --c-fill-faint: #1b1c1f0d;
+    --c-warn: #8a4f00;
+    --c-warn-mark: #c97f00;
+    --c-warn-weak: #f6e7cf;
+    --c-danger: #ad271d;
+    --c-danger-weak: #f3dcd9;
+    --c-ok: #2b6a3b;
+    --c-overlay: rgba(20, 22, 28, 0.32);
+    --c-popover: #f2f2f4;
+    --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.14);
+    --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
+    --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.26), 0 0 0 1px rgba(0, 0, 0, 0.1);
+    --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.22);
+    /* canvas marks (the same in both themes: they draw on the page) */
+    --k-sel: #2f7bf0;
+    --k-sel-weak: rgba(47, 123, 240, 0.12);
+    --k-overset: #d7261e;
+    --k-guide: #19b3c9;
+    --k-margin: #c86bd8;
+    --k-text-sel: rgba(47, 123, 240, 0.28);
+    --k-mask: #5e2a84;
+    --k-mask-tint: #5e2a8418;
+    /* source syntax and find */
+    --x-cmd: #2349a3;
+    --x-opt: #6d4c9e;
+    --x-str: #6b470b;
+    --x-num: #0b5c4f;
+    --x-com: #4f5258;
+    --x-mark: rgba(47, 123, 240, 0.14);
+    --x-field: #2a5fcc;
+    --x-find: #ffde8066;
+    --x-find-edge: #e0b95766;
+    --x-find-current: #ffc75699;
+    --x-find-current-edge: #be891d;
+    /* the source pane's selection (focused, else not) and matching brackets */
+    --x-select: #2a5fcc29;
+    --x-select-blur: #2a5fcc1a;
+    --x-bracket: #2a5fcc1f;
+    --x-bracket-edge: #2a5fcc;
+    --x-bracket-bad: #c0392b1f;
+    --x-bracket-bad-edge: #c0392b;
+}
+:root[data-theme='dark'] {
+    color-scheme: dark;
+    --c-paste: #151618;
+    --c-panel: #2a2b2f;
+    --c-bar: #232427;
+    --c-field: #1d1e21;
+    --c-hover: #35363b;
+    --c-press: #404248;
+    --c-line: #3a3c41;
+    --c-line-soft: #323338;
+    --c-line-strong: #565961;
+    --c-fg: #e7e8eb;
+    --c-fg-2: #bcbfc6;
+    --c-fg-3: #a2a6af;
+    --c-accent: #3b6dd4;
+    --c-accent-press: #325fbf;
+    --c-accent-weak: #2c3d62;
+    --c-accent-faint: #262f45;
+    --c-accent-line: #3b5487;
+    --c-accent-wash: #7aa5ff0f;
+    --c-accent-tint: #7aa5ff33;
+    --c-accent-text: #93b4ff;
+    --c-on-accent: #ffffff;
+    --c-focus: #7aa5ff;
+    --c-fill-faint: #ffffff14;
+    --c-warn: #eaa94f;
+    --c-warn-mark: #e19a35;
+    --c-warn-weak: #3a2f1c;
+    --c-danger: #f28b82;
+    --c-danger-weak: #4a2a27;
+    --c-ok: #7dc795;
+    --c-overlay: rgba(0, 0, 0, 0.5);
+    --c-popover: #303135;
+    --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
+    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
+    --k-mask: #b48ad6;
+    --k-mask-tint: #b48ad62a;
+    --x-cmd: #a9c4ff;
+    --x-opt: #c9a6f2;
+    --x-str: #e8c88c;
+    --x-num: #8fdcca;
+    --x-com: #babec6;
+    --x-mark: rgba(122, 165, 255, 0.16);
+    --x-field: #7aa5ff;
+    --x-find: #d9a92a2b;
+    --x-find-edge: #d9a92a88;
+    --x-find-current: #d9a92a40;
+    --x-find-current-edge: #e0b03a;
+    --x-select: #7aa5ff2b;
+    --x-select-blur: #7aa5ff1c;
+    --x-bracket: #7aa5ff22;
+    --x-bracket-edge: #7aa5ff;
+    --x-bracket-bad: #ff7b7222;
+    --x-bracket-bad-edge: #ff8f87;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+        color-scheme: dark;
+        --c-paste: #151618;
+        --c-panel: #2a2b2f;
+        --c-bar: #232427;
+        --c-field: #1d1e21;
+        --c-hover: #35363b;
+        --c-press: #404248;
+        --c-line: #3a3c41;
+        --c-line-soft: #323338;
+        --c-line-strong: #565961;
+        --c-fg: #e7e8eb;
+        --c-fg-2: #bcbfc6;
+        --c-fg-3: #a2a6af;
+        --c-accent: #3b6dd4;
+        --c-accent-press: #325fbf;
+        --c-accent-weak: #2c3d62;
+        --c-accent-faint: #262f45;
+        --c-accent-line: #3b5487;
+        --c-accent-wash: #7aa5ff0f;
+        --c-accent-tint: #7aa5ff33;
+        --c-accent-text: #93b4ff;
+        --c-on-accent: #ffffff;
+        --c-focus: #7aa5ff;
+        --c-fill-faint: #ffffff14;
+        --c-warn: #eaa94f;
+        --c-warn-mark: #e19a35;
+        --c-warn-weak: #3a2f1c;
+        --c-danger: #f28b82;
+        --c-danger-weak: #4a2a27;
+        --c-ok: #7dc795;
+        --c-overlay: rgba(0, 0, 0, 0.5);
+        --c-popover: #303135;
+        --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
+        --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+        --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+        --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
+        --k-mask: #b48ad6;
+        --k-mask-tint: #b48ad62a;
+        --x-cmd: #a9c4ff;
+        --x-opt: #c9a6f2;
+        --x-str: #e8c88c;
+        --x-num: #8fdcca;
+        --x-com: #babec6;
+        --x-mark: rgba(122, 165, 255, 0.16);
+        --x-field: #7aa5ff;
+        --x-find: #d9a92a2b;
+        --x-find-edge: #d9a92a88;
+        --x-find-current: #d9a92a40;
+        --x-find-current-edge: #e0b03a;
+        --x-select: #7aa5ff2b;
+        --x-select-blur: #7aa5ff1c;
+        --x-bracket: #7aa5ff22;
+        --x-bracket-edge: #7aa5ff;
+        --x-bracket-bad: #ff7b7222;
+        --x-bracket-bad-edge: #ff8f87;
+    }
+}
