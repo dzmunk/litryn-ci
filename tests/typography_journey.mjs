@@ -55,14 +55,14 @@ export async function typographyJourney(engine, source) {
             ['letter-spacing.max', '0%'],
             ['protrusion', 1],
             ['scoring.line-penalty', 10],
-            ['scoring.auto-hyphen-penalty', 50],
+            ['scoring.auto-hyphen-penalty', 100],
         ],
     });
     check(!s.trusted, 'Creating a preset cannot grant trust');
     const declared = await engine.typography(token(s), { style: 'BookBody' });
     check(
         declared.settings?.justify === true &&
-            declared.settings.scoring[1] === 50 &&
+            declared.settings.scoring[1] === 100 &&
             JSON.stringify([
                 declared.settings.wordSpacing,
                 declared.settings.glyphScaling,

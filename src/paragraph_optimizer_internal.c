@@ -42,7 +42,7 @@ static bool litryn_optimizer_windowed(const builder *b, const litryn_optimizer_c
 bool litryn_optimizer_tolerated(builder *b, const state *value)
 {
     const litryn_paragraph_tolerance admitted =
-        b->pass <= LITRYN_OPTIMIZER_PASS_WITHIN    ? LITRYN_PARAGRAPH_WITHIN_TOLERANCE
+        b->pass == LITRYN_OPTIMIZER_PASS_WITHIN    ? LITRYN_PARAGRAPH_WITHIN_TOLERANCE
         : b->pass == LITRYN_OPTIMIZER_PASS_WIDENED ? LITRYN_PARAGRAPH_WIDENED_TOLERANCE
                                                    : LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
     if (value->tolerance > admitted)
@@ -401,13 +401,15 @@ litryn_result litryn_optimizer_evaluate(builder *b, const candidate *c, size_t s
         measure = line_ordinal ? b->body_measure : b->first_measure;
         following = b->body_measure;
     }
-    return litryn_optimizer_evaluate_measure(b, c, start, prefix, measure, following, out);
+    return litryn_optimizer_evaluate_measure(b, c, start, prefix, measure, following, line_ordinal,
+                                             out);
 }
 
 litryn_result litryn_optimizer_evaluate_measure(builder *b, const candidate *c, size_t start,
                                                 const litryn_compose_prefix *prefix,
                                                 litryn_layout_unit measure,
-                                                litryn_layout_unit following, evaluated *out)
+                                                litryn_layout_unit following,
+                                                size_t line_in_paragraph, evaluated *out)
 {
     evaluated e = {0};
     litryn_line_plan_line line = c->line;
@@ -436,7 +438,8 @@ litryn_result litryn_optimizer_evaluate_measure(builder *b, const candidate *c, 
                                           .fitting = b->request->fitting,
                                           .fitting_user = b->request->fitting_user,
                                           .start_aligned = b->request->start_aligned,
-                                          .justify_last = b->request->justify_last};
+                                          .justify_last = b->request->justify_last,
+                                          .first_line_in_paragraph = line_in_paragraph};
         litryn_justification_report r;
         status = litryn_spacing_build_view(b->result->allocator, &q, &e.composed.view, &r);
         if (status == LITRYN_OK)
@@ -715,11 +718,9 @@ static void rewind_group(builder *b, size_t paragraph, size_t line)
 }
 
 /* One mandatory segment, or a flow's whole paragraph, in the tolerance passes (litryn_optimizer_
- * pass): first without automatic hyphenation where the scoring asks (unhyphenated_first), then
- * lines within tolerance only, then within twice it, then any line; the first pass that reaches
- * the segment's end selects, and reports its pass as the within pass's. A segment with no
- * automatic hyphenation break skips the within pass after the first, which searched the same
- * edges. A forced path and the line composer take one pass, every edge admitted. */
+ * pass): lines within tolerance only, then within twice it, then any line; the first pass that
+ * reaches the segment's end selects. A forced path and the line composer take one pass, every
+ * edge admitted. */
 static litryn_result passes(builder *b, litryn_optimizer_segment_fn segment, size_t first,
                             size_t last, size_t start, state *summary,
                             litryn_paragraph_optimizer_paragraph *p)
@@ -729,30 +730,16 @@ static litryn_result passes(builder *b, litryn_optimizer_segment_fn segment, siz
         b->pass = LITRYN_OPTIMIZER_PASS_ANY;
         return segment(b, first, last, start, summary, p);
     }
-    bool hyphenated = false;
-    const candidate *c = b->candidates.data;
-    for (size_t i = first; i <= last && i < b->candidates.length && !hyphenated; ++i)
-    {
-        hyphenated = c[i].line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
-    }
     const state entry = *summary;
-    const bool unhyphenated = b->request->scoring.unhyphenated_first;
-    for (unsigned pass = unhyphenated ? LITRYN_OPTIMIZER_PASS_UNHYPHENATED
-                                      : LITRYN_OPTIMIZER_PASS_WITHIN;
-         ; ++pass)
+    for (unsigned pass = LITRYN_OPTIMIZER_PASS_WITHIN;; ++pass)
     {
-        if (pass == LITRYN_OPTIMIZER_PASS_WITHIN && unhyphenated && !hyphenated)
-        {
-            continue;
-        }
         b->pass = pass;
         const litryn_result status = segment(b, first, last, start, summary, p);
         if (status != LITRYN_OK || pass == LITRYN_OPTIMIZER_PASS_ANY ||
             b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_NO_FEASIBLE_BREAK_SEQUENCE)
         {
             b->pass = LITRYN_OPTIMIZER_PASS_ANY;
-            const unsigned reported = pass ? pass : LITRYN_OPTIMIZER_PASS_WITHIN;
-            p->pass = reported > p->pass ? reported : p->pass;
+            p->pass = pass > p->pass ? pass : p->pass;
             return status;
         }
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_READY;
@@ -1702,7 +1689,7 @@ static litryn_result search_policy(void *user, const litryn_line_discretionary_p
 static litryn_result first_fits(builder *b, const candidate *c, size_t start, bool *fits)
 {
     evaluated e;
-    TRY(litryn_optimizer_evaluate_measure(b, c, start, NULL, b->first_measure, b->body_measure,
+    TRY(litryn_optimizer_evaluate_measure(b, c, start, NULL, b->first_measure, b->body_measure, 0,
                                           &e));
     *fits = false;
     litryn_result status = LITRYN_OK;
@@ -1826,7 +1813,7 @@ static litryn_result first_fit_all(builder *b, size_t *ends)
                 /* Its hyphenate zone (LANGUAGE §6) bars it as the search would. */
                 evaluated before;
                 TRY(litryn_optimizer_evaluate_measure(b, &cs[zoned], start, NULL, b->first_measure,
-                                                      b->body_measure, &before));
+                                                      b->body_measure, 0, &before));
                 const bool barred = litryn_optimizer_zone_bars(b, &before);
                 litryn_compose_prefix_destroy(before.composed.prefix);
                 if (barred)
@@ -1923,7 +1910,7 @@ static litryn_result unbroken_all(builder *b, litryn_layout_unit *widths)
                 continue;
             }
             evaluated e;
-            TRY(litryn_optimizer_evaluate_measure(b, c, start, NULL, probe, probe, &e));
+            TRY(litryn_optimizer_evaluate_measure(b, c, start, NULL, probe, probe, 0, &e));
             litryn_result status = e.usable && e.count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
             for (size_t k = 0; status == LITRYN_OK && k < e.count; ++k)
             {
