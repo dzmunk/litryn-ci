@@ -1,0 +1,108 @@
+cmake_minimum_required(VERSION 3.31.6)
+# Profiles supply defaults before project initializes the compiler/cache.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Generate compile_commands.json")
+include(cmake/Profiles.cmake)
+project(litryn VERSION 0.1.0 LANGUAGES C)
+
+# The browser engine is one Wasm module: link-time optimization across the engine and its
+# providers made a Field Notes render about 6% faster (median of back-to-back replays) and 9% at
+# best, for slower links.
+option(LITRYN_WASM_LTO "Link-time optimization for Emscripten release builds" ON)
+if(EMSCRIPTEN AND LITRYN_WASM_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_compile_options(-flto)
+    add_link_options(-flto)
+endif()
+
+include(cmake/Options.cmake)
+include(cmake/Warnings.cmake)
+include(cmake/HyphenationPacks.cmake)
+include(cmake/Providers.cmake)
+include(cmake/EngineTargets.cmake)
+if(LITRYN_BUILD_TESTS)
+    enable_testing()
+endif()
+include(cmake/HostTools.cmake)
+include(cmake/Tests.cmake)
+include(cmake/Benchmarks.cmake)
+if(LITRYN_BUILD_UNICODE_PROBE)
+    enable_testing()
+    add_subdirectory(tests/unicode)
+endif()
+include(cmake/NativeHosts.cmake)
+
+# Runtime tests load the same bounded fixtures inside Emscripten's filesystem.
+if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
+    get_property(litryn_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(t IN LISTS litryn_targets)
+        get_target_property(kind ${t} TYPE)
+        if(kind STREQUAL "EXECUTABLE" AND (t MATCHES "_tests$" OR t STREQUAL "litryn"))
+            target_link_options(${t} PRIVATE
+                "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts@${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts"
+                "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/examples@${CMAKE_CURRENT_SOURCE_DIR}/examples")
+            # The release's default family and maths face, which the tests compose with.
+            if(NOT t STREQUAL "litryn")
+                foreach(release_face tinos stix-two-math)
+                    set(release_dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/${release_face}")
+                    target_link_options(${t} PRIVATE "--embed-file=${release_dir}@${release_dir}")
+                endforeach()
+            endif()
+        endif()
+    endforeach()
+    # litryn compile reads the release's font catalogue and hyphenation packs where a native build
+    # does.
+    if(TARGET litryn)
+        set(catalogue "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts")
+        target_link_options(litryn PRIVATE "--embed-file=${catalogue}@${catalogue}")
+        if(LITRYN_BUILD_HYPHENATION_LIANG)
+            set(packs "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/hyphenation/packs")
+            target_link_options(litryn PRIVATE "--embed-file=${packs}@${packs}")
+        endif()
+        # And the release fallback's font bundle, where tools/font_catalogue.py fetch put it.
+        if(EXISTS "${LITRYN_FONT_BUNDLE}")
+            target_link_options(litryn PRIVATE
+                "--embed-file=${LITRYN_FONT_BUNDLE}@${LITRYN_FONT_BUNDLE}")
+        endif()
+    endif()
+    if(TARGET litryn_native_paint_tests)
+        foreach(font SourceSerifVariable-Roman.ttf BungeeColor-Regular.ttf NotoColorEmoji.subset.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/harfbuzz/test/subset/data/fonts/${font}")
+            target_link_options(litryn_native_paint_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+    endif()
+    if(TARGET litryn_editor_session_frames_tests)
+        # Image outline wraps read two PNG fixtures.
+        foreach(png rgba8.png grey-alpha8.png)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/png/${png}")
+            target_link_options(litryn_editor_session_frames_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+    endif()
+    if(TARGET litryn_editor_session_typography_tests)
+        # A catalogue family on first use reads EB Garamond's faces.
+        foreach(face EBGaramond-Variable.ttf EBGaramond-Italic-Variable.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/eb-garamond/${face}")
+            target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+        # Tracking between character units reads a Devanagari and an Arabic face.
+        foreach(font NotoSansDevanagari-Regular.ttf Amiri-Regular.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/harfbuzz/test/subset/data/fonts/${font}")
+            target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+    endif()
+endif()
+
+# Sanitizer builds run several times slower than the builds the tests' own TIMEOUT properties
+# were measured on: scale each written limit rather than let the slowest tests time out there.
+# A UBSan report fails its test, as validate.py's sanitizer profile has it, in every sanitizer
+# tree (UBSan otherwise prints the report and lets the test pass).
+if(LITRYN_ENABLE_SANITIZERS)
+    get_property(sanitized_tests DIRECTORY PROPERTY TESTS)
+    foreach(t IN LISTS sanitized_tests)
+        get_test_property(${t} TIMEOUT limit)
+        if(limit)
+            math(EXPR limit "${limit} * 8")
+            set_tests_properties(${t} PROPERTIES TIMEOUT ${limit})
+        endif()
+        set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+            "UBSAN_OPTIONS=set:halt_on_error=1:print_stacktrace=1")
+    endforeach()
+endif()
