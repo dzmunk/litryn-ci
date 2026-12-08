@@ -1,0 +1,26 @@
+-- Scripts in prose: ^{…} raises its text and _{…} lowers it. Where the face has a superior or
+-- inferior glyph for every character of a script, the script takes them: Source Serif, in the
+-- first paragraph, has them for 3, nd and 2, but no inferior n. Otherwise the script is
+-- synthesized, as all of Tinos's are: 7/12 of the text's size, raised 1/3 em or lowered 1/6 em.
+-- A ^ or _ before anything but a group is a character, as in tide_gauge.csv. Search and copy
+-- read the plain characters.
+\font("Source Serif 4", file: "mixed-publication/fonts/SourceSerif4-Regular.ttf")
+\font("Tinos", file: "mixed-publication/fonts/Tinos-Regular.ttf")
+\document(style: plain)
+\style(serif, font-family: "Source Serif 4", font-size: 12pt)
+\style(plain, font-family: "Tinos", font-size: 12pt)
+\style(for: \heading, font-weight: 400, font-size: 15pt)
+
+\paginate(survey, size: a6, margin: 14mm){
+\heading{The 1^{st} survey of the reach}
+
+\block(serif){
+The gauge at the quay passed 3.2 m^{3} of H_{2}O a second on the 2^{nd} of May, and the
+water held 4 mg of CO_{2} a litre. The readings are in tide_gauge.csv, as x_{n+1} = x_{n} + 2.
+}
+
+\block(plain){
+The gauge at the quay passed 3.2 m^{3} of H_{2}O a second on the 2^{nd} of May, and the
+water held 4 mg of CO_{2} a litre. The readings are in tide_gauge.csv, as x_{n+1} = x_{n} + 2.
+}
+}

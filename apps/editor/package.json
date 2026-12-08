@@ -1,0 +1,26 @@
+{
+  "name": "litryn-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "format": "prettier --write --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../cli/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\"",
+    "format:check": "prettier --check --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../cli/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\""
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.14",
+    "@lezer/highlight": "1.2.5",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "prettier": "3.6.2",
+    "typescript": "7.0.2"
+  }
+}
