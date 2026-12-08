@@ -6,6 +6,7 @@ import catalogue from '../../../../../examples/starters/starters.json';
 import report from '../../../../../examples/starters/report.litryn';
 import fixedPage from '../../../../../examples/starters/fixed-page.litryn';
 import editorial from '../../../../../examples/starters/editorial.litryn';
+import book from '../../../../../examples/starters/book.litryn';
 import river from '../../../../../examples/resources/river.png';
 
 export interface Starter {
@@ -21,6 +22,7 @@ const files: Record<string, Pick<Starter, 'source' | 'assets'>> = {
     report: { source: report },
     'fixed-page': { source: fixedPage },
     editorial: { source: editorial, assets: [{ path: 'images/river.png', bytes: river }] },
+    book: { source: book },
 };
 
 export const starters: Starter[] = catalogue

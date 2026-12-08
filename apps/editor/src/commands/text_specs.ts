@@ -73,6 +73,9 @@ const MADE: Record<string, string> = {
     'inline-shape': 'insert a shape',
     'artwork-figure': 'insert a figure',
     'discretionary-hyphen': 'insert a hyphen',
+    'page-break': 'insert a page break',
+    'column-break': 'insert a column break',
+    'frame-break': 'insert a frame break',
     'numbered-list': 'insert a list',
     math: 'insert maths',
     endnotes: 'insert the endnotes',
@@ -174,6 +177,17 @@ export const textSpecs: readonly CommandSpec[] = [
     insert('insert.tab', 'tab', 'Tab', { menuTest: 'menu.tab' }),
     insert('insert.discretionary-hyphen', 'discretionary-hyphen', 'Discretionary Hyphen', {
         menuTest: 'menu.discretionary-hyphen',
+    }),
+    insert('insert.page-break', 'page-break', 'Page Break', {
+        menuTest: 'menu.page-break',
+        keys: ['Ctrl+Enter'],
+    }),
+    insert('insert.column-break', 'column-break', 'Column Break', {
+        menuTest: 'menu.column-break',
+        keys: ['Ctrl+Shift+Enter'],
+    }),
+    insert('insert.frame-break', 'frame-break', 'Frame Break', {
+        menuTest: 'menu.frame-break',
     }),
     insert('insert.contents', 'contents', 'Contents'),
     insert('insert.figure-contents', 'figure-contents', 'List of Figures'),

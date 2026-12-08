@@ -85,6 +85,8 @@ export const MESSAGES = Object.freeze({
     "editor.try-this": "Try this: {hint}",
     "editor.unplaced-stories": "{count} unplaced stories: add a paginate or frame to export",
     "editor.unplaced-story": "1 unplaced story: add a paginate or frame to export",
+    "edits.break-caret": "Put the caret where the next paragraph is to start.",
+    "edits.break-in-text": "A break stands between paragraphs: put the caret outside formatting, a link or a note.",
     "edits.cell-caret": "Put the caret in a table cell to turn it.",
     "edits.cell-turn": "Give the turn as 0, 90, 180 or 270 degrees.",
     "edits.choose-break": "Choose a break.",
@@ -566,6 +568,8 @@ export interface MessageValues {
     "editor.try-this": { "hint": string | number };
     "editor.unplaced-stories": { "count": string | number };
     "editor.unplaced-story": {};
+    "edits.break-caret": {};
+    "edits.break-in-text": {};
     "edits.cell-caret": {};
     "edits.cell-turn": {};
     "edits.choose-break": {};

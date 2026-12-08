@@ -274,10 +274,12 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     TRY(add_score(next->overflow, r->overflow, &next->overflow));
     r->cumulative_overflow = next->overflow;
     /* Its tolerance (PARAGRAPH_OPTIMIZATION "Tolerance passes"): the stretch a justified soft line
-     * needs against what its ranges give, a ragged soft line's shortfall against its rag zone. */
+     * needs against what its ranges give, a ragged soft line's shortfall against its rag zone,
+     * except in a balanced paragraph, whose lines are as short as evenness makes them. */
     r->tolerance =
         r->overflow ? LITRYN_PARAGRAPH_BEYOND_TOLERANCE : LITRYN_PARAGRAPH_WITHIN_TOLERANCE;
-    if (!r->overflow && !shrink && required && physical->display_length && !terminal)
+    if (!r->overflow && !shrink && required && physical->display_length && !terminal &&
+        !(b->request->scoring.balance && b->request->start_aligned))
     {
         litryn_u64 allowed = capacity;
         if (b->request->start_aligned)
@@ -343,8 +345,11 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
      * 65536th: a line left short always costs more than a fuller one (PARAGRAPH_OPTIMIZATION
      * "Ragged lines"). */
     r->line_demerit_parts = 0;
-    if (b->request->start_aligned && !terminal && !shrink && required && r->fitting_target > 0 &&
-        required <= (litryn_u64)r->fitting_target)
+    /* A balanced paragraph's last and forced lines are scored as its soft lines are, and each of
+     * its lines costs more than any reflow of them does (`balance-lines`). */
+    const bool balanced = s->balance && b->request->start_aligned;
+    if (b->request->start_aligned && (!terminal || balanced) && !shrink && required &&
+        r->fitting_target > 0 && required <= (litryn_u64)r->fitting_target)
     {
         TRY(litryn_paragraph_ragged_demerits(required, (litryn_u64)r->fitting_target,
                                              s->line_penalty, &r->line_demerits,
@@ -353,6 +358,15 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     else
     {
         TRY(square((litryn_u64)s->line_penalty + r->badness, &r->line_demerits));
+    }
+    if (balanced)
+    {
+        /* It evens its lines by moving words, breaking one only where that saves a line. */
+        TRY(add_score(
+            r->line_demerits,
+            LITRYN_PARAGRAPH_BALANCE_DEMERITS +
+                (r->discretionary && automatic ? LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS : 0),
+            &r->line_demerits));
     }
     litryn_u64 penalty;
     TRY(square(r->break_penalty, &penalty));

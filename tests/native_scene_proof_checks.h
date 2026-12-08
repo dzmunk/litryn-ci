@@ -1099,15 +1099,15 @@ static bool native_proof_lines(litryn_font_opentype *fonts, const char *proof_pa
          * 3pt below the baseline, in its paint; the face's own after it, in the text's black, its
          * top at the face's underline position (post underlinePosition is the line's top), cut
          * round the p's descender (skip ink): two parts, each its own element. */
-        ("data-rule=\"1 0 1 3916780886 11924103351 5546617516 12043407998\" d=\"M 0.911946615 "
-         "2.776296658 L 1.291422526 2.776296658 L 1.291422526 2.804074436 L 0.911946615 "
-         "2.804074436 Z\" pointer-events=\"none\" fill=\"#b45028\"/>"),
-        ("data-rule=\"1 0 1 5725574487 11882742854 5743749803 11917695388\" d=\"M 1.333089193 "
-         "2.766666667 L 1.337320964 2.766666667 L 1.337320964 2.774804688 L 1.333089193 "
-         "2.774804688 Z\" pointer-events=\"none\"/>"),
-        ("data-rule=\"1 0 1 5871326552 11882742854 7156880728 11917695388\" d=\"M 1.367024740 "
-         "2.766666667 L 1.666341146 2.766666667 L 1.666341146 2.774804688 L 1.367024740 "
-         "2.774804688 Z\" pointer-events=\"none\"/>")};
+        ("data-rule=\"1 0 1 3916780886 11946983816 5546617516 12066288463\" d=\"M 0.911946615 "
+         "2.781623932 L 1.291422526 2.781623932 L 1.291422526 2.809401709 L 0.911946615 "
+         "2.809401709 Z\" pointer-events=\"none\" fill=\"#b45028\"/>"),
+        ("data-rule=\"1 0 1 5725574487 11905623319 5743749803 11940575853\" d=\"M 1.333089193 "
+         "2.771993940 L 1.337320964 2.771993940 L 1.337320964 2.780131961 L 1.333089193 "
+         "2.780131961 Z\" pointer-events=\"none\"/>"),
+        ("data-rule=\"1 0 1 5871326552 11905623319 7156880728 11940575853\" d=\"M 1.367024740 "
+         "2.771993940 L 1.666341146 2.771993940 L 1.666341146 2.780131961 L 1.367024740 "
+         "2.780131961 Z\" pointer-events=\"none\"/>")};
     size_t previous = 0;
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); ++i)
     {
@@ -1188,7 +1188,7 @@ static bool native_proof_dashes(litryn_font_opentype *fonts, const char *proof_p
         "\\page(p,width:4in,height:3in,bleed:0in){\n"
         "  \\rectangle(x:0.5in,y:0.5in,width:2in,height:1in,stroke:(paint:(r:30,g:60,b:90),"
         "width:2pt,dash:long))\n"
-        "  \\frame(f,x:0.5in,y:2in,width:3in,height:0.5in,inset:0in,gutter:0in,columns:1)\n"
+        "  \\frame(f,x:0.5in,y:2in,width:3in,height:0.75in,inset:0in,gutter:0in,columns:1)\n"
         "}\n"
         "\\story(s,through:[f]){\\block(composer:line){A "
         "\\format(underline:(paint:(r:180,g:80,b:40),width:1pt,dash:long)){harbour wall seen "
@@ -3039,7 +3039,7 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
     static const char source[] =
         "\\let(sand:(r:222,g:203,b:164),rust:(r:180,g:80,b:40),ink:(r:30,g:60,b:90))\n"
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
-        "space-after:0pt,align:start)\n"
+        "space-after:0pt,align:start,orphans:0,widows:0)\n"
         "\\document(style:basic)\n"
         "\\style(ruled,stroke:(top:(paint:rust,width:2pt)),inset:(top:0.125in))\n"
         "\\style(callout,fill:sand,stroke:(paint:ink,width:1pt,position:inside),corner:0.125in,"
