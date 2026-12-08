@@ -67,7 +67,7 @@ if(LITRYN_BUILD_EDITOR)
     # The standalone publisher: the shared route without a session. Static linking
     # leaves the session object out, since nothing here refers to it.
     target_sources(litryn PRIVATE cli/compile_command.c cli/compatibility.c cli/project_reader.c cli/host_publication.c
-        cli/source_excerpt.c cli/scope_names.c cli/watch.c cli/new_command.c)
+        cli/source_excerpt.c cli/watch.c cli/new_command.c)
     target_include_directories(litryn PRIVATE src)
     target_compile_definitions(litryn PRIVATE LITRYN_COMPILE_COMMAND _POSIX_C_SOURCE=200809L)
     # A problem's source line is shown with its marks under it at each character's display width.
