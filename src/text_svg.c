@@ -3235,45 +3235,65 @@ static litryn_result spread_attributes(writer *w, size_t p)
     return literal(w, "px\"");
 }
 
-/* Each file's picture placed by <use> (image_referred), in its own element after the outline
- * definitions: a symbol named by its digest whose viewBox is its stored pixels, in first-use
- * order over every graphic of the publication, so retaining pages changes neither its place nor
- * its bytes, which its digest alone decides. */
-static litryn_result image_definitions(writer *w, litryn_vector *units)
+/* A file's picture placed by <use> (image_referred), in its own element: a symbol named by its
+ * digest whose viewBox is its stored pixels, its bytes decided by the digest alone. */
+static litryn_result image_definition(writer *w, const litryn_text_svg_image *im,
+                                      litryn_vector *units)
+{
+    litryn_text_svg_image_unit unit = {.start = w->bytes.length, .image = *im};
+    memcpy(unit.digest, im->digest, sizeof(unit.digest));
+    const char *const parts[] = {
+        "<svg width=\"0\" height=\"0\" aria-hidden=\"true\"><defs><symbol id=\"",
+        "\" viewBox=\"0 0 ",
+        " ",
+        "\" preserveAspectRatio=\"none\"><image width=\"",
+        "\" height=\"",
+        "\" style=\"image-orientation:none\" preserveAspectRatio=\"none\" href=\""};
+    TRY(literal(w, parts[0]));
+    TRY(image_id(w, im->digest));
+    const uint32_t sizes[] = {im->width, im->height, im->width, im->height};
+    for (size_t k = 0; k < 4; ++k)
+    {
+        TRY(literal(w, parts[k + 1]));
+        TRY(integer(w, sizes[k]));
+    }
+    TRY(literal(w, parts[5]));
+    TRY(image_href(w, im));
+    TRY(literal(w, "\"/></symbol></defs></svg>"));
+    unit.end = w->bytes.length;
+    return litryn_vector_append(units, &unit, 1);
+}
+
+/* Each file's picture placed by <use>, after the outline definitions, in first-use order over
+ * every graphic of the publication, so retaining pages changes neither its place nor its bytes.
+ * With pending pages, each retained picture no graphic places follows: a pending page's kept
+ * paint may place it (PUBLISHING "Pending pages"). */
+static litryn_result image_definitions(writer *w, bool pending, litryn_vector *units)
 {
     TRY(litryn_text_svg_pdf_image_index(w));
+    const size_t first = units->length;
     litryn_result r = LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < w->graphic_count; ++i)
     {
         const litryn_text_svg_image *im = &w->graphics[i].image;
-        if (!image_referred(w, im) || w->image_first[i] != i)
+        if (image_referred(w, im) && w->image_first[i] == i)
         {
-            continue;
+            r = image_definition(w, im, units);
         }
-        litryn_text_svg_image_unit unit = {.start = w->bytes.length};
-        memcpy(unit.digest, im->digest, sizeof(unit.digest));
-        const char *const parts[] = {
-            "<svg width=\"0\" height=\"0\" aria-hidden=\"true\"><defs><symbol id=\"",
-            "\" viewBox=\"0 0 ",
-            " ",
-            "\" preserveAspectRatio=\"none\"><image width=\"",
-            "\" height=\"",
-            "\" style=\"image-orientation:none\" preserveAspectRatio=\"none\" href=\""};
-        r = literal(w, parts[0]);
-        r = r == LITRYN_OK ? image_id(w, im->digest) : r;
-        const uint32_t sizes[] = {im->width, im->height, im->width, im->height};
-        for (size_t k = 0; r == LITRYN_OK && k < 4; ++k)
-        {
-            r = literal(w, parts[k + 1]);
-            r = r == LITRYN_OK ? integer(w, sizes[k]) : r;
-        }
-        r = r == LITRYN_OK ? literal(w, parts[5]) : r;
-        r = r == LITRYN_OK ? image_href(w, im) : r;
-        r = r == LITRYN_OK ? literal(w, "\"/></symbol></defs></svg>") : r;
-        unit.end = w->bytes.length;
-        r = r == LITRYN_OK ? litryn_vector_append(units, &unit, 1) : r;
     }
     litryn_text_svg_pdf_image_index_release(w);
+    const litryn_text_svg_paging *paging = w->paging;
+    for (size_t k = 0; pending && r == LITRYN_OK && k < paging->retained_image_count; ++k)
+    {
+        const litryn_text_svg_image *im = &paging->retained_images[k];
+        const litryn_text_svg_image_unit *made = units->data;
+        bool defined = !image_referred(w, im);
+        for (size_t u = first; u < units->length && !defined; ++u)
+        {
+            defined = !memcmp(made[u].digest, im->digest, sizeof(im->digest));
+        }
+        r = defined ? LITRYN_OK : image_definition(w, im, units);
+    }
     return r;
 }
 
@@ -3313,6 +3333,35 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     glyph_walk walk = {.v = v};
     litryn_u64 face;
     litryn_u32 glyph;
+    /* A pending page refers to paint drawn with the retained outlines, so they stay defined, in
+     * their order and before any new one: with no new glyph the element is the retained one. */
+    const bool pending_outlines =
+        paging && paging->retained_definitions && v->exact_pages < v->page_count;
+    for (size_t k = 0; pending_outlines && k < paging->retained_glyphs_length / 16; ++k)
+    {
+        litryn_u64 pair[2];
+        memcpy(pair, paging->retained_glyphs + 16 * k, sizeof(pair));
+        if (!litryn_font_face_id(pair[0]) ||
+            litryn_font_face_id(pair[0]) > litryn_font_resources_count(v->resources) ||
+            pair[1] > UINT32_MAX)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        size_t at = slot(entries, slots, pair[0], (litryn_u32)pair[1]);
+        if (entries[at].face)
+        {
+            continue;
+        }
+        if (w->work.outlines == w->limits.outlines)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        entries[at] = (entry){pair[0], (litryn_u32)pair[1], w->work.outlines++};
+        if (paging->glyphs)
+        {
+            TRY(litryn_vector_append(paging->glyphs, pair, sizeof(pair)));
+        }
+    }
     while (walk_next(&walk, &face, &glyph))
     {
         size_t at = slot(entries, slots, face, glyph);
@@ -3372,8 +3421,20 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         }
         size_t next = first_outline;
         walk = (glyph_walk){.v = v};
-        while (next < w->work.outlines && walk_next(&walk, &face, &glyph))
+        size_t kept = 0; /* The retained outlines first, as they were assigned. */
+        while (next < w->work.outlines)
         {
+            if (pending_outlines && kept < paging->retained_glyphs_length / 16)
+            {
+                litryn_u64 pair[2];
+                memcpy(pair, paging->retained_glyphs + 16 * kept++, sizeof(pair));
+                face = pair[0];
+                glyph = (litryn_u32)pair[1];
+            }
+            else if (!walk_next(&walk, &face, &glyph))
+            {
+                break;
+            }
             size_t at = slot(entries, slots, face, glyph);
             if (entries[at].id != next)
             {
@@ -3426,7 +3487,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     if (paging && paging->image_units)
     {
         w->image_refer = true;
-        TRY(image_definitions(w, paging->image_units));
+        TRY(image_definitions(w, v->exact_pages < v->page_count, paging->image_units));
     }
     if (w->observe)
     {
@@ -3434,9 +3495,15 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     }
     size_t next_graphic = 0;
     size_t next_rule = 0;
+    /* Output of a display with pending pages is the editor's paged fragment alone. */
+    if (v->exact_pages < v->page_count && (proof || !w->paging))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     for (size_t p = 0; p < v->page_count; ++p)
     {
         const litryn_glyph_geometry_page *page = &v->pages[p];
+        const bool pending = p >= v->exact_pages;
         if (proof && p != w->proof_page)
         {
             while (next_graphic < w->graphic_count && w->graphics[next_graphic].page == p)
@@ -3457,7 +3524,21 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             bool refer = false;
             const litryn_text_svg_page_retained *old =
                 w->paging && w->paging->retained ? &w->paging->retained[p] : NULL;
-            if (w->paging)
+            if (w->paging && pending)
+            {
+                /* A pending page (PUBLISHING "Pending pages") keeps the paint, frames and key it
+                 * was last painted with, referred to: they describe that paint, so a later page
+                 * with that very key may take it. A page with none to keep is never pending. */
+                refer = w->paging->refer && w->paging->reused;
+                same = old && old->paint && old->key && w->paging->retained_definitions;
+                if (!same)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                ++w->paging->pending_pages;
+                w->paging->key_ends[p] = w->paging->keys->length;
+            }
+            else if (w->paging)
             {
                 litryn_vector *keys = w->paging->keys;
                 const size_t key_start = keys->length;
@@ -3531,7 +3612,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             {
                 TRY(litryn_text_svg_append(w, (const char *)old->frames, old->frames_length));
             }
-            else if (w->order)
+            else if (w->order && !pending)
             {
                 const size_t frames_start = w->bytes.length;
                 TRY(frame_runs(w, v, fonts, page, p, next_rule));
@@ -3575,6 +3656,18 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                     }
                     goto painted;
                 }
+            }
+            if (pending)
+            {
+                while (next_rule < v->rule_count && v->rules[next_rule].page == p)
+                {
+                    ++next_rule;
+                }
+                while (next_graphic < w->graphic_count && w->graphics[next_graphic].page == p)
+                {
+                    ++next_graphic;
+                }
+                goto painted;
             }
             TRY(literal(w,
                         "<svg class=\"page\" xmlns=\"http://www.w3.org/2000/svg\" fill=\"black\" "

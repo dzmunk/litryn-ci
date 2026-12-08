@@ -260,7 +260,12 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
                                      {0},
                                      false,
                                      0,
-                                     NULL};
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     false,
+                                     0};
     litryn_text_display *result = NULL;
     CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &result) == LITRYN_OK);
     litryn_text_display_view v;
@@ -572,7 +577,12 @@ static bool detached_display(void)
                                      {0},
                                      false,
                                      0,
-                                     NULL};
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     false,
+                                     0};
     /* Strike intervals must be sorted, nonempty, nonoverlapping and nonadjacent. */
     const litryn_text_display_strike bad[][2] = {
         {{0, 2}, {1, 2}}, {{0, 2}, {2, 1}}, {{3, 1}, {0, 1}}, {{0, 0}, {4, 1}}};
