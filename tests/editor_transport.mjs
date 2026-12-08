@@ -333,14 +333,12 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
     const answer = async ({ carry = true, renderFails = false } = {}) => {
         const pieces = [];
         const artifact = { sections: {}, publication: '4', generation: '3' };
+        const post = async (route) => {
+            if (route === 'render' && renderFails) throw Error('render refused');
+            return route === 'command' ? snapshot : rendered;
+        };
         await answerExchange({
-            session: {
-                post: async (route) => {
-                    if (route === 'render' && renderFails) throw Error('render refused');
-                    return route === 'command' ? snapshot : rendered;
-                },
-                artifact,
-            },
+            session: { serve: (run) => run(post), artifact },
             updates: {
                 serve: (made, base) => {
                     prepared.push([made === artifact, base]);

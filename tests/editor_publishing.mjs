@@ -552,6 +552,7 @@ const panelPorts = {
     holdCompletion: () => {},
     // Output completes pages left pending first (PUBLISHING "Pending pages"): none are here.
     completePages: async () => {},
+    settled: async () => {},
 };
 const panel = createPublishing(panelPorts);
 const panelElement = element('publishing-panel');
@@ -2423,8 +2424,45 @@ console.log(
     panelPorts.sourceComposition = false;
     panelPorts.continuation.active = false;
     panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: {} });
+    // Export after its own completion: the completed publication is shown and the graph read
+    // its showing starts holds the session. Export waits for the session to settle and that read
+    // to end, then exports the completed publication; it never refuses as still updating.
+    panelPorts.current = proofState();
+    await refresh();
+    const completion = deferred();
+    let settle = deferred();
+    panelPorts.completePages = () => completion.promise;
+    panelPorts.settled = () => settle.promise;
+    proofGate = deferred();
+    const asked = proofCalls.length;
+    click('proof-pdf');
+    await drain();
+    panelPorts.current = proofState('1', '1', '8');
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    panelPorts.querying = true;
+    completion.resolve();
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '', 'no refusal while it reads');
+    assert.equal(proofCalls.length, asked, 'nothing is asked of a session still reading');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.equal(proofCalls.length, asked, 'it waits for the session to settle');
+    settle.resolve();
+    settle = { promise: Promise.resolve() };
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '');
+    assert.deepEqual(proofCalls.at(-1), [{ kind: 'pdf' }, '1', '1', '8']);
+    proofGate.resolve({ ...proofReply(), proofPublication: '8', proof: encoded });
+    await drain();
+    assert.equal(downloads.length, 2);
+    assert.equal(element('publishing-proof-error').textContent, '');
+    panelPorts.completePages = async () => {};
+    panelPorts.settled = async () => {};
     console.log(
-        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page and exact download',
+        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page, exact download and the wait for its own completion',
     );
 }
 

@@ -1533,7 +1533,10 @@ it was asked is under way is installed when the gesture ends, so the gesture kee
 and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
 its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
 on a pending page stays where it was taken. Output and Find, which read every page, complete every
-page first and wait until the page shows them (`completePages`, the commands' `whole` wait). Show on
+page first and wait until the page shows them with the session idle (`completePages`, the commands'
+`whole` wait), on the session's transitions and the installation's end, never by looking again;
+Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
+for the completion they asked for. Show on
 Page and going to a place on the page wait only for the revision; when the place is on a page still
 pending, they complete every page and ask again. Saving reads no page and does not wait.
 

@@ -181,6 +181,7 @@ export function createPublishing(
         | 'view'
         | 'queryProof'
         | 'completePages'
+        | 'settled'
         | 'holdCompletion'
         | 'bytes'
         | 'download'
@@ -254,6 +255,8 @@ export function createPublishing(
         readPublication = '',
         attempt = 0,
         reading = false;
+    // The graph read in flight, which a proof waits for.
+    let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
     let tool: CanvasTool = 'select';
@@ -739,10 +742,29 @@ export function createPublishing(
         if (proofBusy) return;
         const mine = ++proofAttempt;
         text('publishing-proof-error', '');
-        // Output reads every page: pages left pending are completed first (PUBLISHING).
-        const incomplete = await ports.completePages().then(() => '', shown);
+        try {
+            // Output reads every page: pages left pending are completed first (PUBLISHING), and
+            // the proof waits, on the session's own transitions, for that publication to be shown
+            // with the session idle and its graph read, the reads its showing starts included:
+            // it never refuses for the completion it asked for. A change it did not make refuses.
+            await ports.completePages();
+            const completed = sourceKey();
+            for (let reads = 0, turns = 0; ; ) {
+                await ports.settled();
+                if (sourceKey() !== completed) throw changed();
+                if (pendingInput() || ++turns > 64) throw busy();
+                if (readingGraph) await readingGraph;
+                else if (key !== completed || readPublication !== publicationKey()) {
+                    if (++reads > 3) throw busy();
+                    await read();
+                } else if (idle()) break;
+            }
+        } catch (error) {
+            if (mine === proofAttempt) text('publishing-proof-error', shown(error));
+            return;
+        }
+        // Nothing awaited since the loop's last check: the proof is asked in the same turn.
         if (mine !== proofAttempt) return;
-        if (incomplete) return text('publishing-proof-error', incomplete);
         const current = ports.current,
             captured = sourceKey(),
             activeGraph = graph,
@@ -1304,6 +1326,8 @@ export function createPublishing(
             capturedPublication = publicationKey();
         let leaveStory = false;
         reading = true;
+        let readDone = () => {};
+        readingGraph = new Promise<void>((resolve) => (readDone = resolve));
         try {
             const query = ports.readPublishing();
             readComposition();
@@ -1391,6 +1415,8 @@ export function createPublishing(
             text('publishing-query-error', shown(error));
         } finally {
             reading = false;
+            readingGraph = null;
+            readDone();
             sync();
             readComposition();
             if (leaveStory) show(null);
