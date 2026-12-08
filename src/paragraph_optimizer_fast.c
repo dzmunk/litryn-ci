@@ -1324,6 +1324,7 @@ static void vertical_join(litryn_paragraph_vertical *into, litryn_paragraph_vert
 {
     into->above = value.above > into->above ? value.above : into->above;
     into->below = value.below > into->below ? value.below : into->below;
+    into->ascent = value.ascent > into->ascent ? value.ascent : into->ascent;
 }
 
 static litryn_result vertical_certify(builder *b, size_t paragraph,
@@ -1336,7 +1337,8 @@ static litryn_result vertical_certify(builder *b, size_t paragraph,
     *out = (litryn_paragraph_vertical_certificate){0};
     ++b->report.interactive.vertical_certificate_calls;
     TRY(f->vertical_intrinsic(f->vertical_user, &q, out));
-    if (out->vertical.above < 0 || out->vertical.below < 0 ||
+    if (out->vertical.above < 0 || out->vertical.below < 0 || out->vertical.ascent < 0 ||
+        out->vertical.ascent > out->vertical.above ||
         out->vertical.above > INT64_MAX - out->vertical.below)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY;
@@ -1369,6 +1371,7 @@ static litryn_result vertical_object(builder *b, const litryn_typesetting_run *r
     {
         return LITRYN_OK;
     }
+    box.ascent = box.above; /* Its content's own height above the baseline. */
     const litryn_paragraph_flow *f = b->request->flow;
     const litryn_paragraph_vertical_intrinsic_request q = {.paragraph = r->paragraph,
                                                            .linebreak = b->request->linebreak,
@@ -1377,7 +1380,8 @@ static litryn_result vertical_object(builder *b, const litryn_typesetting_run *r
                                                            .object_extents = box};
     ++b->report.interactive.vertical_certificate_calls;
     TRY(f->vertical_intrinsic(f->vertical_user, &q, out));
-    if (out->vertical.above < 0 || out->vertical.below < 0 ||
+    if (out->vertical.above < 0 || out->vertical.below < 0 || out->vertical.ascent < 0 ||
+        out->vertical.ascent > out->vertical.above ||
         out->vertical.above > INT64_MAX - out->vertical.below)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY;
@@ -1434,7 +1438,8 @@ static litryn_result vertical_index(builder *b, size_t p, size_t first, size_t e
         const bool opening = i == first;
         facts->is_uniform =
             facts->is_uniform && (opening || (joined.above == facts->uniform.above &&
-                                              joined.below == facts->uniform.below));
+                                              joined.below == facts->uniform.below &&
+                                              joined.ascent == facts->uniform.ascent));
         facts->uniform = joined;
     }
     paragraph_vertical_facts *facts = &paragraphs[p];
