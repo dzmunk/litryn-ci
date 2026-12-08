@@ -4,8 +4,9 @@
 // apps/editor/served_form.mjs) and serves the page and every file it names from that release's
 // cache, filled as files are first fetched and then completely in the background, so a repeat
 // visit and an offline one start from it. A new release installs as a new worker that fetches
-// its whole release first and takes over only when no page of the old one is open (or the one
-// page starting asks it to), so a page never mixes two releases' files.
+// its whole release first and takes over only when no page of the old one is open, or when the
+// one page open, starting, asks it to and waits for it (start.mjs), so a page never mixes two
+// releases' files.
 //
 // A language's hyphenation pack (`*.hyph`), a script's word list (`*.words`) and a catalogue
 // family's face (`catalogue-*`) are held once the engine first reads them, and a new release
@@ -101,6 +102,7 @@ self.addEventListener('activate', (event) =>
                 if (name.startsWith('litryn-') && name !== CACHE && name !== SETTINGS)
                     await caches.delete(name);
             await self.clients.claim();
+            for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) c.postMessage({ kind: 'litryn-trace', what: 'activated and claimed' });
         })(),
     ),
 );
@@ -148,14 +150,26 @@ self.addEventListener('message', (event) => {
                 () => {},
             ),
         );
-    // A page starting while this release waits: take over when it is the only page open.
+    // A page starting while this release installs or waits: it takes over, once installed, when
+    // that page is the only one open, and says whether it does. The pages are counted whichever
+    // release controls them (a newer worker controls none), frames apart.
     if (event.data?.kind === 'litryn-take-over')
         event.waitUntil(
             (async () => {
-                if ((await self.clients.matchAll({ type: 'window' })).length <= 1)
-                    await self.skipWaiting();
+                const pages = await self.clients.matchAll({
+                    type: 'window',
+                    includeUncontrolled: true,
+                });
+                const taking = pages.filter((page) => page.frameType === 'top-level').length <= 1;
+                event.source?.postMessage({ kind: 'litryn-take-over', taking });
+                const say = (what) => event.source?.postMessage({ kind: 'litryn-trace', what });
+                say('taking ' + taking + ' of ' + pages.length + ' ' + pages.map((p) => p.frameType + ':' + new URL(p.url).pathname).join(','));
+                if (taking) await self.skipWaiting();
+                say('skipWaiting resolved, active ' + self.registration.active?.state + ' waiting ' + self.registration.waiting?.state + ' self ' + self.serviceWorker?.state);
             })(),
         );
+    // A page of this release it does not control (a reload that bypassed it): it claims it.
+    if (event.data?.kind === 'litryn-claim') event.waitUntil(self.clients.claim().catch(() => {}));
 });
 
 self.addEventListener('fetch', (event) => {
@@ -178,7 +192,10 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(cached(new URL('/' + name, self.location.origin).href));
 });
 
+let inflight = 0;
+self.addEventListener('message', (e) => e.data?.kind === 'litryn-inflight' && e.source?.postMessage({ kind: 'litryn-trace', what: 'route in flight ' + inflight }));
 function route(event, url, token, route) {
+    inflight++;
     event.respondWith(
         (async () => {
             if (!['GET', 'POST'].includes(event.request.method))
@@ -236,6 +253,6 @@ function route(event, url, token, route) {
                 [channel.port2],
             );
             return response;
-        })(),
+        })().finally(() => inflight--),
     );
 }
