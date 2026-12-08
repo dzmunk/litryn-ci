@@ -206,14 +206,6 @@ function pointerAnswers(module, generation) {
     }
     return answers;
 }
-// The frame's own matching of lines to the base's (cli/native_geometry.js).
-const geometry = {};
-{
-    const source = fs.readFileSync('cli/native_geometry.js', 'utf8');
-    vm.runInNewContext(source.slice(0, source.indexOf('// Geometry adapter')), {
-        window: geometry,
-    });
-}
 // One reader module across a scenario's publications, as the editor keeps it: each publication
 // loads completely and by its changed pages from the last one, and both must hold the same records.
 function changedPageReader(module) {
@@ -248,7 +240,11 @@ function changedPageReader(module) {
             base = { generation: complete, keys };
             return keys.length;
         }
-        const reused = geometry.litrynReusedLines(keys, base.keys);
+        const seen = new Map();
+        base.keys.forEach((key, i) => seen.has(key) || seen.set(key, i));
+        const reused = keys.map((key, i) =>
+            base.keys[i] === key ? i : (seen.get(key) ?? 0xffffffff),
+        );
         const sent = [decoded[0], decoded[1]];
         let line = 0;
         for (const page of layout) {

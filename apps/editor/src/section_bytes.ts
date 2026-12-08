@@ -127,11 +127,7 @@ export function applySectionsDelta(
         written += size;
     }
     if (written !== length || at !== delta.length) throw Error('Incomplete native delta');
-    // `moved`: some of the base's bytes now stand in a buffer of their own, so a view of the base's
-    // units is no longer a view of these sections.
-    const rebuilt = { length, parts },
-        sections = compacted(rebuilt);
-    return { sections, reused, copies, moved: sections !== rebuilt };
+    return { sections: compacted({ length, parts }), reused, copies };
 }
 // Views keep their whole buffers alive. When the views get many, the sections are copied once into
 // their own buffer. When the buffers held reach twice the sections, only the parts of buffers mostly

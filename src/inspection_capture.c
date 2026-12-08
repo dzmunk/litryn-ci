@@ -816,8 +816,7 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         TRY(append(b, &b->components, &c, 1));
     }
     size_t gap_cursor = 0;
-    /* A pending page's lines hold no records and get no regions (PUBLISHING "Pending pages"). */
-    for (size_t line_id = 0; line_id < d->exact_lines; ++line_id)
+    for (size_t line_id = 0; line_id < d->line_count; ++line_id)
     {
         TRY(charge(b));
         TRY(place_bands(b, d, line_id));
@@ -1214,13 +1213,10 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
             TRY(region(b, r));
         }
     }
-    TRY(place_bands(b, d, d->exact_lines));
-    for (size_t k = b->band_next; k < b->band_count; ++k)
+    TRY(place_bands(b, d, d->line_count));
+    if (b->band_next != b->band_count)
     {
-        if (d->exact_lines == d->line_count || b->bands[k].line >= d->line_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* A band on no line. */
-        }
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A band on no line. */
     }
     TRY(flush(b));
     litryn_inspection_descriptors q = {
@@ -1230,9 +1226,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         .page_boxes = d->page_boxes,
         .framed = d->framed,
         .line_boxes = d->line_boxes,
-        /* A pending page's lines are left out (PUBLISHING "Pending pages"). */
-        .lines = d->exact_lines,
-        .clusters = d->exact_clusters,
+        .lines = d->line_count,
+        .clusters = d->cluster_count,
         .components = b->components.data,
         .component_count = b->components.length,
         .region_count = b->region_base,

@@ -88,9 +88,11 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
     endif()
     if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
         add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c
-            src/text_svg_pdf.c src/text_svg_publication.c)
+            src/text_svg_pdf.c src/text_svg_pdf_fonts.c src/text_svg_pdf_order.c
+            src/text_svg_publication.c)
         add_library(litryn::text_svg ALIAS litryn_text_svg)
-        target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz PRIVATE litryn_harfbuzz_dependency)
+        target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz
+                              PRIVATE litryn_harfbuzz_dependency litryn_harfbuzz_subset_dependency)
         litryn_configure_target(litryn_text_svg)
     endif()
 endif()
