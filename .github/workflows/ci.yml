@@ -910,11 +910,7 @@ jobs:
           phase native-configure cmake -S . -B "$B/native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=native
           phase native-build cmake --build "$B/native" -j4 -- -k 0
           phase native-ctest ctest --test-dir "$B/native" -j4 --timeout 900 --output-on-failure
-          # LuaJIT is admitted on Linux x86-64 only (cmake/LuaJIT.cmake): here its configure must
-          # refuse, with that message.
-          refused() { if "$@" > "$LOGS/refusal.out" 2>&1; then cat "$LOGS/refusal.out"; return 1; fi
-            cat "$LOGS/refusal.out"; grep -q 'supports native Linux x86-64' "$LOGS/refusal.out"; }
-          phase editor-luajit-refused refused cmake -S . -B "$B/editor-luajit" -DCMAKE_BUILD_TYPE=Release \
+          phase editor-luajit-configure cmake -S . -B "$B/editor-luajit" -DCMAKE_BUILD_TYPE=Release \
             -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=luajit -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
           phase fonts python3 -B tools/font_catalogue.py fetch
           phase editor-lua51-configure cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release \

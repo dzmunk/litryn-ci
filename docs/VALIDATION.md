@@ -560,7 +560,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `native` | `validate.py native --lane` gcc-debug, gcc-release and clang-release, one job each |
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
 | `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers |
-| `macos` | report only, not part of the verdict: macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
+| `macos` | report only, not part of the verdict: macOS on Apple silicon with Apple Clang, the native profile and its CTest, the editor profile's configuration with LuaJIT, then with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
