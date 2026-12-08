@@ -1126,6 +1126,13 @@ static inline bool litryn_publishing_indent_after_element(litryn_authored_core_f
            core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_CONTENTS;
 }
 
+/* A paragraph length nothing writes (no element, style or document), as layout gives it
+ * (VALUE_MATRIX "paragraph"): space before 0pt, a heading's 12pt; space after 6pt. Leading has no
+ * length here: unwritten, a line's extent is its strut (litryn_native_strut). False for a field
+ * without such a length; the one function layout and the editor's presets read. */
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out);
+
 /* Copies each hyphenation word rule (LANGUAGE §6) whose bit `fields` holds from `from`. */
 static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_paragraph *into,
                                                            const litryn_publishing_paragraph *from,
@@ -2711,6 +2718,9 @@ typedef struct litryn_publishing_view
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin;
     const char *paper_name;
+    /* The size a paginate or page that writes none takes (PUBLISHING "Paginate and page
+     * order"): `\document`'s `size:` or `width:` and `height:`, else A4. */
+    litryn_quantity_length page_width, page_height;
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;

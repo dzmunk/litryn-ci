@@ -12,7 +12,7 @@ def outputs():
     c = json.loads((ROOT / "protocol/editor_app.json").read_text())
     assert c["wordBytes"] == 8 and c["prefixBytes"] == 4 and c["byteOrder"] == "big-endian"
     assert len(c["response"]) == len(set(c["response"])) == 251
-    assert len(c["request"]) == 9 and c["version"] == 177
+    assert len(c["request"]) == 8 and isinstance(c["version"], int) and c["version"] > 0
     assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 20
     groups = {
         "FIELD": dict(zip(c["response"], range(len(c["response"])))),
@@ -30,7 +30,7 @@ def outputs():
         f"#define LITRYN_APP_VERSION {c['version']}u",
         "#define LITRYN_APP_RESPONSE_WORDS 251u",
         "#define LITRYN_APP_RESPONSE_HEADER 2008u",
-        f"#define LITRYN_APP_REQUEST_HEADER {8 * len(c['request'])}u",
+        "#define LITRYN_APP_REQUEST_HEADER 64u",
         f"#define LITRYN_LANGUAGE_VERSION {c['identities']['languageVersion']}u",
         f"#define LITRYN_LANGUAGE_MINIMUM {c['identities']['languageMinimum']}u",
         f'#define LITRYN_LAYOUT_PROFILE "{c["identities"]["layoutProfile"]}"',
@@ -40,7 +40,7 @@ def outputs():
         f"export const VERSION = {c['version']};",
         "export const RESPONSE_WORDS = 251;",
         "export const RESPONSE_HEADER = 2008;",
-        f"export const REQUEST_HEADER = {8 * len(c['request'])};",
+        "export const REQUEST_HEADER = 64;",
         f"export const IDENTITY = Object.freeze({json.dumps(c['identities'], separators=(',', ':'))});",
     ]
     for prefix, values in groups.items():

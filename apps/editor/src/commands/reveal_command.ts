@@ -16,8 +16,7 @@ function revealTarget({ services }: CommandContext, visual: boolean) {
     return target ? { target, component: visual && !editTarget } : null;
 }
 
-/** Shows the mapped place: the source range selected, or the page's selection moved; false when
- * that place is on a page still pending. */
+/** Shows the mapped place: the source range selected, or the page's selection moved. */
 function showMapped(context: CommandContext, visual: boolean, result: Snapshot) {
     const { services } = context;
     const p = services.publication.frame.contentWindow?.litrynPreview;
@@ -33,22 +32,16 @@ function showMapped(context: CommandContext, visual: boolean, result: Snapshot) 
         services.usePane('document');
         services.showSource();
         const [story, from, to] = result.reveal.slice(7) as [string, string, string];
-        if (p.revealSelection(p.publication, story, from, to)) return true;
-        // Its place is on a page still pending (PUBLISHING "Pending pages"): shown once complete.
-        if (p.pendingPages?.()) return false;
-        throw refusal('editor.changed-meanwhile');
+        if (!p.revealSelection(p.publication, story, from, to))
+            throw refusal('editor.changed-meanwhile');
     }
-    return true;
 }
 
 async function ask(context: CommandContext, visual: boolean) {
     const { services } = context;
     const { session, input } = services;
     const found = revealTarget(context, visual);
-    if (!found) {
-        context.notify(say('reveal.select-first'));
-        return true;
-    }
+    if (!found) return context.notify(say('reveal.select-first'));
     const { target, component } = found;
     const selected = services.source.selection();
     const { document, revision } = session.current!;
@@ -75,27 +68,21 @@ async function ask(context: CommandContext, visual: boolean) {
         session.pending.length ||
         services.source.composing
     )
-        return true;
-    if (result.status || !result.postSelection) {
-        context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
-        return true;
-    }
-    return showMapped(context, visual, result);
+        return;
+    if (result.status || !result.postSelection)
+        return context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
+    showMapped(context, visual, result);
 }
 
 /** Show in Source (`visual`) or Show on Page. Show in Source shows a selected object's
- * declaration first, when an object is selected. Show on Page to a page still pending completes
- * every page first, then asks again. */
+ * declaration first, when an object is selected. */
 export async function reveal(context: CommandContext, visual: boolean) {
     const { services } = context;
     if (visual && services.revealSubject()) return;
     const blocked = await settle(services, 'page');
     if (blocked) return context.notify(blocked);
     try {
-        if (await ask(context, visual)) return;
-        const whole = await settle(services, 'whole');
-        if (whole) return context.notify(whole);
-        if (!(await ask(context, visual))) throw refusal('editor.changed-meanwhile');
+        await ask(context, visual);
     } catch (error) {
         context.notify(shown(error));
     } finally {

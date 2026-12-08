@@ -66,7 +66,7 @@ if (
 )
     throw Error('Build the native owned-shell-v1 preview before editor assets');
 if (
-    !workerBytes.includes(Buffer.from('LITRYNU3')) ||
+    !workerBytes.includes(Buffer.from('LITRYNU2')) ||
     !workerBytes.includes(Buffer.from('sections: 1'))
 )
     throw Error('Build native-sections-v2 app worker before editor assets');

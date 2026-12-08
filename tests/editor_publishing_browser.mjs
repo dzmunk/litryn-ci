@@ -115,12 +115,10 @@ try {
                 'real keyboard selection before explicit submission',
             );
         };
-        // With whole, until the quiet session has completed the pages left pending (PUBLISHING
-        // "Pending pages"): a read of a page past the viewport waits for it.
-        const ready = (whole = false) =>
+        const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         // A format reply counts as installed a task after its last (Strike) reply is read: the
@@ -1370,12 +1368,10 @@ try {
             assert.deepEqual(b.errors, []);
 
             stage = 'paragraph-break-declaration';
-            const paragraphCells = async () => {
-                await ready(true);
-                return b.evaluate(
+            const paragraphCells = () =>
+                b.evaluate(
                     `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;return [0,15,32].map(position=>{for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===position)return{page:n(at+8),left:String(v.getBigInt64(at+48,true)),top:String(v.getBigInt64(at+56,true))};}throw Error('Missing current paragraph cell '+position);});})()`,
                 );
-            };
             const originalCells = await paragraphCells();
             for (const [value, page, left, minimumTop] of [
                 ['column', 0, 4, 1],
@@ -1637,7 +1633,6 @@ try {
             );
             assert(facts.stories.slice(1).every((s) => !s.targets));
             stage = 'decorations-article-current-input';
-            await ready(true);
             const beforeParentScroll = await captionEdge(0, false);
             await b.evaluate(
                 `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect();w.scrollBy({top:${JSON.stringify(beforeParentScroll.y)}-r.y-w.innerHeight/2,behavior:'instant'});await new Promise(resolve=>w.requestAnimationFrame(resolve));})()`,
@@ -2161,13 +2156,8 @@ try {
             await ready();
             // This test-only query does not queue behind the app's own: the host refuses it
             // with 409 while one of them holds its one slot, so it waits its turn.
-            // Facts are of whole stories: they wait for the pages left pending to complete.
             const canonicalFacts = async () => {
-                await b.wait(() =>
-                    b.evaluate(
-                        `!window.publishingPending?.size&&!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.pendingPages()`,
-                    ),
-                );
+                await b.wait(() => b.evaluate('!window.publishingPending?.size'));
                 return b.evaluate(
                     `(async()=>{const s=await(await fetch('state')).json(),owner=[...publishingRequests].reverse().find(r=>r.body?.writer&&r.body?.page)?.body;if(!owner||s.preview!=='current'||!s.artifact)throw Error('Current canonical query owner absent');let response;for(let i=0;i<400;i++){response=await fetch('layout-facts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writer:owner.writer,page:owner.page,document:s.document,revision:s.revision,publication:s.artifact.publication})});if(response.status!==409)break;await new Promise(r=>setTimeout(r,25));}if(!response.ok)throw Error(await response.text());const q=await response.json();if(q.status||q.factsPublication!==s.artifact.publication||q.source!==s.source||q.steps!==s.steps||q.highWater!==s.highWater)throw Error('Canonical query changed source/history/association');return q.facts;})()`,
                 );

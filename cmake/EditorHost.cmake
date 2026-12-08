@@ -51,7 +51,9 @@ if(LITRYN_BUILD_TESTS)
 endif()
 
 if(LITRYN_BUILD_EDITOR)
-    add_library(litryn_live_session STATIC cli/live_session.c cli/preview_policy.c cli/evaluated_html.c)
+    # A problem's note (cli/scope_names.h) is said alike by `litryn compile` and the editor's worker.
+    add_library(litryn_live_session STATIC cli/live_session.c cli/preview_policy.c cli/evaluated_html.c
+        cli/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit)
     litryn_configure_target(litryn_live_session)

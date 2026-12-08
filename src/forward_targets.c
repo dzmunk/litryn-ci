@@ -121,11 +121,62 @@ static litryn_result answers_copy(litryn_allocator allocator, const litryn_visua
     return LITRYN_OK;
 }
 
-/* An empty table with room for n tokens. */
-static litryn_result answers_sized(litryn_allocator allocator, litryn_u64 lineage,
-                                   const void *domain, size_t n, litryn_visual_answers *out)
+/* The table `from` would be with the same answers under other tokens: every one of its entries a
+ * capable answer for one of `was`'s tokens, each held under the token `now` has in its place. False
+ * when `from` holds anything else, its storage then released. */
+static litryn_result answers_moved(litryn_allocator allocator, const litryn_visual_answers *from,
+                                   const litryn_forward_target *was,
+                                   const litryn_forward_target *now, size_t count,
+                                   litryn_visual_answers *out, bool *moved)
+{
+    *moved = false;
+    for (size_t k = 0; k < count; ++k)
+    {
+        if (was[k].token && answer_of(from, was[k].token) != 1)
+        {
+            return LITRYN_OK;
+        }
+    }
+    TRY(answers_copy(allocator, from, out));
+    if (!out->slots)
+    {
+        *moved = true; /* No Text keyed before, none now (translated). */
+        return LITRYN_OK;
+    }
+    memset(out->tokens, 0, out->slots * sizeof(*out->tokens));
+    memset(out->capable, 0, out->slots);
+    out->count = 0;
+    bool fits = true;
+    for (size_t k = 0; fits && k < count; ++k)
+    {
+        if (!now[k].token)
+        {
+            continue;
+        }
+        const size_t slot = answer_slot(out, now[k].token);
+        fits = out->tokens[slot] || out->count < from->count;
+        out->count += !out->tokens[slot];
+        out->tokens[slot] = now[k].token;
+        out->capable[slot] = 1;
+    }
+    /* As many Texts as entries: the last table held these targets' answers and nothing else. */
+    *moved = fits && out->count == from->count;
+    if (!*moved)
+    {
+        litryn_visual_answers_destroy(out);
+        *out = (litryn_visual_answers){0};
+    }
+    return LITRYN_OK;
+}
+
+/* The answers given, as a table of their own (each pair a token and its answer). */
+static litryn_result answers_build(litryn_allocator allocator, litryn_u64 lineage,
+                                   const void *domain, const litryn_vector *given,
+                                   litryn_visual_answers *out)
 {
     litryn_visual_answers a = {.allocator = allocator, .lineage = lineage, .domain = domain};
+    const litryn_u64 *pairs = given->data;
+    const size_t n = given->length / 2;
     size_t slots = 4;
     while (slots < 2 * n)
     {
@@ -153,73 +204,6 @@ static litryn_result answers_sized(litryn_allocator allocator, litryn_u64 lineag
         a.tokens[i] = 0;
         a.capable[i] = 0;
     }
-    *out = a;
-    return LITRYN_OK;
-}
-
-/* The tokens of `count` targets, each a capable answer, as a table. */
-static litryn_result answers_of(litryn_allocator allocator, const litryn_visual_answers *like,
-                                const litryn_forward_target *targets, size_t count,
-                                litryn_visual_answers *out)
-{
-    TRY(answers_sized(allocator, like->lineage, like->domain, count, out));
-    for (size_t k = 0; k < count; ++k)
-    {
-        if (targets[k].token)
-        {
-            const size_t slot = answer_slot(out, targets[k].token);
-            out->count += !out->tokens[slot];
-            out->tokens[slot] = targets[k].token;
-            out->capable[slot] = 1;
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* The table `from` would be with the same answers under other tokens: every one of its entries a
- * capable answer for one of `was`'s tokens, and nothing else, held now for `now`'s tokens. False
- * when `from` holds anything else. */
-static litryn_result answers_moved(litryn_allocator allocator, const litryn_visual_answers *from,
-                                   const litryn_forward_target *was, size_t was_count,
-                                   const litryn_forward_target *now, size_t count,
-                                   litryn_visual_answers *out, bool *moved)
-{
-    *moved = false;
-    for (size_t k = 0; k < was_count; ++k)
-    {
-        if (was[k].token && answer_of(from, was[k].token) != 1)
-        {
-            return LITRYN_OK;
-        }
-    }
-    if (!from->slots)
-    {
-        TRY(answers_copy(allocator, from, out));
-        *moved = true; /* No Text keyed before, none now (translated). */
-        return LITRYN_OK;
-    }
-    /* As many Texts as entries: the last table held these targets' answers and nothing else. */
-    litryn_visual_answers held = {0};
-    TRY(answers_of(allocator, from, was, was_count, &held));
-    const bool all = held.count == from->count;
-    litryn_visual_answers_destroy(&held);
-    if (all)
-    {
-        TRY(answers_of(allocator, from, now, count, out));
-        *moved = true;
-    }
-    return LITRYN_OK;
-}
-
-/* The answers given, as a table of their own (each pair a token and its answer). */
-static litryn_result answers_build(litryn_allocator allocator, litryn_u64 lineage,
-                                   const void *domain, const litryn_vector *given,
-                                   litryn_visual_answers *out)
-{
-    const litryn_u64 *pairs = given->data;
-    const size_t n = given->length / 2;
-    litryn_visual_answers a;
-    TRY(answers_sized(allocator, lineage, domain, n, &a));
     for (size_t i = 0; i < n; ++i)
     {
         const size_t k = answer_slot(&a, pairs[2 * i]);
@@ -807,28 +791,23 @@ static bool targets_equal(const litryn_forward_targets *x, const litryn_forward_
 /* The Text an occurrence realizes in a view, when the target `x` held it in the view `was`: a kept
  * paragraph's Text is the node the same occurrence realizes now (its handle is this result's). */
 static bool translated(const litryn_evaluated_snapshot *now, const litryn_evaluated_snapshot *was,
-                       const litryn_forward_target *x, size_t shift,
-                       const litryn_visual_admission *admission, const void *domain,
-                       litryn_forward_target *out)
+                       const litryn_forward_target *x, const litryn_visual_admission *admission,
+                       const void *domain, litryn_forward_target *out)
 {
-    /* Its occurrence now: moved by `shift` (modular), as its parent is. */
-    const size_t o = x->occurrence + shift;
     if (x->kind != LITRYN_FORWARD_TARGET_TEXT || x->scoped ||
-        x->occurrence >= was->occurrence_count || o >= now->occurrence_count ||
+        x->occurrence >= was->occurrence_count || x->occurrence >= now->occurrence_count ||
         !litryn_authored_handle_equal(was->occurrences[x->occurrence].source.authored, x->owner))
     {
         return false;
     }
     const litryn_content_occurrence *a = &was->occurrences[x->occurrence].source;
-    const litryn_content_occurrence *b = &now->occurrences[o].source;
-    if (a->owner.domain != b->owner.domain || a->parent == SIZE_MAX ||
-        a->parent + shift != b->parent || a->call != b->call)
+    const litryn_content_occurrence *b = &now->occurrences[x->occurrence].source;
+    if (a->owner.domain != b->owner.domain || a->parent != b->parent || a->call != b->call)
     {
         return false; /* Not the same place in the realized tree. */
     }
     *out = *x;
-    out->occurrence = o;
-    out->owner = now->occurrences[o].source.authored;
+    out->owner = now->occurrences[x->occurrence].source.authored;
     if (!litryn_authored_handle_is_valid(out->owner))
     {
         return false;
@@ -844,8 +823,8 @@ static bool translated(const litryn_evaluated_snapshot *now, const litryn_evalua
 }
 
 /* A paragraph-local edit's targets (litryn_visual_local): the story's last ones, moved, for every
- * chunk but the edited range's, whose mappings are answered again. *taken is false, and *t, the
- * given answers and every counter as they were, when the last ones cannot be taken. */
+ * chunk but the edited paragraph's, whose mappings are answered again. *taken is false, and *t,
+ * the given answers and every counter as they were, when the last ones cannot be taken. */
 static litryn_result take_targets(const text_answering *c, litryn_forward_targets *t, bool *taken)
 {
     *taken = false;
@@ -855,16 +834,12 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
     const litryn_evaluated_snapshot *v = c->v;
     const litryn_evaluated_snapshot *x = local->view;
     const size_t P = local->paragraph;
-    const size_t N = local->count;
-    const size_t M = local->was_count;
     const size_t chunks = v->paragraph_count + 1;
-    if (!prev || !x || !prev->texts_only || !N || !M || P >= v->paragraph_count ||
-        N > v->paragraph_count - P || P >= x->paragraph_count || M > x->paragraph_count - P ||
-        x->paragraph_count - M != v->paragraph_count - N ||
-        prev->chunk_targets.length != x->paragraph_count + 2 || v->records.chunk_count != chunks ||
-        x->records.chunk_count != x->paragraph_count + 1 ||
-        (M == N && x->occurrence_count != v->occurrence_count) || v->forward_count ||
-        x->forward_count || prev->mappings.length != x->mapping_count ||
+    if (!prev || !x || !prev->texts_only || prev->chunk_targets.length != chunks + 1 ||
+        x->paragraph_count != v->paragraph_count || P >= v->paragraph_count ||
+        v->records.chunk_count != chunks || x->records.chunk_count != chunks ||
+        x->occurrence_count != v->occurrence_count || v->forward_count || x->forward_count ||
+        prev->mappings.length != x->mapping_count ||
         prev->paragraphs.length != x->paragraph_count || prev->authorities.length != 1 ||
         t->authorities.length != 1)
     {
@@ -879,11 +854,9 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
     }
     const void *domain_of = was_answers ? was_answers->domain : NULL;
     const size_t *ct = prev->chunk_targets.data;
-    const size_t t0 = ct[P], t1 = ct[P + M], count = ct[x->paragraph_count + 1];
-    const size_t xm0 = x->records.chunks[P].mapping, xm1 = x->records.chunks[P + M].mapping;
-    const size_t ym0 = v->records.chunks[P].mapping, ym1 = v->records.chunks[P + N].mapping;
-    /* Every occurrence past the range moved by its growth (litryn_snapshot_range_match). */
-    const size_t shift = v->occurrence_count - x->occurrence_count;
+    const size_t t0 = ct[P], t1 = ct[P + 1], count = ct[chunks];
+    const size_t xm0 = x->records.chunks[P].mapping, xm1 = x->records.chunks[P + 1].mapping;
+    const size_t ym0 = v->records.chunks[P].mapping, ym1 = v->records.chunks[P + 1].mapping;
     if (count != prev->targets.length || t0 > t1 || t1 > count || xm0 > xm1 ||
         xm1 > x->mapping_count || ym0 > ym1 || ym1 > v->mapping_count ||
         v->mapping_count - (ym1 - ym0) != x->mapping_count - (xm1 - xm0))
@@ -895,18 +868,16 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
                  bytes = t->planner_bytes, given = c->given->length;
     const void *domain = *c->answers_domain;
     litryn_result s = LITRYN_OK;
-    bool fits = t->chunk_targets.capacity >= chunks + 1;
-    /* The targets before the range, their Texts this result's. */
+    bool fits = true;
+    /* The targets before the paragraph, their Texts this result's. */
     litryn_forward_target *made = t->targets.data;
     for (size_t i = 0; fits && i < t0; ++i)
     {
-        fits = translated(v, x, &was[i], 0, admission, domain_of, &made[i]);
+        fits = translated(v, x, &was[i], admission, domain_of, &made[i]);
     }
     t->targets.length = fits ? t0 : 0;
-    /* The range's own mappings, each Text answered as a full capture answers it, and the first
-     * target of each of its chunks. */
+    /* The paragraph's own mappings, each Text answered as a full capture answers it. */
     size_t *mapped = t->mappings.data;
-    size_t *starts = t->chunk_targets.data;
     const size_t *was_mapped = prev->mappings.data;
     litryn_authored_handle scope = litryn_authored_handle_null();
     if (fits)
@@ -914,13 +885,8 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
         s = litryn_visual_authority_content(t, v, c->authored, 0, &scope);
     }
     size_t at = 0;
-    size_t chunk = P;
     for (size_t j = ym0; fits && s == LITRYN_OK && j < ym1; ++j)
     {
-        while (chunk < P + N && v->records.chunks[chunk].mapping <= j)
-        {
-            starts[chunk++] = t->targets.length;
-        }
         mapped[j] = SIZE_MAX;
         const litryn_evaluated_mapping mapping = litryn_evaluated_mapping_at(v, &at, j);
         const litryn_evaluated_mapping *m = &mapping;
@@ -938,7 +904,7 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
         const size_t occurrence = m->source.owner.occurrence;
         if (m->forward != SIZE_MAX || m->component != SIZE_MAX ||
             occurrence >= v->occurrence_count || (t0 && was[t0 - 1].occurrence == occurrence) ||
-            (t1 < count && was[t1].occurrence + shift == occurrence))
+            (t1 < count && was[t1].occurrence == occurrence))
         {
             fits = false; /* Not the story's own, or a Text another paragraph holds too. */
             break;
@@ -975,45 +941,33 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
         }
         mapped[j] = id;
     }
-    while (fits && chunk < P + N)
-    {
-        starts[chunk++] = t->targets.length;
-    }
-    /* The range's Texts, answered as a full capture answers them; with as many paragraphs as
-     * before, the same Texts as before, answered alike: the last answers are this capture's. */
+    /* The same Texts as before, answered alike: the last answers are this capture's. */
     const size_t mine = t->targets.length - t0;
-    fits = fits && s == LITRYN_OK && (M != N || mine == t1 - t0) &&
+    fits = fits && s == LITRYN_OK && mine == t1 - t0 &&
            (c->given->length - given) / 2 == (admission->answers ? mine : 0) &&
            (!admission->answers || !mine || was_answers->domain == *c->answers_domain) &&
            count - t1 <= t->targets.capacity - t->targets.length;
     for (size_t k = 0; fits && k < mine; ++k)
     {
-        fits = made[t0 + k].logical_length && (M != N || !made[t0 + k].token == !was[t0 + k].token);
+        fits = !made[t0 + k].token == !was[t0 + k].token && made[t0 + k].logical_length;
     }
     /* The targets after it, moved, and every other mapping's. */
     for (size_t i = t1; fits && i < count; ++i)
     {
-        fits = translated(v, x, &was[i], shift, admission, domain_of,
-                          &made[t->targets.length + i - t1]);
+        fits = translated(v, x, &was[i], admission, domain_of, &made[t->targets.length + i - t1]);
         made[t->targets.length + i - t1].logical_start += (size_t)local->logical;
     }
-    /* The last table under the tokens the Texts have now. */
-    const size_t total = t->targets.length + (count - t1);
+    /* The last table under the tokens the Texts have now: the same answers. */
     litryn_visual_answers answers = {0};
     if (s == LITRYN_OK && fits && admission->answers)
     {
-        s = answers_moved(c->a, was_answers, was, count, made, total, &answers, &fits);
+        s = answers_moved(c->a, was_answers, was, made, count, &answers, &fits);
     }
     if (s == LITRYN_OK && fits)
     {
-        /* Each target past the range is at its index moved by the range's growth. */
-        const size_t growth = mine - (t1 - t0); /* Modular: exact either way. */
-        t->targets.length = total;
+        t->targets.length += count - t1;
         memcpy(mapped, was_mapped, xm0 * sizeof(size_t));
-        for (size_t j = xm1; j < x->mapping_count; ++j)
-        {
-            mapped[ym1 + j - xm1] = was_mapped[j] == SIZE_MAX ? SIZE_MAX : was_mapped[j] + growth;
-        }
+        memcpy(mapped + ym1, was_mapped + xm1, (x->mapping_count - xm1) * sizeof(size_t));
         t->mappings.length = v->mapping_count;
         size_t *paragraphs = t->paragraphs.data;
         for (size_t i = 0; i < v->paragraph_count; ++i)
@@ -1021,12 +975,7 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
             paragraphs[i] = SIZE_MAX;
         }
         t->paragraphs.length = v->paragraph_count;
-        memcpy(starts, ct, (P + 1) * sizeof(size_t));
-        for (size_t k = P + N; k <= chunks; ++k)
-        {
-            starts[k] = ct[k - N + M] + growth;
-        }
-        t->chunk_targets.length = chunks + 1;
+        s = litryn_vector_append(&t->chunk_targets, ct, chunks + 1);
         /* What the full capture charges for its passes, with every other Text's answer kept. */
         const size_t passes[] = {1, v->mapping_count, v->paragraph_count, v->mapping_count};
         for (size_t k = 0; s == LITRYN_OK && k < sizeof(passes) / sizeof(*passes); ++k)
@@ -1040,8 +989,8 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
         }
         if (s == LITRYN_OK)
         {
-            t->answers_kept += count - (t1 - t0);
-            t->taken = count - (t1 - t0);
+            t->answers_kept += count - mine;
+            t->taken = count - mine;
             t->texts_only = true;
             *taken = true;
         }
@@ -1051,7 +1000,6 @@ static litryn_result take_targets(const text_answering *c, litryn_forward_target
     t->targets.length = 0;
     t->mappings.length = 0;
     t->paragraphs.length = 0;
-    t->chunk_targets.length = 0;
     t->visits = visits;
     t->answers_kept = kept;
     t->planner_records = records;

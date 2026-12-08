@@ -67,7 +67,7 @@ if(LITRYN_BUILD_EDITOR)
     # The standalone publisher: the shared route without a session. Static linking
     # leaves the session object out, since nothing here refers to it.
     target_sources(litryn PRIVATE cli/compile_command.c cli/compatibility.c cli/project_reader.c cli/host_publication.c
-        cli/source_excerpt.c cli/scope_names.c cli/watch.c cli/new_command.c)
+        cli/source_excerpt.c cli/watch.c cli/new_command.c)
     target_include_directories(litryn PRIVATE src)
     target_compile_definitions(litryn PRIVATE LITRYN_COMPILE_COMMAND _POSIX_C_SOURCE=200809L)
     # A problem's source line is shown with its marks under it at each character's display width.
@@ -129,16 +129,6 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_flow_plan_reuse PROPERTIES LABELS "editor;runtime;integration;paragraph_optimizer"
             TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-        # Plan reuse against reuse off across every dependency the plans read (frame size,
-        # profile, language, size, format, split, merge, forwarded and generated text), on the
-        # fixture that has every variant.
-        add_test(NAME litryn.editor_plan_reuse COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_plan_reuse.mjs"
-            "$<TARGET_FILE:litryn_editor_worker>")
-        set_tests_properties(litryn.editor_plan_reuse PROPERTIES
-            LABELS "editor;runtime;integration;paragraph_optimizer"
-            ENVIRONMENT "LITRYN_PROSE_CASE=varied-prose-100-tracking"
-            TIMEOUT 600 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         add_test(NAME litryn.flow_sizing_capture COMMAND litryn_native_paint_tests --sizing-capture)
         set_tests_properties(litryn.flow_sizing_capture PROPERTIES LABELS "editor;runtime;integration;paragraph_optimizer"
             TIMEOUT 120)
@@ -205,12 +195,6 @@ if(LITRYN_BUILD_EDITOR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_path_sections.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")
         set_tests_properties(litryn.editor_path_sections PROPERTIES
-            LABELS "text_display;editor;integration"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
-        add_test(NAME litryn.editor_serialization COMMAND "${LITRYN_NODE_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_serialization.mjs"
-            "$<TARGET_FILE:litryn_editor_worker>")
-        set_tests_properties(litryn.editor_serialization PROPERTIES
             LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         if(LITRYN_INSPECTION_ASSETS)

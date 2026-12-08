@@ -1112,6 +1112,18 @@ static bool write_publishing(const litryn_publishing_report *graph,
     {
         return false;
     }
+    /* The size a paginate or page writing none takes, its width and height in inches, each a
+     * numerator and a denominator. */
+    const litryn_quantity_length size[2] = {view->page_width, view->page_height};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        encode(record + 16 * i, 8, size[i].absolute.numerator);
+        encode(record + 16 * i + 8, 8, size[i].absolute.denominator);
+    }
+    if (!write(user, record, 32))
+    {
+        return false;
+    }
     /* The paper's colour (LANGUAGE §5): its name when it is one (empty
      * otherwise), whether it is set and its 0xRRGGBB. */
     encode(record, 8, view->paper_set);
@@ -1500,7 +1512,7 @@ static void section_parts(const sections_view *v, size_t *content, const unsigne
     *entries = directory_bytes / 16;
 }
 
-#define SECTION_KINDS 5u
+#define SECTION_KINDS 4u
 
 /* Each unit's index and length, in directory order, for the units of one kind. */
 static size_t directory_units(const unsigned char *directory, size_t entries, unsigned kind,
@@ -1530,15 +1542,15 @@ static size_t directory_units(const unsigned char *directory, size_t entries, un
 static bool plain_matches(const litryn_editor_section_transport *t, const sections_view *v,
                           size_t n, const size_t *index, const size_t *offset, const size_t *length,
                           size_t m, const size_t *old_index, size_t *old_offset,
-                          const size_t *old_length, size_t from, size_t *matches)
+                          const size_t *old_length, size_t *matches)
 {
-    size_t total = from;
+    size_t total = 0;
     for (size_t j = 0; j < m; ++j)
     {
         old_offset[j] = total;
         total += old_length[j];
     }
-    if (!t->plain || total > t->plain_length)
+    if (!t->plain || total != t->plain_length)
     {
         return true;
     }
@@ -1574,7 +1586,7 @@ static bool plain_matches(const litryn_editor_section_transport *t, const sectio
 static bool section_wire(litryn_editor_section_transport *t, const sections_view *v,
                          const litryn_live_snapshot *snapshot)
 {
-    if (!t->held || v->buffer_length < SECTION_HEADER || memcmp(v->buffer, "LITRYNU3", 8))
+    if (!t->held || v->buffer_length < SECTION_HEADER || memcmp(v->buffer, "LITRYNU2", 8))
     {
         return false;
     }
@@ -1619,22 +1631,15 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
     size_t *lengths = offset + slots;
     bool failed = false;
     sections_cursor cursor = {0};
-    size_t plain_from = 0; /* The held page table's place in `plain`, after the kind 0 units. */
     for (unsigned kind = 0; kind < SECTION_KINDS && !failed; ++kind)
     {
         const size_t n = directory_units(directory, entries, kind, index, offset, lengths);
         const size_t m = directory_units(t->directory, old_entries, kind, index + entries,
                                          offset + entries, lengths + entries);
-        /* Kind 0 units and the page table, which the publication states nothing about, are the
-         * held ones where their bytes are. */
-        if (kind == 0 || kind == 4)
+        if (kind == 0)
         {
             failed = !plain_matches(t, v, n, index, offset, lengths, m, index + entries,
-                                    offset + entries, lengths + entries, plain_from, matches);
-            for (size_t j = 0; kind == 0 && j < m; ++j)
-            {
-                plain_from += lengths[entries + j];
-            }
+                                    offset + entries, lengths + entries, matches);
             continue;
         }
         /* What the publication proved equal, by the previous unit's ordinal within its kind. */
@@ -1809,13 +1814,12 @@ static void section_hold(litryn_editor_section_transport *t, const sections_view
         return;
     }
     memcpy(d, directory, entries * 16);
-    /* The kind 0 units' bytes, in order, then the page table's (kind 4, the last unit); without
-     * room or readable bytes none are held, and the next sections send them literally. */
+    /* The kind 0 units' bytes, in order; without room or readable bytes none are held, and the
+     * next sections send them literally. */
     size_t plain = 0;
     for (size_t i = 0; i < entries; ++i)
     {
-        const unsigned kind = directory[i * 16 + 7];
-        plain += kind == 0 || kind == 4 ? (size_t)be64(directory + i * 16 + 8) : 0;
+        plain += directory[i * 16 + 7] == 0 ? (size_t)be64(directory + i * 16 + 8) : 0;
     }
     void *p = NULL;
     if (litryn_allocate(t->allocator, plain ? plain : 1, 1, &p) == LITRYN_OK)
@@ -1826,7 +1830,7 @@ static void section_hold(litryn_editor_section_transport *t, const sections_view
         for (size_t i = 0; p && i < entries; ++i)
         {
             const size_t size = (size_t)be64(directory + i * 16 + 8);
-            if ((directory[i * 16 + 7] == 0 || directory[i * 16 + 7] == 4) && size)
+            if (directory[i * 16 + 7] == 0 && size)
             {
                 const unsigned char *unit = sections_at(v, &cursor, at, size);
                 if (!unit)
@@ -1883,12 +1887,21 @@ static bool preflight_write(const litryn_native_preflight *preflight, const unsi
     return true;
 }
 
-/* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list. */
+/* Bytes `length` takes padded to eight. */
+static size_t padded(size_t length)
+{
+    return length + (8 - length % 8) % 8;
+}
+
+/* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list;
+ * then each one's note (litryn_editor_session_problem_note), its bytes padded to eight, in the
+ * same order. */
 static bool write_problems(const litryn_editor_session *s, const litryn_live_report *report,
                            size_t count, litryn_editor_write_fn write, void *user)
 {
     litryn_editor_problem problems[64];
     unsigned char bytes[64 * LITRYN_APP_RECORD_PROBLEM];
+    char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES + 8];
     for (size_t at = 0; at < count;)
     {
         const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
@@ -1913,10 +1926,33 @@ static bool write_problems(const litryn_editor_session *s, const litryn_live_rep
                 encode(record + 40 + 8 * k, 8,
                        problems[i].marked ? (litryn_u64)problems[i].box[k] : 0);
             }
+            /* Its note's length in bytes, 0 for none. */
+            encode(record + 72, 8,
+                   litryn_editor_session_problem_note(s, &problems[i], note,
+                                                      LITRYN_EDITOR_PROBLEM_NOTE_BYTES));
         }
         if (!write(user, bytes, got * LITRYN_APP_RECORD_PROBLEM))
         {
             return false;
+        }
+        at += got;
+    }
+    for (size_t at = 0; at < count;)
+    {
+        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        if (!got || got > count - at)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < got; ++i)
+        {
+            const size_t length = litryn_editor_session_problem_note(
+                s, &problems[i], note, LITRYN_EDITOR_PROBLEM_NOTE_BYTES);
+            memset(note + length, 0, 8);
+            if (length && !write(user, note, padded(length)))
+            {
+                return false;
+            }
         }
         at += got;
     }
@@ -1995,9 +2031,16 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
      * order below. */
     litryn_editor_problem problems[64];
     size_t problem_count = 0;
+    size_t notes_length = 0; /* Their notes, each padded to eight. */
+    char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
     for (size_t got = 64; got == 64; problem_count += got)
     {
         got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
+        for (size_t i = 0; i < got; ++i)
+        {
+            notes_length +=
+                padded(litryn_editor_session_problem_note(s, &problems[i], note, sizeof(note)));
+        }
     }
     const size_t diagnostic = report->document.runtime.diagnostic_length;
     litryn_editor_composition_state composition = {0};
@@ -2135,6 +2178,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                             snapshot.html_length,
                             diagnostic,
                             problem_count * LITRYN_APP_RECORD_PROBLEM,
+                            notes_length,
                             composition.language.length,
                             report->line_usage_count * LITRYN_APP_RECORD_LINE};
     size_t total = 0;
@@ -2157,6 +2201,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_SCHEMA_LENGTH * 8, 8, schema_length);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_PREFLIGHT_LENGTH * 8, 8, preflight_length);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_PROOF_LENGTH * 8, 8, proof_length);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PROBLEM_NOTES_LENGTH * 8, 8, notes_length);
     /* Automatic continuation outcome of the publication this response reports. */
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_FLOW_OUTCOME * 8, 8, report->flow_outcome);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_FLOW_FAILED * 8, 8,
@@ -2444,9 +2489,7 @@ bool litryn_editor_write_sections_response(
         result = litryn_editor_session_composition(
             session, litryn_editor_session_state(session).revision, &composition);
     }
-    const bool sections =
-        transport && paint &&
-        (operation == LITRYN_APP_OP_PREPARE_SECTIONS || operation == LITRYN_APP_OP_COMPLETE);
+    const bool sections = transport && paint && operation == LITRYN_APP_OP_PREPARE_SECTIONS;
     const bool sent =
         write_response(session, operation, document, result, receipt, report, paint, live_bytes,
                        peak_bytes, clipboard, clipboard_length, resource, facts, preflight, proof,

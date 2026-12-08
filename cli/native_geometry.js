@@ -81,39 +81,6 @@ const litrynPacketPages = (units) => {
     }
     return unit === units.length ? out : null;
 };
-// For each line's unit key, the base line whose unit had it, or 0xffffffff. Lines are looked for
-// where the last one was found, one line on (the lines an edit inserted or removed move the rest
-// alike), then within a few lines of it; only when many are not found so is every base line
-// indexed by key, and the lines not found before looked for again. A typed character's lines are found in step: nothing is indexed.
-window.litrynReusedLines = (keys, baseKeys) => {
-    const reused = new Uint32Array(keys.length),
-        near = 64;
-    const missed = [];
-    let shift = 0,
-        index = null;
-    for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        let j = i + shift;
-        if (baseKeys[j] !== key) {
-            j = -1;
-            if (index) j = index.get(key) ?? -1;
-            else {
-                for (let d = 1; d <= near && j < 0; d++)
-                    if (baseKeys[i + shift + d] === key) j = i + shift + d;
-                    else if (baseKeys[i + shift - d] === key) j = i + shift - d;
-                if (j < 0 && missed.push(i) > near) {
-                    index = new Map();
-                    baseKeys.forEach((k, b) => index.has(k) || index.set(k, b));
-                    for (const m of missed) reused[m] = index.get(keys[m]) ?? 0xffffffff;
-                    j = index.get(key) ?? -1;
-                }
-            }
-            if (j >= 0) shift = j - i;
-        }
-        reused[i] = j < 0 ? 0xffffffff : j;
-    }
-    return reused;
-};
 // One generation of a reader whose module may serve other publications too (OUTPUT,
 // changed-page loads): every query names it, so once retired it answers nothing. It neither
 // loads nor names another generation; memory views are the module's, read when used.
@@ -216,22 +183,25 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         // The units are the packet's: bindings, components (empty without any), then per page its
         // head unit and a unit per line.
         const layout = data.native.packetUnits ? litrynPacketPages(decoded.pages) : null,
+            keys = layout
+                ? layout.flatMap((page) =>
+                      data.native.packetUnits
+                          .slice(page.head + 1, page.head + 1 + page.lines)
+                          .map((unit) => unit.key),
+                  )
+                : undefined,
             base = window.litrynReaderBase,
-            incremental = layout && base && base.module === module;
-        let keys;
-        if (layout) {
-            keys = new Array(layout.reduce((n, page) => n + page.lines, 0));
-            let line = 0;
-            for (const page of layout)
-                for (let k = 0; k < page.lines; k++)
-                    keys[line++] = data.native.packetUnits[page.head + 1 + k].key;
-        }
+            incremental = keys && base && base.module === module;
         let status = 1,
             changed = false;
         if (incremental) {
             // A line whose unit has a digest the base had is that line of the base: the reader
             // moves its records to the new head's place. Every head unit is loaded.
-            const reused = window.litrynReusedLines(keys, base.keys);
+            const seen = new Map();
+            base.keys.forEach((key, i) => seen.has(key) || seen.set(key, i));
+            const reused = keys.map((key, i) =>
+                base.keys[i] === key ? i : (seen.get(key) ?? 0xffffffff),
+            );
             const units = [decoded.pages[0], decoded.pages[1]];
             let line = 0;
             for (const page of layout) {
@@ -302,11 +272,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         // page of the publication shown) keeps its section, svg and overlays, checked against the
         // section tag's attributes the installer read from its unit; every other page is a fresh
         // section of the candidate, in order. Retained pages are touched only when bound.
-        // A pending page (PUBLISHING "Update transport") keeps the shown publication's
-        // paint, retained as it stands with the tag and viewport it was last given; it holds no hit
-        // region, caret, selection, mark or match, and a point on it is answered `pending`.
         const retained = lifetime?.retained ?? null,
-            pendingPages = lifetime?.pendingPages ?? null,
             fresh = [...pane.querySelectorAll('section[data-page]')];
         let freshUsed = 0;
         const pages = Array.from({ length: retained ? retained.length : fresh.length }, (_, i) => {
@@ -315,7 +281,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             const attribute = keep
                 ? (name) => keep.attributes.get(name)
                 : (name) => section?.getAttribute(name) ?? undefined;
-            const pending = !!pendingPages?.[i];
             if (
                 !section ||
                 attribute('data-page') !== String(i) ||
@@ -324,9 +289,8 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 throw Error('Native paint association mismatch');
             const pageBox = (n) => engine._litryn_inspection_page_box_field(i, n);
             if (
-                !pending &&
-                (pageBox(0) !== BigInt(attribute('data-measure')) ||
-                    pageBox(1) !== BigInt(attribute('data-extent')))
+                pageBox(0) !== BigInt(attribute('data-measure')) ||
+                pageBox(1) !== BigInt(attribute('data-extent'))
             )
                 throw Error('Native page rectangle association mismatch');
             const svg = keep ? keep.record.svg : section.querySelector('svg.page');
@@ -360,13 +324,9 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     findOverlay,
                     problemOverlay,
                     editOverlay,
-                    // What the section and svg were last given, the shown reader's record of it.
-                    attributes: keep.record.attributes,
-                    viewport: keep.record.viewport,
-                    pending,
-                    unbound: {
+                    pending: {
                         attributes: keep.attributes,
-                        viewport: pending ? keep.record.viewport : viewport,
+                        viewport,
                         release: keep.record.release,
                     },
                 };
@@ -386,18 +346,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             const editOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
             editOverlay.setAttribute('pointer-events', 'none');
             svg.append(editOverlay);
-            // A fresh section's attributes are the parser's: unknown as a map until bound kept.
-            return {
-                section,
-                svg,
-                overlay,
-                findOverlay,
-                problemOverlay,
-                editOverlay,
-                attributes: null,
-                viewport,
-                pending,
-            };
+            return { section, svg, overlay, findOverlay, problemOverlay, editOverlay };
         });
         if (freshUsed !== fresh.length || pages.length !== engine._litryn_inspection_count_field(0))
             throw Error('Native page count mismatch');
@@ -406,20 +355,18 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         // Until bound, a retained page's section, svg and overlays are the shown publication's: this
         // reader draws on none of them, and retiring unbound leaves them as they are. Binding, in the
         // task that adopts this reader, takes them from the shown reader, empties its overlays and
-        // writes the section's attributes and the svg's viewport where they differ from what they
-        // were last given: a page whose tag is the one it was bound with (the same attributes) and
-        // whose viewport is the same reads and writes neither.
+        // writes the section's attributes and the svg's viewport where they differ.
         let bound = !retained,
             released = null;
         const bindRetained = () => {
             if (!active || bound) throw Error('Retired page adoption');
             bound = true;
             for (const page of pages) {
-                if (!page.unbound) continue;
+                if (!page.pending) continue;
                 const { section, svg } = page,
-                    { attributes, viewport } = page.unbound;
-                page.unbound.release();
-                page.unbound = null;
+                    { attributes, viewport } = page.pending;
+                page.pending.release();
+                page.pending = null;
                 // What the shown reader drew (a caret it kept, its marks) goes, as with new pages.
                 for (const group of [
                     page.overlay,
@@ -428,17 +375,12 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     page.editOverlay,
                 ])
                     if (group.firstChild) group.replaceChildren();
-                if (attributes !== page.attributes) {
-                    for (const a of [...section.attributes])
-                        if (!attributes.has(a.name)) section.removeAttribute(a.name);
-                    for (const [name, value] of attributes)
-                        if (section.getAttribute(name) !== value) section.setAttribute(name, value);
-                    page.attributes = attributes;
-                }
-                viewport.forEach(([name, value], k) => {
-                    if (page.viewport?.[k]?.[1] !== value) svg.setAttribute(name, value);
-                });
-                page.viewport = viewport;
+                for (const a of [...section.attributes])
+                    if (!attributes.has(a.name)) section.removeAttribute(a.name);
+                for (const [name, value] of attributes)
+                    if (section.getAttribute(name) !== value) section.setAttribute(name, value);
+                for (const [name, value] of viewport)
+                    if (svg.getAttribute(name) !== value) svg.setAttribute(name, value);
             }
         };
         const componentPages = new Set(),
@@ -553,7 +495,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 const field = (i) => engine._litryn_inspection_region_field(region, i);
                 const page = Number(field(4));
                 if (!pages[page]) throw Error('Invalid coverage page');
-                if (pages[page].pending) continue;
                 const [left, top, right, bottom] = [0, 1, 2, 3].map((n) =>
                     BigInt.asIntN(64, field(n)),
                 );
@@ -606,7 +547,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     half = 0.04;
                 if (
                     !pages[mark.page] ||
-                    pages[mark.page].pending ||
                     !mark.box.every((n) => Number.isFinite(n) && Math.abs(n) <= 1000000)
                 )
                     continue;
@@ -651,7 +591,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             }
             return null;
         };
-        const stillPending = 'This page is still being laid out: it takes a caret once it is.';
         const editClear = () => {
             for (const page of editPages) pages[page].editOverlay.replaceChildren();
             editPages.clear();
@@ -706,7 +645,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     continue;
                 const s = stop(id);
                 if (
-                    !pages[s.page]?.pending &&
                     s.target >= first &&
                     s.target < first + count &&
                     (!accept || accept(s)) &&
@@ -729,7 +667,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 )
                     continue;
                 const s = stop(id);
-                if (pages[s.page]?.pending) continue;
                 if (
                     !found ||
                     s.page < found.page ||
@@ -790,7 +727,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             if (!active) throw Error('Retired geometry');
             const a = stop(anchor),
                 f = stop(focus);
-            if (pages[a.page]?.pending || pages[f.page]?.pending) throw Error(stillPending);
             const r = engine._litryn_edit_range(anchor, focus);
             charged();
             if (r) throw Error(`Native range refused (${r})`);
@@ -813,7 +749,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             for (const id of ids) {
                 const v = (n) => BigInt.asIntN(64, engine._litryn_edit_cell_field(id, n));
                 const page = Number(v(4));
-                if (pages[page]?.pending) throw Error(stillPending);
                 const owner = frameByIndex(engine._litryn_edit_cell_field(id, 7));
                 if (owner?.state === 'refused') throw Error('This range enters a refused frame');
                 const parent = underFrame(fragment(staged, page), owner);
@@ -878,7 +813,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 for (const id of values()) {
                     const v = (n) => BigInt.asIntN(64, engine._litryn_edit_cell_field(id, n));
                     const owner = frameByIndex(engine._litryn_edit_cell_field(id, 7));
-                    if (owner?.state === 'refused' || pages[Number(v(4))]?.pending) continue;
+                    if (owner?.state === 'refused') continue;
                     const el = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
                     el.setAttribute('x', value(v(0)));
                     el.setAttribute('y', value(v(1)));
@@ -970,7 +905,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             const svg = event.target.closest?.('svg.page'),
                 page = svg ? pageIndex.get(svg) : undefined;
             if (page === undefined) return { ids: [], ordinary: false };
-            if (pages[page].pending) return { ids: [], ordinary: false, pending: page };
             let ancestor = svg,
                 depth = 0;
             while (ancestor) {
@@ -1048,24 +982,14 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         };
         return Object.freeze({
             pageCount: pages.length,
-            // Whether page i is pending: its paint the shown publication's, nothing on it answered.
-            pagePending: (i) => !!pages[i]?.pending,
             bindRetained,
             // A page's section, svg and overlays, for the next publication to retain, retired or
             // not; `release` hands them over when that publication binds them, and this reader
             // draws on detached groups from then on, so retiring it later clears nothing shown.
             pageRecord: (i) => {
-                if (!pages[i] || pages[i].unbound) return null;
-                const {
-                    section,
-                    svg,
-                    overlay,
-                    findOverlay,
-                    problemOverlay,
-                    editOverlay,
-                    attributes,
-                    viewport,
-                } = pages[i];
+                if (!pages[i] || pages[i].pending) return null;
+                const { section, svg, overlay, findOverlay, problemOverlay, editOverlay } =
+                    pages[i];
                 return {
                     section,
                     svg,
@@ -1073,8 +997,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     findOverlay,
                     problemOverlay,
                     editOverlay,
-                    attributes,
-                    viewport,
                     release: () => {
                         if (!released) {
                             const group = () =>
