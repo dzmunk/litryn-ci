@@ -3753,6 +3753,18 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         r = litryn_vector_init(&v.runs, a, sizeof(page_run), _Alignof(page_run));
     }
+    /* The last capture's signature bytes and runs, and an eighth more, sized at once: an edit
+     * changes them little, and growing to them by doubling copies them about once more. */
+    if (r == LITRYN_OK && previous && previous->semantics)
+    {
+        const size_t bytes = previous->semantics->bytes.length;
+        const size_t runs = previous->semantics->runs.length;
+        r = litryn_vector_reserve_exact(&v.bytes, bytes + bytes / 8);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_reserve_exact(&v.runs, runs + runs / 8);
+        }
+    }
     /* Every line's logical start, sorted (where runs end), and room for a page's extents. */
     size_t most = 0;
     for (size_t p = 0; p < d.page_count; ++p)
