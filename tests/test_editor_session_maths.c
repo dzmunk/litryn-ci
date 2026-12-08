@@ -966,6 +966,20 @@ static bool broken_maths_start_stop(void)
         }
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
+        /* Undo leaves the caret where the typing began, before the formula (EDITING "Undo and
+         * Redo"): no side of the formula's inside is a stop it could take. */
+        {
+            litryn_live_edit_target left;
+            litryn_live_snapshot snap;
+            litryn_native_edit_view view;
+            litryn_native_edit_stop stop;
+            CHECK(relocated_caret(session, &left) &&
+                  litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                  litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK &&
+                  litryn_native_edit_stop_get(snap.interaction, view.identity, left.anchor,
+                                              &stop) == LITRYN_OK &&
+                  stop.logical == start);
+        }
         bool committed = false;
         CHECK(caret_delete(session, start, false, 0, true, sequence++, &committed) && committed);
         /* The space beside it goes with it, as Backspace after it takes one. */

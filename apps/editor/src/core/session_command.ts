@@ -48,13 +48,15 @@ function refusal(
 }
 
 /** After the command: its refusal or a render of what it committed. */
-function report(s: Session, kind: string, next: Snapshot) {
+function report(s: Session, kind: string, next: Snapshot, onPage: boolean) {
     const { deps } = s;
     if (isHistory(kind) && next.postSelection) {
-        /* The shell moves focus to the source unless a menu, dialog or field the person
-         * opened or moved to while the command ran holds it (moving it would close the menu
-         * under the person's next click). */
-        deps.events.emit('focus-source');
+        /* Undo and Redo keep the keyboard where the person was (EDITING "Undo and Redo"). Pressed
+         * on the page, it keeps it, its caret at the restored end (the publication's relocation);
+         * pressed in the source pane, the shell moves focus there unless a menu, dialog or field
+         * the person opened or moved to while the command ran holds it (moving it would close the
+         * menu under the person's next click). The source pane takes the selection either way. */
+        if (!onPage) deps.events.emit('focus-source');
         deps.source.reveal(next.postSelection.from);
     }
     if (next.status)
@@ -68,7 +70,7 @@ function report(s: Session, kind: string, next: Snapshot) {
     }
 }
 
-async function send(s: Session, kind: string, extra: Record<string, unknown>) {
+async function send(s: Session, kind: string, extra: Record<string, unknown>, onPage: boolean) {
     const { state, deps } = s;
     const current = state.current!;
     state.busy = true;
@@ -93,7 +95,7 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>) {
         const next = exchange ? exchange.reply : await deps.post('command', body);
         state.reinstall = retiring && !!next.status && !next.committed;
         adopt(s, next);
-        if (!state.disconnected) report(s, kind, next);
+        if (!state.disconnected) report(s, kind, next, onPage);
         if (exchange) await adoptCarried(s, exchange);
         return next;
     } catch (error) {
@@ -116,6 +118,8 @@ export async function command(s: Session, kind: string, extra: Record<string, un
         document: state.current.document,
         revision: state.current.revision,
     };
+    // Where the press was: Undo and Redo keep the keyboard there (report).
+    const onPage = deps.input.onPage;
     // Trust is bound to the Lua bytes (LANGUAGE §9): a press trusts the source it was pressed
     // on, its revision, or with unacknowledged input the text shown.
     const shown =
@@ -144,5 +148,5 @@ export async function command(s: Session, kind: string, extra: Record<string, un
         }
         return null;
     }
-    return send(s, kind, extra);
+    return send(s, kind, extra, onPage);
 }

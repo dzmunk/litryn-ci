@@ -32,7 +32,10 @@ typedef enum litryn_authored_edit_post_kind
 {
     LITRYN_AUTHORED_EDIT_POST_TEXT = 0,
     LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START,
-    LITRYN_AUTHORED_EDIT_POST_BLANKLINE
+    LITRYN_AUTHORED_EDIT_POST_BLANKLINE,
+    /* Where Undo or Redo leaves the caret (EDITING "Undo and Redo"): the stop at the restored
+     * text's end, or with none there the nearest stop to it. */
+    LITRYN_AUTHORED_EDIT_POST_RESTORED
 } litryn_authored_edit_post_kind;
 
 typedef enum litryn_authored_selection_role

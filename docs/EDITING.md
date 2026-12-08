@@ -485,10 +485,28 @@ adjacent stop (`litryn_native_edit_adjacent`), or the key alone where there is n
 
 After commit only the plan's exact caret relocates: source ID, new revision, position and affinity
 must match exactly one new stop (POST_BLANKLINE a marker's start, BEFORE_NEXT; POST_PARAGRAPH_START a
-fresh GAP or caret line). No old index is reused; no or several matches publish no selection.
-Evidence survives a derived failure for a same-revision retry. The caret stands after typed text,
-at a deletion's start, at the new paragraph's text after Enter (past whitespace and comment lines),
-on the new empty paragraph after Enter at an end; a format keeps its selection.
+fresh GAP or caret line). No old index is reused; no or several matches publish no selection,
+except for Undo and Redo, below. Evidence survives a derived failure for a same-revision retry. The
+caret stands after typed text, at a deletion's start, at the new paragraph's text after Enter (past
+whitespace and comment lines), on the new empty paragraph after Enter at an end; a format keeps its
+selection.
+
+### Undo and Redo
+
+Undo and Redo always leave a caret, visible and at a valid stop, the view scrolled to it. It stands
+at the restored text's end: Undo of a deletion after the text it restores, Undo of typing where the
+typing began, Redo at the end of the edit it makes again. Both views take that one position: the
+source pane selects the restored range, and the publication relocates the page's caret
+(POST_RESTORED, AFTER_PREVIOUS) to the stop at that end, of either affinity when the exact one is
+absent. Where the end has no stop, or several, as for a setting or a declaration edited in Source,
+the caret takes the stop nearest it in bytes across every story: before it over after it, then
+AFTER_PREVIOUS over BEFORE_NEXT, then the first story's.
+
+Undo and Redo keep the keyboard where the person was. Pressed on the page (its keys, or the Edit menu
+while the page last held the caret), the page keeps the keyboard with its caret at the
+restored end; the source pane's selection moves without taking focus. Pressed in the source pane,
+it keeps the keyboard with the restored range selected, and the page's caret moves too, so switching
+views later shows the same place.
 
 ### Empty paragraphs and gaps
 
