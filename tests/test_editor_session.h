@@ -1042,10 +1042,10 @@ static inline bool composes_cold(litryn_editor_session *s)
     return composed;
 }
 
-/* The default run's cases in order. ctest runs them in shards (--shard K/M takes every M-th
+/* A case list's cases in order. ctest runs each list in shards (--shard K/M takes every M-th
  * case from the K-th, so long neighbours spread), each shard its own process with its own fonts;
  * --list K/M names a shard's cases, and --check-shards M proves the M shards together take every
- * case exactly once. After a failure the remaining cases of a shard are skipped, as before. */
+ * case exactly once. After a failure a shard's remaining cases are skipped. */
 typedef enum
 {
     CASES_RUN,

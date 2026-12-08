@@ -87,7 +87,8 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
         set_tests_properties(litryn.text_display PROPERTIES LABELS "text_display;glyph_geometry" TIMEOUT 120)
     endif()
     if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
-        add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c)
+        add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c
+            src/text_svg_pdf.c src/text_svg_publication.c)
         add_library(litryn::text_svg ALIAS litryn_text_svg)
         target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz PRIVATE litryn_harfbuzz_dependency)
         litryn_configure_target(litryn_text_svg)
@@ -99,7 +100,9 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c cli/native_policy.c
+    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c
+        cli/native_scene_drawing.c cli/native_scene_tree.c cli/native_scene_effects.c
+        cli/native_scene_build.c cli/native_scene_output.c cli/native_scene_facts.c cli/native_policy.c
         cli/document_literals.c cli/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_sources(litryn_live_session PRIVATE cli/native_publication.c cli/publication_compile.c)
