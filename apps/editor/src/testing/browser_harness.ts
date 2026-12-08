@@ -12,8 +12,16 @@ export function test(name: string, run: Case['run']) {
     cases.push({ name, run });
 }
 
-const show = (value: unknown) =>
-    typeof value === 'string' ? JSON.stringify(value) : String(value);
+/** An element by its tag and hooks (`<input data-test="exceptions.words" key="de">`), so a
+ * failure names which one; other values as strings. */
+const show = (value: unknown) => {
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (!(value instanceof Element)) return String(value);
+    const hooked = value.closest<HTMLElement>('[data-test]');
+    const test = hooked?.dataset.test ? ` data-test="${hooked.dataset.test}"` : '';
+    const key = hooked?.dataset.testKey ? ` key="${hooked.dataset.testKey}"` : '';
+    return `<${value.localName}${value.id ? ` id="${value.id}"` : ''}${test}${key}>`;
+};
 export const assert: {
     ok(value: unknown, message: string): asserts value;
     equal<T>(actual: T, expected: T, message: string): void;

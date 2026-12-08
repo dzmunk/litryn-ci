@@ -1,7 +1,9 @@
 #include "test.h"
-/* Exercise file-local integer/signed_integer/append together. No copied writer
+/* Exercise the writer's integer/signed_integer/append together. No copied writer
  * and no test-only entry point in the production library. */
-#include "../src/text_svg.c"
+#include "text_svg_internal.h"
+#include <inttypes.h>
+#include <stdio.h>
 
 static bool matches(const writer *w, const char *expected)
 {
@@ -114,7 +116,7 @@ static bool bounds(void)
             .limits = {.output_bytes = 512, .storage_bytes = 768}};
         char prefix[255];
         memset(prefix, 'x', sizeof(prefix));
-        CHECK(append(&w, prefix, sizeof(prefix)) == LITRYN_OK && m.attempts == 1 &&
+        CHECK(litryn_text_svg_append(&w, prefix, sizeof(prefix)) == LITRYN_OK && m.attempts == 1 &&
               w.bytes.capacity == 256 && w.work.peak_bytes == 256);
         if (kind == 1)
             w.limits.storage_bytes = 767;

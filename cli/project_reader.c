@@ -18,7 +18,9 @@ typedef struct reader
  * release face's family and version. */
 typedef struct descriptor
 {
-    char path[96], source[LITRYN_PUBLISHING_PATH_BYTES], family[65], version[65];
+    /* Held by the project, whole; "" for none. */
+    const char *path, *source, *family, *version;
+    bool unheld; /* A string could not be held: out of memory, not malformed. */
     unsigned char digest[32];
     size_t size;
 } descriptor;
@@ -28,9 +30,11 @@ static litryn_result refuse(reader *r, litryn_project_outcome outcome, const cha
 {
     r->report->outcome = outcome;
     r->report->message = message;
-    if (subject)
+    /* Named whole when it can be held; the refusal stands either way. */
+    if (subject &&
+        litryn_held_text_copy(&r->report->text, subject, &r->report->subject) != LITRYN_OK)
     {
-        (void)snprintf(r->report->subject, sizeof(r->report->subject), "%s", subject);
+        r->report->subject = "";
     }
     return LITRYN_ERROR_INVALID_ARGUMENT;
 }
@@ -83,6 +87,20 @@ static bool text_into(cursor *c, char *out, size_t capacity)
     memcpy(out, data, length);
     out[length] = 0;
     return true;
+}
+
+/* A JSON string of the closed alphabet held whole in `paths`: false when it is not one, or, with
+ * *unheld set, when it cannot be held. */
+static bool text_held(cursor *c, litryn_held_text *paths, const char **out, bool *unheld)
+{
+    const unsigned char *data;
+    size_t length;
+    if (!span(c, &data, &length))
+    {
+        return false;
+    }
+    *unheld = litryn_held_text_hold(paths, data, length, out) != LITRYN_OK;
+    return !*unheld;
 }
 
 static bool whole_number(cursor *c, size_t *out)
@@ -275,11 +293,13 @@ static litryn_result read_transfer(reader *r, const unsigned char *bytes, size_t
         litryn_project_entry *e = &p->entries[p->entry_count];
         const unsigned char *encoded;
         size_t encoded_length;
-        if (!literal(&c, "    {\n      \"path\": ") || !text_into(&c, e->path, sizeof(e->path)) ||
-            !literal(&c, ",\n      \"bytes\": ") || !span(&c, &encoded, &encoded_length) ||
-            !literal(&c, "\n    }"))
+        bool unheld = false;
+        if (!literal(&c, "    {\n      \"path\": ") ||
+            !text_held(&c, &p->paths, &e->path, &unheld) || !literal(&c, ",\n      \"bytes\": ") ||
+            !span(&c, &encoded, &encoded_length) || !literal(&c, "\n    }"))
         {
-            return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
+            return unheld ? LITRYN_ERROR_OUT_OF_MEMORY
+                          : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
         }
         if (!path_allowed(e->path))
         {
@@ -310,13 +330,13 @@ static litryn_result read_transfer(reader *r, const unsigned char *bytes, size_t
     }
 }
 
-static bool read_descriptor(cursor *c, const char *indent, bool library, bool release,
-                            descriptor *out)
+static bool read_descriptor(cursor *c, litryn_held_text *paths, const char *indent, bool library,
+                            bool release, descriptor *out)
 {
     char line[64];
     char hex[65];
     (void)snprintf(line, sizeof(line), "{\n%s  \"path\": ", indent);
-    if (!literal(c, line) || !text_into(c, out->path, sizeof(out->path)))
+    if (!literal(c, line) || !text_held(c, paths, &out->path, &out->unheld))
     {
         return false;
     }
@@ -333,7 +353,14 @@ static bool read_descriptor(cursor *c, const char *indent, bool library, bool re
     if (library)
     {
         (void)snprintf(line, sizeof(line), ",\n%s  \"source\": ", indent);
-        if (!literal(c, line) || !text_into(c, out->source, sizeof(out->source)))
+        const unsigned char *named = NULL;
+        size_t named_length = 0;
+        if (!literal(c, line) || !span(c, &named, &named_length))
+        {
+            return false;
+        }
+        out->unheld = litryn_held_text_hold(paths, named, named_length, &out->source) != LITRYN_OK;
+        if (out->unheld)
         {
             return false;
         }
@@ -341,12 +368,13 @@ static bool read_descriptor(cursor *c, const char *indent, bool library, bool re
     if (release)
     {
         (void)snprintf(line, sizeof(line), ",\n%s  \"family\": ", indent);
-        if (!literal(c, line) || !text_into(c, out->family, sizeof(out->family)) || !out->family[0])
+        if (!literal(c, line) || !text_held(c, paths, &out->family, &out->unheld) ||
+            !out->family[0])
         {
             return false;
         }
         (void)snprintf(line, sizeof(line), ",\n%s  \"version\": ", indent);
-        if (!literal(c, line) || !text_into(c, out->version, sizeof(out->version)) ||
+        if (!literal(c, line) || !text_held(c, paths, &out->version, &out->unheld) ||
             !out->version[0])
         {
             return false;
@@ -441,15 +469,16 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
     {
         return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
-    char previous[96] = {0};
+    const char *previous = "";
     size_t n = 0;
     for (;;)
     {
-        descriptor d = {0};
-        if (!literal(c, "    ") ||
-            !read_descriptor(c, "    ", library || asset || release, release, &d))
+        descriptor d = {.path = "", .source = "", .family = "", .version = ""};
+        if (!literal(c, "    ") || !read_descriptor(c, &r->project->paths, "    ",
+                                                    library || asset || release, release, &d))
         {
-            return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
+            return d.unheld ? LITRYN_ERROR_OUT_OF_MEMORY
+                            : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
         }
         if (n == limit)
         {
@@ -460,15 +489,18 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
         {
             (void)snprintf(hex + 2 * i, 3, "%02x", d.digest[i]);
         }
-        char expected[96];
-        (void)snprintf(expected, sizeof(expected), "%s%s%s", prefix, hex,
-                       asset || release ? asset_suffix(d.source) : suffix);
-        if (strcmp(expected, d.path) || !d.size || strcmp(previous, d.path) >= 0)
+        /* The entry its digest names: its prefix, the digest, its suffix, in place. */
+        const char *const ending = asset || release ? asset_suffix(d.source) : suffix;
+        const size_t before = strlen(prefix);
+        const bool listed = strlen(d.path) == before + 64 + strlen(ending) &&
+                            !strncmp(d.path, prefix, before) && !memcmp(d.path + before, hex, 64) &&
+                            !strcmp(d.path + before + 64, ending);
+        if (!listed || !d.size || strcmp(previous, d.path) >= 0)
         {
             return refuse(r, LITRYN_PROJECT_MALFORMED, "unordered or mismatched project entry",
                           d.path);
         }
-        memcpy(previous, d.path, sizeof(previous));
+        previous = d.path;
         const litryn_project_entry *e = NULL;
         const litryn_result s = admit(r, &d, seen, &e);
         if (s != LITRYN_OK)
@@ -490,9 +522,9 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
                 }
             }
             litryn_project_release *face = &p->catalogue[p->catalogue_count++];
-            memcpy(face->path, d.source, strlen(d.source) + 1);
-            memcpy(face->family, d.family, strlen(d.family) + 1);
-            memcpy(face->version, d.version, strlen(d.version) + 1);
+            face->path = d.source;
+            face->family = d.family;
+            face->version = d.version;
             face->entry = e;
         }
         else if (asset)
@@ -513,7 +545,7 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
                                   d.source);
                 }
             }
-            memcpy(p->assets[p->asset_count].path, d.source, strlen(d.source) + 1);
+            p->assets[p->asset_count].path = d.source;
             p->assets[p->asset_count++].entry = e;
         }
         else if (library)
@@ -530,7 +562,7 @@ static litryn_result read_group(reader *r, cursor *c, const char *key, const cha
                     return refuse(r, LITRYN_PROJECT_MALFORMED, "duplicate library path", d.source);
                 }
             }
-            memcpy(p->libraries[p->library_count].path, d.source, strlen(d.source) + 1);
+            p->libraries[p->library_count].path = d.source;
             p->libraries[p->library_count++].entry = e;
         }
         else if (items)
@@ -681,22 +713,25 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
                       "from a matching editor",
                       NULL);
     }
-    descriptor d = {0};
-    if (!literal(&c, "  \"source\": ") || !read_descriptor(&c, "  ", false, false, &d) ||
+    descriptor d = {.path = "", .source = "", .family = "", .version = ""};
+    if (!literal(&c, "  \"source\": ") || !read_descriptor(&c, &p->paths, "  ", false, false, &d) ||
         strcmp(d.path, "source.litryn"))
     {
-        return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
+        return d.unheld ? LITRYN_ERROR_OUT_OF_MEMORY
+                        : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
     litryn_result s = admit(r, &d, seen, &p->source);
     if (s != LITRYN_OK)
     {
         return s;
     }
-    d = (descriptor){0};
-    if (!literal(&c, ",\n  \"profile\": ") || !read_descriptor(&c, "  ", false, false, &d) ||
-        strcmp(d.path, "profile.json") || !literal(&c, ",\n"))
+    d = (descriptor){.path = "", .source = "", .family = "", .version = ""};
+    if (!literal(&c, ",\n  \"profile\": ") ||
+        !read_descriptor(&c, &p->paths, "  ", false, false, &d) || strcmp(d.path, "profile.json") ||
+        !literal(&c, ",\n"))
     {
-        return refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
+        return d.unheld ? LITRYN_ERROR_OUT_OF_MEMORY
+                        : refuse(r, LITRYN_PROJECT_MALFORMED, malformed, NULL);
     }
     s = admit(r, &d, seen, &p->profile);
     if (s != LITRYN_OK)
@@ -753,7 +788,12 @@ static litryn_result read_manifest_seen(reader *r, bool *seen)
 
 void litryn_project_destroy(litryn_project *p)
 {
-    if (!p || !p->entries)
+    if (!p)
+    {
+        return;
+    }
+    litryn_held_text_destroy(&p->paths);
+    if (!p->entries)
     {
         return;
     }
@@ -784,6 +824,15 @@ void litryn_project_destroy(litryn_project *p)
     }
 }
 
+void litryn_project_report_release(litryn_project_report *report)
+{
+    if (report)
+    {
+        litryn_held_text_destroy(&report->text);
+        report->subject = "";
+    }
+}
+
 litryn_result litryn_project_read(litryn_allocator allocator, const void *bytes, size_t length,
                                   litryn_project *out, litryn_project_report *report)
 {
@@ -791,8 +840,10 @@ litryn_result litryn_project_read(litryn_allocator allocator, const void *bytes,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *report = (litryn_project_report){.outcome = LITRYN_PROJECT_READ};
+    *report = (litryn_project_report){.outcome = LITRYN_PROJECT_READ, .subject = ""};
+    litryn_held_text_init(&report->text, allocator);
     *out = (litryn_project){.allocator = allocator};
+    litryn_held_text_init(&out->paths, allocator);
     reader r = {.project = out, .report = report};
     litryn_result s = read_transfer(&r, bytes, length);
     if (s == LITRYN_OK)

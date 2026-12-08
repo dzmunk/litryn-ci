@@ -249,11 +249,7 @@ Enter, and Backspace or Delete at a paragraph's edge, are planned by
 supplied scope: the split stage (`paragraph_break_plan`) or the join stage
 (`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
 by default, immutable; the session requests the document's first line ending); existing bytes are
-untouched and sufficient separation is reused. Text written beside a `\quote` or `\block` with no
-blank line between is one source paragraph with it; Enter at that text's edge beside the block
-writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
-next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
-place has no stop, stands at the first stop after it.
+untouched and sufficient separation is reused.
 
 | Target | Source effect | Caret |
 | --- | --- | --- |
@@ -261,8 +257,6 @@ place has no stop, stands at the first stop after it.
 | beside spaces `Hello\| world` | `Hello⏎⏎world`: the separator absorbs the adjacent space/tab run | right Text start |
 | END `Hello\|` | `Hello⏎⏎\blankline{}` | the new marker |
 | START `\|Hello` | `\blankline{}⏎⏎Hello` | the text's start |
-| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline{}⏎⏎\quote{…}` | the new marker |
-| START `\quote{…}⏎\|Hello` | `\quote{…}⏎⏎\blankline{}⏎⏎Hello` | the text's start |
 | a marker | one following marker | the new marker |
 | an empty supplied Content's GAP | `\blankline{}` | the new marker |
 
@@ -378,18 +372,17 @@ exact local Style share Text, whitespace and separator traversal; Style is read 
 Style profile needs its complete owner. Wrappers on their own line add no boundary.
 
 A windowed projection (`windowed` in the profile request: deletion, typing and Enter over a range,
-and collapsed Backspace or Delete, windowed at the caret) also reads `\underline`, `\color(…)`,
-`\nobreak{…}`, a `\format`'s other properties and named style as Style scopes setting no mark, so
-text kept on one line (`Mrs.\nobreak{ }Halvorsen`) deletes and splits like any other, and a `\link`
-as a span whose header never splits: an edit reopens the part it leaves with its header and deletes
-it with its target when it takes all its text, joins pair it with nothing, Enter in or across it
+and collapsed Backspace or Delete, windowed at the caret) also reads `\underline`, `\color(…)`, a
+`\format`'s other properties and named style as Style scopes setting no mark, and a `\link` as a
+span whose header never splits: an edit reopens the part it leaves with its header and deletes it
+with its target when it takes all its text, joins pair it with nothing, Enter in or across it
 refuses, and formatting treats it as a container (`container` in `litryn_edit_format_scope`). Block
 structure a separator (a blank line, or a row's `|`) parts from the range (heading, list, figure,
 table, `\verbatim`, note, `\endnotes`, nested block, anchored object, `\blankline{}`) is an opaque
-neighbour; structure the range reaches stays unsupported, never entered or deleted. Headings, items,
-captions and cells (and their list, figure, table and row) contain their text: only the paragraph
-holding the window projects, and a flow separator reads as its paragraph's edge, so an emptied side
-takes `\blankline{}`. Formatting and other caret projections are not windowed.
+neighbour; structure the range reaches stays unsupported, never entered or deleted. Headings,
+items, captions and cells (and their list, figure, table and row) contain their text: only the
+paragraph holding the window projects, and a flow separator reads as its paragraph's edge, so an
+emptied side takes `\blankline{}`. Formatting and other caret projections are not windowed.
 
 An inline object (a sized `\group` in its line, LANGUAGE §5), inline maths, a note's mark, a `\ref`
 and a field beside a window are each one ATOM event: owned by its construct, visible, never text,
@@ -492,33 +485,10 @@ adjacent stop (`litryn_native_edit_adjacent`), or the key alone where there is n
 
 After commit only the plan's exact caret relocates: source ID, new revision, position and affinity
 must match exactly one new stop (POST_BLANKLINE a marker's start, BEFORE_NEXT; POST_PARAGRAPH_START a
-fresh GAP or caret line). No old index is reused; no or several matches publish no selection,
-except for Undo and Redo, below. Evidence survives a derived failure for a same-revision retry. The
-caret stands after typed text, at a deletion's start, at the new paragraph's text after Enter (past
-whitespace and comment lines), on the new empty paragraph after Enter at an end; a format keeps its
-selection.
-
-### Undo and Redo
-
-Undo and Redo of text leave a caret, visible and at a valid stop, the view scrolled to it. It stands
-at the restored text's end: Undo of a deletion after the text it restores, Undo of typing where the
-typing began, Redo at the end of the edit it makes again. Both views take that one position: the
-source pane selects the restored range, and the publication relocates the page's caret
-(POST_RESTORED, AFTER_PREVIOUS) to the stop at that end, of either affinity when the exact one is
-absent. Where the end has no stop, the caret takes, in order: the stop past the whitespace after it,
-before the next paragraph's text (Undo of a join); the last stop inside the restored text (a
-`\nobreak{…}` whose closing brace has none, or a restored `\blankline{}`); the stop before the
-whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`). Across
-stories an earlier of these places wins. Restored text with none of them, as a setting, a page box
-or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on
-what they show, and only the source pane selects the restored range.
-
-Undo and Redo keep the keyboard where the person was. Pressed on the page while it holds a caret
-(its keys, or the Edit menu while the page last held the caret), the page keeps the keyboard with
-its caret at the restored end; the source pane's selection moves without taking focus. Pressed in
-the source pane, or on a page holding no caret (a frame chosen with the selection tool, a setting
-changed), the source pane takes the keyboard with the restored range selected, and the page's caret
-moves too where the restored text has one, so switching views later shows the same place.
+fresh GAP or caret line). No old index is reused; no or several matches publish no selection.
+Evidence survives a derived failure for a same-revision retry. The caret stands after typed text,
+at a deletion's start, at the new paragraph's text after Enter (past whitespace and comment lines),
+on the new empty paragraph after Enter at an end; a format keeps its selection.
 
 ### Empty paragraphs and gaps
 
@@ -790,17 +760,15 @@ trivia preventing exact envelope removal, refuses.
 
 ### Joins
 
-Backspace at a paragraph's first stop or Delete at its last joins two immediate ordinary siblings of
-one body: CST separator ownership and indexed adjacency are proved, both sides need supported
+Backspace at a paragraph's first stop or Delete at its last joins two immediate ordinary siblings
+of one body: CST separator ownership and indexed adjacency are proved, both sides need supported
 content, and unsupported or declaration owners are never skipped (comment lines are kept,
-[above](#comment-lines-in-text)). A scope of either paragraph closing before the left one's end or
-opening after the right one's start, as a `\quote` written in the same source paragraph with no
-blank line between, is not at the seam: the join leaves it as it is. The separator and suppressed
-edge whitespace go; delimiters, explicit spaces and breaks stay; no separator or mark is added (`a
-⏎⏎ b` → `ab`). Wrappers of one kind (prose scripts too) closing the earlier and opening the later
-paragraph join outermost first (`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`), spans while their headers
-are the same bytes; other kinds, headers and links stay apart. `1⏎⏎. item` joins to `1. item`. The
-caret is the left content's end, AFTER_PREVIOUS.
+[above](#comment-lines-in-text)). The separator and suppressed edge whitespace go; delimiters,
+explicit spaces and breaks stay; no separator or mark is added (`a ⏎⏎ b` → `ab`). Wrappers of one
+kind (prose scripts too) closing the earlier and opening the later paragraph join outermost first
+(`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`), spans while their headers are the same bytes; other
+kinds, headers and links stay apart. `1⏎⏎. item` joins to `1. item`. The caret is the left
+content's end, AFTER_PREVIOUS.
 
 A `\block`'s paragraphs are flow, served through nested scopes by
 `litryn_authored_flow_delete_plan` (`flow_remove_nested`: ranges between paragraphs, deleted or

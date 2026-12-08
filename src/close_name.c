@@ -1,4 +1,5 @@
 #include "close_name.h"
+#include <stdint.h>
 #include <string.h>
 
 static unsigned char folded(unsigned char c, bool fold)
@@ -6,20 +7,22 @@ static unsigned char folded(unsigned char c, bool fold)
     return fold && c >= 'A' && c <= 'Z' ? (unsigned char)(c | 0x20) : c;
 }
 
-/* Edits between a[0 .. n) and b[0 .. m), each at most LITRYN_CLOSE_NAME_BYTES; `fold` ignores
+/* Edits between a[0 .. n) and b[0 .. m), m at most n + 2, in the search's rows; `fold` ignores
  * ASCII case. */
-static size_t edits(const unsigned char *a, size_t n, const unsigned char *b, size_t m, bool fold)
+static size_t edits(const litryn_close_name *search, const unsigned char *a, size_t n,
+                    const unsigned char *b, size_t m, bool fold)
 {
-    size_t rows[3][LITRYN_CLOSE_NAME_BYTES + 1];
+    const size_t stride = search->length + 3;
+    size_t *const rows = search->rows;
     for (size_t k = 0; k <= m; ++k)
     {
-        rows[0][k] = k;
+        rows[k] = k;
     }
     for (size_t i = 1; i <= n; ++i)
     {
-        size_t *row = rows[i % 3];
-        const size_t *above = rows[(i + 2) % 3];
-        const size_t *twice = rows[(i + 1) % 3];
+        size_t *row = rows + (i % 3) * stride;
+        const size_t *above = rows + ((i + 2) % 3) * stride;
+        const size_t *twice = rows + ((i + 1) % 3) * stride;
         row[0] = i;
         for (size_t k = 1; k <= m; ++k)
         {
@@ -36,12 +39,46 @@ static size_t edits(const unsigned char *a, size_t n, const unsigned char *b, si
             row[k] = best;
         }
     }
-    return rows[n % 3][m];
+    return rows[(n % 3) * stride + m];
 }
 
-void litryn_close_name_start(litryn_close_name *search, const unsigned char *written, size_t length)
+litryn_result litryn_close_name_start(litryn_close_name *search, litryn_allocator allocator,
+                                      const unsigned char *written, size_t length)
 {
-    *search = (litryn_close_name){.written = written, .length = length};
+    search->written = written;
+    search->length = length;
+    search->found = NULL;
+    search->found_length = search->distance = search->exact = 0;
+    search->same = false;
+    search->allocator = allocator;
+    search->rows = search->inline_rows;
+    if (length <= LITRYN_CLOSE_NAME_INLINE)
+    {
+        return LITRYN_OK;
+    }
+    if (length > SIZE_MAX / sizeof(size_t) / 3 - 3)
+    {
+        search->rows = NULL;
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    void *rows = NULL;
+    const litryn_result r =
+        litryn_allocate(allocator, 3 * (length + 3) * sizeof(size_t), _Alignof(size_t), &rows);
+    search->rows = r == LITRYN_OK ? rows : NULL;
+    return r;
+}
+
+void litryn_close_name_finish(litryn_close_name *search)
+{
+    if (search && search->rows && search->rows != search->inline_rows)
+    {
+        litryn_deallocate(search->allocator, search->rows,
+                          3 * (search->length + 3) * sizeof(size_t), _Alignof(size_t));
+    }
+    if (search)
+    {
+        search->rows = NULL;
+    }
 }
 
 /* Byte order, a shorter name before a longer one it begins. */
@@ -54,7 +91,7 @@ static bool earlier(const char *a, size_t n, const char *b, size_t m)
 void litryn_close_name_offer(litryn_close_name *search, const char *name, size_t length)
 {
     const size_t n = search->length;
-    if (!name || !n || n > LITRYN_CLOSE_NAME_BYTES || !length || length > LITRYN_CLOSE_NAME_BYTES)
+    if (!name || !n || !length || !search->rows)
     {
         return;
     }
@@ -69,12 +106,12 @@ void litryn_close_name_offer(litryn_close_name *search, const char *name, size_t
         return;
     }
     const unsigned char *candidate = (const unsigned char *)name;
-    const size_t d = edits(search->written, n, candidate, length, true);
+    const size_t d = edits(search, search->written, n, candidate, length, true);
     if (d > most)
     {
         return;
     }
-    const size_t exact = edits(search->written, n, candidate, length, false);
+    const size_t exact = edits(search, search->written, n, candidate, length, false);
     if (!search->found || d < search->distance ||
         (d == search->distance &&
          (exact < search->exact ||

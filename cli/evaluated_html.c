@@ -1565,8 +1565,6 @@ static litryn_result data(writer *w, const litryn_evaluated_snapshot *v,
     {
         raw(w, "null");
     }
-    raw(w, native->relocated && native->relocation_reveal ? ",\"relocationReveal\":true"
-                                                          : ",\"relocationReveal\":false");
     raw(w, ",\"edits\":");
     if (!native->edits && !stories)
     {

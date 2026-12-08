@@ -40,96 +40,6 @@ litryn_native_capture_limits litryn_native_capture_default_limits(void)
                  SIZE_MAX, SIZE_MAX, false, false}};
 }
 
-/* The first stop after source position `at`, for a caret before text that starts inside a scope's
- * header, which has no stop (EDITING "Enter"): of the unsuppressed stops with a source position
- * after `at`, the nearest, BEFORE_NEXT over AFTER_PREVIOUS. `rank` is 1 + that order's key (2 per
- * byte of distance), comparable across stories, or 0 when there is none. */
-static litryn_result next_stop(const litryn_native_presentation *p,
-                               litryn_native_edit_reader *cells,
-                               litryn_native_edit_source_reader *sources, size_t at, size_t *stop,
-                               size_t *rank)
-{
-    litryn_native_edit_view geometry;
-    litryn_result s = litryn_native_edit_get(p->interaction.geometry, &geometry);
-    *rank = 0;
-    for (size_t i = 0; s == LITRYN_OK && i < p->interaction.stop_count; ++i)
-    {
-        litryn_native_edit_cell cell;
-        litryn_native_edit_source source;
-        s = litryn_native_edit_read(cells, i / 2, &cell);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_native_edit_source_read(sources, i, &source);
-        }
-        if (s != LITRYN_OK || source.position == SIZE_MAX || source.position <= at ||
-            cell.suppressed || !litryn_native_edit_has_stop(&cell, i % 2 != 0))
-        {
-            continue;
-        }
-        const size_t distance = source.position - at;
-        if (distance > (SIZE_MAX - 2) / 2)
-        {
-            continue;
-        }
-        const size_t key =
-            1 + 2 * distance + (source.affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ? 1u : 0u);
-        litryn_native_edit_stop found;
-        if ((!*rank || key < *rank) &&
-            litryn_native_edit_stop_get(p->interaction.geometry, geometry.identity, i, &found) ==
-                LITRYN_OK)
-        {
-            *rank = key;
-            *stop = i;
-        }
-    }
-    return s;
-}
-
-/* The last stop inside restored text [from, to), where its end has none (`\nobreak{*}`, whose
- * braces have no stop, or `\blankline{}`, whose empty paragraph's is at its start): the
- * greatest unsuppressed source position, AFTER_PREVIOUS over BEFORE_NEXT. `found` is false when
- * there is none. */
-static litryn_result last_stop(const litryn_native_presentation *p,
-                               litryn_native_edit_reader *cells,
-                               litryn_native_edit_source_reader *sources, size_t from, size_t to,
-                               size_t *stop, bool *found)
-{
-    litryn_native_edit_view geometry;
-    litryn_result s = litryn_native_edit_get(p->interaction.geometry, &geometry);
-    size_t best = 0;
-    bool best_after = false;
-    *found = false;
-    for (size_t i = 0; s == LITRYN_OK && i < p->interaction.stop_count; ++i)
-    {
-        litryn_native_edit_cell cell;
-        litryn_native_edit_source source;
-        s = litryn_native_edit_read(cells, i / 2, &cell);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_native_edit_source_read(sources, i, &source);
-        }
-        if (s != LITRYN_OK || source.position == SIZE_MAX || source.position < from ||
-            source.position >= to || cell.suppressed ||
-            !litryn_native_edit_has_stop(&cell, i % 2 != 0))
-        {
-            continue;
-        }
-        const bool after = source.affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-        litryn_native_edit_stop taken;
-        if ((!*found || source.position > best ||
-             (source.position == best && after && !best_after)) &&
-            litryn_native_edit_stop_get(p->interaction.geometry, geometry.identity, i, &taken) ==
-                LITRYN_OK)
-        {
-            *found = true;
-            best = source.position;
-            best_after = after;
-            *stop = i;
-        }
-    }
-    return s;
-}
-
 litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
                                                     const litryn_authored_edit_post_selection *post,
                                                     bool initial_marker,
@@ -149,15 +59,10 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
     parts.relocated = false;
     parts.relocated_range = false;
     parts.relocation_stop = parts.relocation_focus = parts.relocation_target = 0;
-    parts.relocation_rank = 0;
-    parts.relocation_reveal = false;
-    const bool restored = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
     if (post && post->source_id.value == view.identity.source_id.value &&
         post->revision == view.identity.revision && post->start <= view.identity.source_length &&
         post->length <= view.identity.source_length - post->start &&
-        post->space_before <= post->start &&
-        post->space_after <= view.identity.source_length - post->start - post->length &&
-        (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT || restored ||
+        (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT ||
          (!post->length && (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE ||
                             post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START))) &&
         p->interaction.geometry)
@@ -167,119 +72,74 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
         size_t stops[2] = {0, 0};
         size_t alternates[2] = {0, 0};
         size_t alternate[2] = {0, 0};
-        size_t positions[2] = {post->start, post->start + post->length};
-        litryn_authored_edit_affinity affinities[2] = {post->start_affinity, post->end_affinity};
-        const size_t sides = post->length && !restored ? 2u : 1u;
-        /* A restored caret (EDITING "Undo and Redo") stands at the restored text's end; else
-         * past the whitespace after it, before the next paragraph's text; else at the last stop
-         * inside it (`\nobreak{*}`, whose closing brace has none); else before the whitespace
-         * before it, after the last paragraph's text. Each ranks after those before it. */
-        const size_t end = post->start + post->length;
-        const size_t inside = 2;
-        const size_t places[4] = {end, end + post->space_after, 0,
-                                  post->start - post->space_before};
-        const litryn_authored_edit_affinity sought[4] = {
-            LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
-            LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS};
-        const size_t tries = restored ? 4u : 1u;
+        const size_t positions[2] = {post->start, post->start + post->length};
+        const litryn_authored_edit_affinity affinities[2] = {post->start_affinity,
+                                                             post->end_affinity};
+        const size_t sides = post->length ? 2u : 1u;
         litryn_native_edit_view geometry;
         s = litryn_native_edit_get(p->interaction.geometry, &geometry);
+        /* The exact source affinity first. A position whose stop of that affinity
+         * is absent (a typed space now hangs at a soft line end, so its stop is
+         * suppressed) relocates to the one unsuppressed stop at the same source
+         * position; two or more remain ambiguous and relocate nothing. */
         litryn_native_edit_reader cells = {.index = p->interaction.geometry};
-        bool present = false; /* Some stop, of either side, stands at the caret's position. */
-        for (size_t place = 0; s == LITRYN_OK && place < tries && matches[0] != 1; ++place)
+        for (int pass = 0; pass < 2; ++pass)
         {
-            if (restored)
+            for (size_t i = 0; s == LITRYN_OK && i < p->interaction.stop_count; ++i)
             {
-                positions[0] = places[place];
-                affinities[0] = sought[place];
-                matches[0] = alternates[0] = 0;
-                parts.relocation_rank = place;
-            }
-            if (restored && place == inside)
-            {
-                bool found = false;
-                s = last_stop(p, &cells, &sources, post->start, end, &stops[0], &found);
-                matches[0] = s == LITRYN_OK && found;
-                continue;
-            }
-            /* The exact source affinity first. A position whose stop of that affinity
-             * is absent (a typed space now hangs at a soft line end, so its stop is
-             * suppressed) relocates to the one unsuppressed stop at the same source
-             * position; two or more remain ambiguous and relocate nothing. */
-            for (int pass = 0; pass < 2; ++pass)
-            {
-                for (size_t i = 0; s == LITRYN_OK && i < p->interaction.stop_count; ++i)
+                litryn_native_edit_cell cell;
+                litryn_native_edit_source source;
+                s = litryn_native_edit_read(&cells, i / 2, &cell);
+                if (s == LITRYN_OK)
                 {
-                    litryn_native_edit_cell cell;
-                    litryn_native_edit_source source;
-                    s = litryn_native_edit_read(&cells, i / 2, &cell);
-                    if (s == LITRYN_OK)
-                    {
-                        s = litryn_native_edit_source_read(&sources, i, &source);
-                    }
-                    if (s != LITRYN_OK)
-                    {
-                        break;
-                    }
-                    present = present || source.position == positions[0];
-                    /* An emptied story's caret line is a blank cell reached as a gap. */
-                    const bool empty_story =
-                        source.position != SIZE_MAX &&
-                        ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
-                            LITRYN_FORWARD_TARGET_EMPTY_STORY;
-                    /* A restored caret, which may stand anywhere, takes no side without a stop
-                     * (an inline formula's inside). */
-                    if (source.position == SIZE_MAX ||
-                        (restored && !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
-                        (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
-                            (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
-                        (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
-                            (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) ||
-                        cell.suppressed)
+                    s = litryn_native_edit_source_read(&sources, i, &source);
+                }
+                if (s != LITRYN_OK)
+                {
+                    break;
+                }
+                /* An emptied story's caret line is a blank cell reached as a gap. */
+                const bool empty_story =
+                    source.position != SIZE_MAX &&
+                    ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
+                        LITRYN_FORWARD_TARGET_EMPTY_STORY;
+                if (source.position == SIZE_MAX ||
+                    (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
+                        (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
+                    (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
+                        (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) ||
+                    cell.suppressed)
+                {
+                    continue;
+                }
+                for (size_t side = 0; side < sides; ++side)
+                {
+                    /* Pass 1 considers only sides with no exact-affinity stop. */
+                    if (source.position != positions[side] ||
+                        (source.affinity == affinities[side]) != !pass || (pass && matches[side]))
                     {
                         continue;
                     }
-                    for (size_t side = 0; side < sides; ++side)
+                    litryn_native_edit_stop stop;
+                    s = litryn_native_edit_stop_get(p->interaction.geometry, geometry.identity, i,
+                                                    &stop);
+                    if (s == LITRYN_OK)
                     {
-                        /* Pass 1 considers only sides with no exact-affinity stop. */
-                        if (source.position != positions[side] ||
-                            (source.affinity == affinities[side]) != !pass ||
-                            (pass && matches[side]))
-                        {
-                            continue;
-                        }
-                        litryn_native_edit_stop stop;
-                        s = litryn_native_edit_stop_get(p->interaction.geometry, geometry.identity,
-                                                        i, &stop);
-                        if (s == LITRYN_OK)
-                        {
-                            ++(pass ? alternates : matches)[side];
-                            (pass ? alternate : stops)[side] = i;
-                        }
+                        ++(pass ? alternates : matches)[side];
+                        (pass ? alternate : stops)[side] = i;
                     }
                 }
             }
-            for (size_t side = 0; side < sides; ++side)
+        }
+        for (size_t side = 0; side < sides; ++side)
+        {
+            if (!matches[side] && alternates[side] == 1)
             {
-                if (!matches[side] && alternates[side] == 1)
-                {
-                    matches[side] = 1;
-                    stops[side] = alternate[side];
-                }
+                matches[side] = 1;
+                stops[side] = alternate[side];
             }
         }
-        /* A caret before the next text with no stop at its place at all, where Enter's new
-         * paragraph starts with a scope (`\strong{`, `\nobreak{ }`) whose header has none, takes
-         * the first stop after it: that paragraph's first displayed text. A place whose stops are
-         * suppressed or ambiguous keeps relocating nothing. */
-        if (s == LITRYN_OK && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT && sides == 1 &&
-            post->start_affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT && !matches[0] && !present)
-        {
-            s = next_stop(p, &cells, &sources, positions[0], &stops[0], &parts.relocation_rank);
-            matches[0] = s == LITRYN_OK && parts.relocation_rank;
-        }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored;
         if (parts.relocated)
         {
             parts.relocation_stop = stops[0];
@@ -6346,7 +6206,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         {
             litryn_serialization_begin(profile, 1);
             s = litryn_native_inspection_segments(a, p.inspection, p.interaction.geometry, NULL,
-                                                  NULL, 16000000, &packet, &packet_ends);
+                                                  NULL, SIZE_MAX, &packet, &packet_ends);
             packet_length = packet.length;
             litryn_serialization_end(profile, 1);
         }

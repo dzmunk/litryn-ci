@@ -245,6 +245,9 @@ typedef struct litryn_typography_builder
     litryn_typography_result *result;
     litryn_typography_resolution resolution;
     litryn_vector candidates;
+    /* The `for:` styles an element matches when more than a small set in place: grown to the
+     * most any element has matched and kept for the next (matching_styles). */
+    litryn_vector matching;
     litryn_flow_budget *budget;
     litryn_flow_owner owner;
     litryn_authored_handle root_content, configuration, style_binding, style_value;

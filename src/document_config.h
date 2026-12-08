@@ -34,14 +34,14 @@ litryn_result litryn_document_config_collect(const litryn_source *, litryn_sourc
                                              litryn_document_config *);
 
 /* Without a publishing graph, the document's style read from this source alone: the `\\document`
- * call, then the root `\\style` call its `style:` names and that style's local bases, leaf first
- * (at most LITRYN_PUBLISHING_STYLE_DEPTH). Empty without a `\\document`, or when `style:` names a
- * style this source does not declare (a library's), which only the graph resolves. */
+ * call, then the root `\\style` call its `style:` names and that style's local bases, leaf first,
+ * of any length, into `chain` (a vector of litryn_authored_handle, emptied first). Empty without a
+ * `\\document`, when `style:` names a style this source does not declare (a library's), which only
+ * the graph resolves, or for a cycle, which the graph reports. Each step is charged to `budget`. */
 litryn_result litryn_document_style_local_chain(const litryn_source *, litryn_source_id,
                                                 const litryn_authored_result *,
                                                 const litryn_document_config *,
-                                                litryn_flow_budget *, litryn_authored_handle *chain,
-                                                size_t *count);
+                                                litryn_flow_budget *, litryn_vector *chain);
 
 /* Explicit publishing-only root defaults. Requires the exact admitted graph and
  * selected story association. The ordinary collector still refuses layout. */
@@ -50,21 +50,25 @@ litryn_result litryn_document_config_publishing(const litryn_source *, litryn_so
                                                 litryn_flow_budget *, const litryn_publishing *,
                                                 size_t story, litryn_document_config *);
 
-/* Bounded source-only document-default language query. Local style suppliers are
- * not traversed or changed. Longer valid tags remain renderable but this settings
- * view refuses them explicitly rather than truncating. */
+/* Source-only document-default language query. Local style suppliers are not traversed or
+ * changed. The tag is held whole, however long: `text` is the allocator's, `length` bytes (NULL
+ * when empty), until litryn_document_language_destroy. */
 typedef struct litryn_document_language
 {
     litryn_document_config_outcome outcome;
     bool present;
     litryn_authored_handle value;
     litryn_authored_origin origin;
-    unsigned char text[256];
+    litryn_allocator allocator;
+    unsigned char *text;
     size_t length;
 } litryn_document_language;
 
+/* Gives back its text and leaves it empty. */
+void litryn_document_language_destroy(litryn_document_language *);
+
 /* The document's language: the nearest `language` along its style's chain, read through the
- * publishing graph (a library style's has no editable origin). */
+ * publishing graph (a library style's has no editable origin). A failure leaves *out empty. */
 litryn_result litryn_document_language_resolve(litryn_allocator, const litryn_source *,
                                                litryn_source_id, const litryn_authored_result *,
                                                const litryn_document_config *,
@@ -158,7 +162,9 @@ typedef struct litryn_composition_spec
     litryn_composition_direction direction;
     litryn_composer composer;
     /* Line penalty and automatic hyphen penalty, nonnegative exact integers, each at most
-     * 1,000,000. The formula's other terms are fixed at zero (TEXT_COMPOSITION "Scoring"). */
+     * 1,000,000; the hyphen penalty LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET where no supplier
+     * writes it, which litryn_composition_hyphen_penalty reads by alignment. The formula's other
+     * terms follow from them (TEXT_COMPOSITION "Scoring"). */
     unsigned scoring[2];
     /* Each range's absolute min, desired and max (LITRYN_RANGE_MIN, _DESIRED, _MAX): word spacing
      * in whole percents of a space's natural advance (50% to 200%), glyph scaling in parts per
@@ -299,6 +305,10 @@ litryn_document_config_outcome litryn_composition_apply(litryn_composition_spec 
                                                         const unsigned char *symbol, size_t length,
                                                         const litryn_quantity *quantity);
 litryn_composition_spec litryn_composition_defaults(void);
+/* The hyphen penalty no supplier writes: 50 for a justified paragraph, 5 otherwise. */
+#define LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET 0xffffffffu
+/* A paragraph's automatic hyphen penalty, its engine default where none is written. */
+unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *);
 litryn_document_config_outcome litryn_composition_validate(const litryn_composition_spec *);
 litryn_result litryn_composition_resolve(litryn_allocator, const litryn_source *, litryn_source_id,
                                          const litryn_authored_result *, litryn_flow_budget *,

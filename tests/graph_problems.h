@@ -5,7 +5,8 @@
 
 /* A graph built with problems standing in (LANGUAGE "Problems and their stand-ins") reported as
  * its first problem's refusal, for cases that check each problem and where it stands: the graph
- * is destroyed and the report holds that problem's outcome, origin and hint. */
+ * is destroyed and the report holds that problem's outcome, origin and hint, and a missing file's
+ * texts held again in its own text, as the graph held them. */
 static void graph_first_problem(litryn_publishing_report *r)
 {
     litryn_publishing_view view;
@@ -17,11 +18,15 @@ static void graph_first_problem(litryn_publishing_report *r)
             first.outcome == LITRYN_PUBLISHING_DEPENDENCY && view.missing_count
                 ? view.missing[0]
                 : (litryn_publishing_dependency){0};
-        litryn_publishing_destroy(r->result);
-        *r = (litryn_publishing_report){.outcome = first.outcome,
-                                        .origin = first.origin,
-                                        .hint = first.hint,
-                                        .dependency = missing};
+        litryn_publishing_report kept = {
+            .outcome = first.outcome, .origin = first.origin, .hint = first.hint};
+        litryn_held_text_init(&kept.text, litryn_allocator_system());
+        if (litryn_publishing_dependency_hold(&kept.text, &missing, &kept.dependency) != LITRYN_OK)
+        {
+            kept.dependency = (litryn_publishing_dependency){0};
+        }
+        litryn_publishing_report_destroy(r);
+        *r = kept;
     }
 }
 

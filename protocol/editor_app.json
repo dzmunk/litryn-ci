@@ -1,5 +1,5 @@
 {
-  "version": 165,
+  "version": 169,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -354,9 +354,7 @@
     "use_place": 114
   },
   "limits": {
-    "diagnostic": 256,
     "problems": 4294967295,
-    "language": 255,
     "lines": 16
   },
   "records": {
@@ -378,7 +376,7 @@
     "publishing_layer": 64,
     "publishing_value": 216,
     "publishing_binding": 120,
-    "publishing_font": 136,
+    "publishing_font": 8,
     "publishing_input": 144,
     "publishing_argument": 160
   },

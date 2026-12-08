@@ -959,6 +959,7 @@ static bool document_shaping(void)
         litryn_typesetting_destroy(shaped.result);
     }
     litryn_document_destroy(report.result);
+    litryn_document_report_release(&report);
     const char *seams[] = {"\\command(letter){ return doc.text('i') }\n"
                            "\n"
                            "f\\letter",
@@ -985,6 +986,7 @@ static bool document_shaping(void)
                      : v.grapheme_count == 1);
         litryn_typesetting_destroy(shaped.result);
         litryn_document_destroy(report.result);
+        litryn_document_report_release(&report);
     }
     puts("PASS whole-source document -> detached six-paragraph shaping, 12pt/en-gb/bold extents, "
          "mixed-origin fi/combining clusters");

@@ -6,26 +6,51 @@
 // on one that does not.
 
 /** Edits between two names (insertions, deletions, substitutions and swaps of two neighbours), or
- * Infinity beyond `most`. */
+ * Infinity beyond `most`: only cells within `most` of the diagonal are read, so the work grows with
+ * the names' length times `most`, however long the names. */
 function distance(a: string, b: string, most: number) {
     if (Math.abs(a.length - b.length) > most) return Infinity;
-    let twice: number[] = [];
-    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    const width = 2 * most + 1;
+    const far = most + 1;
+    // Row i holds the cells j = i - most .. i + most at t = j - i + most.
+    const cell = (row: number[], i: number, j: number) =>
+        j < 0 || j > b.length || Math.abs(j - i) > most ? far : row[j - i + most]!;
+    let twice: number[] = Array(width).fill(far);
+    let row = Array.from({ length: width }, (_, t) => {
+        const j = t - most;
+        return j < 0 || j > b.length ? far : j;
+    });
     for (let i = 1; i <= a.length; ++i) {
-        const next = [i];
-        for (let j = 1; j <= b.length; ++j) {
-            next[j] = Math.min(
-                row[j]! + 1,
-                next[j - 1]! + 1,
-                row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+        const next: number[] = Array(width).fill(far);
+        for (let t = 0; t < width; ++t) {
+            const j = i + t - most;
+            if (j < 0 || j > b.length) continue;
+            if (j === 0) {
+                next[t] = Math.min(i, far);
+                continue;
+            }
+            let best = Math.min(
+                cell(row, i - 1, j) + 1,
+                t > 0 ? next[t - 1]! + 1 : far,
+                cell(row, i - 1, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1),
             );
             if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
-                next[j] = Math.min(next[j]!, twice[j - 2]! + 1);
+                best = Math.min(best, cell(twice, i - 2, j - 2) + 1);
+            next[t] = Math.min(best, far);
         }
         twice = row;
         row = next;
     }
-    return row[b.length]! <= most ? row[b.length]! : Infinity;
+    const d = cell(row, a.length, b.length);
+    return d <= most ? d : Infinity;
+}
+
+/** The whole edit distance, read in a band that doubles until it holds it. */
+function exactDistance(a: string, b: string) {
+    for (let most = 4; ; most *= 2) {
+        const d = distance(a, b, most);
+        if (d !== Infinity) return d;
+    }
 }
 
 /** The current names closest to `name`, at most three, as src/close_name.h finds the closest:
@@ -34,12 +59,12 @@ function distance(a: string, b: string, most: number) {
 export function closeNames(name: string, names: readonly string[]) {
     const most = name.length <= 4 ? 1 : 2;
     const unique = [...new Set(names)];
-    if (unique.includes(name) || !name.length || name.length > 64) return [];
+    if (unique.includes(name) || !name.length) return [];
     return unique
-        .filter((n) => n.length && n.length <= 64)
+        .filter((n) => n.length)
         .map((n) => ({ n, d: distance(name.toLowerCase(), n.toLowerCase(), most) }))
         .filter(({ d }) => d !== Infinity)
-        .map(({ n, d }) => ({ n, d, exact: distance(name, n, Infinity) }))
+        .map(({ n, d }) => ({ n, d, exact: exactDistance(name, n) }))
         .sort((a, b) => a.d - b.d || a.exact - b.exact || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0))
         .slice(0, 3)
         .map(({ n }) => n);

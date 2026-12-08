@@ -188,8 +188,7 @@ async function copies(r: Recovery): Promise<RecoveryCopy[]> {
         } catch {
             checked = null;
         }
-        const name =
-            typeof value?.name === 'string' ? value.name.slice(0, 255) : say('recovery.unnamed');
+        const name = typeof value?.name === 'string' ? value.name : say('recovery.unnamed');
         const state = !checked
             ? 'recovery.copy-damaged'
             : complete(r, checked)
@@ -305,7 +304,7 @@ export function createRecoveryService(deps: RecoveryDeps): RecoveryService {
             if (copy.downloadable)
                 deps.download(
                     value.bytes!,
-                    typeof value.name === 'string' ? value.name.slice(0, 255) : 'recovery.litryn',
+                    typeof value.name === 'string' ? value.name : 'recovery.litryn',
                 );
         },
         discard: (copy) => discard(r, copy),
