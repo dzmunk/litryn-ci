@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The hosted CI's lanes (.github/workflows/ci.yml, docs/VALIDATION.md "CI mirror").
 
-ci_lanes.py scope --ref REF [--scope full|auto] [--base REV]
-    the lanes a run takes: every lane for `full`; for `auto`, what the change from BASE
-    (default HEAD^) to HEAD can affect: nothing for documents alone, the editor ctest
-    when no C, header or build file changed, else the editor ctest, the Clang build and
-    both sanitizer lanes. Prints `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
+ci_lanes.py scope [--lanes "LANE ..."] [--scope full|auto] [--base REV]
+    the lanes a run takes: those --lanes names, with the lanes they need (journeys:
+    assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
+    what the change from BASE (default HEAD^) to HEAD can affect: nothing for documents
+    alone, the editor ctest when no C, header or build file changed, else the editor
+    ctest, the Clang build and both sanitizer lanes. Prints `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
 ci_lanes.py ctest --build DIR --shards N --index I --costs FILE --log FILE
         [--select ARG]... [--run ARG]...
     one shard of a configured tree's CTest selection (`ctest --show-only` with the --select
@@ -62,6 +63,8 @@ LANES = [
     "journeys",
     "browser-journeys",
 ]
+# A selected lane brings the lanes its job needs (ci.yml `needs:`), so a selection never skips it.
+REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"]}
 AUTO_CTEST = ["editor-gcc"]
 AUTO_FULL = ["editor-gcc", "editor-clang", "sanitizer", "editor-sanitizer"]
 DOCUMENT = re.compile(r"^docs/|\.md$")
@@ -84,6 +87,7 @@ def scope(args: argparse.Namespace) -> int:
         print(f"unknown lanes: {' '.join(unknown)} (lanes: {' '.join(LANES)})", file=sys.stderr)
         return 2
     if chosen:
+        chosen += [need for lane in chosen for need in REQUIRES.get(lane, [])]
         lanes, reason = [lane for lane in LANES if lane in chosen], "selected"
     elif args.scope == "auto":
         base = args.base or "HEAD^"

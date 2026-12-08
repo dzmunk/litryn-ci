@@ -442,6 +442,108 @@ static bool wide_tables(void)
     return same;
 }
 
+/* Names and counts have no ceiling in Lua either (DEVELOPMENT "No artificial limits"): a library
+ * of a 90-byte qualifier whose Lua names its own 100-byte style, colour and artwork, an artwork
+ * placed with 80 inputs, and a table of 300 columns each given its width, built in Lua, print as
+ * the same document written in source; a control naming another colour differs. */
+static bool unbounded_lua(void)
+{
+    char qualifier[91], style[101], colour[101], art[101];
+    memset(qualifier, 'q', 90);
+    qualifier[90] = 0;
+    memset(style, 's', 100);
+    style[100] = 0;
+    memset(colour, 'c', 100);
+    colour[100] = 0;
+    memset(art, 'a', 100);
+    art[100] = 0;
+    static char inputs[2048], given_source[2048], given_lua[2048];
+    size_t i = 0, gs = 0, gl = 0;
+    for (int k = 0; k < 80; ++k)
+    {
+        i += (size_t)snprintf(inputs + i, sizeof(inputs) - i, "%sw%d: %dmm", k ? ", " : "", k,
+                              k % 7 + 1);
+        gs += (size_t)snprintf(given_source + gs, sizeof(given_source) - gs, ", w%d: %dmm", k,
+                               k % 5 + 2);
+        gl += (size_t)snprintf(given_lua + gl, sizeof(given_lua) - gl, ", w%d = %d * mm", k,
+                               k % 5 + 2);
+    }
+    CHECK(i < sizeof(inputs) && gs < sizeof(given_source) && gl < sizeof(given_lua));
+    static char library[1 << 14];
+    CHECK(snprintf(library, sizeof(library),
+                   "\\let(%s: (r: 200, g: 0, b: 0))\n"
+                   "\\style(%s, font-weight: 700)\n"
+                   "\\artwork(%s, inputs: (%s)){\\rectangle(x: 0mm, y: 0mm, width: w79, height: "
+                   "w3, fill: %s)}\n"
+                   "\\command(mark){ return doc.content{doc.color{color = '%s', body = 'a'}, ' ', "
+                   "doc.format{style = '%s', body = 'b'}} }\n"
+                   "\\command(stamp, returns: visual){ return doc.place{'%s', x = 5 * mm%s} }\n",
+                   colour, style, art, inputs, colour, colour, style, art,
+                   given_lua) < (int)sizeof(library));
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/house-long.litryn", work);
+    CHECK(write_text(path, library));
+    static char widths_source[4096], widths_lua[4096], cells[4096], cells_lua[4096];
+    size_t ws = 0, wl = 0, cs = 0, cl = 0;
+    for (int k = 0; k < 300; ++k)
+    {
+        ws += (size_t)snprintf(widths_source + ws, sizeof(widths_source) - ws, "%s%s",
+                               k ? ", " : "", k % 2 ? "1fr" : "2pt");
+        wl += (size_t)snprintf(widths_lua + wl, sizeof(widths_lua) - wl, "%s%s", k ? ", " : "",
+                               k % 2 ? "doc.fr(1)" : "2 * pt");
+        cs += (size_t)snprintf(cells + cs, sizeof(cells) - cs, "%sc", k ? " | " : "");
+        cl += (size_t)snprintf(cells_lua + cl, sizeof(cells_lua) - cl, "%s'c'", k ? ", " : "");
+    }
+    CHECK(ws < sizeof(widths_source) && wl < sizeof(widths_lua) && cs < sizeof(cells) &&
+          cl < sizeof(cells_lua));
+    static const char *const names[] = {"unbounded-lua-source", "unbounded-lua-lua",
+                                        "unbounded-lua-control"};
+    for (size_t d = 0; d < 3; ++d)
+    {
+        static char body[1 << 15], text[1 << 16];
+        if (d == 1)
+        {
+            snprintf(body, sizeof(body),
+                     "\\%s.mark\n\n\\wide\n}\n\\page(p, width: 4in, height: 4in){\n  "
+                     "\\%s.stamp",
+                     qualifier, qualifier);
+        }
+        else
+        {
+            char named[256] = "ink"; /* The control's colour, the document's own. */
+            if (!d)
+            {
+                snprintf(named, sizeof(named), "%s.%s", qualifier, colour);
+            }
+            snprintf(body, sizeof(body),
+                     "\\color(%s){a} \\format(%s.%s){b}\n\n\\table(cell-inset: 0pt, style: "
+                     "tiny, column-widths: [%s]){\n\\row{%s}\n}\n}\n\\page(p, width: 4in, "
+                     "height: 4in){\n  \\group{\\%s.%s(x: 5mm%s)}",
+                     named, qualifier, style, widths_source, cells, qualifier, art, given_source);
+        }
+        CHECK(snprintf(text, sizeof(text),
+                       "\\use(%s, file: \"house-long.litryn\")\n"
+                       "\\let(ink: (r: 0, g: 0, b: 0))\n"
+                       "\\style(tiny, font-size: 2pt, leading: 2.4pt)\n"
+                       "\\command(wide, returns: blocks){ return doc.table{cell_inset = 0 * pt, "
+                       "style = 'tiny', column_widths = {%s}, body = {doc.row{body = {%s}}}} }\n"
+                       "\\paginate(s, size: a3){\n%s\n}\n",
+                       qualifier, widths_lua, cells_lua, body) < (int)sizeof(text));
+        snprintf(path, sizeof(path), "%s/%s.litryn", work, names[d]);
+        CHECK(write_text(path, text));
+        if (compile(names[d], "pdf") != 0)
+        {
+            fprintf(stderr, "%s does not compile\n", names[d]);
+            return false;
+        }
+    }
+    CHECK(same_file("unbounded-lua-source.pdf", "unbounded-lua-lua.pdf"));
+    CHECK(!same_file("unbounded-lua-source.pdf", "unbounded-lua-control.pdf"));
+    puts("PASS Lua names a library's own long names and builds 80 inputs and 300 column widths "
+         "as source writes them");
+    return true;
+}
+
 /* Written and generated tables in one story, in both orders: numbers, references and the state
  * a table's rows are built in carry across. */
 static bool mixed_tables(void)
@@ -1637,6 +1739,7 @@ int main(int argc, char **argv)
     ok &= generated_objects();
     ok &= long_table();
     ok &= wide_tables();
+    ok &= unbounded_lua();
     ok &= colour_inputs();
     ok &= library_outlines();
     ok &= artwork_paint_inputs();

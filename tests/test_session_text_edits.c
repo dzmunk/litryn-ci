@@ -961,19 +961,8 @@ int main(int argc, char **argv)
     const unsigned only = one ? (unsigned)strtoul(argv[2], NULL, 10) : 0;
     keep_going = one || (argc == 2 && !strcmp(argv[1], "--keep-going"));
     /* `--large`: only the sources over 16 KiB (the former size sweeps), which the default run
-     * leaves out; `--keep-going` runs both. `--large K/M` runs every Mth of those cases from the
-     * Kth, so M tests together run each once. */
-    const bool large = (argc == 2 || argc == 3) && !strcmp(argv[1], "--large");
-    unsigned long shard = 1, shards = 1;
-    if (large && argc == 3)
-    {
-        char *end = NULL;
-        shard = strtoul(argv[2], &end, 10);
-        CHECK(*end == '/' && shard >= 1);
-        shards = strtoul(end + 1, &end, 10);
-        CHECK(!*end && shard <= shards);
-    }
-    size_t taken = 0;
+     * leaves out; `--keep-going` runs both. */
+    const bool large = argc == 2 && !strcmp(argv[1], "--large");
     size_t failures = 0;
     test_allocator_state fonts = {0};
     CHECK(session_fonts(&fonts));
@@ -998,8 +987,7 @@ int main(int argc, char **argv)
         if ((one && edit_cases[i].source != only) ||
             (!keep_going && (edit_case_sources[edit_cases[i].source].length > 16384) != large) ||
             (listed_only && !sanitizer_large_case(i)) ||
-            (listed_sources && !sanitizer_source(edit_cases[i].source)) ||
-            taken++ % shards != shard - 1)
+            (listed_sources && !sanitizer_source(edit_cases[i].source)))
             continue;
         /* The control expects other bytes from the first committed case: it must fail. */
         const bool corrupt = negative && edit_cases[i].committed;

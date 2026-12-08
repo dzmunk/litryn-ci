@@ -605,6 +605,45 @@ try {
             "a library's gradient text underlines as the document's own style",
         );
     }
+    // A project path of any length (LANGUAGE "Limits"): a library and an included file named past
+    // 256 bytes are read, a problem in that file names its path whole on the terminal and in
+    // --json, and a project carries a library at such a path.
+    {
+        const deep = Array.from({ length: 40 }, (_, i) => `segment-${i % 10}/`).join('');
+        const libraryPath = `styles/${deep}house.litryn`,
+            chapterPath = `ch/${deep}one.litryn`;
+        assert(libraryPath.length > 400 && chapterPath.length > 400);
+        const style = Buffer.from('\\style(lead, italic: true)\n');
+        await write(`deep/${libraryPath}`, style);
+        await write(`deep/${chapterPath}`, '\\paginate(river){The weir.}\n');
+        const main = await write(
+            'deep/main.litryn',
+            `\\use(house, file: "${libraryPath}")\n` +
+                '\\paginate(opening){\\format(house.lead){Opening}}\n' +
+                `\\include("${chapterPath}")\n`,
+        );
+        let result = compile(main, '--check', '--json');
+        assert.equal(result.status, 0, result.stderr);
+        await write(`deep/${chapterPath}`, '\\paginate(river){A}\n\\paginate(opening){B}\n');
+        result = compile(main, '--check', '--json');
+        assert.notEqual(result.status, 0);
+        assert(
+            result.stderr.includes(`${path.join(directory, 'deep', chapterPath)}:2:11:`),
+            result.stderr,
+        );
+        assert.equal(JSON.parse(result.stdout).diagnostics[0].file, chapterPath);
+        const carried = await writeProjectEntries({
+            source: Buffer.from(storySource(`\\use(house, file: "${libraryPath}")\n\n`, 'Hi.')),
+            profile,
+            fonts,
+            licenses: [license],
+            libraries: [{ path: libraryPath, bytes: style }],
+        });
+        const reopened = await decodeProject(await encodeProject(carried));
+        assert.equal(reopened.libraries[0].path, libraryPath);
+        result = raw(await write('deep.litryn-project', await encodeProject(carried)), '--check');
+        assert.equal(result.status, 0, result.stderr);
+    }
 } finally {
     await fs.rm(directory, { recursive: true, force: true });
 }

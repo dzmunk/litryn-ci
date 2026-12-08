@@ -235,8 +235,8 @@ entries are read-only.
 ### Tagged output conformance
 
 The [tagged PDF profile](OUTPUT.md#tagged-pdf-profile) exists. **Design:** conformance is its own
-acceptance work, and no standard is claimed until it is done. **Owner:** `src/text_svg.c`,
-`cli/native_scene.c`. **Acceptance:** a named validator passes for a named standard; `\contents`
+acceptance work, and no standard is claimed until it is done. **Owner:** `src/text_svg_pdf.c`,
+`cli/native_scene_output.c`. **Acceptance:** a named validator passes for a named standard; `\contents`
 entries link to their headings; glyph geometry is byte-unchanged.
 
 ### Extension utilities, data-driven publishing and caching
@@ -324,7 +324,8 @@ fixtures, with cold equality kept.
 ([LANGUAGE §10](LANGUAGE.md#10-language-versus-gui)): the editor captures an adjusted photo as a new
 image. No effect is approximated or omitted at export; a filter with no exact PDF form needs a stated
 rasterization profile first. **Initial use:** a photograph masked by its own luminance. **Owner:**
-`src/text_svg.c`, `cli/native_scene.c`, `src/publishing.c`. **Acceptance:** PDF and SVG render the
+`src/text_svg.c`, `src/text_svg_pdf.c`, `cli/native_scene_effects.c`, `src/publishing.c`.
+**Acceptance:** PDF and SVG render the
 same exact formula against an independent pixel oracle; neutral documents keep their bytes.
 
 ### Editor workspace: snapping and a starting view
@@ -355,7 +356,8 @@ a name outside the subset is refused at the maths, located (3150).
 exceeds a threshold (for example above 450 ppi to 300 ppi). Placement never changes; resampled
 samples go to output only, never back to the project, and a JPEG is re-encoded only when its own
 resolution exceeds the threshold. **Initial use:** a 24-megapixel photo placed 5 cm wide, about
-3,000 ppi in the PDF. **Owner:** `src/text_svg.c`, `cli/native_scene.c` and the export settings.
+3,000 ppi in the PDF. **Owner:** `src/text_svg_pdf.c`, `cli/native_scene_output.c` and the export
+settings.
 **Acceptance:** with the option off PDF bytes are unchanged; with it on the resampler is
 deterministic on every host and checked against an independent reference.
 

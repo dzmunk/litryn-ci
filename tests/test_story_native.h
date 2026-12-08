@@ -253,7 +253,7 @@ static bool story_native_authority(void)
         litryn_native_presentation_destroy(&frames[0]);
         litryn_native_presentation_destroy(&frames[1]);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
@@ -303,7 +303,7 @@ static bool story_capture_locality(void)
                frame.edits.planner_records, frame.edits.planner_bytes, frame.edits.visits);
         litryn_native_presentation_destroy(&frame);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
@@ -479,7 +479,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
     litryn_native_presentation_destroy(&frame);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     CHECK(!memory.live_count && !memory.metadata_error);
     return true;

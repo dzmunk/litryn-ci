@@ -314,7 +314,7 @@ static bool publishing_contract(void)
     CHECK(word(&c, 5) == 0 && word(&c, 26) == 2 && word(&c, 10) == 0);
     /* No flow declared: no flow record. One page owner, one frame node, one layer row; then the
      * identity's, the CMYK profile's and the hyphenation exceptions' six lengths, the document
-     * layers' count and bits, none declared, the baseline grid's increment and start (none), the
+     * layers' count, none declared, the baseline grid's increment and start (none), the
      * paper's colour (none) and the counts of artworks' inputs and of the values uses give them
      * (none). */
     /* Each record is its names, a length and the bytes padded to eight, then its words: the page
@@ -322,7 +322,7 @@ static bool publishing_contract(void)
      * page's owner `page`, the frame's node `frame` with no clip, mask or document layer; the
      * paper's colour has no name. */
     const size_t graph_size = 168 + (16 + 16 + 8 + 296) + (16 + 24) + (16 + 264) + (24 + 8 + 1168) +
-                              (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 16 + 32 + (8 + 16) + 16;
+                              (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 8 + 32 + (8 + 16) + 16;
     CHECK(word(&c, 179) == graph_size);
     const size_t start = 4 + 2008 + (sizeof(source) - 1) * 2;
     CHECK(c.length == start + graph_size);

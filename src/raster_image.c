@@ -437,7 +437,9 @@ static litryn_result svg_create(litryn_allocator allocator, const unsigned char 
                         drawing.text_capacity + drawing.place_capacity * sizeof(litryn_svg_place) +
                         drawing.path_capacity * sizeof(litryn_svg_text_path) +
                         drawing.fit_capacity * sizeof(litryn_svg_fit) +
-                        drawing.gradient_capacity * sizeof(litryn_svg_box_gradient);
+                        drawing.gradient_capacity * sizeof(litryn_svg_box_gradient) +
+                        drawing.stop_capacity * sizeof(litryn_svg_stop) +
+                        drawing.dash_capacity * sizeof(int64_t);
     *image = (litryn_raster_image){.allocator = allocator,
                                    .limits = limits,
                                    .references = 1,

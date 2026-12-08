@@ -108,8 +108,9 @@ typedef struct litryn_live_report
     bool native_has_origin;
     size_t native_origin_start, native_origin_length;
     /* A problem in an included file (LANGUAGE §7): the origin above is its \\include, and
-     * this is the file's project path and the problem's one-based line and column in it; "". */
-    char included[LITRYN_PUBLISHING_PATH_BYTES];
+     * this is the file's project path, whole and the session's until it prepares again, and the
+     * problem's one-based line and column in it; "" or NULL for none. */
+    const char *included;
     size_t included_line, included_column;
     litryn_publishing_hint publishing_hint; /* The problem a graph refusal names. */
     /* Automatic continuation: 0 ready, 1 unplaceable content, 2 page-number width;

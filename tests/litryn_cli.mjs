@@ -240,6 +240,35 @@ const exists = (at) =>
         '\\style(body, color: \\tnit(black, 50%))\n\\paginate{\\block(body){x}}\n',
         '\\tint',
     );
+    // Names of any length: a style, a declared command and its input past 64 bytes are
+    // suggested whole, and a long option's takers are named whole.
+    const long = 'house-' + 'very-long-name-'.repeat(6) + 'style';
+    await suggests(
+        `\\style(${long}, font-size: 11pt)\n\\paginate{\\block(${long.slice(0, -1)}){x}}\n`,
+        long,
+    );
+    const command = 'emphasis-' + 'quite-long-part-'.repeat(5) + 'end';
+    await suggests(
+        `\\command(${command}, inputs: (${long}: 1pt)){ return body }\n` +
+            `\\paginate{\\${command.slice(0, -1)}{x}}\n`,
+        `\\${command}`,
+        '--evaluate',
+    );
+    await suggests(
+        `\\command(${command}, inputs: (${long}: 1pt)){ return body }\n` +
+            `\\paginate{\\${command}(${long.slice(1)}: 2pt){x}}\n`,
+        long,
+        '--evaluate',
+    );
+    await write(
+        'long-takers.litryn',
+        `\\command(${command}, inputs: (${long}: 1pt)){ return body }\n` +
+            `\\paginate(${long}: 2pt){x}\n`,
+    );
+    assert.match(
+        run(['compile', 'long-takers.litryn', '--check', '--evaluate']).stderr,
+        new RegExp(`; \`${long}\` is an option of \`\\\\${command}\`\n`),
+    );
     // An option no close one renames says which commands take it.
     await write('takers.litryn', '\\paginate(font-weight: 700){x}\n');
     assert.match(
@@ -381,6 +410,19 @@ const exists = (at) =>
     assert.equal(result.status, 2);
     assert.match(result.stderr, /no starter is named reprot; did you mean `report`\?/);
     assert.equal(await exists(path.join(directory, 'started/typo.litryn')), false);
+    // A path of any length the system takes, its images beside it; one past what the system
+    // takes is a file that cannot be written, never a fault.
+    const deep = `started/${'d'.repeat(200)}/${'e'.repeat(200)}/cover.litryn`;
+    result = run(['new', deep, '--starter', 'editorial']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+        await fs.readFile(path.join(directory, path.dirname(deep), 'images/river.png')),
+        await fs.readFile(path.join(starters, 'images/river.png')),
+    );
+    const past = `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
+    result = run(['new', past]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /cannot write/);
 }
 
 // --watch: one line a run; a save of the input or of a file it read runs it again. Driven by

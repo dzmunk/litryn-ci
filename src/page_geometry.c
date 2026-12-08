@@ -2004,19 +2004,33 @@ static litryn_result rings_extent(const litryn_path_segment *rings, size_t count
 litryn_result litryn_publishing_outline_cut(
     const litryn_path_segment *rings, const litryn_publishing_wrap_outline *outlines, size_t count,
     litryn_layout_unit left, litryn_layout_unit right, litryn_layout_unit top,
-    litryn_layout_unit bottom, litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES],
-    size_t *rooms)
+    litryn_layout_unit bottom, litryn_allocator allocator,
+    litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES], size_t *rooms)
 {
     if ((!outlines && count) || !room || !rooms || *rooms > LITRYN_PUBLISHING_STRETCHES ||
-        right <= left || top < INT64_MIN / 4 || top > INT64_MAX / 4 || bottom > INT64_MAX / 4 ||
-        count > 64)
+        right <= left || top < INT64_MIN / 4 || top > INT64_MAX / 4 || bottom > INT64_MAX / 4)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (count > SIZE_MAX / (2 * sizeof(int64_t)))
+    {
+        return LITRYN_ERROR_OVERFLOW;
     }
     const int64_t band_bottom = bottom > top ? bottom : top + 1;
     /* Each outline's blocked interval across the band: its extent where it, grown by its gap,
      * meets the band, grown by its gap, to the column's edge on the side it keeps text from. */
-    int64_t blocks[2 * 64];
+    int64_t inline_blocks[2 * 64];
+    int64_t *blocks = inline_blocks;
+    if (count > 64)
+    {
+        const litryn_result held = litryn_allocate(allocator, 2 * count * sizeof(int64_t),
+                                                   _Alignof(int64_t), (void **)&blocks);
+        if (held != LITRYN_OK)
+        {
+            return held;
+        }
+    }
+    litryn_result status = LITRYN_OK;
     size_t block_count = 0;
     for (size_t k = 0; k < count; ++k)
     {
@@ -2024,15 +2038,16 @@ litryn_result litryn_publishing_outline_cut(
         if (!rings || o->gap[0] < 0 || o->gap[2] < 0 || o->gap[0] > INT64_MAX / 4 ||
             o->gap[2] > INT64_MAX / 4 || o->gap[1] > INT64_MAX / 4 || o->gap[3] > INT64_MAX / 4)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
         }
         int64_t least = 0, most = 0;
         bool met = false;
-        const litryn_result r = rings_extent(rings + o->first, o->count, top - o->gap[2],
-                                             band_bottom + o->gap[0], &least, &most, &met);
-        if (r != LITRYN_OK)
+        status = rings_extent(rings + o->first, o->count, top - o->gap[2], band_bottom + o->gap[0],
+                              &least, &most, &met);
+        if (status != LITRYN_OK)
         {
-            return r;
+            break;
         }
         if (!met)
         {
@@ -2049,7 +2064,7 @@ litryn_result litryn_publishing_outline_cut(
     const litryn_layout_unit quarter = width / 4 + (width % 4 != 0);
     litryn_layout_unit kept[2 * LITRYN_PUBLISHING_STRETCHES];
     size_t kept_count = 0;
-    for (size_t k = 0; k < *rooms; ++k)
+    for (size_t k = 0; status == LITRYN_OK && k < *rooms; ++k)
     {
         int64_t x = room[2 * k];
         const int64_t to = room[2 * k + 1];
@@ -2085,7 +2100,18 @@ litryn_result litryn_publishing_outline_cut(
             x = y;
         }
     }
-    memcpy(room, kept, 2 * kept_count * sizeof(*room));
+    if (blocks != inline_blocks)
+    {
+        litryn_deallocate(allocator, blocks, 2 * count * sizeof(int64_t), _Alignof(int64_t));
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (kept_count)
+    {
+        memcpy(room, kept, 2 * kept_count * sizeof(*room));
+    }
     *rooms = kept_count;
     return LITRYN_OK;
 }

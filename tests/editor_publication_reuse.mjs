@@ -599,6 +599,32 @@ await scenario('tests/fixtures/idless-producers.litryn', [
     { label: 'undo-character', undo: true },
     { label: 'undo-paginate', undo: true },
 ]);
+// Any number of stories: 4100 in one publication, each placed in a frame of the one page, its
+// snapshot read from units equal to the whole and admitted.
+{
+    const w = worker('on', 'on', 'on');
+    try {
+        const count = 4100;
+        let frames = '',
+            stories = '';
+        for (let k = 0; k < count; ++k) {
+            frames += `\\frame(f${k}, x: 1pt, y: 1pt, width: 20pt, height: 20pt)`;
+            stories += `\\story(s${k}, through: [f${k}]){x}\n`;
+        }
+        const bytes = Buffer.from(`\\page(p, size: a6){${frames}}\n${stories}`);
+        assert.equal((await w.request(OP.open, 1, 0, 0, bytes)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        const r = await w.request(19, 1, 0, 1);
+        assert.equal(r.renderStatus, 0, r.diagnostic);
+        const head = snapshotWindow.litrynSnapshotHead(
+            JSON.parse(sections(r.sections).snapshot.toString()),
+        );
+        assert.equal(head.stories.length, count);
+        snapshotFromParts(r.sections);
+    } finally {
+        w.close();
+    }
+}
 // The article's pages also paint furniture from other stories. Tuples are relative to each
 // frame's own draws, so an edit that moves no page break changes only the edited page.
 for (const [rows, labels] of [
