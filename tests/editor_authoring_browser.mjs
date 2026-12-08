@@ -139,23 +139,11 @@ try {
                 ),
                 'closed',
             );
-            // No flow warning in the status bar; File › Document Info… names the kind.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('typography.view')}).textContent`,
                 ),
-                '',
-            );
-            await click(hook('menu.file'));
-            await click(hook('file.document-info'));
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('document-info.kind', ' input')})?.value==='Publication'`,
-                ),
-            );
-            await click(hook('document-info.close'));
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('document-info.dialog')}).open`),
+                'Publication',
             );
             await shot('startup');
 

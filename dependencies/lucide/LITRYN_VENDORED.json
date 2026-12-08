@@ -202,10 +202,6 @@
       "upstream": "package/icons/files.svg",
       "sha256": "4ee70c6f7263ecd83e81477ee47c2c107dd4ea70d25bd94fb77b5fac4e938293"
     },
-    "icons/focus.svg": {
-      "upstream": "package/icons/focus.svg",
-      "sha256": "2f2326e54350bb1cc16dca16c2d6c8e4496b5481caeb3f4387e9e623477112ff"
-    },
     "icons/folder.svg": {
       "upstream": "package/icons/folder.svg",
       "sha256": "c97eebb0e3194c0122d0cf4720c201c7304f8bd5bc7df680c55110bc4c0c5f9c"

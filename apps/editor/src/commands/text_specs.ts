@@ -176,10 +176,6 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'menu.discretionary-hyphen',
     }),
     insert('insert.contents', 'contents', 'Contents'),
-    insert('insert.figure-contents', 'figure-contents', 'List of Figures', {
-        menuTest: 'menu.figure-contents',
-    }),
-    insert('insert.table-contents', 'table-contents', 'List of Tables', {
-        menuTest: 'menu.table-contents',
-    }),
+    insert('insert.figure-contents', 'figure-contents', 'List of Figures'),
+    insert('insert.table-contents', 'table-contents', 'List of Tables'),
 ];
