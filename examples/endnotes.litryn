@@ -1,0 +1,35 @@
+-- Endnotes: \endnote{…} writes a note where its mark belongs. The mark is the note's number,
+-- generated and read-only; the note's text is set where \endnotes stands, after the same number,
+-- and is edited there. \endnotes collects the endnotes written before it in its own text, since
+-- the last \endnotes, so a text may collect its notes once at its end or after each chapter.
+-- Notes count in reading order, "{n}" by default; numbering: on a for: \endnote style (or on a
+-- note) chooses another style or format, and start: restarts the count. The same style sets the
+-- notes' text, and mark-style: the style of the marks in the text.
+\document(font-size: 11pt, leading: 14pt, align: justify, size: a5,
+  margin: 20mm)
+\style(mark, font-size: 7pt, color: (r: 150, g: 40, b: 30))
+\style(for: \endnote, font-size: 9pt, leading: 11pt, space-after: 3pt, mark-style: mark)
+
+\paginate(essay){
+\heading{The tide mill}
+
+The mill at the head of the creek ground corn for three centuries\endnote{The earliest record is a
+lease of 1617; the present building dates from 1793.} with no other power than the sea. Twice a
+day the flood filled the pond behind its dam, and on the ebb the miller opened the sluice and let
+the water turn the wheel.
+
+A tide mill works only when the tide allows. The miller's day followed the moon, and the hours of
+grinding moved forward by most of an hour each day\endnote{The tide comes about fifty minutes later
+each day, so the ebb did too.
+
+In spring tides the pond filled higher, and the mill could grind for longer.} so that in a
+fortnight the work went round the clock.
+
+The last miller left in 1956. The wheel was restored in the 1980s and turns again on open days,
+when the sluice is opened for an hour.\endnote{The wheel is undershot: the water strikes its lowest
+blades.}
+
+\heading(level: 2){Notes}
+
+\endnotes
+}

@@ -1,0 +1,22 @@
+Copyright (C) 2003 Bence Nagy
+
+The licence statement of hyph-hu.tex:
+
+- This file is available under any of these licences, at your option:
+-
+    name: MPL
+    version: 1.1
+    initial_developer: Bence Nagy
+    contributors:
+        - Bence Nagy
+    url: https://www.mozilla.org/en-US/MPL/1.1/
+-
+    name: GPL
+    version: 2.0
+    url: http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+-
+    name: LGPL
+    version: 2.1
+    url: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+The full text of the GNU Lesser General Public License, version 2.1: dependencies/hyphenation/licences/LGPL-2.1.txt.

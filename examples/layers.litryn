@@ -1,0 +1,37 @@
+-- Layers: the order of siblings below is the paint order, earlier paints first. Open the
+-- Layers section of the Pages panel to reorder, group, rename, move and reveal these objects;
+-- each is an ordinary source edit with one Undo step. Hide, isolate and lock stay in your
+-- workspace and change nothing here.
+\document(font-size: 11pt)
+
+\style(banner, font-size: 24pt, leading: 29pt, composer: line)
+
+\artwork(folios){
+  \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}
+}
+
+\page(poster, width: 6in, height: 9in, decorations: [folios]){
+  \group{
+    \rectangle(x: 0.5in, y: 0.5in, width: 5in, height: 4in, fill: (r: 228, g: 236, b: 244))
+    \rectangle(x: 0.5in, y: 0.5in, width: 1in, height: 1in, fill: (r: 60, g: 96, b: 132))
+  }
+  \frame(headline-frame, x: 1in, y: 1.75in, width: 4in, height: 1in, text-style: banner){Stacked on purpose}
+  \frame(note-frame, x: 1in, y: 2.75in, width: 4in, height: 1.5in){The pale panel paints first, this text over it, and the rule last. Grouping the panel with the rule would have to restack this text, so Group refuses that selection.}
+  \line(x: 1in, y: 2.7in, to: (x: 4in, y: 0in), stroke: (r: 60, g: 96, b: 132))
+}
+
+\artwork(wash){
+  \rectangle(width: 6in, height: 1in, fill: (r: 244, g: 240, b: 228))
+}
+
+\paginate(field-notes, width: 6in, height: 9in, decorations: [wash, folios]){The body of this flow runs over a wash on every page. A page written in the text follows the page its place falls on.
+
+\blankline
+
+What repeats is the flow's decorations, painted first in the order it names them: the wash, then the folio. Long text adds pages, and each page repeats that order without any of it being written to source.
+
+\page(plate, decorations: [wash]){
+  \rectangle(x: 0.75in, y: 1.1in, width: 0.5in, height: 0.1in, fill: (r: 204, g: 104, b: 67))
+}
+
+The plate is a designed page of its own, with the flow's paper: its mark paints over its wash, and the text goes on after it.}

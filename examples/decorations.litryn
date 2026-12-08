@@ -1,0 +1,24 @@
+-- Decorations: whole artworks painted on every page that names them, before the page's own
+-- content. Their text repeats on each page and is read-only there: edit the artwork once and
+-- every page follows. The band is declared but not used yet: add it in Page → Decorations….
+\command(folio){ return doc.page_number() }
+\document(align: justify)
+
+\style(body, font-size: 14pt, composer: line)
+\style(furniture, font-size: 12pt, composer: line)
+
+\artwork(editorial){
+ \frame(folio, x: 1in, y: 8.5in, width: 3in, height: 0.5in, text-style: furniture){Page \folio}
+ \frame(header, x: 1in, y: 0.5in, width: 5in, height: 0.5in, text-style: furniture){Litryn journal}
+}
+
+\artwork(band){
+ \rectangle(width: 8in, height: 0.3in, fill: (r: 228, g: 236, b: 244))
+}
+
+\page(opening, width: 8in, height: 10in, decorations: [editorial]){
+  \frame(text, x: 1in, y: 2in, width: 6in, height: 4in)
+}
+\page(continuation, width: 8in, height: 10in, decorations: [editorial])
+
+\story(article, through: [text], text-style: body){Editable article text. The repeated header and page number belong to the editorial artwork.}
