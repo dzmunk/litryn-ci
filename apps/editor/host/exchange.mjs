@@ -59,9 +59,14 @@ export function renderAsked(body) {
 /** Answers a command whose exchange carries its render. `write` takes the pieces ready together;
  * `carry` is false on a host that renders only on request (`LITRYN_RENDER_AHEAD=off`), whose
  * exchange then holds the reply alone. `before` runs before the render reaches the worker; a
- * sectioned render's update for the named base follows it. */
-export async function answerExchange({
+ * sectioned render's update for the named base follows it. The exchange is one dispatch: a
+ * request made meanwhile is served after its render and update. */
+export const answerExchange = (exchange) =>
+    exchange.session.serve((post) => answer({ ...exchange, post }));
+
+async function answer({
     session,
+    post,
     updates,
     sourceDeltas,
     worker,
@@ -73,7 +78,7 @@ export async function answerExchange({
     before,
 }) {
     let started = performance.now();
-    const reply = await session.post('command', body);
+    const reply = await post('command', body);
     let replacing = performance.now();
     const replied = sourceDeltas.reply(reply, source);
     let encoding = performance.now();
@@ -94,7 +99,7 @@ export async function answerExchange({
     let rendered;
     try {
         await before?.();
-        rendered = await session.post('render', {
+        rendered = await post('render', {
             writer: body.writer,
             page: body.page,
             viewport: body.viewport,

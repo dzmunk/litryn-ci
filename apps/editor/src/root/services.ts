@@ -151,7 +151,9 @@ function createFiles(root: ServiceRoot, parts: Parts) {
         session: {
             current: () => session().current,
             busy: () => session().busy,
+            querying: () => session().querying,
             setBusy: (busy) => (session().busy = busy),
+            turn: () => session().turn(),
             pending: () => session().pending,
             composing: () => parts.source.composing,
             discardPending() {

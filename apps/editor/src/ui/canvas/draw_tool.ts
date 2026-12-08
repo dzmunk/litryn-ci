@@ -100,9 +100,9 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    // A short query the press began (focus left the text) leaves no context for a moment: the
-    // drag goes on, and only a real change of publication cancels it, as when it finishes.
-    if (inst.ports.context() && !inst.current()) {
+    // A read (the press's own, when focus left the text) leaves no context for a moment: the
+    // drag goes on, and only a real change of publication or source cancels it, as when it ends.
+    if (!inst.kept()) {
         drawing.reset();
         inst.report(say('editor.changed-meanwhile'));
         return;
@@ -141,14 +141,12 @@ function finish(inst: Installation, s: Surface, drawing: Drawing, event: Pointer
         inst.report(say('canvas.draw-too-small'));
         return;
     }
-    void place(inst, s.page, proposed);
+    place(inst, s.page, proposed);
 }
 
-// The press itself can start a short query (focus left the text). A finished gesture waits for
-// it, and is only cancelled by real change.
-async function place(inst: Installation, page: number, proposed: number[]) {
-    for (let wait = 0; wait < 100 && !inst.ports.context(); wait++)
-        await new Promise((done) => setTimeout(done, 20));
-    if (inst.current()) inst.ports.create?.(page, proposed, inst.context);
+// A finished gesture is placed unless its publication or source changed; a read still in flight
+// (the press's own, when focus left the text) is waited out by the change it makes.
+function place(inst: Installation, page: number, proposed: number[]) {
+    if (inst.kept()) inst.ports.create?.(page, proposed, inst.context);
     else inst.report(say('editor.changed-meanwhile'));
 }

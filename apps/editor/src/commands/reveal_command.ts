@@ -18,10 +18,15 @@ function revealTarget({ services }: CommandContext, visual: boolean) {
 
 /** Shows the mapped place: the source range selected, or the page's selection moved; false when
  * that place is on a page still pending. */
-function showMapped(context: CommandContext, visual: boolean, result: Snapshot) {
+async function showMapped(context: CommandContext, visual: boolean, result: Snapshot) {
     const { services } = context;
-    const p = services.publication.frame.contentWindow?.litrynPreview;
+    const preview = () => services.publication.frame.contentWindow?.litrynPreview;
     const selected = result.postSelection!;
+    // The place was found in the publication the session holds; one adopted as it was asked (a
+    // completion of pending pages) may still be on its way to the page: it is shown once there.
+    if (!visual && result.reveal && preview()?.identity.publication !== result.reveal[4])
+        await services.session.settled();
+    const p = preview();
     if (visual) {
         services.showSource();
         services.source.show(selected.from, selected.to);
@@ -37,7 +42,7 @@ function showMapped(context: CommandContext, visual: boolean, result: Snapshot) 
         // Its place is on a page still pending (PUBLISHING "Pending pages"): shown once complete.
         if (p.pendingPages?.()) return false;
         throw refusal('editor.changed-meanwhile');
-    }
+    } else if (result.reveal) throw refusal('editor.changed-meanwhile');
     return true;
 }
 
@@ -80,7 +85,7 @@ async function ask(context: CommandContext, visual: boolean) {
         context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
         return true;
     }
-    return showMapped(context, visual, result);
+    return await showMapped(context, visual, result);
 }
 
 /** Show in Source (`visual`) or Show on Page. Show in Source shows a selected object's
