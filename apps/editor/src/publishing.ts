@@ -314,10 +314,9 @@ export function createPublishing(
     const busy = () =>
         refusal(ports.sourceComposition ? 'editor.composing' : 'editor.still-updating');
     const changed = () => refusal('editor.changed-meanwhile');
-    // A read in the slot (`reading`) changes nothing a canvas gesture under way stands on.
-    const idle = (reading = false) =>
+    const idle = () =>
         !ports.busy &&
-        (reading || !ports.querying) &&
+        !ports.querying &&
         !ports.pending.length &&
         !ports.disconnected &&
         !ports.sourceComposition;
@@ -1408,7 +1407,7 @@ export function createPublishing(
             !state ||
             key !== sourceKey() ||
             graph?.outcome !== 0 ||
-            !idle(gesturing()) ||
+            !idle() ||
             pendingInput() ||
             !ports.upToDate() ||
             state.selectedStory ||
@@ -3079,7 +3078,8 @@ export function createPublishing(
         const file = placing,
             after = threadAfter;
         const q = bounds.map((n) => inches(`${n}/64`));
-        const pageId = original.pages[page]!.id; // Every page has one: `@pageN` without a name.
+        const pageId = original.pages[page]?.id;
+        if (!pageId) return;
         try {
             let change: PublishingChange;
             if (activeTool === 'frame') {

@@ -3,7 +3,6 @@
 export const MESSAGES = Object.freeze({
     "canvas.crop-needs-image": "Select an image, then choose the Crop tool.",
     "canvas.drag-interrupted": "The drag was interrupted. Drag again.",
-    "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which holds no drawn objects: choose Page › Add Page and draw on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
     "canvas.finish-gesture": "Finish moving or resizing the object first.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
@@ -486,7 +485,6 @@ export const MESSAGES = Object.freeze({
 export interface MessageValues {
     "canvas.crop-needs-image": {};
     "canvas.drag-interrupted": {};
-    "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
     "canvas.finish-gesture": {};
     "canvas.select-again": {};
