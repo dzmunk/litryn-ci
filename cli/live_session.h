@@ -592,6 +592,9 @@ litryn_result litryn_live_library_supply(litryn_live_session *, const char *path
 const litryn_library_bank *litryn_live_libraries(const litryn_live_session *);
 /* Whether the host supplied the release's maths face (LITRYN_MATH_RELEASE_FAMILY). */
 bool litryn_live_release_maths(const litryn_live_session *);
+/* The text every document starts from below its own style (LANGUAGE §6): the host's family, size
+ * and language, upright at weight 400 unless the policy says otherwise. */
+const litryn_typography_baseline *litryn_live_baseline(const litryn_live_session *);
 
 /* A release fallback family a document's text needs (LANGUAGE "Selection"): its name, how many
  * characters it sets that a `font-family` list lacks, and the first of them, UTF-8. */
