@@ -593,13 +593,15 @@ typedef struct litryn_paragraph_optimizer_request
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
-    /* With reuse, optional: the caller proved that only input paragraph local_paragraph changed
-     * since the build the store's last generation made (PUBLISHING "The paragraph-local
-     * edit"): every other paragraph's inputs are that build's. The build then restores them from
-     * the store without keying them and composes that paragraph alone, when the store and the flow
-     * allow it (litryn_paragraph_splice). */
+    /* With reuse, optional: the caller proved that only input paragraphs [local_paragraph,
+     * local_paragraph + local_count) changed since the build the store's last generation made,
+     * where that build had [local_paragraph, local_paragraph + local_was) (PUBLISHING "The
+     * paragraph-local edit"): every other paragraph's inputs are that build's, those after them
+     * at their index moved by the difference. The build then restores them from the store without
+     * keying them and composes those paragraphs alone, when the store and the flow allow it
+     * (litryn_paragraph_splice). */
     bool local_edit;
-    size_t local_paragraph;
+    size_t local_paragraph, local_count, local_was;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
      * plans from that generation by place. */
@@ -673,7 +675,6 @@ typedef struct litryn_tracking_intrinsic_cluster
     litryn_u32 units_per_em;
     int64_t design_advance;
     litryn_layout_unit natural_advance;
-    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_tracking_intrinsic_cluster;
 
 typedef struct litryn_tracking_intrinsic_request

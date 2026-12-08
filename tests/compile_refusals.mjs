@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { storySource } from './story_fixture.mjs';
-import { pdfText } from './pdf_streams.mjs';
+import { pdfGlyphs, pdfText } from './pdf_streams.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const litryn = path.resolve(process.argv[2]);
 const fontDir = path.resolve('dependencies/fonts/tinos');
@@ -225,8 +225,8 @@ try {
         assert.match(set.stderr, /missing hyphenation packs: .* is not a directory/);
     }
 
-    // A tab stop's leader is painted (LANGUAGE §4): the same line with a dotted leader draws
-    // more glyphs into the PDF, every added one the same outline, and its text is unchanged.
+    // A tab stop's leader is painted (LANGUAGE §4): the same line with a dotted leader shows
+    // more glyphs in the PDF, every added one the same glyph, and its text is unchanged.
     const painted = async (name, stop) => {
         const input = await file(
             name + '.litryn',
@@ -238,10 +238,11 @@ try {
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
-        const text = pdfText(await fs.readFile(output));
         const draws = {};
-        for (const [, form] of text.matchAll(/ cm \/(g[0-9]+) Do Q/g))
-            draws[form] = (draws[form] ?? 0) + 1;
+        for (const glyph of pdfGlyphs(await fs.readFile(output))) {
+            const key = glyph.font + ' ' + glyph.code;
+            draws[key] = (draws[key] ?? 0) + 1;
+        }
         return draws;
     };
     const plain = await painted('no-leader', '(at:end,align:end)');
@@ -251,11 +252,11 @@ try {
     assert(added > 20, `a leader draws its dots: ${added}`);
     assert(
         Object.values(dotted).some((n) => n >= added),
-        'every added glyph is one outline, the full stop',
+        'every added glyph is one glyph, the full stop',
     );
 
-    // A drop cap is painted (LANGUAGE §4): three lines deep, its letter's outline is drawn at
-    // more than three times the text's scale, below the first line's baseline.
+    // A drop cap is painted (LANGUAGE §4): three lines deep, its letter is shown at more than
+    // three times the text's size, below the first line's baseline.
     const scales = async (name, style) => {
         const input = await file(
             name + '.litryn',
@@ -264,10 +265,7 @@ try {
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
-        const text = pdfText(await fs.readFile(output));
-        return [
-            ...text.matchAll(/q ([0-9.]+) 0 0 -[0-9.]+ ([0-9.]+) ([0-9.]+) cm \/g[0-9]+ Do Q/g),
-        ].map(([, scale, x, y]) => ({ scale: Number(scale), x: Number(x), y: Number(y) }));
+        return pdfGlyphs(await fs.readFile(output)).map((g) => ({ scale: g.size, y: g.y }));
     };
     const flat = await scales('no-cap', ', align: start');
     const capped = await scales('cap', ', align: start, drop-cap: 3');

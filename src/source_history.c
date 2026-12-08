@@ -364,11 +364,13 @@ litryn_result litryn_source_history_prepare_attached(
 
 /* One typed step: at `start`, `removed` (read from the Source when NULL) replaced by `head` then
  * `tail`. Its payload is laid out as entry_make's: the insertion, then the removed bytes. */
+/* A step inserting `head` with `tail` at byte `at` of it (a joined step: the newest step's
+ * insertion with the typed bytes where they stand in it) over `removed_length` bytes at `start`. */
 static litryn_result typed_step(litryn_allocator allocator, const litryn_source *source,
                                 litryn_u64 revision, size_t start, const unsigned char *removed,
                                 size_t removed_length, const unsigned char *head,
                                 size_t head_length, const unsigned char *tail, size_t tail_length,
-                                size_t storage, litryn_source_history_entry **out)
+                                size_t at, size_t storage, litryn_source_history_entry **out)
 {
     const size_t inserted = head_length + tail_length;
     const size_t payload = inserted + removed_length;
@@ -398,11 +400,12 @@ static litryn_result typed_step(litryn_allocator allocator, const litryn_source 
     }
     if (r == LITRYN_OK)
     {
-        memcpy(e->payload, head, head_length);
+        memcpy(e->payload, head, at);
         if (tail_length)
         {
-            memcpy(e->payload + head_length, tail, tail_length);
+            memcpy(e->payload + at, tail, tail_length);
         }
+        memcpy(e->payload + at + tail_length, head + at, head_length - at);
         if (removed)
         {
             memcpy(e->payload + inserted, removed, removed_length);
@@ -459,10 +462,9 @@ litryn_result litryn_source_history_prepare_typed(litryn_source_history *h,
         }
     }
     const litryn_source_history_entry *top = h->info.cursor ? h->entries[h->info.cursor - 1] : NULL;
-    if (join &&
-        (!top || h->info.cursor != h->info.steps || top->count != 1 || top->attachment ||
-         edit->delete_length || top->forward[0].start > SIZE_MAX - top->forward[0].insert_length ||
-         top->forward[0].start + top->forward[0].insert_length != edit->start))
+    if (join && (!top || h->info.cursor != h->info.steps || top->count != 1 || top->attachment ||
+                 edit->delete_length || top->forward[0].start > edit->start ||
+                 edit->start - top->forward[0].start > top->forward[0].insert_length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -516,12 +518,12 @@ litryn_result litryn_source_history_prepare_typed(litryn_source_history *h,
             const litryn_source_edit *was = top->forward;
             r = typed_step(h->allocator, source, revision, was->start, top->inverse[0].insert,
                            was->delete_length, was->insert, was->insert_length, bytes, end,
-                           step_fixed + joined + end, &step);
+                           edit->start - was->start, step_fixed + joined + end, &step);
         }
         else
         {
             r = typed_step(h->allocator, source, revision, edit->start + at, NULL,
-                           i ? 0 : edit->delete_length, bytes + at, end - at, NULL, 0,
+                           i ? 0 : edit->delete_length, bytes + at, end - at, NULL, 0, end - at,
                            step_fixed + (i ? 0 : edit->delete_length) + end - at, &step);
         }
         if (r == LITRYN_OK)

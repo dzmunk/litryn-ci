@@ -174,19 +174,43 @@ export function base64Packet(bytes) {
         packet: Buffer.from(bytes).toString('base64'),
     };
 }
-// Independent rebinding of snapshot 4 units to the version 3 form, by the documented rules.
+// Independent rebinding of snapshot 5 units to the version 3 form, by the documented rules: each
+// story's bindings and the edit targets are units of entries ending with null, every binding
+// less the previous one and every target's start less the previous target's end.
 export function flatSnapshot(data) {
-    if (data?.version !== 4) return data;
+    if (data?.version !== 5) return data;
     const sum = (base, relative) => String(BigInt(base) + BigInt(relative));
-    const out = { ...data, version: 3, source: data.sourceChunks.slice(0, -1).join('') };
+    const entries = (units) => {
+        assert.equal(units.at(-1), null);
+        return units.slice(0, -1).flat();
+    };
+    let end = 0;
+    const edits = entries(data.native.edits).map(([start, length, ...rest]) => {
+        const at = end + start;
+        end = at + length;
+        return [at, length, ...rest];
+    });
+    const out = {
+        ...data,
+        version: 3,
+        native: { ...data.native, edits },
+        source: data.sourceChunks.slice(0, -1).join(''),
+    };
     delete out.sourceChunks;
     out.stories = data.stories.map((story) => {
         const flat = { ...story, text: '', paragraphs: [], items: [], mappings: [] };
         delete flat.bindings;
         delete flat.chunks;
+        const bindings = [];
+        let base = ['0', 0, 0, 0];
+        for (const b of entries(story.bindings)) {
+            base = [sum(base[0], b[0]), base[1] + b[1], base[2] + b[2], base[3] + b[3]];
+            bindings.push(base);
+        }
+        assert.equal(bindings.length, story.chunks.length - 1);
         let logical = 0;
         story.chunks.slice(0, -1).forEach((chunk, at) => {
-            const [source, occurrence, construction, context] = story.bindings[at];
+            const [source, occurrence, construction, context] = bindings[at];
             if (chunk.p) {
                 const [start, length, item, items, mapping, mappings] = chunk.p;
                 flat.paragraphs.push([
