@@ -314,7 +314,13 @@ async function exchangeOn(
 }
 
 export function createTransport(
-    deps: { readonly stageTiming: StageTiming; readonly lost: (cause: unknown) => Error },
+    deps: {
+        readonly stageTiming: StageTiming;
+        readonly lost: (cause: unknown) => Error;
+        /** The last page in the viewport plus one, 0 when not known (EDITOR_APP "Protocol"):
+         * every request states it. */
+        readonly viewport?: () => number;
+    },
     runtime?: TransportRuntime,
 ): Transport {
     const page = runtime?.identity.page ?? crypto.randomUUID();
@@ -327,6 +333,7 @@ export function createTransport(
         timeout: runtime?.timeout ?? ((ms: number) => AbortSignal.timeout(ms)),
         lost: deps.lost,
     };
+    const viewport = () => deps.viewport?.() ?? 0;
     const line: Line = {
         wire,
         now: runtime?.now ?? (() => performance.now()),
@@ -335,7 +342,7 @@ export function createTransport(
     };
     async function post(route: string, body: Record<string, unknown>): Promise<Snapshot> {
         const started = line.now();
-        const encoded = JSON.stringify({ writer, page, ...body });
+        const encoded = JSON.stringify({ writer, page, viewport: viewport(), ...body });
         try {
             return received(
                 line,
@@ -351,6 +358,6 @@ export function createTransport(
         }
     }
     const exchange = (body: Record<string, unknown>) =>
-        exchangeOn(line, JSON.stringify({ writer, page, ...body }), body);
+        exchangeOn(line, JSON.stringify({ writer, page, viewport: viewport(), ...body }), body);
     return { page, writer, post, exchange };
 }

@@ -6,7 +6,6 @@ export type DialogName =
     | 'about'
     | 'examples'
     | 'new-publication'
-    | 'document-info'
     | 'export'
     | 'new-style'
     | 'new-style-from-selection';

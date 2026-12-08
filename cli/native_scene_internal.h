@@ -38,7 +38,10 @@ typedef struct child
 {
     bool retained; /* Bound to an earlier revision: geometry only, no authority. */
     const litryn_native_presentation *owner;
+    /* Its exact lines only (child_check); placed_lines counts every placed one, whose geometry
+     * anchored figures read. */
     litryn_text_display_view display;
+    size_t placed_lines;
     litryn_inspection_view inspection;
     litryn_native_edit_view edit;
     size_t components, targets, groups, reading;
@@ -231,6 +234,10 @@ litryn_result litryn_native_scene_child_check(
     const litryn_source *source, const litryn_authored_result *authored,
     const litryn_publishing *publishing, const litryn_publishing_view *model, size_t story,
     litryn_u64 publication, const litryn_native_presentation *p, bool retained, child *out);
+
+/* Whether a story stopped short of its last page (PUBLISHING "Pending pages"): a pending page has
+ * no records, and output is of whole stories. */
+bool litryn_native_scene_stopped(const litryn_native_scene *s);
 
 litryn_result litryn_native_scene_stream_add(paint_stream *t, const litryn_text_svg_graphic *paint);
 

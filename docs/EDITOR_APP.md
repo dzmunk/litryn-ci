@@ -69,7 +69,7 @@ supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, 
 mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
 C; the packet carries no source positions, plans or handles
 ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
-selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
+selected story, 5 for a complete publication and 3 its flat same-build control; other versions are
 rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
 `owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
 the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
@@ -88,7 +88,7 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (177), operation
 IDs, word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
@@ -96,8 +96,12 @@ the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
-bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
+Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
+bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
+looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
+a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
+request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
+follow), and it is outside every replay identity. Every request names a closed operation and a document
 capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
@@ -167,7 +171,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | --- | --- |
 | 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
-| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
@@ -786,7 +790,8 @@ be imported by edits, core, commands and ui. A top-level module other than the w
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
+`publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
 `apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;
@@ -942,17 +947,9 @@ refusal under the field) and loading (`aria-busy`, inert), and its keyboard beha
 traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
 Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
 Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
-Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
-`/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
-term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
-the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
-leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
-the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
-restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and
-opens the document's swatches, None where the paint may be absent, and a hex field; an icon group
-is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
-its header, its fields dimmed while off. A provenance marker says where a value comes from,
-offering Reset only for one written here. Controls report through callbacks and never
+Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
+steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
+comes from, offering Reset only for one written here. Controls report through callbacks and never
 write source. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 

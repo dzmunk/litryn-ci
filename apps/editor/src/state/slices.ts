@@ -34,8 +34,6 @@ export interface SessionState {
     saveAs: boolean;
     /** The source's encoding and the line ending new lines get: `UTF-8 · inserted LF`. */
     encoding: string;
-    /** What the document is to the engine: `Publication`, or its continuous view. */
-    kind: string;
     /** The languages the release knows, with what each gives (edits/languages.ts). */
     languages: readonly ReleaseLanguage[];
     /** The release's font catalogue families (edits/fonts.ts). */
@@ -245,7 +243,6 @@ export const initialState = (): EditorState => ({
         connection: 'connecting',
         saveAs: false,
         encoding: 'UTF-8 · LF',
-        kind: 'Publication',
         languages: [],
         catalogue: [],
     },

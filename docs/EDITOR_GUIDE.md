@@ -55,11 +55,8 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 - **Properties** at the right edits what is selected (**Page**, **Text** or an object), **Find a
   property** narrows it, and the **Styles** dock stands at its foot. **Window** shows Pages,
   Properties and Styles.
-- **Status bar**: the problems light (red with errors, amber with warnings, green with none) and
-  count (click for Review), the page, the caret's line and column while Source is open, a warning
-  when text is unplaced or stopped, the engine's state when it needs you, **Fit page**, the zoom
-  with **Fit width**, and whether the document is saved. **File → Document Info…** shows the
-  document's name, kind, encoding and line ending, problems and Undo steps.
+- **Status bar**: the problems (click for Review), the page, the caret's line and column, the
+  encoding, the engine's state, the zoom with **Fit width**, and whether the document is saved.
 
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
 **Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
@@ -89,18 +86,6 @@ On macOS Ctrl is ⌘, except in Ctrl+Y and Ctrl+` (Control there too) and the wo
 **File → New…** has no key, since the browser keeps Ctrl+N. In a field (Find, the name, a
 property) the field keeps the text keys, and a key typed with AltGr or while an input method is
 composing is never taken. Selection keys: [Selection by unit](EDITOR_APP.md#selection-by-unit).
-
-#### Number fields
-
-A number field takes arithmetic: `12+2` is 14, `*1.5` and `/2` scale the value it holds, and a
-length in another unit (`1in`, `92mm + 3pt`) is written as typed. Arrow Up and Down step the
-value (Shift: ten steps); in the focused field each notch of the mouse wheel steps it once, while
-over any other field the wheel scrolls the panel. Escape puts back the value last written.
-
-1. Open **Baseline grid** and, with nothing selected, click
-   **Properties › Text defaults › Baseline grid** (12).
-2. Type `*2` and press Enter: the text stands double spaced, `baseline-grid: 24pt`. Undo.
-3. Click the field again and turn the wheel one notch up: the grid is 13 points. Undo.
 
 #### Look and theme
 
