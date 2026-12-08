@@ -17,7 +17,10 @@ import {
     pump,
     queueSource,
     scheduleRender,
+    settled,
     sourceBarrier,
+    untilFree,
+    untilSlot,
 } from './session_queue';
 import {
     type Intent,
@@ -26,7 +29,6 @@ import {
     type SessionState,
     createSessionState,
     disconnect,
-    waitQuery,
 } from './session_state';
 
 export type { Intent, SessionDeps, SessionSource } from './session_state';
@@ -60,11 +62,16 @@ export interface SessionService extends Fields {
     /** Completes the shown publication's pending pages, for what reads every page
      * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
     completePages(): Promise<void>;
+    /** Resolves once the session is idle with no publication on its way to the page: awaited on
+     * its transitions. Refuses as `sourceBarrier` does. */
+    settled(): Promise<void>;
     /** What holds completion back while it is true: it is asked again once quiet. A completion
      * answered while `gesture` is true is installed once it is false. */
     holdCompletion(held: () => boolean, gesture: () => boolean): void;
     /** Resolves once no query holds the host slot. */
     waitSlot(): Promise<void>;
+    /** Resolves once no request is in flight: a query, a render or completion, a command. */
+    turn(): Promise<void>;
     /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
     ask<T>(run: () => Promise<T>): Promise<T>;
     /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
@@ -252,9 +259,9 @@ function methods(s: Session): PropertyDescriptorMap {
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
         sourceBarrier: value(() => sourceBarrier(s)),
         completePages: value(() => completePages(s)),
-        waitSlot: value(async () => {
-            while (s.state.querying) await waitQuery(s);
-        }),
+        settled: value(() => settled(s)),
+        waitSlot: value(() => untilSlot(s)),
+        turn: value(() => untilFree(s)),
         ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
         connect: value((takeover = false) => connect(s, takeover)),
         queryPublishing: value(() => queries.queryPublishing(s)),
