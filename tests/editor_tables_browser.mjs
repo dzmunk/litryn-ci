@@ -157,9 +157,17 @@ try {
         };
         const typeAt = async (at, text) => {
             await b.click(at.x, at.y);
-            await b.wait(() =>
-                preview(`?.selectionState()`).then((s) => s?.nativeSelection?.collapsed === true),
-            );
+            const clicked = await b.evaluate('performance.now()|0');
+            try {
+                await b.wait(() =>
+                    preview(`?.selectionState()`).then((s) => s?.nativeSelection?.collapsed === true),
+                );
+            } catch (error) {
+                console.log('DIAG clicked', clicked, JSON.stringify(at));
+                console.log('DIAG state', JSON.stringify(await b.evaluate(`(()=>{const f=document.querySelector(${jsHook('preview.frame')});const w=f.contentWindow;return {now:performance.now()|0,pending:w.litrynPreview?.pendingPages?.(),waiting:w.document.documentElement.dataset.pressWaiting,identity:w.litrynPreview?.identity,notice:document.querySelector(${jsHook('status.notice')})?.textContent,busy:document.querySelector(${jsHook('preview.pane')})?.getAttribute('aria-busy'),active:document.activeElement?.tagName+'#'+document.activeElement?.id,view:w.litrynViewportEnd?.()};})()`)));
+                console.log('DIAG fetches', JSON.stringify(await b.evaluate('window.__fl.slice(-40)')));
+                throw error;
+            }
             await b.type(text);
         };
 
@@ -175,6 +183,7 @@ try {
             }
         });
         await b.evaluate('window.confirm=()=>true');
+        await b.evaluate(`(()=>{window.__fl=[];const o=window.fetch;window.fetch=async(...a)=>{const t=performance.now()|0;let body={};try{body=JSON.parse(a[1]?.body??'{}')}catch{};const e={u:String(a[0]).slice(0,40),t,k:body.kind,c:body.complete,v:body.viewport};window.__fl.push(e);try{const r=await o(...a);e.st=r.status;e.ms=(performance.now()|0)-t;return r;}catch(x){e.err=String(x).slice(0,80);throw x;}};})()`);
         await b.evaluate('window.prompt=()=>"2 x 3"');
         await b.wait(() =>
             b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
