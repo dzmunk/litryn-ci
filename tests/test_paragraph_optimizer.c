@@ -954,9 +954,8 @@ static bool automatic(void)
 typedef struct oracle_score
 {
     /* The tolerance passes (PARAGRAPH_OPTIMIZATION "Tolerance passes"): over each mandatory
-     * segment (a flow's paragraph is one), the first pass that admits it, 0 (with
-     * unhyphenated_first, every line WITHIN and no automatic hyphen) to 3 (a line BEYOND), summed.
-     * The least sum is each segment at its least, as the passes select. */
+     * segment (a flow's paragraph is one), the furthest any of its lines is from tolerance, 0 to
+     * 2, summed. The least sum is each segment at its least, as the passes select. */
     unsigned tolerance;
     uint64_t score, overflow;
     size_t automatic, discretionary, lines;
@@ -1267,7 +1266,6 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         int fitness = 1;
         bool previous = false;
         unsigned segment_tolerance = 0;
-        bool segment_automatic = false;
         for (size_t i = 0; i < count; ++i)
         {
             bool terminal = lines[i].end == LITRYN_LINEFLOW_PARAGRAPH_END;
@@ -1349,20 +1347,12 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                                       : (uint64_t)(target > 0 ? target : 0) / 4;
                     level = wanted <= allowed ? 0 : wanted - allowed <= allowed ? 1 : 2;
                 }
-                /* With unhyphenated_first, a first pass takes WITHIN lines and no automatic
-                 * hyphen. */
-                ++level;
                 segment_tolerance = level > segment_tolerance ? level : segment_tolerance;
-                segment_automatic = segment_automatic || auto_break;
                 if (!q->line_oriented && (lines[i].end != LITRYN_LINEFLOW_SOFT_WRAP) &&
                     (!(q->flow || q->line_measure_count) || i + 1 == count))
                 {
-                    if (q->scoring.unhyphenated_first && segment_tolerance == 1 &&
-                        !segment_automatic)
-                        segment_tolerance = 0;
                     score.tolerance += segment_tolerance;
                     segment_tolerance = 0;
-                    segment_automatic = false;
                 }
             }
             if (q->start_aligned && demand >= 0)
@@ -7041,6 +7031,54 @@ static bool justified_last_lines(void)
     return true;
 }
 
+/* A segment with an automatic hyphenation break whose penalty exceeds the line penalty is searched
+ * first without such breaks, which selects only where its best path costs less than any hyphen
+ * would (PARAGRAPH_OPTIMIZATION "Tolerance passes"): at every measure the lines are the
+ * exhaustive search's and the complete traversal's, which searches in the passes alone; some
+ * measure selects without a hyphen and some needs one; and a penalty at most the line penalty
+ * never searches without them. */
+static bool hyphen_free_first(void)
+{
+    setup s = {0};
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+    language l = {.words = {0, 9}, .lengths = {8, 8}, .boundaries = {4, 13}, .count = 2};
+    spacing p = {.stretch = 20, .shrink = 10};
+    CHECK(prepare(&s, "abcdefgh ijklmnop qr st", 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    size_t selected = 0, rejected = 0;
+    for (int64_t measure = 60; measure <= 240; measure += 5)
+        for (unsigned penalty = 0; penalty < 2; ++penalty)
+        {
+            litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, measure);
+            q.scoring.automatic_hyphenation_penalty = penalty ? 100 : 10;
+            litryn_paragraph_optimizer_report r, complete;
+            litryn_paragraph_optimizer_view v, cv;
+            CHECK(optimize(&q, &r, &v));
+            CHECK(exhaustive(&s, &q, &v));
+            const litryn_paragraph_interactive_options traversal = {.complete_traversal = true};
+            CHECK(litryn_paragraph_optimizer_build_interactive(
+                      litryn_allocator_system(), &q, &traversal, &complete) == LITRYN_OK &&
+                  complete.result &&
+                  litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
+            CHECK(value_fingerprint(&cv) == value_fingerprint(&v) &&
+                  !complete.interactive.hyphen_free_segments);
+            const litryn_paragraph_interactive_work *w = &r.interactive;
+            CHECK(penalty ? w->hyphen_free_segments == 1 : !w->hyphen_free_segments);
+            selected += w->hyphen_free_selected;
+            rejected += w->hyphen_free_segments && !w->hyphen_free_selected &&
+                        v.paragraphs[0].automatic_hyphens;
+            CHECK(!w->hyphen_free_selected || !v.paragraphs[0].automatic_hyphens);
+            litryn_paragraph_optimizer_destroy(complete.result);
+            litryn_paragraph_optimizer_destroy(r.result);
+        }
+    CHECK(selected && rejected);
+    printf("PASS hyphen-free first search: %zu selected, %zu hyphenated\n", selected, rejected);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    return true;
+}
+
 static bool optimizer_suite(shard_selection *selection)
 {
     if (shard_selected(selection) && !measured_search())
@@ -7050,10 +7088,10 @@ static bool optimizer_suite(shard_selection *selection)
             return false;
     if (shard_selected(selection) &&
         (!equal_score_tie() || !long_keep_with_next() || !fitness_penalty() ||
-         !terminal_and_plan_validation() || !penalties() || !patches() || !prefix_identity() ||
-         !failures() || !locality() || !greedy_equivalence() || !long_paragraph(64) ||
-         !arithmetic() || !global() || !automatic() || !oracle_matrix() || !hyphenate_limits() ||
-         !justified_last_lines()))
+         !terminal_and_plan_validation() || !penalties() || !hyphen_free_first() || !patches() ||
+         !prefix_identity() || !failures() || !locality() || !greedy_equivalence() ||
+         !long_paragraph(64) || !arithmetic() || !global() || !automatic() || !oracle_matrix() ||
+         !hyphenate_limits() || !justified_last_lines()))
         return false;
 #ifdef LITRYN_TEST_HARFBUZZ
     if (shard_selected(selection) &&
