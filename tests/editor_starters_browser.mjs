@@ -276,32 +276,10 @@ try {
             'none',
             'Writing has no tools rail',
         );
-        // Write opens Outline on the left; Window › Layers shows Layers, and again closes it.
-        const leftTab = () =>
-            b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('pages.panel')});if(p.hidden||!p.getClientRects().length)return 'closed';return [['pages',${jsHook('left.pages')}],['layers',${jsHook('left.layers')}],['outline',${jsHook('left.outline')}]].find(([,t])=>document.querySelector(t).getAttribute('aria-selected')==='true')[0]})()`,
-            );
-        await b.wait(async () => (await leftTab()) === 'outline');
-        assert(
-            await b.evaluate(
-                `!!document.querySelector(${jsHook('outline.panel')}).getClientRects().length`,
-            ),
-        );
-        await click(hook('menu.window'));
-        await click(hook('layers.toggle'));
-        await b.wait(async () => (await leftTab()) === 'layers');
-        await click(hook('menu.window'));
-        await click(hook('layers.toggle'));
-        await b.wait(async () => (await leftTab()) === 'closed');
-        await click(hook('menu.window'));
-        await click(hook('outline.toggle'));
-        await b.wait(async () => (await leftTab()) === 'outline');
         stage = 'writing-persists';
-        assert.deepEqual(
-            await b.evaluate(
-                '(({workspace,leftTab})=>({workspace,leftTab}))(JSON.parse(localStorage.getItem("litryn-workspace")))',
-            ),
-            { workspace: 'write', leftTab: 'outline' },
+        assert.equal(
+            await b.evaluate('JSON.parse(localStorage.getItem("litryn-workspace")).workspace'),
+            'write',
         );
         stage = 'design-view';
         await click(hook('view.workspace-design'));

@@ -108,19 +108,26 @@ try {
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),fr=f.getBoundingClientRect();return{x:fr.x+r.x+r.width/2,y:fr.y+r.y+r.height/2};})()`,
             );
         };
-        // Narrow windows collapse Pages into an overlay opened from Window › Pages.
+        // Narrow windows collapse Pages into an overlay opened from View → Pages.
         const pagesShown = () =>
             b.evaluate(
                 `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
             );
         const showPages = async () => {
             if (await pagesShown()) return false;
+            await click(hook('menu.view'));
             await click(hook('pages.toggle'));
             await b.wait(pagesShown);
+            if (
+                await b.evaluate(
+                    `document.querySelector(${jsHook('menu.view')}).getAttribute('aria-expanded')==='true'`,
+                )
+            )
+                await click(hook('menu.view'));
             return true;
         };
         const hidePages = async (opened) => {
-            if (opened) await click(hook('pages.toggle'));
+            if (opened) await click(hook('pages.close'));
         };
         const choose = async (selector, value) => {
             await b.reveal(selector);
@@ -435,7 +442,7 @@ try {
             if (route === 'wasm') {
                 stage = 'retained-recovery';
                 const beforeRestore = await state();
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 await click(hook('recovery.enabled'));
                 const complete =
                     'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Continuation.litryn")&&e.textContent.includes("checkpoint with files and matching profile"))?.dataset.recoveryId';
