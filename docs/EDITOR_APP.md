@@ -860,7 +860,10 @@ refuses a stale identity. An outcome stays until its owner's next attempt; queri
 `feedback` writer. A field's commit is a command owned by the field. A disabled control's key still
 runs the command, which refuses with the reason. Undo and Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) wait
 as [the host's state](#the-hosts-state) says (`apps/editor/src/commands/settle.ts`); the adopted
-`postSelection` is revealed in Source (a `focus-source` event).
+`postSelection` is selected and revealed in Source and the publication's relocation places the
+page's caret, and the keyboard stays where the press was: a press in Source returns it there (a
+`focus-source` event), a press on the page leaves it on the page
+([EDITING](EDITING.md#undo-and-redo)).
 
 ### Commands at the caret
 
