@@ -187,9 +187,6 @@ struct litryn_publishing
     litryn_publishing_edges document_margin;
     /* \document(bleed:, slug:) as written (LANGUAGE §7) and \document(paper:) (§5). */
     litryn_publishing_edges document_bleed, document_slug;
-    /* The width and height a designed page that names none takes: \document's paper, else A4
-     * (LANGUAGE §7). */
-    litryn_quantity_length document_width, document_height;
     bool paper_set;
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin, paper_binding, slug_binding;
@@ -22275,8 +22272,6 @@ static litryn_result root_configuration(collector *c)
     litryn_authored_origin size_spelled = {0};
     TRY(paper(c, handles[0], handles[1], handles[2], &d->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH],
               &d->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT], &size_spelled));
-    m->document_width = d->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-    m->document_height = d->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     if (litryn_authored_handle_is_valid(handles[3]))
     {
         litryn_authored_origin edges[4] = {{0}};
@@ -23034,8 +23029,6 @@ static litryn_result collect(collector *c)
     /* Every document builds this graph, at any number of authored nodes (DEVELOPMENT "No artificial
      * limits"): its work is one walk of the declarations and their bodies. */
     c->producer_defaults = sequence_defaults();
-    m->document_width = c->producer_defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-    m->document_height = c->producer_defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     c->document_decorations = litryn_authored_handle_null();
     c->inherited_decorations = litryn_authored_handle_null();
     /* \document belongs to the main file (LANGUAGE §7, Includes). */
@@ -29146,40 +29139,29 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
             }
             story_length = (size_t)added;
         }
-        /* Its x and y where not 0in; its inset, gutter and columns where not what a frame takes
-         * without them: the language's 0in, 0in and 1, unless a `for: \\frame` style may give a
-         * frame its own, when the request's are written as given (LANGUAGE §5, §6). */
-        bool styled = false;
-        for (size_t i = 0; i < p->styles.length && !styled; ++i)
-        {
-            styled =
-                !strcmp(((const litryn_publishing_style *)p->styles.data)[i].for_command, "frame");
-        }
-        n = snprintf(encoded, sizeof(encoded), "\\frame(%s  %s,%s  ", eol, request->id, eol);
+        n = snprintf(encoded, sizeof(encoded),
+                     "\\frame(%s  %s,%s  x: %s, y: %s, width: %s, height: %s", eol, request->id,
+                     eol, values[0], values[1], values[2], values[3]);
         if (n < 0 || (size_t)n >= sizeof(encoded))
         {
             return LITRYN_ERROR_LIMIT;
         }
         size_t used = (size_t)n;
-        const char *names[] = {"x", "y", "width", "height", "inset", "gutter"};
-        bool leading = true;
-        for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+        const char *names[] = {"inset", "gutter"};
+        for (size_t i = 0; i < 2; ++i)
         {
-            const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
-            const bool object = i == LITRYN_PUBLISHING_INSET || i == LITRYN_PUBLISHING_GUTTER;
-            if (size || (object && styled) || f.lengths[i].absolute.numerator)
+            if (f.lengths[4 + i].absolute.numerator)
             {
-                n = snprintf(encoded + used, sizeof(encoded) - used, "%s%s: %s",
-                             leading ? "" : ", ", names[i], values[i]);
+                n = snprintf(encoded + used, sizeof(encoded) - used, ", %s: %s", names[i],
+                             values[4 + i]);
                 if (n < 0 || (size_t)n >= sizeof(encoded) - used)
                 {
                     return LITRYN_ERROR_LIMIT;
                 }
                 used += (size_t)n;
-                leading = false;
             }
         }
-        if (f.columns != 1 || styled)
+        if (f.columns != 1)
         {
             n = snprintf(encoded + used, sizeof(encoded) - used, ", columns: %u", f.columns);
             if (n < 0 || (size_t)n >= sizeof(encoded) - used)
@@ -29445,8 +29427,8 @@ static litryn_result copy_decorations(const litryn_publishing *p,
     return LITRYN_OK;
 }
 
-static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
-                              bool compact, char *text, size_t capacity, size_t *used);
+static litryn_result extend_bleed(char *text, size_t capacity, size_t *used,
+                                  const litryn_publishing_page *page);
 
 litryn_result litryn_publishing_create_page(const litryn_publishing *p, const litryn_source *source,
                                             litryn_source_id id, litryn_u64 revision,
@@ -29465,11 +29447,44 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
+    /* It has no id: nothing names it (LANGUAGE §3). */
     char encoded[512];
-    size_t used = 0;
-    TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
+    const char *eol = declaration_newline(p);
+    const litryn_quantity_length values[] = {page->width, page->height};
+    const char *const fields[] = {"width", "height"};
+    int n = snprintf(encoded, sizeof(encoded), "%s\\page(", eol);
+    if (n < 0 || (size_t)n >= sizeof(encoded))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t used = (size_t)n;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "%s%s: ", i ? ", " : "", fields[i]);
+        n = inches(encoded + used, sizeof(encoded) - used, prefix, false,
+                   values[i].absolute.numerator, values[i].absolute.denominator);
+        if (n < 0 || (size_t)n >= sizeof(encoded) - used)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        used += (size_t)n;
+    }
+    TRY(extend_bleed(encoded, sizeof(encoded), &used, page));
+    TRY(copy_decorations(p, page, encoded, sizeof(encoded), &used));
+    n = snprintf(encoded + used, sizeof(encoded) - used, ")");
+    if (n < 0 || (size_t)n >= sizeof(encoded) - used)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
     litryn_publishing_frame_plan plan = {0};
-    TRY(frame_plan_add(&plan, p->frames_close, 0, encoded, used));
+    size_t generated_length = used + (size_t)n;
+    if (compact)
+    {
+        TRY(format_generated_options(p->allocator, encoded, generated_length, sizeof(encoded), eol,
+                                     true, &generated_length));
+    }
+    TRY(frame_plan_add(&plan, p->frames_close, 0, encoded, generated_length));
     return frame_plan_finish(p, plan, bytes, capacity, out);
 }
 
@@ -29532,46 +29547,29 @@ static litryn_result extend_length(char *text, size_t capacity, size_t *used, co
     return LITRYN_OK;
 }
 
-/* A page's bleed as a new page copies it: each edge where it is not what the document gives a
- * page on that side, one length when every edge differs alike, else a record of those edges. */
-static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t capacity,
-                                  size_t *used, const litryn_publishing_page *page)
+/* A page's bleed as a new page copies it: nothing for none, one length when every edge has it,
+ * else the record of its four edges. */
+static litryn_result extend_bleed(char *text, size_t capacity, size_t *used,
+                                  const litryn_publishing_page *page)
 {
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    const litryn_publishing_edges *levels[] = {&p->document_bleed};
-    litryn_quantity_length inherited[4];
-    edges_for(levels, 1, page->side, zero, inherited);
-    bool differs[4];
-    size_t count = 0;
-    size_t first = 4;
+    bool uniform = true, any = false;
     for (size_t k = 0; k < 4; ++k)
     {
-        differs[k] = !same_length(page->bleed[k], inherited[k]);
-        first = differs[k] && first == 4 ? k : first;
-        count += differs[k];
+        uniform = uniform && same_length(page->bleed[k], page->bleed[0]);
+        any = any || page->bleed[k].absolute.numerator;
     }
-    if (!count)
+    if (!any)
     {
         return LITRYN_OK;
-    }
-    bool uniform = count == 4;
-    for (size_t k = 1; uniform && k < 4; ++k)
-    {
-        uniform = same_length(page->bleed[k], page->bleed[0]);
     }
     if (uniform)
     {
         return extend_length(text, capacity, used, ", bleed: ", page->bleed[0]);
     }
-    static const char *const edges[4] = {"top: ", "right: ", "bottom: ", "left: "};
-    for (size_t k = first; k < 4; ++k)
+    static const char *const edges[4] = {", bleed: (top: ", ", right: ", ", bottom: ", ", left: "};
+    for (size_t k = 0; k < 4; ++k)
     {
-        if (differs[k])
-        {
-            char prefix[24];
-            snprintf(prefix, sizeof(prefix), "%s%s", k == first ? ", bleed: (" : ", ", edges[k]);
-            TRY(extend_length(text, capacity, used, prefix, page->bleed[k]));
-        }
+        TRY(extend_length(text, capacity, used, edges[k], page->bleed[k]));
     }
     if (*used + 1 >= capacity)
     {
@@ -29582,61 +29580,32 @@ static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t
     return LITRYN_OK;
 }
 
-/* A new page with no id (LANGUAGE §3: nothing names it) on the reference page's paper, its
- * declaration whole in text: its width and height where they are not what a page takes (the
- * document's paper, else A4), its bleed where it is not the document's,
- * and its decorations as written. Without one of them it has no options. */
-static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
-                              bool compact, char *text, size_t capacity, size_t *used)
-{
-    const char *eol = declaration_newline(p);
-    int n = snprintf(text, capacity, "%s\\page(", eol);
-    if (n < 0 || (size_t)n >= capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t open = (size_t)n;
-    *used = open;
-    if (!same_length(page->width, p->document_width))
-    {
-        TRY(extend_length(text, capacity, used, ", width: ", page->width));
-    }
-    if (!same_length(page->height, p->document_height))
-    {
-        TRY(extend_length(text, capacity, used, ", height: ", page->height));
-    }
-    TRY(extend_bleed(p, text, capacity, used, page));
-    TRY(copy_decorations(p, page, text, capacity, used));
-    if (*used == open)
-    {
-        text[--*used] = 0; /* No options: no list. */
-    }
-    else
-    {
-        /* Each option was written after `, `: the first stands right after the bracket. */
-        memmove(text + open, text + open + 2, *used - open - 2);
-        *used -= 2;
-        if (*used + 1 >= capacity)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        text[(*used)++] = ')';
-        text[*used] = 0;
-    }
-    if (compact)
-    {
-        TRY(format_generated_options(p->allocator, text, *used, capacity, eol, true, used));
-    }
-    return LITRYN_OK;
-}
-
-/* A new page for Extend, its declaration appended to out. */
+/* A new page with no id (LANGUAGE §3: nothing names it), on the reference page's paper. */
 static litryn_result extend_page(const litryn_publishing *p, const litryn_publishing_page *page,
                                  bool compact, litryn_vector *out)
 {
     char text[512];
-    size_t used = 0;
-    TRY(new_page(p, page, compact, text, sizeof(text), &used));
+    const char *eol = declaration_newline(p);
+    int n = snprintf(text, sizeof(text), "%s\\page(", eol);
+    if (n < 0 || (size_t)n >= sizeof(text))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t used = (size_t)n;
+    TRY(extend_length(text, sizeof(text), &used, "width: ", page->width));
+    TRY(extend_length(text, sizeof(text), &used, ", height: ", page->height));
+    TRY(extend_bleed(text, sizeof(text), &used, page));
+    TRY(copy_decorations(p, page, text, sizeof(text), &used));
+    n = snprintf(text + used, sizeof(text) - used, ")");
+    if (n < 0 || (size_t)n >= sizeof(text) - used)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    used += (size_t)n;
+    if (compact)
+    {
+        TRY(format_generated_options(p->allocator, text, used, sizeof(text), eol, true, &used));
+    }
     return litryn_vector_append(out, text, used);
 }
 
@@ -29751,35 +29720,26 @@ static litryn_result extend_frame(const litryn_publishing *p, const litryn_publi
         return LITRYN_ERROR_LIMIT;
     }
     size_t used = (size_t)n;
-    /* Its box: x and y where not 0in, then its size; then the inset, gutter, columns and balance
-     * the tail writes itself, since its style and the `for:` styles give the new frame theirs. */
-    static const char *const names[] = {"x: ", "y: ", "width: ", "height: ", "inset: ", "gutter: "};
-    bool first = true;
-    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    TRY(extend_length(text, sizeof(text), &used, "x: ", tail->lengths[LITRYN_PUBLISHING_X]));
+    TRY(extend_length(text, sizeof(text), &used, ", y: ", tail->lengths[LITRYN_PUBLISHING_Y]));
+    TRY(extend_length(text, sizeof(text), &used,
+                      ", width: ", tail->lengths[LITRYN_PUBLISHING_WIDTH]));
+    TRY(extend_length(text, sizeof(text), &used,
+                      ", height: ", tail->lengths[LITRYN_PUBLISHING_HEIGHT]));
+    if (tail->lengths[LITRYN_PUBLISHING_INSET].absolute.numerator)
     {
-        const bool place = i == LITRYN_PUBLISHING_X || i == LITRYN_PUBLISHING_Y;
-        const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
-        if (size || (place && tail->lengths[i].absolute.numerator) ||
-            (!place && tail->origins[i].length))
-        {
-            char prefix[16];
-            snprintf(prefix, sizeof(prefix), "%s%s", first ? "" : ", ", names[i]);
-            TRY(extend_length(text, sizeof(text), &used, prefix, tail->lengths[i]));
-            first = false;
-        }
+        TRY(extend_length(text, sizeof(text), &used,
+                          ", inset: ", tail->lengths[LITRYN_PUBLISHING_INSET]));
     }
-    if (tail->columns_origin.length)
+    if (tail->lengths[LITRYN_PUBLISHING_GUTTER].absolute.numerator)
     {
-        n = snprintf(text + used, sizeof(text) - used, ", columns: %u", tail->columns);
-        if (n < 0 || (size_t)n >= sizeof(text) - used)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        used += (size_t)n;
+        TRY(extend_length(text, sizeof(text), &used,
+                          ", gutter: ", tail->lengths[LITRYN_PUBLISHING_GUTTER]));
     }
-    if (tail->column_balance)
+    if (tail->columns != 1)
     {
-        n = snprintf(text + used, sizeof(text) - used, ", column-balance: true");
+        n = snprintf(text + used, sizeof(text) - used, ", columns: %u%s", tail->columns,
+                     tail->column_balance ? ", column-balance: true" : "");
         if (n < 0 || (size_t)n >= sizeof(text) - used)
         {
             return LITRYN_ERROR_LIMIT;
@@ -30315,85 +30275,6 @@ static litryn_result bare_selector_removal(const litryn_source *source, litryn_u
     return LITRYN_OK;
 }
 
-/* The `for:` style other than `skip` that gives counter option `field` (numbering, reset-at,
- * mark-style, label-style) to the elements a selector picks, `command` at `level` (a figure's
- * `kind`, "" for the default one), *out NULL when none does: the numbering and the reset as the
- * semantic index finds them, the exact selector's before the general one (a heading's of any
- * level, a figure's of any kind), and a style's name as typography does. */
-static litryn_result counter_supplier(const litryn_publishing *p, const char *command,
-                                      unsigned level, const char *kind,
-                                      const litryn_publishing_style *skip, unsigned field,
-                                      const litryn_publishing_style **out)
-{
-    const litryn_publishing_style *styles = p->styles.data;
-    const bool list = !strcmp(command, "list");
-    const bool figure = !strcmp(command, "figure");
-    *out = NULL;
-    if (field >= 2)
-    {
-        /* As many as match, read in order. */
-        const char *selected = list ? "numbered" : kind;
-        size_t count = 0;
-        TRY(litryn_publishing_for_styles(p, command, level, selected, NULL, 0, &count));
-        if (!count)
-        {
-            return LITRYN_OK;
-        }
-        size_t *matched = NULL;
-        TRY(litryn_allocate(p->allocator, count * sizeof(size_t), _Alignof(size_t),
-                            (void **)&matched));
-        size_t read = 0;
-        litryn_result r =
-            litryn_publishing_for_styles(p, command, level, selected, matched, count, &read);
-        for (size_t m = 0; r == LITRYN_OK && !*out && m < read && m < count; ++m)
-        {
-            const litryn_publishing_style *t = styles + matched[m];
-            const char *named = field == 2 ? t->mark_style : t->label_style;
-            *out = t != skip && strcmp(t->for_command, "item") && named && named[0] ? t : NULL;
-        }
-        litryn_deallocate(p->allocator, matched, count * sizeof(size_t), _Alignof(size_t));
-        return r;
-    }
-    for (int exact = 1; exact >= 0; --exact)
-    {
-        for (size_t i = 0; i < p->styles.length; ++i)
-        {
-            const litryn_publishing_style *t = styles + i;
-            const bool selected =
-                figure ? (exact ? kind[0] && !strcmp(t->for_kind, kind) : !t->for_kind[0])
-                       : (exact ? t->for_level == level : !t->for_level);
-            const bool sets = field == 0 ? t->numbering.style != 0 : t->numbering.reset != 0;
-            if (t != skip && sets && selected && !strcmp(t->for_command, command) &&
-                (!list || !strcmp(t->for_kind, "numbered")))
-            {
-                *out = t;
-                return LITRYN_OK;
-            }
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* A `for:` style's counter option removed (litryn_publishing_counter_style): `written`, its
- * value in `chosen`, with its binding; none to remove is no edit. */
-static litryn_result counter_removal(const litryn_source *source, litryn_u64 revision,
-                                     const litryn_publishing_style *chosen, unsigned field,
-                                     litryn_authored_origin written, litryn_source_edit *out)
-{
-    if (!written.length)
-    {
-        *out = (litryn_source_edit){0};
-        return LITRYN_OK;
-    }
-    litryn_authored_origin gone;
-    TRY(option_removal(source, revision, chosen->counter_bindings[field], &gone));
-    TRY(bare_selector_removal(source, revision, chosen, &gone));
-    litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-    TRY(mutation_size(source, &edit, 1));
-    *out = edit;
-    return LITRYN_OK;
-}
-
 /* A counter option of the elements a `for:` style selects, in the first such style or a new one
  * (publishing.h). */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
@@ -30442,13 +30323,19 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     if (!length)
     {
         /* Removed: the elements take the style chain's or the default (nothing is declared). */
-        return counter_removal(source, revision, chosen, field, written, out);
+        if (!written.length)
+        {
+            *out = (litryn_source_edit){0};
+            return LITRYN_OK;
+        }
+        litryn_authored_origin gone;
+        TRY(option_removal(source, revision, chosen->counter_bindings[field], &gone));
+        TRY(bare_selector_removal(source, revision, chosen, &gone));
+        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
+        TRY(mutation_size(source, &edit, 1));
+        *out = edit;
+        return LITRYN_OK;
     }
-    /* What the elements take without this style's option: another `for:` style's, else the
-     * kind's own (LANGUAGE §8). A value equal to it is not written, and this style's goes. */
-    const litryn_publishing_style *supplier = NULL;
-    TRY(counter_supplier(p, commands[command], level, selected, chosen, field, &supplier));
-    bool given = false;
     /* The value as source writes it, whole however long: a style's name as it is, a numbering
      * or a reset as spelled here. */
     litryn_spelling spelled;
@@ -30466,14 +30353,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         same = written.length && chosen->numbering.style == wanted.style &&
                chosen->numbering.length == wanted.length &&
                (!wanted.length || !memcmp(chosen->numbering.format, wanted.format, wanted.length));
-        /* Unset, headings and equations are unnumbered and the rest arabic with their kind's
-         * label. */
-        const litryn_semantic_numbering kind_default = {
-            .style = command == 1 || command == 7 ? LITRYN_COUNTER_NONE : LITRYN_COUNTER_ARABIC};
-        const litryn_semantic_numbering *inherited =
-            supplier ? &supplier->numbering : &kind_default;
-        given = inherited->style == wanted.style && inherited->length == wanted.length &&
-                (!wanted.length || !memcmp(inherited->format, wanted.format, wanted.length));
         r = named ? litryn_spelling_append(&spelled, value, length)
                   : quoted_spelling(&spelled, value, length);
     }
@@ -30487,7 +30366,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         }
         const unsigned reset = none ? LITRYN_SEMANTIC_RESET_NONE : (unsigned)(value[0] - '0');
         same = written.length && chosen->numbering.reset == reset;
-        given = supplier && supplier->numbering.reset == reset;
         char heading[24];
         snprintf(heading, sizeof(heading), "\\heading(level: %c)", value[0]);
         r = litryn_spelling_add(&spelled, none ? "none" : heading);
@@ -30506,28 +30384,18 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         }
         const char *was = !chosen ? "" : field == 2 ? chosen->mark_style : chosen->label_style;
         same = written.length && !strncmp(was, value, length) && !was[length];
-        const char *inherited = !supplier    ? ""
-                                : field == 2 ? supplier->mark_style
-                                             : supplier->label_style;
-        given = supplier && !strncmp(inherited, value, length) && !inherited[length];
         r = litryn_spelling_append(&spelled, value, length);
     }
-    if (r == LITRYN_OK && (same || given))
+    if (r == LITRYN_OK && same)
     {
-        litryn_spelling_destroy(&spelled);
-        if (same)
-        {
-            *out = (litryn_source_edit){0};
-            return LITRYN_OK;
-        }
-        return counter_removal(source, revision, chosen, field, written, out);
+        *out = (litryn_source_edit){0};
     }
-    if (r == LITRYN_OK && chosen)
+    else if (r == LITRYN_OK && chosen)
     {
         r = field_edit(source, revision, chosen->whole, written, names[field], spelled.bytes, bytes,
                        capacity, out);
     }
-    if (r != LITRYN_OK || chosen)
+    if (r != LITRYN_OK || same || chosen)
     {
         litryn_spelling_destroy(&spelled);
         return r;
@@ -33321,30 +33189,6 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *p,
     {
         return baseline_grid_edit(p, source, revision, field == 6, value, length, bytes, capacity,
                                   out);
-    }
-    /* No value (keywords of commas and spaces alone): the option goes, as an empty one reads as
-     * none. */
-    bool empty = field < 4;
-    for (size_t i = 0; empty && i < length; ++i)
-    {
-        empty = field == 3 && (value[i] == ' ' || value[i] == ',');
-    }
-    if (empty)
-    {
-        const litryn_authored_origin written = p->identity_origin[field];
-        if (!written.length)
-        {
-            *out = (litryn_source_edit){0};
-            return LITRYN_OK;
-        }
-        litryn_authored_origin binding;
-        litryn_authored_origin gone;
-        TRY(option_binding(source, revision, names[field], written, &binding));
-        TRY(option_removal(source, revision, binding, &gone));
-        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-        TRY(mutation_size(source, &edit, 1));
-        *out = edit;
-        return LITRYN_OK;
     }
     if (field == 4)
     {

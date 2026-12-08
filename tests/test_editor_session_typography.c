@@ -859,10 +859,9 @@ static bool composition_settings_compose(void)
 }
 
 /* New Style from Preset's starting sets (apps/editor/src/edits/typography_units.ts) as the typed
- * values they write: 0 Book body, 1 Narrow column, 2 Display heading. The style holds only the
- * values that change what it would have without them, its document's style and the engine's
- * defaults below it, and composes: its generated properties pass typography, not only the parser
- * (a generated `font-weight` once spelled a Boolean). */
+ * values they write: 0 Book body, 1 Narrow column, 2 Display heading. Each declares a style that
+ * composes: its generated properties pass typography, not only the parser (a generated
+ * `font-weight` once spelled a Boolean). */
 static litryn_quantity_length points(litryn_u64 n)
 {
     litryn_u64 a = n, b = 72;
@@ -876,174 +875,115 @@ static litryn_quantity_length points(litryn_u64 n)
              : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
 }
 
-static bool style_preset_at(int line, const char *source, unsigned recipe, const char *expected)
+static bool style_create_composes(void)
 {
+    /* A tag of 438 bytes, written in capitals and declared normalized, as a short one is. */
+#define STYLE_EIGHT "abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-"
 #define STYLE_CAPS "ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-"
     static const char long_tag[] =
         "DA-X-" STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS "Z";
-#undef STYLE_CAPS
-    /* 0 body text, 1 narrow, 2 display, 3 body text in a long language tag. */
-    const bool display = recipe == 2, narrow = recipe == 1, long_language = recipe == 3;
-    const litryn_publishing_style_values values = {
-        .written = (1u << LITRYN_PUBLISHING_STYLE_VALUE_COUNT) - 1,
-        .size = points(display  ? 24
-                       : narrow ? 10
-                                : 11),
-        .leading = points(display  ? 28
-                          : narrow ? 13
-                                   : 14),
-        .space_before = points(0),
-        .space_after = points(display ? 12 : 6),
-        .weight = display ? 700 : 400,
-        .keep_with_next = display ? 1 : 0,
-        .orphans = display ? 0 : 2,
-        .widows = display ? 0 : 2,
-        .language = (const unsigned char *)(long_language ? long_tag : "en-us"),
-        .language_length = long_language ? sizeof(long_tag) - 1 : 5};
-    const litryn_composition_field fields[] = {
-        LITRYN_COMPOSITION_ALIGNMENT,          LITRYN_COMPOSITION_HYPHENATION,
-        LITRYN_COMPOSITION_WORD_SPACING_MIN,   LITRYN_COMPOSITION_WORD_SPACING_MAX,
-        LITRYN_COMPOSITION_GLYPH_SCALING_MIN,  LITRYN_COMPOSITION_GLYPH_SCALING_MAX,
-        LITRYN_COMPOSITION_LETTER_SPACING_MIN, LITRYN_COMPOSITION_LETTER_SPACING_MAX,
-        LITRYN_COMPOSITION_PROTRUSION,         LITRYN_COMPOSITION_LINE_PENALTY,
-        LITRYN_COMPOSITION_AUTOMATIC_PENALTY};
-    const long amounts[] = {display ? 0 : 1,
-                            !display,
-                            75,
-                            narrow ? 175 : 150,
-                            display ? 1000000 : 990000,
-                            display ? 1000000 : 1010000,
-                            0,
-                            0,
-                            !display,
-                            10,
-                            display  ? 0
-                            : narrow ? 25
-                                     : 50};
-    test_allocator_state memory = {0};
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
-                                                  source, strlen(source), NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    /* What the document's style resolves to, read before the style exists. */
-    litryn_editor_composition_state document;
-    CHECK(litryn_editor_session_style_settings(session, 1, LITRYN_PUBLISHING_DOCUMENT_STYLE,
-                                               &document) == LITRYN_OK);
-    litryn_editor_command c = {.sequence = 1,
-                               .revision = 1,
-                               .kind = LITRYN_EDITOR_STYLE_CREATE,
-                               .compact_source = true,
-                               .style_values = &values,
-                               .composition_fields = fields,
-                               .composition_values = amounts,
-                               .composition_count = sizeof(fields) / sizeof(*fields)};
-    c.style = "BookBody";
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-          receipt.status == LITRYN_OK && receipt.update.committed);
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    const size_t want = strlen(expected);
-    bool found = false;
-    for (size_t at = 0; !found && at + want <= length; ++at)
-        found = !memcmp(bytes + at, expected, want);
-    if (!found)
-        fprintf(stderr, "style line %d: %.*s\n", line, (int)length, (const char *)bytes);
-    CHECK(found);
-    /* Each composition field the style writes differs from the document's, as the resolver
-     * reads both. */
-    litryn_editor_composition_state own;
-    CHECK(litryn_editor_session_style_settings(session, 2, "BookBody", &own) == LITRYN_OK);
-    for (unsigned field = 0; field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
-    {
-        const bool record =
-            field == LITRYN_COMPOSITION_WORD_SPACING || field == LITRYN_COMPOSITION_GLYPH_SCALING ||
-            field == LITRYN_COMPOSITION_LETTER_SPACING || field == LITRYN_COMPOSITION_SCORING;
-        if (!record && (own.specified & (1u << field)) &&
-            litryn_composition_value(&own.spec, field) ==
-                litryn_composition_value(&document.spec, field))
-        {
-            fprintf(stderr, "style line %d: field %u restates the document's\n", line, field);
-            CHECK(false);
-        }
-    }
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-    if (report.status != LITRYN_OK)
-        fprintf(stderr, "style line %d: status %d outcome %d: %.*s\n", line, (int)report.status,
-                (int)report.document.outcome, (int)report.document.runtime.diagnostic_length,
-                report.document.diagnostic);
-    CHECK(report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
-    litryn_editor_session_destroy(session);
-    CHECK(!memory.live_count);
-    return true;
-}
-
-#define style_preset(...) style_preset_at(__LINE__, __VA_ARGS__)
-
-static bool style_create_composes(void)
-{
-    static const char plain[] = "\\paginate(s){\\block(BookBody){A paragraph.}}\n";
-    /* A tag of 438 bytes, written in capitals, is written as a short one is, normalized. */
-#define STYLE_EIGHT "abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-"
-    CHECK(style_preset(plain, 3,
-                       "\\style(BookBody,font-size:11pt,language:\"da-x-" STYLE_EIGHT STYLE_EIGHT
-                           STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT "z\",leading:14pt,"));
+    static const char *const expected[] = {
+        "\\style(BookBody,font-size:11pt,language:\"da-x-" STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT
+            STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT "z\",font-weight:400,italic:false,leading:"
+        "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:50))",
+        "\\style(BookBody,font-size:11pt,language:\"en-us\",font-weight:400,italic:false,leading:"
+        "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:50))",
+        "\\style(BookBody,font-size:10pt,language:\"en-us\",font-weight:400,italic:false,leading:"
+        "13pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:175%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:25))",
+        "\\style(BookBody,font-size:24pt,language:\"en-us\",font-weight:700,italic:false,leading:"
+        "28pt,space-before:0pt,space-after:12pt,break-before:none,keep-with-next:1,orphans:0,"
+        "widows:0,align:start,hyphenate:false,word-spacing:(min:75%,max:150%),"
+        "glyph-scaling:(min:100%,max:100%),letter-spacing:(min:0%,max:0%),protrusion:false,"
+        "scoring:(line-penalty:10,auto-hyphen-penalty:0))"};
 #undef STYLE_EIGHT
-    /* Over the engine's defaults: the language, weight, upright, break, keep, alignment,
-     * hyphenation, unscaled glyphs, unspaced letters, line penalty and protrusion they restate
-     * are left out. Leading and spacing are layout's, a heading's apart, so each is written. The
-     * hyphen penalty is read as the style resolves it once justified, by the function the
-     * composer reads: Book body's is left out where it equals justified text's. */
-    char book[320];
-    const litryn_composition_spec justified = {
-        .justify = true, .scoring = {10, LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET}};
-    const unsigned penalty = litryn_composition_hyphen_penalty(&justified);
-    snprintf(book, sizeof(book),
-             "\\style(BookBody,font-size:11pt,leading:14pt,space-before:0pt,space-after:6pt,"
-             "orphans:2,widows:2,align:justify,word-spacing:(min:75%%,max:150%%),glyph-scaling:"
-             "(min:99%%,max:101%%),protrusion:true%s)",
-             penalty == 50 ? "" : ",scoring:(auto-hyphen-penalty:50)");
-    CHECK(style_preset(plain, 0, book));
-    /* A penalty the document writes is what the style would have, whatever its alignment. */
-    CHECK(style_preset("\\document(scoring: (auto-hyphen-penalty: 5))\n"
-                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       0, "protrusion:true,scoring:(auto-hyphen-penalty:50))"));
-    CHECK(style_preset(plain, 1,
-                       "\\style(BookBody,font-size:10pt,leading:13pt,space-before:0pt,"
-                       "space-after:6pt,orphans:2,widows:2,align:justify,word-spacing:(min:75%,"
-                       "max:175%),glyph-scaling:(min:99%,max:101%),protrusion:true,scoring:(auto-"
-                       "hyphen-penalty:25))"));
-    CHECK(style_preset(plain, 2,
-                       "\\style(BookBody,font-size:24pt,font-weight:700,leading:28pt,space-before:"
-                       "0pt,space-after:12pt,keep-with-next:1,hyphenate:false,word-spacing:(min:"
-                       "75%,max:150%),scoring:(auto-hyphen-penalty:0))"));
-    /* The document's own values are what the style would have: hyphenation off there makes
-     * hyphenation on a change, and a size, language, orphans and protrusion it sets are not. */
-    CHECK(style_preset("\\document(hyphenate: false, font-size: 11pt, language: \"en-US\", "
-                       "orphans: 2, protrusion: true)\n"
-                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       0,
-                       "\\style(BookBody,leading:14pt,space-before:0pt,space-after:6pt,widows:2,"
-                       "align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
-                       "scaling:(min:99%,max:101%))"));
-    /* Through the style `\document` names: its bold italic makes the engine's upright 400 a
-     * change, and its 2em is 24pt over the 12pt baseline, so a 24pt size is not. */
-    CHECK(style_preset(
-        "\\style(house, font-weight: 700, italic: true, font-size: 2em, "
-        "leading: 28pt)\n"
-        "\\document(style: house)\n"
-        "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-        0, "\\style(BookBody,font-size:11pt,font-weight:400,italic:false,leading:14pt,"));
-    CHECK(style_preset("\\style(house, font-weight: 700, italic: true, font-size: 2em, "
-                       "leading: 28pt)\n"
-                       "\\document(style: house)\n"
-                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       2,
-                       "\\style(BookBody,italic:false,space-before:0pt,space-after:12pt,"
-                       "keep-with-next:1,"));
-    puts("PASS every new-style shortcut composes and writes only what changes");
+#undef STYLE_CAPS
+    for (unsigned recipe = 0; recipe < 4; ++recipe)
+    {
+        static const char source[] = "\\paginate(s){\\block(BookBody){A paragraph.}}\n";
+        const bool display = recipe == 3, narrow = recipe == 2, long_language = recipe == 0;
+        const litryn_publishing_style_values values = {
+            .written = (1u << LITRYN_PUBLISHING_STYLE_VALUE_COUNT) - 1,
+            .size = points(display  ? 24
+                           : narrow ? 10
+                                    : 11),
+            .leading = points(display  ? 28
+                              : narrow ? 13
+                                       : 14),
+            .space_before = points(0),
+            .space_after = points(display ? 12 : 6),
+            .weight = display ? 700 : 400,
+            .keep_with_next = display ? 1 : 0,
+            .orphans = display ? 0 : 2,
+            .widows = display ? 0 : 2,
+            .language = (const unsigned char *)(long_language ? long_tag : "en-us"),
+            .language_length = long_language ? sizeof(long_tag) - 1 : 5};
+        const litryn_composition_field fields[] = {
+            LITRYN_COMPOSITION_ALIGNMENT,          LITRYN_COMPOSITION_HYPHENATION,
+            LITRYN_COMPOSITION_WORD_SPACING_MIN,   LITRYN_COMPOSITION_WORD_SPACING_MAX,
+            LITRYN_COMPOSITION_GLYPH_SCALING_MIN,  LITRYN_COMPOSITION_GLYPH_SCALING_MAX,
+            LITRYN_COMPOSITION_LETTER_SPACING_MIN, LITRYN_COMPOSITION_LETTER_SPACING_MAX,
+            LITRYN_COMPOSITION_PROTRUSION,         LITRYN_COMPOSITION_LINE_PENALTY,
+            LITRYN_COMPOSITION_AUTOMATIC_PENALTY};
+        const long amounts[] = {display ? 0 : 1,
+                                !display,
+                                75,
+                                narrow ? 175 : 150,
+                                display ? 1000000 : 990000,
+                                display ? 1000000 : 1010000,
+                                0,
+                                0,
+                                !display,
+                                10,
+                                display  ? 0
+                                : narrow ? 25
+                                         : 50};
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_STYLE_CREATE,
+                                   .compact_source = true,
+                                   .style_values = &values,
+                                   .composition_fields = fields,
+                                   .composition_values = amounts,
+                                   .composition_count = sizeof(fields) / sizeof(*fields)};
+        c.style = "BookBody";
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+        const size_t want = strlen(expected[recipe]);
+        bool found = false;
+        for (size_t at = 0; !found && at + want <= length; ++at)
+            found = !memcmp(bytes + at, expected[recipe], want);
+        if (!found)
+            fprintf(stderr, "style %u: %.*s\n", recipe, (int)length, (const char *)bytes);
+        CHECK(found);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        if (report.status != LITRYN_OK)
+            fprintf(stderr, "style %u: status %d outcome %d: %.*s\n", recipe, (int)report.status,
+                    (int)report.document.outcome, (int)report.document.runtime.diagnostic_length,
+                    report.document.diagnostic);
+        CHECK(report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS every new-style shortcut composes");
     return true;
 }
 

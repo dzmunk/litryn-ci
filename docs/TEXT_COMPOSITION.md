@@ -183,18 +183,8 @@ Selection…** (a `\style(Lead, base: Body, …)` taking them). Only changed opt
 comment in them, a library's or missing style refuses. **Type → New Style from Preset…** declares
 Book body (11/14pt, word spacing 75%–150%, hyphen penalty 50), Narrow column (10/13pt, 75%–175%,
 25), both justified, hyphenated, glyph scaling 99%–101% and protruded, or Display heading (24/28pt,
-start, unhyphenated, keep-with-next). The style writes only the values that change what it would have
-without them, read from the document's style (`\document`'s options, then the style its `style:`
-names) over the engine's defaults: under `\document(hyphenate: false)` Book body writes
-`hyphenate: true`, and under none it leaves hyphenation, its language, weight, upright and every
-other restated default out. A value one field resolves by another is compared as the style would
-resolve it with the preset's other values: an unwritten hyphen penalty follows the style's own
-alignment ([Scoring](#scoring)), so Book body's penalty is left out where it equals justified
-text's. Leading and space before and after are layout's, a heading's apart, so
-each is written unless the document's style gives the same length. Properties › Composition with
-nothing selected edits the document's defaults; a starting set there replaces `\document`'s own
-composition options and writes only the fields that differ from what `\document` then inherits
-(the style its `style:` names, else the engine's defaults).
+start, unhyphenated, keep-with-next). Properties › Composition with nothing selected edits the
+document's defaults.
 
 ### Scoring
 

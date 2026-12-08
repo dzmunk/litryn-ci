@@ -3495,9 +3495,7 @@ typedef struct litryn_publishing_frame_plan
     size_t count;
 } litryn_publishing_frame_plan;
 
-/* Create one canonical readable record and splice it into its story thread: its width and height,
- * its x and y where not zero, and its inset, gutter and columns where not 0in, 0in and 1 (all three
- * when a `for: \\frame` style may give a frame its own).
+/* Create one canonical readable record and splice it into its story thread.
  * Existing record formatting/comments and Content remain exact. Duplication uses
  * the same operation with explicit copied properties and a new ID. Delete removes
  * only the selected record (including its own comments), necessary punctuation
@@ -3525,9 +3523,8 @@ litryn_result litryn_publishing_create_frame_auto(const litryn_publishing *, con
                                                   const litryn_publishing_frame_create *, char *,
                                                   size_t, litryn_publishing_frame_plan *,
                                                   bool compact);
-/* Explicitly add a page with no id on the reference page's paper and bleed, written only where
- * they are not what a page takes (the document's paper, else A4, and the document's bleed), with
- * its decorations as written. Local overrides and objects are not duplicated. */
+/* Explicitly add a page using a source page's exact paper/parent settings.
+ * Local overrides and objects are not duplicated. New native page name is stable. */
 litryn_result litryn_publishing_create_page(const litryn_publishing *, const litryn_source *,
                                             litryn_source_id, litryn_u64 revision,
                                             const char *reference, char *, size_t,
@@ -3591,9 +3588,7 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *, const 
  * none, or a format such as `Chapter {n}`), 1 `reset-at:` (`none`, or `1` to `6` for
  * `\heading(level: k)`), 2 `mark-style:` (a declared style's name; notes only), 3 `label-style:` (a
  * declared style's name). An empty value removes the option and declares nothing; an unchanged
- * value is no edit; a value the elements take without the option (from another `for:` style, else
- * the kind's own: none for headings and equations, arabic for the rest) writes nothing and removes
- * the style's own. */
+ * value is no edit. */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *, const litryn_source *,
                                               litryn_source_id, litryn_u64 revision,
                                               unsigned command, unsigned level, const char *kind,
@@ -3682,8 +3677,7 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *, const li
  * colour's name or a built-in other than `paper`, LANGUAGE §5) or its slug (8 `slug`, decimal
  * inches written `0.5in` on every edge, LANGUAGE §7) into \\document, adding the field, or a
  * \\document, when absent. An unchanged value is no edit; an empty profile or grid refuses
- * (remove it in Source); an empty identity field (keywords of commas and spaces alone), paper or
- * slug removes the option. Field 9 declares `value`, a
+ * (remove it in Source); an empty paper or slug removes the option. Field 9 declares `value`, a
  * `\\document(hyphenate-exceptions: …)` as litryn_exceptions_plan spells it (LANGUAGE §6), of any
  * length, where the source has no \\document; with one it refuses (that plan writes its parts). */
 litryn_result litryn_publishing_document_identity(const litryn_publishing *, const litryn_source *,
@@ -3719,10 +3713,10 @@ typedef struct litryn_publishing_extend_plan
 } litryn_publishing_extend_plan;
 
 /* Continue the finite thread ending in `tail` over `count` new explicit pages: each
- * \page copies the paper and bleed of the tail's page where they are not the document's and is
- * inserted directly after it, each \frame copies the tail's box (x and y where not zero) and, as
- * written, its own inset, gutter, columns, column balance, fill, stroke, corner, overprint, column
- * rule and style (a comment in one refuses), and next links chain tail -> first -> ... -> last.
+ * \page copies the paper of the tail's page and is inserted directly after it, each
+ * \frame copies the tail's box and, as written, its own fill, stroke, corner, overprint,
+ * column rule and style (a comment in one refuses), and next links chain tail -> first -> ... ->
+ * last.
  * IDs are the first free page<N> and frame<N>. Nothing else is rewritten or removed.
  * A tail on a generated page, a story with a flow, and a page, frame or story ceiling
  * refuse. One complete plan; failure leaves *out unchanged. Edits borrow plan bytes. */

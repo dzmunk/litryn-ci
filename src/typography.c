@@ -4253,9 +4253,7 @@ static litryn_result collect_contents(builder *b, litryn_authored_handle node, s
             out->contents_of = LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
             static const char *const kind_key[] = {"kind", NULL};
             litryn_authored_handle kind[1];
-            shape selector = {.info = of,
-                              .body_entry = LITRYN_TYPOGRAPHY_NONE,
-                              .label_value = litryn_authored_handle_null()};
+            shape selector = {.info = of, .body_entry = LITRYN_TYPOGRAPHY_NONE};
             TRY(native_options(b, values[0], &selector, kind_key, kind, false));
             if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
             {
@@ -4433,7 +4431,6 @@ static litryn_result label_style(builder *b, litryn_authored_handle node,
     const char *id = "";
     TRY(counter_style(b, node, own, written, kind, true, &id));
     out->label_style = id;
-    out->label_value = written;
     return LITRYN_OK;
 }
 
@@ -5953,8 +5950,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
     shape own = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                  .body = litryn_authored_handle_null(),
                  .local_composition = litryn_authored_handle_null(),
-                 .own_style = litryn_authored_handle_null(),
-                 .label_value = litryn_authored_handle_null()};
+                 .own_style = litryn_authored_handle_null()};
     TRY(litryn_authored_result_node(b->request->authored, visual, &own.info));
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(b->request->authored, visual, &construct));
@@ -6238,8 +6234,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             shape inner = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                            .body = litryn_authored_handle_null(),
                            .local_composition = litryn_authored_handle_null(),
-                           .own_style = litryn_authored_handle_null(),
-                           .label_value = litryn_authored_handle_null()};
+                           .own_style = litryn_authored_handle_null()};
             TRY(litryn_authored_result_node(b->request->authored, image, &inner.info));
             TRY(native_options(b, image, &inner, file_keys, file, false));
             if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -8876,8 +8871,7 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
     *out = (shape){.body_entry = LITRYN_TYPOGRAPHY_NONE,
                    .body = litryn_authored_handle_null(),
                    .local_composition = litryn_authored_handle_null(),
-                   .own_style = litryn_authored_handle_null(),
-                   .label_value = litryn_authored_handle_null()};
+                   .own_style = litryn_authored_handle_null()};
     litryn_vector_clear(&b->candidates);
     TRY(litryn_authored_result_node(b->request->authored, node, &out->info));
     ++b->resolution.work.nodes;
@@ -11237,11 +11231,7 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
          * properties over it, which its generated label takes, as a drop cap's letters take
          * theirs. */
         litryn_vector_clear(&b->candidates);
-        /* An unknown style is reported at the value naming it, where the element writes one. */
-        TRY(collect_named_id(
-            b, out_shape->label_style,
-            litryn_authored_handle_is_valid(out_shape->label_value) ? out_shape->label_value : node,
-            NULL));
+        TRY(collect_named_id(b, out_shape->label_style, node, NULL));
         if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
         {
             return LITRYN_OK;
@@ -11326,8 +11316,7 @@ static litryn_result text_style_scope(builder *b, litryn_authored_handle style, 
     shape scope = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                    .body = litryn_authored_handle_null(),
                    .local_composition = litryn_authored_handle_null(),
-                   .own_style = litryn_authored_handle_null(),
-                   .label_value = litryn_authored_handle_null()};
+                   .own_style = litryn_authored_handle_null()};
     litryn_vector_clear(&b->candidates);
     TRY(litryn_authored_result_node(b->request->authored, style, &scope.info));
     ++b->resolution.work.nodes;

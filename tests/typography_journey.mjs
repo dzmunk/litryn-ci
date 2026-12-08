@@ -124,8 +124,7 @@ export async function typographyJourney(engine, source) {
         restored.settings?.hyphenation && restored.settings.scopes[1] === 3,
         'Reset restores inheritance',
     );
-    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited,
-    // the engine's: the preset left out the 0% its document already has.
+    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited.
     await mutate({
         kind: 'paragraph-composition',
         target,
@@ -140,7 +139,7 @@ export async function typographyJourney(engine, source) {
         spaced.settings?.letterSpacing.min === '-0.4%' &&
             spaced.settings.letterSpacing.max === '0%' &&
             spaced.settings.scopes[11] === 4 &&
-            spaced.settings.scopes[13] === 0,
+            spaced.settings.scopes[13] === 3,
         'Local letter spacing minimum reaches paragraph',
     );
     // A local desired value, between the style's min and max: every line of the paragraph is
@@ -186,7 +185,7 @@ export async function typographyJourney(engine, source) {
     };
 }
 export const typographySource = storySource(
-    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify,hyphenate:false)
+    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify)
 \document(style:basic)
 `,
     `First paragraph has enough ordinary words to demonstrate a declared style and its explicit local override. The same native owner chooses every line.

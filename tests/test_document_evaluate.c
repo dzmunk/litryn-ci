@@ -3987,32 +3987,6 @@ static bool quote_blocks(void)
     return true;
 }
 
-/* A `label-style:` naming no style is a problem at that name where the element writes it (a
- * caption's on its figure), not at the whole element. */
-static bool unknown_label_style_at_its_name(void)
-{
-    static const char figure[] = "\\paginate(s){\\figure(label-style: missing){"
-                                 "\\rectangle(width: 1in, height: 1in)\\caption{Ford.}}}\n";
-    static const char *const sources[] = {
-        "\\paginate(s){\\heading(numbering: arabic, label-style: missing){Tides}}\n",
-        figure,
-        "\\paginate(s){\\list(kind: numbered, label-style: missing){\\item{One}}}\n",
-    };
-    for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); ++i)
-    {
-        fixture f;
-        litryn_publishing_report graph = {0};
-        litryn_document_report report;
-        CHECK(story_report(&f, sources[i], &graph, &report));
-        CHECK(problem_at(&report, (size_t)(strstr(sources[i], "missing") - sources[i])));
-        litryn_document_destroy(report.result);
-        litryn_publishing_destroy(graph.result);
-        destroy(&f);
-    }
-    puts("PASS an unknown label style written on an element is a problem at its name");
-    return true;
-}
-
 /* `label-style:` (LANGUAGE §8): a numbered element's label takes that style's text properties
  * over its own text's, written on the element or set by its kind's `for:` style; its text, and a
  * note's mark in the text (`mark-style:`'s), do not. */
@@ -5798,9 +5772,8 @@ int main(int argc, char **argv)
         !construction_axes() || !failures() || !located_refusals() || !table_refusals() ||
         !short_formats() || !for_styles() || !own_styles() || !many_for_styles() || !text_lines() ||
         !text_strokes() || !space_kinds() || !call_kinds() || !needs_trust() || !quote_blocks() ||
-        !endnote_collection() || !label_styles() || !unknown_label_style_at_its_name() ||
-        !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
-        !generated_pictures())
+        !endnote_collection() || !label_styles() || !indent_cascade() || !paragraph_boxes() ||
+        !input_kinds() || !shared_contexts() || !generated_pictures())
         return 1;
     puts("PASS explicit source document evaluation");
     return 0;

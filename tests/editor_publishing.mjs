@@ -1246,6 +1246,67 @@ await control('a press on a handle standing without a current graph waits for it
     assert.equal(reports.length, said, 'no message for a tool the person chose');
     owner.sync(null);
 });
+await control('a press taken late leaves the keyboard where the person moved it', async () => {
+    const page = new SvgElement('svg'),
+        listening = new Set(),
+        outside = {
+            defaultView: null,
+            addEventListener: (type, fn) => type === 'focusin' && listening.add(fn),
+            removeEventListener: (type, fn) => type === 'focusin' && listening.delete(fn),
+        },
+        doc = {
+            querySelectorAll: () => [page],
+            createElementNS: (_, name) =>
+                Object.assign(new SvgElement(name), { ownerDocument: outside }),
+        };
+    const at = (revision) => ({
+        key: `late:${revision}`,
+        document: 'p',
+        revision,
+        root: doc,
+        graph: {
+            bindings: [],
+            values: [],
+            fonts: [],
+            graphics: [],
+            images: [],
+            pages: [{ id: 'p' }],
+            frames: [canvasFrame],
+        },
+    });
+    const selected = [];
+    let live = at('1');
+    const owner = createCanvasOverlay({
+        context: () => live,
+        select: (f) => selected.push(f.id),
+        report() {},
+        change: async () => {},
+    });
+    const settled = () => new Promise((done) => setTimeout(done, 0));
+    const focused = [];
+    const press = async (revision, focusMoves) => {
+        owner.sync(live);
+        live = null;
+        owner.sync(null, true);
+        page.children[0].event('pointerdown', { pointerId: 1 });
+        page.children[0].event('pointerup', { pointerId: 1 });
+        assert.equal(listening.size, 1, 'the waiting press watches the focus');
+        // The person focuses a control outside the page (a Properties field) meanwhile.
+        if (focusMoves) for (const fn of listening) fn({ target: {} });
+        live = at(revision);
+        owner.sync(live);
+        page.children[0].focus = () => focused.push(revision);
+        await settled();
+        assert.equal(listening.size, 0, 'the taken press stops watching');
+    };
+    await press('2', false);
+    assert.deepEqual(selected, ['f']);
+    assert.deepEqual(focused, ['2'], 'taken with no focus moved, it takes the keyboard');
+    await press('3', true);
+    assert.deepEqual(selected, ['f', 'f'], 'taken after focus moved, it still selects');
+    assert.deepEqual(focused, ['2'], 'and leaves the keyboard where the person put it');
+    owner.sync(null);
+});
 await control('same-publication graph refresh replaces gesture evidence', () => {
     const page = new SvgElement('svg'),
         doc = {

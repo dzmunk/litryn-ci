@@ -919,11 +919,6 @@ bool litryn_live_release_maths(const litryn_live_session *s)
     return s && s->policy.native && s->policy.native->math_font.length;
 }
 
-const litryn_typography_baseline *litryn_live_baseline(const litryn_live_session *s)
-{
-    return &s->policy.document.baseline;
-}
-
 litryn_result litryn_live_publishing(litryn_live_session *s, litryn_source_id id,
                                      litryn_publishing_report *out)
 {
