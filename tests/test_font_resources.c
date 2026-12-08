@@ -12,7 +12,9 @@ static bool ownership(void)
     CHECK(litryn_font_resources_create(test_allocator_make(&a), UINT64_MAX, faces, 2, limits, &r) ==
           LITRYN_OK);
     size_t attempts = a.attempts;
-    const size_t storage = test_allocator_live_bytes(&a);
+    size_t storage = 0;
+    for (size_t i = 0; i < a.live_count; ++i)
+        storage += a.live[i].size;
     litryn_font_resource got;
     CHECK(litryn_font_resources_get(r, UINT64_MAX, 2, &got) == LITRYN_OK && got.face_index == 1 &&
           got.units_per_em == 2048 && got.length == 2 && got.bytes[1] == 3);

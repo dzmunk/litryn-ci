@@ -15,24 +15,6 @@ import path from 'node:path';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const litryn = path.resolve(process.argv[2]);
-// At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") these
-// compiles are left out: the others reach every line and branch of src/ and cli/ they do.
-const left = new Set(
-    process.env.LITRYN_TEST_SIZE === 'reduced'
-        ? [
-              'last page',
-              'every fourth page',
-              'shaped last page',
-              'two pages, four paragraphs',
-              'two pages, eight paragraphs',
-              'two pages, eight paragraphs, both sides',
-              'two pages, eight paragraphs, footnotes',
-              'every fourth page, both sides',
-              'objects, every fourth page',
-              'every fourth page, line by line',
-          ]
-        : [],
-);
 const directory = temporaryDirectory('litryn-wrap-capacity-');
 const paragraph = (
     'The harbour is sheltered by two breakwaters, the north one running out from the ' +
@@ -106,7 +88,6 @@ try {
             maxBuffer: 1 << 26,
         }).stdout;
     for (const [name, wrapped] of cases) {
-        if (left.has(name)) continue;
         const stem = name.replaceAll(' ', '-');
         const file = path.join(directory, `${stem}.litryn`);
         const pdf = path.join(directory, `${stem}.pdf`);
@@ -143,7 +124,6 @@ try {
             ['shaped last page', shaped, pages],
             ['page in an ellipse', page, 1],
         ]) {
-            if (left.has(name)) continue;
             const file = path.join(directory, `${name.replaceAll(' ', '-')}.litryn`);
             await fs.writeFile(file, text);
             const began = performance.now();
@@ -202,7 +182,6 @@ try {
             ['a paragraph in an ellipse', ellipse, 1],
             ['Text wrap example', await fs.readFile('examples/text-wrap.litryn', 'utf8'), 5],
         ]) {
-            if (left.has(name)) continue;
             const file = path.join(directory, `${name.replace(/[^a-z]+/gi, '-')}.litryn`);
             await fs.writeFile(file, text);
             const began = performance.now();
@@ -318,7 +297,6 @@ try {
             ['objects, every fourth page, line by line', line(objects(story(fourth)))],
             ['every fourth page, line by line', line(story(fourth))],
         ]) {
-            if (left.has(name)) continue;
             assert.notEqual(text, story(fourth), name);
             const file = path.join(directory, `${name.replace(/[^a-z]+/gi, '-')}.litryn`);
             await fs.writeFile(file, text);

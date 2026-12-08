@@ -422,12 +422,11 @@ textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 Preedit is transient and never mutates source; neither the field's text nor a composition end grants
 commitment. Composition captures one publication-bound selection or, begun while an edit lands or
 spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
-unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
-in its frame: the composition goes on, unless the map refuses that frame. Source composition while
-an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
-Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
-IME behaviour: desktop IME tests need fresh operator consent, and no ordinary test or launch tool
-changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
+unsupported sequences refuse. Source composition while an acknowledgement is awaited is deferred
+visibly; preedit cannot attach to a superseded projection. Platform input is positioned by native
+caret geometry. Simulated composition is not proof of desktop IME behaviour: desktop IME tests need
+fresh operator consent, and no ordinary test or launch tool changes keyboard or IBus state
+([VALIDATION](VALIDATION.md)).
 
 ### Selection by unit
 
@@ -861,7 +860,10 @@ refuses a stale identity. An outcome stays until its owner's next attempt; queri
 `feedback` writer. A field's commit is a command owned by the field. A disabled control's key still
 runs the command, which refuses with the reason. Undo and Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) wait
 as [the host's state](#the-hosts-state) says (`apps/editor/src/commands/settle.ts`); the adopted
-`postSelection` is revealed in Source (a `focus-source` event).
+`postSelection` is selected and revealed in Source and the publication's relocation places the
+page's caret, and the keyboard stays where the press was: a press on the page while it holds a
+caret leaves it on the page; a press in Source, or on a page holding no caret, puts it in Source (a
+`focus-source` event) ([EDITING](EDITING.md#undo-and-redo)).
 
 ### Commands at the caret
 

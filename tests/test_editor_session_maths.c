@@ -966,6 +966,20 @@ static bool broken_maths_start_stop(void)
         }
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
+        /* Undo leaves the caret where the typing began, before the formula (EDITING "Undo and
+         * Redo"): no side of the formula's inside is a stop it could take. */
+        {
+            litryn_live_edit_target left;
+            litryn_live_snapshot snap;
+            litryn_native_edit_view view;
+            litryn_native_edit_stop stop;
+            CHECK(relocated_caret(session, &left) &&
+                  litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                  litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK &&
+                  litryn_native_edit_stop_get(snap.interaction, view.identity, left.anchor,
+                                              &stop) == LITRYN_OK &&
+                  stop.logical == start);
+        }
         bool committed = false;
         CHECK(caret_delete(session, start, false, 0, true, sequence++, &committed) && committed);
         /* The space beside it goes with it, as Backspace after it takes one. */
@@ -1081,10 +1095,10 @@ static bool justified_maths_editing(void)
  * meets its last search after it, as one of text alone (PARAGRAPH_OPTIMIZATION "Resumed search"):
  * typing after them, before them and in a word between them, and changing the object's width (its
  * artwork's, outside the paragraph), the maths and the tab's stops, compose as a cold session does,
- * with the kept search verified (`verify`: every state equal to a search from the paragraph's
- * start); unverified, typing at the paragraph's end and start scores under 60% of the edges the
- * opening's search scored. The two take about the same time: as two cases, shards take one each. */
-static bool boxes_resume_search(bool verify)
+ * with the kept search verified (every state equal to a search from the paragraph's start);
+ * unverified, typing at the paragraph's end and start scores under 60% of the edges the opening's
+ * search scored. */
+static bool boxes_resume_search(void)
 {
     static const char *const words[] = {"harbour",        "nets",  "at",    "quiet",
                                         "responsibility", "gulls", "a",     "of",
@@ -1128,62 +1142,60 @@ static bool boxes_resume_search(bool verify)
                  {"c^2\\)", 1, "3"},
                  {"1in]", 1, "2"}};
 
-    size_t edges[sizeof(edits) / sizeof(*edits) + 1] = {0};
-    session_native.verify_pages = verify;
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
-    litryn_live_policy policy = session_policy();
-    policy.editable = true;
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2170 + verify,
-                                                  &policy, source, n, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
-          equals_cold(session, &report));
-    edges[0] = report.optimizer_edges;
-    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    size_t edges[2][sizeof(edits) / sizeof(*edits) + 1] = {{0}};
+    for (unsigned verify = 0; verify < 2; ++verify)
     {
-        size_t length = 0;
-        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        const char *found = strstr(bytes, edits[e].anchor);
-        CHECK(found);
-        const size_t at = (size_t)(found - bytes) + (edits[e].anchor[0] == '{');
-        const litryn_editor_source_change change = {at, at + edits[e].remove, edits[e].text,
-                                                    strlen(edits[e].text)};
-        litryn_editor_command c = {.sequence = e + 1,
-                                   .revision = litryn_editor_session_state(session).revision,
-                                   .kind = LITRYN_EDITOR_SOURCE_EDIT,
-                                   .changes = &change,
-                                   .count = 1};
-        litryn_editor_receipt receipt;
-        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK && receipt.update.committed);
+        session_native.verify_pages = verify != 0;
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2170 + verify,
+                                                      &policy, source, n, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
               equals_cold(session, &report));
-        edges[e + 1] = report.optimizer_edges;
+        edges[verify][0] = report.optimizer_edges;
+        for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+        {
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[e].anchor);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes) + (edits[e].anchor[0] == '{');
+            const litryn_editor_source_change change = {at, at + edits[e].remove, edits[e].text,
+                                                        strlen(edits[e].text)};
+            litryn_editor_command c = {.sequence = e + 1,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                       .changes = &change,
+                                       .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
+                  equals_cold(session, &report));
+            edges[verify][e + 1] = report.optimizer_edges;
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
     }
-    litryn_editor_session_destroy(session);
-    CHECK(!memory.live_count && !memory.metadata_error);
     session_native = saved;
     litryn_vector_destroy(&stix);
-    if (verify)
-    {
-        puts("PASS a paragraph with an inline object, maths and a tab resumes its search after "
-             "edits, every kept state verified, equal to cold");
-        return true;
-    }
     /* The first edit after the opening searches the paragraph whole (the opening's last search
      * replayed its sizing's plans); typing at the end and at the start then resumes, and a word
      * before the maths and the tab resumes the window search each failing tolerance pass ends
      * in, its attempt with retirement searching to the tab's line again. */
-    CHECK(5 * edges[2] < 3 * edges[0] && 5 * edges[3] < 3 * edges[0] && edges[4] < edges[0]);
+    CHECK(5 * edges[0][2] < 3 * edges[0][0] && 5 * edges[0][3] < 3 * edges[0][0] &&
+          edges[0][4] < edges[0][0]);
     printf("PASS a paragraph with an inline object, maths and a tab resumes its search after "
-           "edits, equal to cold: %zu, %zu and %zu edges of %zu\n",
-           edges[2], edges[3], edges[4], edges[0]);
+           "edits, verified equal to cold: %zu, %zu and %zu edges of %zu\n",
+           edges[0][2], edges[0][3], edges[0][4], edges[0][0]);
     return true;
 }
 
@@ -1748,8 +1760,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(broken_maths_start_stop());
     SESSION_CASE(maths_face_on_first_use());
     SESSION_CASE(justified_maths_editing());
-    SESSION_CASE(boxes_resume_search(false));
-    SESSION_CASE(boxes_resume_search(true));
+    SESSION_CASE(boxes_resume_search());
     SESSION_CASE(maths_beside_wraps_and_columns());
     SESSION_CASE(objects_beside_wrap_follow_edits());
     SESSION_CASE(maths_editing());
@@ -1767,8 +1778,8 @@ int main(int argc, char **argv)
     {
         return maths_editing() && broken_maths_editing() && broken_maths_start_stop() &&
                        maths_face_on_first_use() && justified_maths_editing() &&
-                       boxes_resume_search(false) && boxes_resume_search(true) &&
-                       maths_beside_wraps_and_columns() && objects_beside_wrap_follow_edits()
+                       boxes_resume_search() && maths_beside_wraps_and_columns() &&
+                       objects_beside_wrap_follow_edits()
                    ? 0
                    : 1;
     }
