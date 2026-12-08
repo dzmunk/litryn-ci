@@ -86,6 +86,7 @@ class ValidationTests(unittest.TestCase):
                 "multilingual",
                 "thai",
                 "release_gone",
+                "release_update",
             ):
                 self.assertEqual(
                     [

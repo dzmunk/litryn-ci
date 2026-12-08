@@ -386,6 +386,7 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 | Browser-owned Wasm caret | broken | [EDITOR_APP](EDITOR_APP.md) "Browser-owned execution" | Field Notes after idle misses the 100 ms caret target; whole-story layout alone takes about a frame in Wasm |
 | Browser app load | works | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Load on a slow link" | Content-named Brotli and gzip files, a service worker holding one release for repeat and offline starts, the maths face and catalogue families on first use; Firefox compiles the engine on every visit; Lua and the image codecs stay in the engine |
 | Releases stay reachable | works | [EDITOR_APP](EDITOR_APP.md) "Serving the browser app" | the prototype server prunes by count, not by the release lists |
+| One reload after a deploy | works (gate pending) | [EDITOR_APP](EDITOR_APP.md) "Serving the browser app" | the only page open says *Updating Litryn…* until the new release is held, then starts it; with other pages open the held release starts |
 | Burst and Undo drain | partial | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | burst drain missed on Wasm Chrome; acknowledgement missed on the report and long paragraph in Firefox |
 | Reflowing keystroke, 50 pages | broken | [PUBLISHING](PUBLISHING.md#proportionate-updates) | every later page is rebuilt, sent and staged, so the caret misses its target |
 | Typing feel (key to caret) | partial | [EDITOR_APP](EDITOR_APP.md#the-caret), [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Measured limits" | held keys miss the per-key target on every lane, by far at 100 pages; no key lost, no backward or hidden caret frame |
@@ -439,7 +440,7 @@ The decided simplifications, and the behaviour that fixes established and a user
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Object coordinates | works | [LANGUAGE](LANGUAGE.md) §12 "Defaults and conflicts" | none; a frame past its bleed warns that its text is trimmed (4003) |
-| Refusals name their value | works | [LANGUAGE](LANGUAGE.md) §12 "Errors and warnings" | a wrong kind, sign or range 3035, an em or percentage with nothing to resolve it 3034, options leaving an object no box 3369 (`object`); each says what its option takes |
+| Refusals name their value | works (gate pending) | [LANGUAGE](LANGUAGE.md) §12 "Errors and warnings" | a wrong kind, sign or range 3035, an em or percentage with nothing to resolve it 3034, options leaving an object no box 3369 (`object`); each says what its option takes, the editor's Problems row as `litryn compile` says it, from the worker |
 | Worker launch | works | [EDITOR_GUIDE](EDITOR_GUIDE.md) | `litryn_editor_worker FAMILY REGULAR BOLD ITALIC BOLD_ITALIC [MATHS]` takes no option (exit 2); trust stays each document's; none |
 | Typed composition and style records | works | [EDITOR_APP](EDITOR_APP.md) | numeric recipes are off the wire: `composition-record` and `style-create` take typed values; none |
 | One paragraph objective | works | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Overflow-first selection" | every paragraph composes fit-first, the optimizer's one ranking; none |
