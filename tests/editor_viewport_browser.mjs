@@ -203,12 +203,14 @@ try {
         check(await visible(), 'Fresh caret stays visible after typing reflows across lines/pages');
         const beforeArrow = app.snapshot();
         await b.evaluate(
-            `(()=>{const doc=document.querySelector(${jsHook('preview.frame')}).contentDocument;window.__fragments=0;window.__restoreFragment=()=>{doc.createDocumentFragment=original;};const original=doc.createDocumentFragment;doc.createDocumentFragment=function(){window.__fragments++;return original.call(this);};})()`,
+            `(()=>{const doc=document.querySelector(${jsHook('preview.frame')}).contentDocument;window.__fragments=[];window.__restoreFragment=()=>{doc.createDocumentFragment=original;};const original=doc.createDocumentFragment;doc.createDocumentFragment=function(){window.__fragments.push(String(Error().stack).split('\\n').slice(1,8).join(' < '));return original.call(this);};})()`,
         );
         await b.key('ArrowLeft');
+        // Each page staged, with the code that staged it: what a failure reports.
+        const staged = await b.evaluate('window.__fragments');
         check(
-            (await b.evaluate('window.__fragments')) === 1,
-            'A caret move stages one page, not every document page',
+            staged.length === 1,
+            `A caret move stages one page, not every document page: ${staged.length} staged, by ${JSON.stringify(staged)}`,
         );
         await b.evaluate('window.__restoreFragment()');
         check(

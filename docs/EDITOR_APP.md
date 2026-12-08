@@ -422,11 +422,12 @@ textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 Preedit is transient and never mutates source; neither the field's text nor a composition end grants
 commitment. Composition captures one publication-bound selection or, begun while an edit lands or
 spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
-unsupported sequences refuse. Source composition while an acknowledgement is awaited is deferred
-visibly; preedit cannot attach to a superseded projection. Platform input is positioned by native
-caret geometry. Simulated composition is not proof of desktop IME behaviour: desktop IME tests need
-fresh operator consent, and no ordinary test or launch tool changes keyboard or IBus state
-([VALIDATION](VALIDATION.md)).
+unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
+in its frame: the composition goes on, unless the map refuses that frame. Source composition while
+an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
+Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
+IME behaviour: desktop IME tests need fresh operator consent, and no ordinary test or launch tool
+changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
 
 ### Selection by unit
 

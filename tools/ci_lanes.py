@@ -195,6 +195,7 @@ def journey_runs(lanes: list[str], route: str | None, worker: str) -> list[dict]
 def journey_once(run: dict, worker: str, logs: Path, attempt: str, timeout: int) -> dict:
     stem = f"{run['name']}-{run['browser'].removeprefix('google-')}"
     stem += "-wasm" if run["route"] == "wasm" else ""
+    stem += f"-{run['copy']}" if "copy" in run else ""
     log = logs / f"{stem}{attempt}.log"
     output = logs / f"{stem}{attempt}.out"
     argv = subprocess.run(
@@ -251,7 +252,12 @@ def journeys(args: argparse.Namespace) -> int:
     if not runs:
         print("FAILED: the journey list holds no run for this lane")
         return 1
-    keys = {f"{r['name']} {r['browser']} {r['route']}": r for r in runs}
+    witness = ROOT / "tests" / "ci_witness.txt"
+    if witness.is_file():
+        wanted = [line.split() for line in witness.read_text().splitlines() if line.strip()]
+        listed = {(r["name"], r["browser"]): r for r in runs}
+        runs = [dict(listed[(n, b)], copy=k) for n, b, c in wanted for k in range(int(c))]
+    keys = {f"{r['name']} {r['browser']} {r['route']} {r.get('copy', '')}": r for r in runs}
     parts = balance({k: r["seconds"] for k, r in keys.items()}, args.shards)
     mine = [keys[k] for k in parts[args.index - 1]]
     logs = Path(args.logs)

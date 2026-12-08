@@ -1720,12 +1720,12 @@ const litrynBuildPreview = async (
                 }),
             );
             if (markRequest) drawMarks();
+            // The caret or range is painted in its frame now, and stays the same selection: a
+            // word the keyboard is composing at it goes on (its input holds while the selection
+            // does).
             if (nativeSelection && !editController)
                 try {
-                    nativeSelection = geometry.editRange(
-                        nativeSelection.anchor,
-                        nativeSelection.focus,
-                    );
+                    geometry.editRange(nativeSelection.anchor, nativeSelection.focus);
                 } catch {
                     const focus = nativeSelection.focus;
                     editClear();
