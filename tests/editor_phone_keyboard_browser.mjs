@@ -1,14 +1,15 @@
-// A phone's keyboard (EDITOR_APP "The field's text"): it composes a word, ends it with a
-// space, corrects it, and deletes with Backspace, in whatever order its events come, and typing
-// goes on after each. In Chrome the page is a touch phone's and every key is an Android
-// keyboard's (keydown `Unidentified`/229, then its text or composition): a word committed with its
-// space in one key; a space key pressed inside a composition, the word then sent again whole
-// (Samsung Keyboard's order); an autocorrection on space; a space with no composition; Backspace
-// once and three times after a space; a correction of the word before the caret through the
-// field (the keyboard composing it again); a deletion the keyboard makes in the field itself; and
-// a tap that empties the field. The field holds exactly the text typed at the caret since it was
-// placed, so the keyboard's idea of the text before the caret is the page's. In Firefox, a word,
-// a space and Backspace once and three times with keys, typing going on after each.
+// A phone's keyboard (EDITOR_APP "The field's text"): it composes a word, ends it with a space,
+// corrects it, and deletes with Backspace, in whatever order its events come, and typing goes on
+// after each. In Chrome the page is a touch phone's and every key is an Android keyboard's (keydown
+// `Unidentified`/229, then its text or composition): a word committed with its space in one key,
+// the page's frame map arriving while it is composed; a space key pressed inside a composition, the
+// word then sent again whole (Samsung Keyboard's order); an autocorrection on space; a space with
+// no composition; Backspace once and three times after a space; a correction of the word before the
+// caret through the field (the keyboard composing it again); a deletion the keyboard makes in the
+// field itself; and a tap that empties the field. The field holds exactly the text typed at the
+// caret since it was placed, so the keyboard's idea of the text before the caret is the page's. In
+// Firefox, a word, a space and Backspace once and three times with keys, typing going on after
+// each.
 // argv: worker, browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -105,7 +106,16 @@ try {
                 `(()=>{const w=document.querySelector(${frame}).contentWindow,s=w.document.activeElement;return{text:s.editContext?s.editContext.text:null,input:w.litrynPreview.observe().input}})()`,
             );
         const shows = async (expected, held) => {
-            await b.wait(async () => (await line()) === expected);
+            await b
+                .wait(async () => (await line()) === expected)
+                .catch(async (error) => {
+                    const now = await line().catch((e) => String(e));
+                    const seen = await field().catch((e) => String(e));
+                    throw Error(
+                        `${stage}: the line reads ${JSON.stringify(now)}, expected ${JSON.stringify(expected)}; the field ${JSON.stringify(seen)}`,
+                        { cause: error },
+                    );
+                });
             await ready();
             const seen = await field();
             if (held !== undefined && seen.text !== null)
@@ -168,7 +178,14 @@ try {
             await shows('Start .', ' ');
 
             stage = 'a word committed with its space in one key';
-            await spell('Hello');
+            await spell('Hel');
+            // The page's frame map, which follows the page's graph read after the page shows,
+            // arriving while a word is composed: the composition goes on at the same caret.
+            await b.evaluate(
+                `(()=>{const p=document.querySelector(${frame}).contentWindow.litrynPreview;p.setFrameMap(p.publication,[],()=>{})})()`,
+            );
+            await compose('Hell');
+            await compose('Hello');
             await key229(insert('Hello', ' '));
             await shows('Start Hello .', ' Hello ');
 

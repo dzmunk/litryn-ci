@@ -261,3 +261,25 @@ test('a library’s style is shown read-only; closing clears the style', async (
     assert.ok(dialog.root.open, 'opens again on another style');
     dialog.destroy();
 });
+
+test('reopened on another style before the last one’s reading arrives, it shows that style', async (root) => {
+    const { ui, read, writers } = setup('Quote');
+    const dialog = createEditStyle(ui);
+    root.append(dialog.root);
+    read();
+    await settle();
+    const chooser = dialog.root.querySelector<HTMLSelectElement>(
+        '[data-test="edit-style.style"] select',
+    )!;
+    assert.equal(chooser.value, 'Quote', 'the style shown');
+    // An edit lands: the style is read again at its revision, and the dialog closes first.
+    writers.session.set({ document: '1', revision: '5' });
+    writers.workspace.set({ editingStyle: '' });
+    await settle();
+    writers.workspace.set({ editingStyle: 'Body' });
+    await settle();
+    assert.ok(dialog.root.open, 'open');
+    assert.equal(chooser.value, 'Body', 'the style chosen, before its reading');
+    assert.equal((dialog.root as HTMLElement).dataset.revision, '', 'nothing read for it yet');
+    dialog.destroy();
+});

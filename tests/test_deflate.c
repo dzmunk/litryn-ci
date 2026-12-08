@@ -570,7 +570,7 @@ static void failures(unsigned char *data, buffer *out)
             CHECK(litryn_deflate_create(test_allocator_make(&memory), (litryn_deflate_mode)mode,
                                         longest[k], &none) == LITRYN_OK);
             CHECK(memory.attempts == 2 && memory.live_count == 1 &&
-                  memory.live[0].size ==
+                  test_allocator_live_bytes(&memory) ==
                       litryn_deflate_bytes((litryn_deflate_mode)mode, longest[k]));
             litryn_deflate_destroy(none);
             CHECK(memory.live_count == 0 && !memory.metadata_error);
