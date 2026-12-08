@@ -880,16 +880,25 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
         }
     }
     /* An explicit placement replaces the start edge, in either direction, on every line but a
-     * justified one (`center-justify`'s last line). A line wider than its measure stays at that
-     * edge: nothing is pushed out of the region's start. */
+     * justified one (`center-justify`'s last line). A fitted line's edges hang as its aligned
+     * edges do, as TeX's margin kerns set them: an end-aligned line's end edge past its end, a
+     * centred line centred between its hangs. A line wider than its measure (its optical advance,
+     * when fitted) stays at that edge: nothing is pushed out of the region's start. */
     if (l->paragraph < b->placement_count && b->placements[l->paragraph] && !fitted->justified)
     {
+        const litryn_layout_unit left = fitted->optically_fitted ? m->left_protrusion : 0;
+        const litryn_layout_unit right = fitted->optically_fitted ? m->right_protrusion : 0;
         int64_t slack = 0;
         TRY(subtract(l->max_inline_advance, m->logical_final_advance, &slack));
+        TRY(add(slack, left, &slack));
+        TRY(add(slack, right, &slack));
         if (slack >= 0)
         {
             const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
-            origin = b->placements[l->paragraph] == 1 ? slack / 2 : rtl ? 0 : slack;
+            TRY(subtract(b->placements[l->paragraph] == 1 ? slack / 2
+                         : rtl                            ? 0
+                                                          : slack,
+                         left, &origin));
         }
     }
     *out = origin;
@@ -921,6 +930,8 @@ static litryn_result place_line(builder *b, size_t page, const litryn_pagination
                                       .optical_inline_advance = m->optical_advance,
                                       .left_protrusion = m->left_protrusion,
                                       .right_protrusion = m->right_protrusion,
+                                      .left_source = m->left_source,
+                                      .right_source = m->right_source,
                                       .cluster_count = l->visual_cluster_count};
     TRY(line_offset(b, ci_line, &out.inline_origin));
     TRY(add(out.inline_origin, left, &out.inline_origin));

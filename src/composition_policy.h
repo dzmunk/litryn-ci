@@ -51,6 +51,27 @@ litryn_result litryn_prose_tracking(void *, const litryn_tracking_policy_request
  * cap. User is a litryn_prose_letter_spacing. */
 litryn_result litryn_prose_desired(void *, const litryn_desired_request *,
                                    litryn_desired_spacing *);
+
+/* One face's own optical margin data (litryn_typesetting_face_margins_fn), borrowed. */
+typedef struct litryn_prose_face_margins
+{
+    litryn_typesetting_face face;
+    const litryn_typesetting_margin_glyph *glyphs;
+    size_t count;
+} litryn_prose_face_margins;
+
+/* What a protruded paragraph's edges hang by (TEXT_COMPOSITION "Optical margin alignment"): each
+ * edge by its face's own margin data for its outermost glyph on that side where the face lists
+ * it, otherwise by microtype's default amounts. `faces` lists only faces with margin data, in
+ * ascending value order; NULL spec is the defaults': not justified, each line at its start. */
+typedef struct litryn_prose_margins
+{
+    const litryn_composition_spec *spec;
+    const litryn_prose_face_margins *faces;
+    size_t face_count;
+} litryn_prose_margins;
+
+/* User is a litryn_prose_margins, or NULL for microtype's amounts alone. */
 litryn_result litryn_prose_fitting(void *, const litryn_optical_fitting_request *,
                                    litryn_optical_fitting_allowance *);
 litryn_result litryn_prose_protrusion(void *, const litryn_margin_protrusion_policy_request *,

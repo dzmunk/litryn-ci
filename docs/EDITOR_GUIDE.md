@@ -825,8 +825,11 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
 3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+   letters such as A, V and W past the margin, by the font's own amounts where it carries them.
+   Open **Optical edges**: in its drop-cap paragraph, the line beside the cap starts at the cap's
+   edge, its opening quotation mark not hanging toward it. Click in “Short final line.” and choose
+   **End** for **Properties › Paragraph › Alignment**: its closing quotation mark hangs past the
+   right margin; **Centre** hangs both marks, the line centred between them. Undo each change.
 
 Rules: [Justification](LANGUAGE.md#justification).
 

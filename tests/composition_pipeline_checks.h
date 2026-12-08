@@ -4264,6 +4264,7 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
                                             .provider_user = &liang},
               &hyphens) == LITRYN_OK &&
           hyphens.result);
+    litryn_prose_margins margins = {.spec = policy};
     const litryn_paragraph_optimizer_request request = {
         .hyphenation = hyphens.result,
         .linebreak = breaks.result,
@@ -4276,14 +4277,14 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
         .spacing_policy = litryn_prose_spacing,
         .spacing_user = (void *)policy,
         .fitting = policy->protrusion ? litryn_prose_fitting : NULL,
-        .fitting_user = (void *)policy,
+        .fitting_user = &margins,
         .scoring = {.line_penalty = 10}};
     const litryn_paragraph_interactive_options options = {
         .spacing_intrinsic = litryn_prose_spacing_intrinsic,
         .spacing_intrinsic_user = (void *)policy,
         .discretionary_intrinsic = litryn_prose_hyphen_intrinsic,
         .fitting_intrinsic = policy->protrusion ? litryn_prose_fitting_intrinsic : NULL,
-        .fitting_intrinsic_user = (void *)policy};
+        .fitting_intrinsic_user = &margins};
     litryn_paragraph_optimizer_report exact;
     litryn_paragraph_optimizer_report fast;
     CHECK(litryn_paragraph_optimizer_build(allocator, &request, &exact) == LITRYN_OK &&
@@ -4499,7 +4500,8 @@ static litryn_result probe_fitting(void *user, const litryn_fitting_intrinsic_re
         *out = (litryn_fitting_intrinsic_certificate){0};
         return LITRYN_OK;
     }
-    litryn_result status = litryn_prose_fitting_intrinsic((void *)probe->policy, q, out);
+    litryn_prose_margins margins = {.spec = probe->policy};
+    litryn_result status = litryn_prose_fitting_intrinsic(&margins, q, out);
     if (probe->mode == 3)
         ++out->allowance.left;
     return status;
@@ -4758,6 +4760,7 @@ static bool profiles_pipeline(bool automatic)
         policy.protrusion = (mask & 4) != 0;
         const bool scales = litryn_composition_scales_glyphs(&policy);
         const bool spaces_letters = litryn_composition_spaces_letters(&policy);
+        litryn_prose_margins margins = {.spec = &policy};
         const litryn_paragraph_optimizer_request request = {
             .hyphenation = hyphens.result,
             .linebreak = breaks.result,
@@ -4776,7 +4779,7 @@ static bool profiles_pipeline(bool automatic)
             .tracking_policy = spaces_letters ? litryn_prose_tracking : NULL,
             .tracking_user = &letters,
             .fitting = policy.protrusion ? litryn_prose_fitting : NULL,
-            .fitting_user = &policy,
+            .fitting_user = &margins,
             /* The document policy's scoring, as text_layout.c reads it. */
             .scoring = {.line_penalty = policy.scoring[0],
                         .authored_discretionary_penalty = policy.scoring[1],
@@ -4793,7 +4796,7 @@ static bool profiles_pipeline(bool automatic)
                 policy.justify ? litryn_prose_spacing_intrinsic : NULL,
             .reconstructed_spacing_intrinsic_user = &policy,
             .fitting_intrinsic = policy.protrusion ? litryn_prose_fitting_intrinsic : NULL,
-            .fitting_intrinsic_user = &policy,
+            .fitting_intrinsic_user = &margins,
             .expansion_intrinsic = scales ? litryn_prose_expansion_intrinsic : NULL,
             .expansion_intrinsic_user = &policy,
             .tracking_intrinsic = spaces_letters ? litryn_prose_tracking_intrinsic : NULL,

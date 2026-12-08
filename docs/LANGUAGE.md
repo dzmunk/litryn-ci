@@ -1262,7 +1262,9 @@ start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines))
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
 `protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
-into the margin by microtype's amounts, as InDesign's optical margin alignment does
+into the margin, as InDesign's optical margin alignment does: by the font's own amounts where it
+carries them (its OpenType `lfbd` and `rtbd`), otherwise by microtype's. A line set to its end hangs
+at its end, and a centred line at both edges, its optical width centred
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
 
 ##### Hyphenation
@@ -2816,7 +2818,7 @@ running head and `\ref(id, show: title)` set it again in their own size and `mat
 plain text (for bookmarks and search) is the notation. An equation in a note, a list item or a quote
 is a block there; a footnote's equations are numbered after its text's. In a PDF each maths is a
 `Formula` whose alternative text is its notation as written
-([OUTPUT](OUTPUT.md#pdf-fonts)).
+([OUTPUT](OUTPUT.md#pdf-text-layer)).
 
 #### Refusals
 
@@ -2923,7 +2925,7 @@ text after it is a paragraph of its own.
 
 **In its line** its width is its advance, never stretched, tracked or scaled; its bottom stands on
 the baseline and its line grows to hold it. Lines may break before and after it, by UAX #14's rule
-for U+FFFC, which stands for it in PDF text and copied text. It stands in any text (a
+for U+FFFC, which stands for it in the text layer and copied text. It stands in any text (a
 heading's or caption's title holding its words alone), painted in each copy of repeated text and
 turned with a turned cell. It takes no `align`, `span` or wrap.
 

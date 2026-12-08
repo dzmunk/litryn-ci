@@ -163,15 +163,17 @@ static bool composed_text_overprint(litryn_font_opentype *fonts)
     CHECK(litryn_native_scene_svg(scene, litryn_allocator_system(), svg_limits(), &svg, &work) ==
           LITRYN_OK);
     CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) == LITRYN_OK);
-    /* Lines `Black`, `Mag Cy`, `Kn Bo` and `Un`: each but the third shows in an overprinting
-     * state from its start, the third from `Bo`; `Kn `'s glyphs name K100 and knock out. */
-    CHECK(scene_occurrences(&pdf, "q\n/ov gs\nBT\n") == 4 &&
-          scene_occurrences(&pdf, "q\n/ov gs\nBT\n0 1 0 0 k\n") == 1 &&
-          scene_occurrences(&pdf, "]TJ\n1 0 0 0 k\n[") == 1 &&
-          scene_occurrences(&pdf, "q\nBT\n0 0 0 1 k\n") == 1 &&
-          scene_occurrences(&pdf, "q\n/ov gs\nBT\n0 0 0 1 k\n") == 2);
+    /* Lines `Black`, `Mag Cy`, `Kn Bo` and `Un`, spaces drawn: each but the third opens an
+     * overprinting state at its start, the third at `Bo`; `Kn `'s glyphs name K100. */
+    CHECK(scene_occurrences(&pdf, "q /ov gs\n") == 4 &&
+          scene_occurrences(&pdf, "q /ov gs\nq 0 1 0 0 k\n") == 1 &&
+          scene_occurrences(&pdf, "q 0 1 0 0 k\n") == 4 &&
+          scene_occurrences(&pdf, "q 1 0 0 0 k\n") == 2 &&
+          scene_occurrences(&pdf, "q 0 0 0 1 k\n") == 7 &&
+          scene_occurrences(&pdf, "/Artifact BMC\nq 0 0 0 1 k\n") == 1 &&
+          scene_occurrences(&pdf, "/Artifact BMC\nq /ov gs\nq 0 0 0 1 k\n") == 1);
     /* The underline knocks out: drawn after the line's state closes. */
-    CHECK(scene_occurrences(&pdf, "ET\nQ\nEMC\n/Artifact BMC\nq\n0 0 0 1 k\n") == 1);
+    CHECK(scene_occurrences(&pdf, " Do Q\nQ\nq\n0 0 0 1 k\n") == 1);
     /* Marked: `Mag Cy` and `Bo` and `Un`; K100 by name and knocked out: `Kn ` and the underline. */
     CHECK(scene_occurrences(&svg, " data-overprint=\"1\"") == 10 &&
           scene_occurrences(&svg, "fill=\"#000000\" data-ink=\"cmyk 0 0 0 1 black\"/>") == 4);
@@ -237,8 +239,8 @@ static bool scene_path_numbers(const char *d, double *out, size_t capacity, size
     return true;
 }
 
-/* `text-stroke` (LANGUAGE §5): each stroked glyph's outline stroked over its fill, in PDF by
- * render mode 2 and in SVG after its use, in page coordinates, so the pen is the page-space width
+/* `text-stroke` (LANGUAGE §5): each stroked glyph's outline stroked over its fill, in PDF after
+ * its form and in SVG after its use, in page coordinates, so the pen is the page-space width
  * whatever the glyph's horizontal scale: the oracle beside each SVG stroke is the glyph's own
  * outline (its definition) through its use's matrix, point for point. A paint left out is the
  * text's colour, a part merges with the stroke it overrides, `none` removes it, a space strokes
@@ -264,22 +266,20 @@ static bool composed_text_stroke(litryn_font_opentype *fonts)
     CHECK(litryn_native_scene_svg(scene, litryn_allocator_system(), svg_limits(), &svg, &work) ==
           LITRYN_OK);
     CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) == LITRYN_OK);
-    /* C and d in rust, F in rust 2pt wide (its join merged), G in black, H in the text's black:
-     * a stroking text object each. */
-    CHECK(scene_occurrences(&pdf, "\n2 Tr\n") == 4 &&
-          scene_occurrences(&pdf, ".013888889 w 1 j 4 M\n2 Tr\n") == 1 &&
-          scene_occurrences(&pdf, ".027777778 w 1 j 4 M\n2 Tr\n") == 1 &&
-          scene_occurrences(&pdf, ".013888889 w 0 j 4 M\n2 Tr\n") == 1 &&
-          scene_occurrences(&pdf, ".006944444 w 0 j 4 M\n2 Tr\n") == 1 &&
-          scene_occurrences(&pdf, "\n.705882353 .31372549 .156862745 RG\n") == 2 &&
-          scene_occurrences(&pdf, "\n0 0 0 1 K\n") == 2);
+    /* C, d and F in rust (F's width 2pt, its join merged), G in black, H in the text's black. */
+    CHECK(scene_occurrences(&pdf, " S Q\n") == 5 &&
+          scene_occurrences(&pdf, ".013888889 w 1 j 4 M S Q\n") == 2 &&
+          scene_occurrences(&pdf, ".027777778 w 1 j 4 M S Q\n") == 1 &&
+          scene_occurrences(&pdf, ".013888889 w 0 j 4 M S Q\n") == 1 &&
+          scene_occurrences(&pdf, ".006944444 w 0 j 4 M S Q\n") == 1 &&
+          scene_occurrences(&pdf, "q .705882353 .31372549 .156862745 RG\n") == 3 &&
+          scene_occurrences(&pdf, "q 0 0 0 1 K\n") == 2);
     /* G's stroke overprints, its fill (no colour, overprint: stroke) knocks out in K100 by name;
      * H's stroke knocks out, its fill in the built-in black overprints. */
-    CHECK(scene_occurrences(&pdf, "q\n/ovs gs\nBT\n0 0 0 1 k\n0 0 0 1 K\n") == 1 &&
-          scene_occurrences(&pdf, "q\n/ovf gs\nBT\n0 0 0 1 K\n") == 1);
-    /* Page coordinates: the first stroked glyph stands inside the frame, in inches. */
+    CHECK(scene_occurrences(&pdf, "q /ov gs\nq 0 0 0 1 K\n") == 1);
+    /* Page coordinates: a stroke's first point is inside the frame, in inches. */
     char text[64];
-    CHECK(scene_text_after(&pdf, "2 Tr\n/F0 .166666667 Tf\n1 0 0 -1 ", 0, " ", text, sizeof(text)));
+    CHECK(scene_text_after(&pdf, "RG\n", 0, " ", text, sizeof(text)));
     const double first = strtod(text, NULL);
     CHECK(first > 1 && first < 5);
     CHECK(scene_occurrences(&svg, "<path data-text-stroke=\"\" d=\"") == 5 &&
@@ -387,9 +387,9 @@ static bool composed_text_stroke(litryn_font_opentype *fonts)
 }
 
 /* Gradient text (LANGUAGE §12 "a gradient spans its object's bounding box"; the text's object is
- * the frame it stands in): a line's glyphs clip (render mode 7) a shading that spans its frame's
- * box exactly as that frame's own gradient fill does, upright and in a rotated group; a space
- * paints nothing. SVG writes the glyph's place unfilled, then its outline filled
+ * the frame it stands in): each inked glyph's outline, in page coordinates, clips a shading that
+ * spans its frame's box exactly as that frame's own gradient fill does, upright and in a rotated
+ * group; a space paints nothing. SVG writes the glyph's place unfilled, then its outline filled
  * with its page's definition; the editor's run names a table of each frame's shade. */
 static bool composed_text_gradient(litryn_font_opentype *fonts)
 {
@@ -434,16 +434,15 @@ static bool composed_text_gradient(litryn_font_opentype *fonts)
         CHECK(equal == 2);
     }
     CHECK(strcmp(coords[0], coords[1]) || strcmp(coords[0], coords[2]));
-    /* A clipping text object a line in each frame, shaded once it ends; the plain words fill. */
-    CHECK(scene_occurrences(&pdf, "q\nBT\n7 Tr\n") == 8 &&
-          scene_occurrences(&pdf, "ET\n/tg0 sh\nQ\n") == 3 &&
-          scene_occurrences(&pdf, "ET\n/tg1 sh\nQ\n") == 5 &&
+    const size_t shaded = scene_occurrences(&pdf, "\nW n /tg");
+    CHECK(shaded > 100 && scene_occurrences(&pdf, "\nW n /tg0 sh Q\n") &&
+          scene_occurrences(&pdf, "\nW n /tg1 sh Q\n") &&
           scene_occurrences(&pdf, "/Shading << ") == 1 && scene_occurrences(&pdf, "/tg2") == 0);
-    CHECK(scene_occurrences(&pdf, "q\n/ov gs\nBT\n") == 2);
-    const size_t shaded = scene_occurrences(&svg, "<path data-text-gradient=\"\" d=\"");
+    /* The plain words keep their forms. */
+    CHECK(scene_occurrences(&pdf, " Do Q\n") >= 10);
     /* SVG: as many outlines, each after its unfilled use, filled with a gradient defined before
      * its first use on the page (the frames' fills name theirs too). */
-    CHECK(shaded > 100 &&
+    CHECK(scene_occurrences(&svg, "<path data-text-gradient=\"\" d=\"") == shaded &&
           scene_occurrences(&svg, " fill=\"none\"/><path data-text-gradient") +
                   scene_occurrences(&svg, " fill=\"none\"/><defs><linearGradient") ==
               shaded &&

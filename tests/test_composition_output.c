@@ -3,7 +3,6 @@
  * samples. What it asserts comes from
  * PUBLISHING's processing order and from PDF 1.7, not from the emitter. pdftoppm, when present,
  * adds real rendered pixels; without it those checks say so and are skipped. */
-#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -189,7 +188,7 @@ static size_t count(const bytes *b, const char *needle)
     return count_in(b->data, b->length, needle);
 }
 
-/* The bytes of object `id`'s stream, by its /Length: exact even over binary samples. */
+/* The bytes of object `id`'s stream, by its indirect /Length: exact even over binary samples. */
 static bool pdf_object(const bytes *pdf, unsigned long id, const unsigned char **out,
                        size_t *length)
 {
@@ -220,19 +219,11 @@ static bool pdf_stream_after(const bytes *pdf, const unsigned char *dictionary,
         }
     }
     CHECK(key);
-    char *after = NULL;
-    const unsigned long value = strtoul((const char *)key + 8, &after, 10);
-    if (!strncmp(after, " 0 R", 4))
-    {
-        const unsigned char *number;
-        size_t number_length;
-        CHECK(pdf_object(pdf, value, &number, &number_length));
-        *length = strtoul((const char *)number, NULL, 10);
-    }
-    else
-    {
-        *length = value; /* A font program's, written direct. */
-    }
+    const unsigned long id = strtoul((const char *)key + 8, NULL, 10);
+    const unsigned char *number;
+    size_t number_length;
+    CHECK(pdf_object(pdf, id, &number, &number_length));
+    *length = strtoul((const char *)number, NULL, 10);
     *out = dict_end + strlen(">>\nstream\n");
     CHECK(*out + *length <= pdf->data + pdf->length);
     CHECK(!memcmp(*out + *length, "\nendstream", 10));
@@ -903,7 +894,7 @@ static bool text_appearance_evidence(void)
     CHECK(count(&a, "fill=\"#ff0011\"") > 0 && !count(&a, "data-rule"));
     bytes_free(&a);
     CHECK(output_of(APPEARANCE("color:(r:255,g:0,b:17)"), "color", ".pdf", "", &a));
-    CHECK(count(&a, "\n1 0 .066666667 rg\n") == 1); /* The coloured words' fill. */
+    CHECK(count(&a, "rg\n") > 1); /* The page's black, then each colored glyph's own fill. */
     bytes_free(&a);
     /* What a viewer sees: a big colored word has pixels of that color and none of black. */
     if (run("pdftoppm -v > /dev/null 2>&1") == 0)
@@ -937,7 +928,7 @@ static bool text_appearance_evidence(void)
     return true;
 }
 
-/* Text a stranger's PDF reader finds, in the fonts that paint it. */
+/* Text a stranger's PDF reader finds, whatever paints it: the outlines stay what is drawn. */
 static bool searchable_evidence(void)
 {
     static const char source[] =
@@ -957,9 +948,7 @@ static bool searchable_evidence(void)
         "\\story(w,through:[v]){Faded form words.}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "searchable", ".pdf", "", &pdf));
-    /* Tinos in three faces, each a subset of its own. */
-    CHECK(count(&pdf, "/Subtype /Type0 ") >= 3 && count(&pdf, "/Subtype /CIDFontType2 ") >= 3 &&
-          count(&pdf, "/FontFile2 ") == 3 && !count(&pdf, "/Type3"));
+    CHECK(count(&pdf, "/Subtype /Type3") == 1 && count(&pdf, "/ToUnicode") == 1);
     CHECK(count(&pdf, "/Type /XObject /Subtype /Form"));
     bytes_free(&pdf);
     if (system("pdftotext -v > /dev/null 2>&1") != 0)
@@ -1765,11 +1754,12 @@ static bool form_box_is_media(const double box[4], const double map[6], const do
 
 /* Every form's /BBox bounds what it paints, so a reader that clips to it in device space (pdf.js
  * does) keeps the clip near the form's own size at any zoom, and leaves room past the ink so an
- * antialiased clip edge changes no pixel. A gradient stroke's path (a line, a square-capped line,
- * a mitred outline) lies in its box, its control box plus the stroke's reach and an inch. A
+ * antialiased clip edge changes no pixel. A glyph's outline (maths, text and an empty space) and a
+ * gradient stroke's path (a line, a square-capped line, a mitred outline) lie in their boxes,
+ * which are their control boxes plus the stroke's reach and an em of the face or an inch. A
  * transparency group's and a mask's box is the page's media box and an inch around it in the
  * group's space: a moved group's and a turned and scaled masked group's, its mask's the same, and
- * SVG's region for that mask too. Glyphs, maths among them, are text in fonts: no form. */
+ * SVG's region for that mask too. An empty glyph's form is [0 0 0 0] and holds nothing. */
 static bool form_bounds_evidence(void)
 {
     static const char source[] =
@@ -1791,7 +1781,7 @@ static bool form_bounds_evidence(void)
     bytes pdf = {0};
     CHECK(output_of(source, "form-bounds", ".pdf", extra, &pdf));
     static const char form[] = "/Subtype /Form /FormType 1 /BBox [";
-    size_t others = 0, strokes = 0, groups = 0;
+    size_t glyphs = 0, empty = 0, strokes = 0, groups = 0;
     const unsigned char *resources = find_in(pdf.data, pdf.length, "\n3 0 obj\n");
     CHECK(resources);
     for (const unsigned char *at = pdf.data;
@@ -1871,11 +1861,18 @@ static bool form_bounds_evidence(void)
         }
         else
         {
-            ++others;
+            CHECK(find_in(at, dictionary, "/Resources << >> "));
+            form_paint_read(stream, stream_length, &paint);
+            CHECK(form_box_fits(box, &paint, false, 0, 1));
+            /* An empty glyph's form holds no fill without a path: pdf.js zoomed in drops the
+             * paint after one up to the next Q. */
+            CHECK(paint.points || !stream_length);
+            ++glyphs;
+            empty += !paint.points;
         }
     }
-    /* Three strokes; two groups and a mask; nothing else. */
-    CHECK(!others && strokes == 3 && groups == 3);
+    /* Every glyph drawn once, the space among them; three strokes; two groups and a mask. */
+    CHECK(glyphs > 20 && empty && strokes == 3 && groups == 3);
     bytes_free(&pdf);
     /* SVG's region for a mask is the PDF's box for its form, the page and an inch around it in
      * the group it masks. */

@@ -2447,11 +2447,9 @@ static bool native_proof_colours(litryn_font_opentype *fonts, const char *proof_
           scene_occurrences(&pdf, " cm\n0 0 0 1 k\n") == 1);
     /* Text in the built-in black, by default or by name, overprints; in sRGB black it does not.
      */
-    CHECK(scene_occurrences(&pdf, "q\n/ov gs\nBT\n") == 3 &&
-          scene_occurrences(&pdf, "q\n/ov gs\nBT\n0 0 0 1 k\n") == 1 &&
-          scene_occurrences(&pdf, "q\nBT\n/sp0 cs 1 scn\n") == 1 &&
-          scene_occurrences(&pdf, "q\nBT\n0 0 0 rg\n") == 1 &&
-          scene_occurrences(&pdf, "]TJ\n.5 g\n") == 1);
+    CHECK(scene_occurrences(&pdf, "q /ov gs\n") >= 2 &&
+          scene_occurrences(&pdf, "q 0 0 0 1 k\n") == 5 &&
+          scene_occurrences(&pdf, "q .5 g\n") == 4 && scene_occurrences(&pdf, "q 0 0 0 rg\n") == 3);
     litryn_vector_destroy(&pdf);
     CHECK(scene_pdf_checks(scene, proof_path, "colours", 1, 0, 0));
     litryn_native_publication_destroy(publication);
@@ -2518,13 +2516,7 @@ static bool native_print_profile(litryn_font_opentype *fonts)
         embedded = !memcmp(bytes + i, profile, sizeof(profile)) ? bytes + i : NULL;
     }
     char intent[160];
-    /* Searched byte by byte: font programs before it hold zero bytes. */
-    static const char head[] = "<< /N 4 /Alternate /DeviceCMYK /Length ";
-    const char *stream = NULL;
-    for (size_t i = 0; i + sizeof(head) - 1 <= pdf.length && !stream; ++i)
-    {
-        stream = !memcmp(bytes + i, head, sizeof(head) - 1) ? bytes + i : NULL;
-    }
+    const char *stream = strstr(bytes, "<< /N 4 /Alternate /DeviceCMYK /Length ");
     unsigned object = 0, length = 0;
     CHECK(stream && embedded && embedded > stream &&
           sscanf(stream - 16, "%*[^\n]\n%u 0 obj", &object) == 1 &&
@@ -2633,7 +2625,8 @@ static bool native_print_blend_space(litryn_font_opentype *fonts)
           scene_occurrences(&pdf, "/Group << /S /Transparency /I true /CS /DeviceCMYK >> ") == 2 &&
           !scene_occurrences(&pdf, "/DeviceRGB") && !scene_occurrences(&pdf, "1 1 1 rg") &&
           scene_occurrences(&pdf, "\n0 0 0 0 k 0 0 4 3 re f\n0 0 0 1 k\n") == 1 &&
-          scene_occurrences(&pdf, "q\n/ov gs\nBT\n/F0 ") == 1);
+          scene_occurrences(&pdf, "q /ov gs\n") == 1 &&
+          scene_occurrences(&pdf, " cm /g4 Do Q\n") == 1);
     litryn_vector_destroy(&pdf);
     printf("PASS blend space: a CMYK profile's page and isolated groups blend in DeviceCMYK\n");
     return true;

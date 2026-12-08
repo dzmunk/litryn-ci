@@ -51,8 +51,7 @@ runtime hashes. Dependency maintenance is offline and opt-in.
 HarfBuzz is optional and exactly pinned. Adapter ON defaults to
 `LITRYN_HARFBUZZ_PROVIDER=vendored`, building the unmodified upstream snapshot in
 [dependencies/harfbuzz](../dependencies/harfbuzz/LITRYN_PROVENANCE.md) offline.
-The optional `system` provider requires exactly `harfbuzz=14.5.0` and `harfbuzz-subset=14.5.0`
-through pkg-config.
+The optional `system` provider requires exactly `harfbuzz=14.5.0` through pkg-config.
 Unknown providers fail configuration. Compile-time and runtime version guards
 remain authoritative for both providers; no other release is substituted.
 A Unicode upgrade must coordinate all these dependencies, notices/manifests,
@@ -63,16 +62,13 @@ conformance data, typesetting fixtures and editing Unicode fixtures.
 The full unmodified 14.5.0 commit snapshot and per-file hashes are committed under
 `dependencies/harfbuzz`. Litryn-owned `cmake/harfbuzz/CMakeLists.txt` invokes the
 upstream multi-source CMake library build in a separate directory scope. A private
-`litryn_harfbuzz_dependency` interface connects either provider to the adapter, and
-`litryn_harfbuzz_subset_dependency` the subsetter to the PDF writer (`text_svg`) alone;
+`litryn_harfbuzz_dependency` interface connects either provider to the adapter;
 generic typesetting and every downstream layout target remain backend-neutral.
 No fetch, generated amalgamation, global compiler flags or upstream installation
 is involved. Litryn stays C17; only vendored-adapter configurations enable C++.
 
 The shaping library retains font/face/buffer/shape APIs, glyph flags, monotone
-clusters and BOT/EOT. The subset library writes the PDF's embedded fonts
-([OUTPUT](OUTPUT.md#pdf-fonts)): its plan, glyph set, table drop list, flags and variation pinning,
-nothing else. Utilities, raster/vector/GPU libraries and demos,
+clusters and BOT/EOT. Utilities, subset/raster/vector/GPU libraries and demos,
 Cairo, FreeType, Graphite2, GLib/GObject, ICU, CoreText, Uniscribe/GDI/DirectWrite
 and introspection are disabled. Upstream's CMake frontend defines no tests,
 documentation or benchmark targets. Python/pkg-config discovery is disabled in

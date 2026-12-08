@@ -152,8 +152,10 @@ static litryn_result scales(builder *b, size_t li, const size_t edges[2], litryn
 }
 
 static litryn_result opportunity(builder *b, size_t li, size_t ci,
-                                 litryn_margin_protrusion_side side, litryn_u64 numerator,
-                                 litryn_u64 denominator, litryn_layout_unit *amount)
+                                 litryn_margin_protrusion_side side, bool alone,
+                                 litryn_u64 numerator, litryn_u64 denominator,
+                                 litryn_layout_unit *amount,
+                                 litryn_margin_protrusion_source *source)
 {
     const litryn_line_compose_view *v = &b->composed;
     const litryn_line_compose_cluster cv = litryn_line_compose_cluster_at(v, ci);
@@ -162,12 +164,15 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
     litryn_fragment_measurement m;
     TRY(litryn_fragment_measure(v, run, ci, 1, 1, &m));
     b->report.work.glyphs_inspected += m.glyphs_inspected;
+    const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, c->first_glyph);
     litryn_margin_protrusion_opportunity o = {
         .line = li,
         .cluster = ci,
         .display_start = c->display_start,
         .display_length = c->display_length,
         .geometry = {.side = side,
+                     .left_glyph = c->glyph_count ? glyphs[0].glyph : UINT32_MAX,
+                     .right_glyph = c->glyph_count ? glyphs[c->glyph_count - 1].glyph : UINT32_MAX,
                      .logical_start = c->logical_start,
                      .logical_length = c->logical_length,
                      .affinity = c->affinity,
@@ -209,6 +214,7 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
         litryn_margin_protrusion_policy_request q = {
             .paragraph = v->lines[o.line].paragraph,
             .line_in_paragraph = b->line_in_paragraph,
+            .alone = alone,
             .linebreak = v->linebreak,
             .display_utf8 = litryn_line_compose_text(v, c->display_start),
             .display_length = c->display_length,
@@ -217,7 +223,7 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
         TRY(b->request->policy(b->request->policy_user, &q, &limit));
     }
     if (limit.amount < 0 || (!limit.enabled && limit.amount) ||
-        limit.amount > o.geometry.expanded_advance)
+        limit.amount > o.geometry.expanded_advance || limit.source > LITRYN_MARGIN_PROTRUSION_FONT)
     {
         b->report.outcome = LITRYN_MARGIN_PROTRUSION_INVALID_POLICY;
         b->report.line = li;
@@ -226,6 +232,7 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
     }
     o.enabled = limit.enabled;
     o.amount = *amount = limit.amount;
+    o.source = *source = limit.source;
     size_t oi = b->result->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES]++;
     TRY(litryn_vector_append(&b->result->opportunities, &o, 1));
     ++b->report.work.edge_opportunities;
@@ -440,8 +447,10 @@ static litryn_result build(builder *b)
             {
                 continue;
             }
-            TRY(opportunity(b, li, edges[side], (litryn_margin_protrusion_side)side, n[side],
-                            d[side], side ? &l.right_protrusion : &l.left_protrusion));
+            TRY(opportunity(b, li, edges[side], (litryn_margin_protrusion_side)side,
+                            edges[0] == edges[1], n[side], d[side],
+                            side ? &l.right_protrusion : &l.left_protrusion,
+                            side ? &l.right_source : &l.left_source));
             if (b->report.outcome != LITRYN_MARGIN_PROTRUSION_READY)
             {
                 return LITRYN_OK;
@@ -724,10 +733,12 @@ static bool same_opportunity(const litryn_margin_protrusion_opportunity *x,
     const litryn_margin_protrusion_geometry *h = &y->geometry;
     return x->line == y->line && x->cluster == y->cluster && x->display_start == y->display_start &&
            x->display_length == y->display_length && x->enabled == y->enabled &&
-           x->amount == y->amount && g->side == h->side && g->logical_start == h->logical_start &&
-           g->logical_length == h->logical_length && g->affinity == h->affinity &&
-           same_key(&g->key, &h->key) && g->face.value == h->face.value &&
-           same_script(g->script, h->script) && g->shaping_direction == h->shaping_direction &&
+           x->amount == y->amount && x->source == y->source && g->side == h->side &&
+           g->left_glyph == h->left_glyph && g->right_glyph == h->right_glyph &&
+           g->logical_start == h->logical_start && g->logical_length == h->logical_length &&
+           g->affinity == h->affinity && same_key(&g->key, &h->key) &&
+           g->face.value == h->face.value && same_script(g->script, h->script) &&
+           g->shaping_direction == h->shaping_direction &&
            g->final_direction == h->final_direction && g->final_level == h->final_level &&
            g->units_per_em == h->units_per_em && g->design_advance == h->design_advance &&
            g->natural_advance == h->natural_advance && g->scale_numerator == h->scale_numerator &&
@@ -753,7 +764,8 @@ bool litryn_margin_protrusion_equal(const litryn_margin_protrusion_result *x,
         if (a.input_line != c.input_line || a.logical_final_advance != c.logical_final_advance ||
             a.left_protrusion != c.left_protrusion || a.right_protrusion != c.right_protrusion ||
             a.optical_advance != c.optical_advance || a.has_left != c.has_left ||
-            a.has_right != c.has_right || a.left_cluster != c.left_cluster ||
+            a.has_right != c.has_right || a.left_source != c.left_source ||
+            a.right_source != c.right_source || a.left_cluster != c.left_cluster ||
             a.right_cluster != c.right_cluster || a.first_opportunity != c.first_opportunity ||
             a.opportunity_count != c.opportunity_count ||
             a.first_adjustment != c.first_adjustment || a.adjustment_count != c.adjustment_count)
