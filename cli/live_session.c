@@ -1950,17 +1950,6 @@ static litryn_result staged_files_parse(litryn_live_session *s, const staged_fil
     return s->limited ? LITRYN_ERROR_LIMIT : r;
 }
 
-void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, size_t at)
-{
-    s->post =
-        (litryn_authored_edit_post_selection){.source_id = {11103},
-                                              .revision = revision,
-                                              .start = at,
-                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
-                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
-                                              .kind = LITRYN_AUTHORED_EDIT_POST_RESTORED};
-}
-
 litryn_result litryn_live_apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
                                 litryn_live_update *out)

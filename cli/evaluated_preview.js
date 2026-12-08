@@ -1647,12 +1647,6 @@ const litrynBuildPreview = async (
                     if (geometry.stop(stop).target !== target)
                         throw Error('Relocation target mismatch');
                     setRange(stop, data.native.relocationFocus ?? stop, false, activate);
-                    // Undo and Redo's caret may stand anywhere: the view scrolls to it.
-                    if (data.native.relocationReveal)
-                        root.querySelector('[data-native-edit=caret]')?.scrollIntoView({
-                            block: 'nearest',
-                            inline: 'nearest',
-                        });
                     performance.mark('litryn-caret-placed');
                 } catch (error) {
                     editClear();

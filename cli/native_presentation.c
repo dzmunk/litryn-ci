@@ -40,51 +40,6 @@ litryn_native_capture_limits litryn_native_capture_default_limits(void)
                  SIZE_MAX, SIZE_MAX, false, false}};
 }
 
-/* The stop nearest source position `at` for a restored caret (EDITING "Undo and Redo"): of the
- * unsuppressed stops with a source position, the nearest, then one before `at` over one after it,
- * then one after the previous text over one before the next, then the first. `rank` is 1 + that
- * order's key (4 per byte of distance), comparable across stories, or 0 when there is none. */
-static litryn_result nearest_stop(const litryn_native_presentation *p,
-                                  litryn_native_edit_reader *cells,
-                                  litryn_native_edit_source_reader *sources, size_t at,
-                                  size_t *stop, size_t *rank)
-{
-    litryn_native_edit_view geometry;
-    litryn_result s = litryn_native_edit_get(p->interaction.geometry, &geometry);
-    *rank = 0;
-    for (size_t i = 0; s == LITRYN_OK && i < p->interaction.stop_count; ++i)
-    {
-        litryn_native_edit_cell cell;
-        litryn_native_edit_source source;
-        s = litryn_native_edit_read(cells, i / 2, &cell);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_native_edit_source_read(sources, i, &source);
-        }
-        if (s != LITRYN_OK || source.position == SIZE_MAX || cell.suppressed ||
-            !litryn_native_edit_has_stop(&cell, i % 2 != 0))
-        {
-            continue;
-        }
-        const size_t distance = source.position < at ? at - source.position : source.position - at;
-        if (distance > (SIZE_MAX - 4) / 4)
-        {
-            continue;
-        }
-        const size_t key = 1 + 4 * distance + (source.position > at ? 2u : 0u) +
-                           (source.affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS ? 1u : 0u);
-        litryn_native_edit_stop found;
-        if ((!*rank || key < *rank) &&
-            litryn_native_edit_stop_get(p->interaction.geometry, geometry.identity, i, &found) ==
-                LITRYN_OK)
-        {
-            *rank = key;
-            *stop = i;
-        }
-    }
-    return s;
-}
-
 litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
                                                     const litryn_authored_edit_post_selection *post,
                                                     bool initial_marker,
@@ -104,13 +59,10 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
     parts.relocated = false;
     parts.relocated_range = false;
     parts.relocation_stop = parts.relocation_focus = parts.relocation_target = 0;
-    parts.relocation_rank = 0;
-    parts.relocation_reveal = false;
-    const bool restored = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
     if (post && post->source_id.value == view.identity.source_id.value &&
         post->revision == view.identity.revision && post->start <= view.identity.source_length &&
         post->length <= view.identity.source_length - post->start &&
-        (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT || (restored && !post->length) ||
+        (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT ||
          (!post->length && (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE ||
                             post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START))) &&
         p->interaction.geometry)
@@ -151,9 +103,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                     source.position != SIZE_MAX &&
                     ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
                         LITRYN_FORWARD_TARGET_EMPTY_STORY;
-                /* A side with no stop (an inline formula's inside) is no candidate. */
                 if (source.position == SIZE_MAX ||
-                    !litryn_native_edit_has_stop(&cell, i % 2 != 0) ||
                     (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                         (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
                     (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
@@ -189,13 +139,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                 stops[side] = alternate[side];
             }
         }
-        if (s == LITRYN_OK && restored && matches[0] != 1)
-        {
-            s = nearest_stop(p, &cells, &sources, positions[0], &stops[0], &parts.relocation_rank);
-            matches[0] = s == LITRYN_OK && parts.relocation_rank;
-        }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored;
         if (parts.relocated)
         {
             parts.relocation_stop = stops[0];
