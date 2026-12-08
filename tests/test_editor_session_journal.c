@@ -983,10 +983,28 @@ static bool settings(void)
                         "\\document(align: justify, protrusion: true, language:\"da\")\n"
                         "\\paginate(s){Body}",
                         LITRYN_COMPOSITION_FIELD_COUNT, 3, true));
+    /* A shortcut writes what changes the engine's defaults, which the record stands on once it
+     * replaces `\\document`'s own options: hyphenation on is theirs. */
     CHECK(settings_case("\\paginate(s){Body}",
-                        "\\document(align: justify, hyphenate: true, "
+                        "\\document(align: justify, "
                         "glyph-scaling: (min: 99%, max: 101%), protrusion: true)\n"
                         "\n"
+                        "\\paginate(s){Body}",
+                        LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
+    CHECK(settings_case("\\document(hyphenate: false)\n"
+                        "\\paginate(s){Body}",
+                        "\\document(align: justify, "
+                        "glyph-scaling: (min: 99%, max: 101%), protrusion: true)\n"
+                        "\\paginate(s){Body}",
+                        LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
+    /* Below the style `\\document` names: its hyphenation off makes hyphenation on a change, and
+     * its optical edges are not. */
+    CHECK(settings_case("\\style(house, hyphenate: false, protrusion: true)\n"
+                        "\\document(style: house)\n"
+                        "\\paginate(s){Body}",
+                        "\\style(house, hyphenate: false, protrusion: true)\n"
+                        "\\document(align: justify, hyphenate: true, "
+                        "glyph-scaling: (min: 99%, max: 101%), style: house)\n"
                         "\\paginate(s){Body}",
                         LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
 

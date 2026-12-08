@@ -1,4 +1,7 @@
-// Lost settings replies and source-authored invalid configuration remain repairable.
+// Lost settings replies and source-authored invalid configuration remain repairable: a value its
+// option refuses stands in, the preview stays current with the problem located at the value and
+// saying what the option takes, the source downloads exactly, and Undo, Redo and Replace All move
+// between it and the repaired source.
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
@@ -193,13 +196,29 @@ try {
             await click(hook('search.close'));
         };
         const invalid = valid.replace('align:justify', 'align:justified');
+        // The refused value is the one problem, at its own bytes (3035: a value of a kind its
+        // option refuses); the document composes with it standing in.
+        const at = invalid.indexOf('justified');
+        const located = () => {
+            const problems = app.snapshot().problems.filter((p) => p.code < 4000);
+            return (
+                problems.length === 1 &&
+                problems[0].code === 3035 &&
+                problems[0].from === at &&
+                problems[0].to === at + 'justified'.length
+            );
+        };
+        const standsIn = () =>
+            app.snapshot().projection === invalid &&
+            app.snapshot().preview === 'current' &&
+            located();
         await replaceSource('justify', 'justified');
-        await b.wait(
-            () => app.snapshot().projection === invalid && app.snapshot().preview === 'outdated',
-        );
+        await b.wait(standsIn);
+        await b.wait(ready);
+        // Its Problems row says what `align` takes, once the problem help has arrived.
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()`,
+                `(document.querySelector(${jsHook('problems.list')})?.textContent??'').includes('\`align\` takes')`,
             ),
         );
         const files = new Set(await fs.readdir(b.downloadDir));
@@ -233,7 +252,10 @@ try {
         );
         await click(hook('edit.undo'));
         await b.wait(
-            () => app.snapshot().projection === valid && app.snapshot().preview === 'current',
+            () =>
+                app.snapshot().projection === valid &&
+                app.snapshot().preview === 'current' &&
+                !app.snapshot().problems.some((p) => p.code < 4000),
         );
         await b.wait(ready);
         await b.evaluate(`(()=>{
@@ -243,9 +265,9 @@ try {
   const update=v.update.bind(v);v.update=tr=>{const result=update(tr);record('transaction',{changed:tr.some(t=>t.docChanged)});return result;};
  })()`);
         await click(hook('edit.redo'));
-        await b.wait(
-            () => app.snapshot().projection === invalid && app.snapshot().preview === 'outdated',
-        );
+        // The host has committed Redo; its page is composed once the held acknowledgement lets the
+        // editor ask for it.
+        await b.wait(() => app.snapshot().projection === invalid);
         const redo = app.snapshot();
         await b.wait(() => b.evaluate('!!window.releaseRepairRedo'));
         const held = await observe('.cm-content');
@@ -274,12 +296,12 @@ try {
         );
         await b.evaluate('releaseRepairRedo()');
         await sourceReady(redo);
+        await b.wait(standsIn);
+        await b.wait(ready);
         const acknowledged = await observe('.cm-content');
         check(
-            acknowledged.model === invalid &&
-                !acknowledged.previewActive &&
-                app.snapshot().preview === 'outdated',
-            'Source repair admitted with invalid native rendering and retired visual authority',
+            acknowledged.model === invalid && standsIn(),
+            'Source repair admitted with the refused value standing in, located, and current',
         );
         check(
             !sourceMatches({ ...acknowledged, model: valid }, redo) &&
@@ -324,7 +346,10 @@ try {
         const repaired = invalid.replace('align:justified', 'align:justify');
         await replaceSource('justified', 'justify');
         await b.wait(
-            () => app.snapshot().projection === repaired && app.snapshot().preview === 'current',
+            () =>
+                app.snapshot().projection === repaired &&
+                app.snapshot().preview === 'current' &&
+                !app.snapshot().problems.some((p) => p.code < 4000),
         );
         await b.wait(ready);
         check(

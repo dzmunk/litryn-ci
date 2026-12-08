@@ -463,6 +463,7 @@ try {
         stage = "a page added from Pages is the main file's";
         // On a chapter's paper, the new \page follows the main file's last declaration (its
         // last \include, so the book ends with it), one Undo step; the chapters are unchanged.
+        // That paper is the document's a6, so the page writes none.
         if (
             !(await b.evaluate(
                 `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
@@ -473,7 +474,7 @@ try {
         await click(hook('pages.add'));
         await b.wait(async () => (await source()) !== book);
         const added = await source();
-        const page = /\n\\page\(width: [^\n]*\)/;
+        const page = /\n\\page(?=\n|$)/;
         assert.equal(added.replace(page, ''), book);
         assert(
             added.search(page) > book.lastIndexOf('\\include('),
@@ -657,7 +658,7 @@ try {
         );
         await set(hook('structure.label'), 'old-weir', 'input');
         await click(hook('structure.label-rename'));
-        const renamedChapter = chapter.replace('\\heading(weir,', '\\heading(old-weir,');
+        const renamedChapter = chapter.replace('\\heading(weir)', '\\heading(old-weir)');
         await b.wait(async () => (await source()) === renamedChapter);
         await ready();
         const renamedBook = book.replaceAll('\\ref(weir', '\\ref(old-weir');
