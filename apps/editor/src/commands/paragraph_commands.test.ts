@@ -1,0 +1,399 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { paragraphSpecs } from './paragraph_commands';
+import type { CommandContext } from './registry';
+import { ChangeRefused } from '../core/session_publishing';
+
+const run = (id: string, context: CommandContext, arg?: unknown) =>
+    paragraphSpecs.find((spec) => spec.id === id)!.run!(context, arg);
+
+const settings = {
+    paragraphs: 1,
+    outcome: 0,
+    wordSpacing: { min: '75%', desired: '100%', max: '150%' },
+    glyphScaling: { min: '99%', desired: '100%', max: '101%' },
+    letterSpacing: { min: '-0.4%', desired: '0%', max: '0.8%' },
+};
+
+type Recorded = { change: unknown; document: string; revision: string };
+
+/** A live session at revision 4 of document 1, recording each change it is asked to make. */
+function recording(changes: Recorded[]) {
+    return {
+        current: { document: '1', revision: '4' },
+        pending: [],
+        busy: false,
+        wantedRender: false,
+        disconnected: false,
+        waitSlot: async () => {},
+        sourceBarrier: async () => {},
+        changePublishing: async (change: unknown, document: string, revision: string) => {
+            changes.push({ change, document, revision });
+        },
+    };
+}
+
+/** A context whose page holds a caret in `target`, recording each change. */
+function setup(
+    options: {
+        onPage?: boolean;
+        paragraphs?: number;
+        target?: string[];
+        mapped?: string[];
+        style?: number;
+    } = {},
+) {
+    const changes: Recorded[] = [];
+    const flags = { composing: false, continuation: false };
+    const session = recording(changes);
+    const reading = {
+        ...settings,
+        paragraphs: options.paragraphs ?? 1,
+        style: options.style ?? 0,
+        styleMixed: false,
+    };
+    const context = {
+        services: {
+            session,
+            queries: {
+                paragraph: async () => reading,
+                // Source's caret maps to the page's target the reading names.
+                paragraphPlace: () =>
+                    (options.onPage ?? true) ? (options.target ?? ['t']) : (options.mapped ?? null),
+            },
+            input: {
+                get continuation() {
+                    return { active: flags.continuation };
+                },
+                interrupt() {},
+                selectionCommand: () =>
+                    (options.onPage ?? true)
+                        ? { visual: true, target: options.target ?? ['t'], from: 0, to: 0 }
+                        : { visual: false, target: [], from: 12, to: 12 },
+            },
+            source: {
+                get composing() {
+                    return flags.composing;
+                },
+            },
+            publication: { frame: { contentWindow: null }, upToDate: () => true },
+            onPage: () => options.onPage ?? true,
+        },
+        // The document declares one shared value, `gutter`.
+        state: () => ({
+            model: {
+                publishing: { key: { document: '1' }, graph: { values: [{ id: 'gutter' }] } },
+                paragraph: null,
+            },
+        }),
+    } as unknown as CommandContext;
+    return { context, changes, flags, session };
+}
+
+test('a field is written on the caret’s paragraph at the current revision', async () => {
+    const { context, changes } = setup();
+    const set = { field: 'word-spacing.max', value: '140', document: '1' };
+    assert.deepEqual(await run('paragraph.set', context, set), { kind: 'ok' });
+    assert.deepEqual(changes, [
+        {
+            change: {
+                kind: 'paragraph-composition',
+                target: ['t'],
+                field: 'word-spacing.max',
+                inherit: false,
+                value: '140%',
+            },
+            document: '1',
+            revision: '4',
+        },
+    ]);
+    await run('paragraph.set', context, { field: 'direction', value: '2', document: '1' });
+    assert.equal((changes[1]!.change as { value: unknown }).value, 2);
+});
+
+test('Reset removes the paragraph’s own value; a style is given by name', async () => {
+    const { context, changes } = setup();
+    await run('paragraph.reset', context, { field: 'align', document: '1' });
+    assert.deepEqual(changes[0]!.change, {
+        kind: 'paragraph-composition',
+        target: ['t'],
+        field: 'align',
+        inherit: true,
+    });
+    await run('paragraph.set-style', context, { style: 'Body', document: '1' });
+    assert.deepEqual(changes[1]!.change, { kind: 'paragraph-style', style: 'Body', target: ['t'] });
+});
+
+test('None removes the style the paragraph names itself; one written round it stays', async () => {
+    const { context, changes, session } = setup({ style: 3 });
+    assert.deepEqual(await run('paragraph.set-style', context, { style: '', document: '1' }), {
+        kind: 'ok',
+    });
+    assert.deepEqual(changes[0]!.change, {
+        kind: 'paragraph-fields',
+        target: ['t'],
+        action: 'remove-style',
+    });
+    session.changePublishing = async () => {
+        throw new ChangeRefused('refused');
+    };
+    const outcome = await run('paragraph.set-style', context, { style: '', document: '1' });
+    assert.match((outcome as { reason: string }).reason, /written round it/);
+});
+
+test("Source's caret writes the paragraph its reading maps it to on the page", async () => {
+    const { context, changes } = setup({ onPage: false, mapped: ['m'] });
+    const set = { field: 'hyphenate', value: '0', document: '1' };
+    assert.deepEqual(await run('paragraph.set', context, set), { kind: 'ok' });
+    assert.deepEqual((changes[0]!.change as { target: string[] }).target, ['m']);
+});
+
+test('no mapped caret, several paragraphs or a bad value refuse with no change', async () => {
+    const reason = async (context: CommandContext, arg: object, id = 'paragraph.set') =>
+        ((await run(id, context, arg)) as { reason: string }).reason;
+    const hyphenate = { field: 'hyphenate', value: '0', document: '1' };
+    const source = setup({ onPage: false });
+    assert.match(await reason(source.context, hyphenate), /could not be read/);
+    const several = setup({ paragraphs: 2 });
+    assert.match(await reason(several.context, hyphenate), /one paragraph/);
+    const values = setup();
+    assert.match(
+        await reason(values.context, { field: 'word-spacing.min', value: '120', document: '1' }),
+        /min ≤ desired ≤ max/,
+    );
+    assert.match(
+        await reason(values.context, { field: 'profile', value: 'da', document: '1' }),
+        /not a paragraph setting/,
+    );
+    assert.match(
+        await reason(values.context, { field: 'composer', value: '1', document: '1' }),
+        /paragraph's style/,
+    );
+    assert.match(
+        await reason(values.context, { field: 'keep-with-next', value: '-1', document: '1' }),
+        /whole line count/,
+    );
+    assert.match(
+        await reason(values.context, { field: 'direction', value: '0', document: '1' }),
+        /listed values/,
+    );
+    assert.match(
+        await reason(values.context, { style: '', document: '1' }, 'paragraph.set-style'),
+        /takes no style/,
+    );
+    const moved = setup();
+    moved.session.current = { document: '2', revision: '1' };
+    assert.match(await reason(moved.context, hyphenate), /Another document/);
+    for (const { changes } of [source, several, values, moved]) assert.equal(changes.length, 0);
+});
+
+test('composition or typing still under way refuses', async () => {
+    const { context, flags, changes } = setup();
+    flags.composing = true;
+    const outcome = (await run('paragraph.set', context, {
+        field: 'hyphenate',
+        value: '1',
+        document: '1',
+    })) as { kind: string };
+    assert.equal(outcome.kind, 'refused');
+    flags.composing = false;
+    flags.continuation = true;
+    assert.equal(
+        (
+            (await run('paragraph.reset', context, { field: 'align', document: '1' })) as {
+                kind: string;
+            }
+        ).kind,
+        'refused',
+    );
+    assert.equal(changes.length, 0);
+});
+
+test('the paragraph’s own fields go into its style, into a new style, or away', async () => {
+    const { context, changes } = setup();
+    const styled = { ...settings, style: 2, styleMixed: false };
+    (context.services.queries as { paragraph: () => Promise<unknown> }).paragraph = async () =>
+        styled;
+    await run('paragraph.update-style', context, { document: '1' });
+    await run('paragraph.clear-overrides', context, { document: '1' });
+    await run('paragraph.new-style', context, { style: 'Lead', document: '1' });
+    assert.deepEqual(
+        changes.map((c) => c.change),
+        [
+            { kind: 'paragraph-fields', target: ['t'], action: 'update-style' },
+            { kind: 'paragraph-fields', target: ['t'], action: 'clear' },
+            { kind: 'paragraph-fields', target: ['t'], action: 'new-style', style: 'Lead' },
+        ],
+    );
+    const refusedName = await run('paragraph.new-style', context, { style: '9x', document: '1' });
+    assert.equal((refusedName as { kind: string }).kind, 'refused');
+    // A paragraph without a style of its own has none to update.
+    (context.services.queries as { paragraph: () => Promise<unknown> }).paragraph = async () => ({
+        ...settings,
+        style: 0,
+    });
+    const none = await run('paragraph.update-style', context, { document: '1' });
+    assert.equal((none as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 3);
+});
+
+test('a text property, a paragraph field and a box option are set or removed on the paragraph', async () => {
+    const { context, changes } = setup();
+    const set = (field: string, value: string) =>
+        run('paragraph.set', context, { field, value, document: '1' });
+    await set('font-size', '14pt');
+    await set('color', 'rust');
+    await set('first-indent', '-0.25in');
+    await set('break-before', 'page');
+    await set('keep-together', 'true');
+    await set('fill', 'linen');
+    await set('inset', '6pt');
+    await set('space-after', 'gutter * 2');
+    await run('paragraph.reset', context, { field: 'italic', document: '1' });
+    await run('paragraph.reset', context, { field: 'space-before', document: '1' });
+    await run('paragraph.reset', context, { field: 'fill', document: '1' });
+    const fields = (part: object) => ({
+        kind: 'paragraph-fields',
+        target: ['t'],
+        action: 'set',
+        ...part,
+    });
+    const inches = (numerator: string, denominator: string) => ({ numerator, denominator });
+    assert.deepEqual(
+        changes.map((c) => c.change),
+        [
+            {
+                property: {
+                    field: 'font-size',
+                    inherit: false,
+                    value: inches('7', '36'),
+                    unit: 'pt',
+                },
+            },
+            { property: { field: 'color', inherit: false, text: 'rust' } },
+            {
+                paragraph: {
+                    field: 'first-indent',
+                    inherit: false,
+                    value: inches('1', '4'),
+                    unit: 'in',
+                    negative: true,
+                },
+            },
+            { paragraph: { field: 'break-before', inherit: false, breakBefore: 'page' } },
+            { paragraph: { field: 'keep-together', inherit: false, count: 1 } },
+            { box: { field: 'fill', value: 'linen' } },
+            { box: { field: 'inset', value: '6' } },
+            { bound: { field: 'space-after', value: 'gutter * 2' } },
+            { property: { field: 'italic', inherit: true } },
+            { paragraph: { field: 'space-before', inherit: true } },
+            { box: { field: 'fill', value: '' } },
+        ].map(fields),
+    );
+    // The first line's style names the style it takes.
+    await set('first-line-style', 'Lead');
+    assert.deepEqual(changes[11]!.change, {
+        ...fields({}),
+        paragraph: { field: 'first-line-style', inherit: false, name: 'Lead' },
+    });
+});
+
+test('a rule is set, its width written in points, and Reset removes its paint or its width', async () => {
+    const { context, changes } = setup();
+    await run('paragraph.set', context, { field: 'rule-top', value: 'black', document: '1' });
+    await run('paragraph.set', context, { field: 'rule-top-width', value: '0.5pt', document: '1' });
+    await run('paragraph.reset', context, { field: 'rule-top', document: '1' });
+    await run('paragraph.reset', context, { field: 'rule-top-width', document: '1' });
+    assert.deepEqual(
+        changes.map((c) => (c.change as { box: unknown }).box),
+        [
+            { field: 'rule-top', value: 'black' },
+            { field: 'rule-top-width', value: '0.5' },
+            { field: 'rule-top', value: 'none' },
+            { field: 'rule-top-width', value: '1' },
+        ],
+    );
+});
+
+test('a list field writes its option on the list round the paragraph, spelled as Source does', async () => {
+    const { context, changes } = setup();
+    assert.deepEqual(
+        await run('paragraph.set', context, {
+            field: 'list.marker-gap',
+            value: '4',
+            document: '1',
+        }),
+        { kind: 'ok' },
+    );
+    assert.deepEqual(
+        await run('paragraph.reset', context, { field: 'list.marker', document: '1' }),
+        {
+            kind: 'ok',
+        },
+    );
+    assert.deepEqual(
+        changes.map((c) => c.change),
+        [
+            {
+                kind: 'paragraph-fields',
+                target: ['t'],
+                action: 'set',
+                list: { field: 'marker-gap', value: '4pt' },
+            },
+            {
+                kind: 'paragraph-fields',
+                target: ['t'],
+                action: 'set',
+                list: { field: 'marker', value: '' },
+            },
+        ],
+    );
+    const refused = await run('paragraph.set', context, {
+        field: 'list.numbering',
+        value: 'Step',
+        document: '1',
+    });
+    assert.equal((refused as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 2, 'a numbering without {n} writes nothing');
+});
+
+test('a numbered element’s own numbering, start and style are written on it', async () => {
+    const { context, changes } = setup();
+    const counted = { element: 'heading', level: 1, kind: '', number: 'I', own: [], style: null };
+    const withState = Object.assign(context, {
+        state: () => ({ model: { paragraph: { counted } } }),
+    }) as unknown as CommandContext;
+    const set = (field: string, value: string) =>
+        run('paragraph.set', withState, { field, value, document: '1' });
+    await set('counted.own-numbering', 'roman');
+    await set('counted.start', '4');
+    await set('counted.style', 'house.appendix');
+    await run('paragraph.reset', withState, { field: 'counted.style', document: '1' });
+    assert.deepEqual(
+        changes.map((c) => (c.change as { counted: unknown }).counted),
+        [
+            { field: 'numbering', value: 'roman' },
+            { field: 'start', value: '4' },
+            { field: 'style', value: 'house.appendix' },
+            { field: 'style', value: '' },
+        ],
+    );
+    for (const wrong of ['2nd', 'a, start: 2', 'house.'])
+        assert.equal(((await set('counted.style', wrong)) as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 4, 'what is no style’s name writes nothing');
+});
+
+test('Change for All Readers writes the shared value’s definition', async () => {
+    const { context, changes } = setup();
+    assert.deepEqual(
+        await run('value.set', context, { value: 'gap', expression: ' 8pt ', document: '1' }),
+        { kind: 'ok' },
+    );
+    assert.deepEqual(changes, [
+        {
+            change: { kind: 'value-set', value: 'gap', expression: '8pt' },
+            document: '1',
+            revision: '4',
+        },
+    ]);
+});

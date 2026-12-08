@@ -1,0 +1,49 @@
+-- Callouts: the paragraph box. fill:, stroke:, corner: and inset: on a paragraph's style, or on a
+-- \block, draw a box behind its text with the names a frame's box uses; box-width: says how wide
+-- it is: the column (the default), as far as its text reaches (text), or a length from the
+-- column's left edge, which changes only the box, never where the lines break. Paragraphs next to
+-- each other with the same box share one, so a \block with a box draws one box round all its
+-- paragraphs, and a callout or a sidebar in flowing text is just a style. A paragraph rule is
+-- an edge of the box: stroke: (top: rust) with inset: (top: 2mm). The inset keeps the text off
+-- the box's edges and narrows its lines; the space before a box and after it stays outside, the
+-- space between paragraphs sharing it inside. A box that breaks to the next page is left open
+-- there: no edge, square corners, and its inset only where it starts and ends.
+\let(ink: (r: 32, g: 40, b: 52), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164),
+  paper-tone: (r: 248, g: 241, b: 228))
+
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
+
+\style(callout, fill: paper-tone, stroke: (paint: rust, width: 0.75pt), corner: 3mm, inset: 3mm)
+\style(ruled, stroke: (top: (paint: rust, width: 1.5pt)), inset: (top: 2mm))
+\style(sidebar, fill: sand, inset: (top: 1mm, right: 12mm, bottom: 1mm, left: 2mm))
+\style(tag, fill: sand, box-width: text, inset: (left: 1mm, right: 1mm))
+\style(short-rule, stroke: (top: ink), box-width: 20mm, inset: (top: 1.5mm))
+
+\paginate(article, size: a6){\heading{Harbour notes}
+
+The harbour wakes before the town does. Boats leave on the tide, and the first of the gulls
+follow them out past the light.
+
+\block(callout){A callout is a paragraph style with a box: a pale fill, a rust stroke and
+rounded corners, its text kept three millimetres from every edge.
+
+Its second paragraph has the same box, so the two share one.}
+
+\block(ruled){A ruled paragraph: the rule above it is the top edge of its box, two millimetres
+above the text, as wide as the column.}
+
+\block(callout){A long callout near the foot of a page breaks to the next one. The box is open
+where it breaks: no edge, square corners, and no inset there, so its parts read as one box that
+continues. Each part is drawn behind its text on its own page, and the rest of the callout's text
+follows on, with the rounded corners and the inset back where the box ends at last.}
+
+\block(sidebar){A sidebar: its right inset keeps its lines short of the column's edge, inside a
+box as wide as the column.}
+
+\block(tag){As wide as its text.}
+
+\block(short-rule){By noon the fish market has closed and the quay belongs to the painters
+again, under a rule twenty millimetres long. They set up where the light falls on the water and
+work until the wind turns.}
+
+Evening brings the boats back in, one by one, the gulls with them.}
