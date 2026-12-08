@@ -2354,8 +2354,11 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
         {
             return status;
         }
-        *marker = construct.core_form == LITRYN_AUTHORED_CORE_BLANKLINE && info.child_count == 0 &&
-                  info.entry_count == 0;
+        /* An empty paragraph's marker, or a \\break between paragraphs (LANGUAGE "\\break"),
+         * which Backspace after it removes as it does the marker. */
+        *marker = (construct.core_form == LITRYN_AUTHORED_CORE_BLANKLINE && info.child_count == 0 &&
+                   info.entry_count == 0) ||
+                  (construct.core_form == LITRYN_AUTHORED_CORE_BREAK && info.child_count == 0);
     }
     if ((info.kind != LITRYN_AUTHORED_PARAGRAPH && !*marker) || info.issue_count != 0 ||
         (info.flags & (LITRYN_AUTHORED_NODE_ERROR | LITRYN_AUTHORED_NODE_INCOMPLETE)) != 0)

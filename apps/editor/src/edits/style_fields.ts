@@ -157,6 +157,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     paragraph('Keeps and breaks', 'keep-together', 'Keep lines together', 'choice', {
         choices: OFF_ON,
     }),
+    paragraph('Paragraph', 'balance-lines', 'Balance ragged lines', 'choice', { choices: OFF_ON }),
     composition('Composition', 'composer', 'Composer', {
         choices: [
             { value: '0', label: 'Paragraph' },
@@ -176,6 +177,13 @@ export const STYLE_FIELDS: readonly StyleField[] = [
         choices: OFF_ON,
     }),
     paragraph('Composition', 'hyphenate-zone', 'Hyphenation zone', 'length'),
+    paragraph('Composition', 'hyphenate-across', 'Hyphenate across', 'choice', {
+        choices: [
+            { value: 'true', label: 'Columns and pages' },
+            { value: 'spread', label: 'Columns, not a page turn' },
+            { value: 'false', label: 'Neither' },
+        ],
+    }),
     composition('Composition', 'word-spacing.min', 'Word spacing min (%)'),
     composition('Composition', 'word-spacing.desired', 'Word spacing desired (%)'),
     composition('Composition', 'word-spacing.max', 'Word spacing max (%)'),
