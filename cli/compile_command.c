@@ -832,7 +832,7 @@ static const char *said(job *j, unsigned code, const char *text, litryn_authored
         litryn_close_name_finish(&search);
     }
     /* What a value matrix row's Expected says: the matrix's own text. */
-    char takes[LITRYN_SCOPE_NOTE_BYTES];
+    char takes[768];
     if (valued && !found && !note &&
         litryn_scope_option_takes(bytes, length, origin.start, takes, sizeof(takes)))
     {

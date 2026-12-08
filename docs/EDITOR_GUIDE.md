@@ -61,8 +61,7 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
 **Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
-an empty paginate of the chosen page's size, leaving out a width or height the document's own
-page size already gives it. The workspace, the theme and the declaration
+an empty paginate of the chosen page's size. The workspace, the theme and the declaration
 format are remembered in this browser.
 
 #### Keys

@@ -8,7 +8,7 @@
 import type { ChangeSpec } from '@codemirror/state';
 import type { DeclaredCommand } from '../edits/close_names';
 import type { FixKind } from '../edits/problem_fixes';
-import { loadProblemHelp } from '../edits/problem_help';
+import { loadProblemHelp, problemHelp } from '../edits/problem_help';
 import type { MarkBox } from '../native_bridge';
 import type { Problem } from '../protocol';
 import { problemName } from './problem_names';
@@ -78,7 +78,9 @@ function offered(
         .sort((a, b) => a.from - b.from || a.code - b.code)
         .map((problem) => ({
             // A value in error says what its option takes, as its Problems row does.
-            text: [problemName(problem), problem.note].filter(Boolean).join('; '),
+            text: [problemName(problem), problemHelp()?.valueNote(text, problem)]
+                .filter(Boolean)
+                .join('; '),
             show: () => {
                 deps.showSource();
                 deps.source.show(problem.from, problem.to);

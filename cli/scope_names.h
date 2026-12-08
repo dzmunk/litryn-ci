@@ -39,10 +39,6 @@ size_t litryn_scope_option_takers(const unsigned char *name, size_t length,
                                   const unsigned char *owner, size_t owner_length, const char **out,
                                   size_t capacity);
 
-/* The bytes a note of litryn_scope_option_takes needs, its NUL with them: the value matrix's
- * longest Expected and the two names before it (tests/test_value_matrix.c checks every row). */
-#define LITRYN_SCOPE_NOTE_BYTES 1024
-
 /* What the option whose value is written at bytes[start] takes, said into `note` as "`space-before`
  * takes a nonnegative Length, …" (or "`min` in `word-spacing` takes …" for a record's field): the
  * Expected of its value matrix row (docs/VALUE_MATRIX.md) in the first context its built-in command
