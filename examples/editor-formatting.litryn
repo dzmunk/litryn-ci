@@ -6,7 +6,7 @@ Formatting lives in the source. This paragraph shows \strong{strong text}, \emph
 
 Two short forms each set one property: \underline{an underlined phrase} draws a line from the face's underline metrics, made and taken away as a strike is, and \color(r: 160, g: 40, b: 20){a coloured phrase} takes its colour's parts as options. The words of either edit like any other text.
 
-Spacing is written too. \nobreak{10 mm} never splits across a line, and neither does the space in 6\nobreak{ }p.m., which is how a non-breaking space is written. Only the breaks inside its braces go: \nobreak{and/or} stays whole, while the words either side of it still break as they would. A fixed-width space keeps digits grouped: 12\space(thin)500 metres, and \space(em)an em space or \space(figure)a figure space never stretch when the line is justified.
+Spacing is written too. \nobreak{10 mm} never splits across a line, and neither does the space in 6\nobreak{ }p.m., which is how a non-breaking space is written. A fixed-width space keeps digits grouped: 12\space(thin)500 metres, and \space(em)an em space or \space(figure)a figure space never stretch when the line is justified.
 
 Select words in either pane and use Strong, Emphasis, Underline or Strike. Each change is one step in the shared history, so Undo removes it again.
 }

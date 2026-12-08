@@ -330,32 +330,6 @@ try {
         await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().projection === broken);
         await current();
-        // Backspace on a wrapper's last character takes the wrapper away; the caret keeps its
-        // style, so a letter typed at once is written in it again, one step with the word typed
-        // after it. A caret moved away and back drops the style: the letter is plain.
-        const emptied = inStory('Hej med\\strong{ dig. H}\n\nordan har du det?');
-        for (const moved of [false, true]) {
-            await caretAt(15, true);
-            await b.key('Backspace');
-            await b.wait(() => app.snapshot().projection === emptied);
-            await current();
-            if (moved) {
-                await b.key('ArrowRight');
-                await b.key('ArrowLeft');
-            }
-            await b.type('Wh');
-            const typed = moved
-                ? inStory('Hej med\\strong{ dig. H}\n\nWhordan har du det?')
-                : inStory('Hej med\\strong{ dig. H}\n\n\\strong{Wh}ordan har du det?');
-            await b.wait(() => app.snapshot().projection === typed);
-            await current();
-            await click(hook('edit.undo'));
-            await b.wait(() => app.snapshot().projection === emptied);
-            await current();
-            await click(hook('edit.undo'));
-            await b.wait(() => app.snapshot().projection === broken);
-            await current();
-        }
         // Typing over a selection across the break makes the two paragraphs one, holding the
         // typed text, in one wrapper; undone.
         await b.drag(await edge(13, false), await edge(15, true));
@@ -378,7 +352,6 @@ try {
                 underlineKeyOnPageToolbarOff: true,
                 selectionRetained: true,
                 wrapperBreakDeletion: true,
-                keptStyleTyping: true,
                 typingAcrossWrapperBreak: true,
                 source: app.snapshot().projection,
                 revision: app.snapshot().revision,

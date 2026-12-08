@@ -14,6 +14,8 @@ export class ProtocolWorker {
         // replaces a range of (EDITOR_APP "Source replacements").
         this.lastSource = null;
         this.protocol = protocol;
+        // The last page in the page's viewport plus one, as its last request stated it.
+        this.viewport = 0;
         this.write = write;
         this.shutdown = shutdown;
         this.pending = null;
@@ -55,9 +57,19 @@ export class ProtocolWorker {
             throw Error('Worker unavailable or request too large');
         const frame = Buffer.alloc(4 + REQUEST_HEADER + payload.length);
         frame.writeUInt32BE(frame.length - 4);
-        [this.protocol, op, document, sequence, revision, count, sourceFormat, typing].forEach(
-            (v, i) => frame.writeBigUInt64BE(BigInt(v), 4 + i * 8),
-        );
+        // The last header word is where the page looks (EDITOR_APP "Protocol"), outside
+        // replay identity: the last page in its viewport plus one, 0 when not stated.
+        [
+            this.protocol,
+            op,
+            document,
+            sequence,
+            revision,
+            count,
+            sourceFormat,
+            typing,
+            this.viewport,
+        ].forEach((v, i) => frame.writeBigUInt64BE(BigInt(v), 4 + i * 8));
         payload.copy(frame, 4 + REQUEST_HEADER);
         return new Promise((resolve, reject) => {
             this.pending = {
@@ -67,6 +79,7 @@ export class ProtocolWorker {
                 op,
                 sections:
                     op === OP.prepare_sections ||
+                    op === OP.complete ||
                     (op === OP.prepare_story &&
                         payload.length > 8 &&
                         payload.readBigUInt64BE(0) !== 0n),
@@ -112,9 +125,11 @@ export class ProtocolWorker {
                 // (source_delta.mjs).
                 this.lastSource = reply[SOURCE_PIECES];
                 if (reply.sections) {
-                    // Only the prepare-sections stream is a delta against the worker's last
-                    // sections; a selected story's sections are complete and leave that base.
-                    const stream = this.pending.op === OP.prepare_sections;
+                    // Only the prepare-sections stream (and completing it) is a delta against the
+                    // worker's last sections; a selected story's sections are complete and leave
+                    // that base.
+                    const stream =
+                        this.pending.op === OP.prepare_sections || this.pending.op === OP.complete;
                     const resolved = resolveSections(
                         reply.sections,
                         stream ? this.lastSections : null,

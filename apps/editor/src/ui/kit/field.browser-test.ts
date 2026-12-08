@@ -1,5 +1,4 @@
 import { assert, test } from '../../testing/browser_harness';
-import { checkField } from './check_field';
 import { numberField } from './number_field';
 import { selectField } from './select_field';
 import { textField } from './field';
@@ -81,22 +80,4 @@ test('a select with no value is mixed until a choice', (root) => {
     root.append(f.element);
     assert.equal(f.control.selectedIndex, -1, 'nothing chosen');
     assert.ok(f.element.hasAttribute('data-mixed'), 'mixed');
-});
-
-test('a check field reads and takes true, false and empty, and commits a click', (root) => {
-    const seen: string[] = [];
-    const f = checkField({ label: 'Indent the next paragraph', onChange: (v) => seen.push(v) });
-    root.append(f.element);
-    assert.equal(f.control.labels?.[0]?.textContent, 'Indent the next paragraph', 'labelled');
-    f.control.value = 'false';
-    assert.ok(!f.control.checked && !f.control.indeterminate, 'false is clear');
-    assert.equal(f.control.value, 'false', 'reads false');
-    f.control.value = 'true';
-    assert.ok(f.control.checked, 'true is ticked');
-    f.setMixed(true);
-    assert.ok(f.control.indeterminate, 'mixed is neither');
-    assert.equal(f.control.value, '', 'reads empty while mixed');
-    f.control.click();
-    assert.equal(seen.join(), 'true', 'a click commits its value');
-    assert.ok(!f.element.hasAttribute('data-mixed'), 'no longer mixed');
 });

@@ -96,28 +96,19 @@ static litryn_result append_boundary(builder *b, size_t paragraph, size_t bounda
     return LITRYN_OK;
 }
 
-/* Whether a break after `c` is a break at a space (a word space, a tab, a breaking space of
- * another width, a zero-width space), the line ending in it instead of setting it. */
-static bool breaking_space(litryn_u32 c)
-{
-    return c == '\t' || c == ' ' || c == 0x1680u ||
-           (c >= 0x2000u && c <= 0x200Bu && c != 0x2007u) || c == 0x205Fu || c == 0x3000u;
-}
-
-/* Whether the text of items `item` and `next` is inside one \\nobreak body, whose edges are free
- * (LANGUAGE "its edges stay as they are"). */
-static bool nobreak_at(const builder *b, size_t item, size_t next)
+/* Whether item `item`'s text is inside \\nobreak. */
+static bool nobreak_at(const builder *b, size_t item)
 {
     litryn_text_itemization_view view;
     if (!b->input.itemization ||
         litryn_text_itemization_get(b->input.itemization, &view) != LITRYN_OK ||
-        item >= view.item_count || next >= view.item_count)
+        item >= view.item_count)
     {
         return false;
     }
-    return litryn_typography_nobreak_joins(view.typography,
-                                           litryn_text_item_get(&view, item).context,
-                                           litryn_text_item_get(&view, next).context);
+    const litryn_typography_context *context =
+        litryn_typography_context_at(view.typography, litryn_text_item_get(&view, item).context);
+    return context && context->nobreak;
 }
 
 /* Inside one OBJECT item, inline maths with breaks (math_parse.h): a U+FFFC per piece and per
@@ -324,11 +315,9 @@ static litryn_result paragraph(builder *b, size_t index)
             ++b->work.egc_restricted;
             continue;
         }
-        /* Inside \\nobreak its text stays on one line: a break between two of its characters,
-         * or at one of its spaces, is removed; one at its edge is not. */
-        if (!mandatory && nobreak_at(b, s->item, breaking_space(s->value) ? s->item : next.item))
+        if (!mandatory && nobreak_at(b, s->item))
         {
-            continue;
+            continue; /* Inside \\nobreak: its text stays on one line. */
         }
         bool uax_mandatory = breaks[i] == LINEBREAK_MUSTBREAK;
         size_t separator_start = s->logical_start + s->logical_length;

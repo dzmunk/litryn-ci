@@ -32,6 +32,9 @@ export const WIRE = new Set([
     'transport.ts',
     'publication.ts',
     'section_bytes.ts',
+    'section_head.ts',
+    'section_units.ts',
+    'sha256.ts',
     'exchange.ts',
     'publication_observation.ts',
     'native_bridge.ts',
@@ -44,8 +47,6 @@ export const SIZE_EXEMPT = {
         'the example catalogue: imports and one literal array, no functions',
     'messages/catalogue.ts':
         'the message catalogue, generated from apps/editor/messages by tools/catalogue.py',
-    'edits/option_takes.ts':
-        'what each option takes, generated from the value matrix by tools/catalogue.py',
 };
 // The icon sprite is the one module that writes markup.
 export const MARKUP = new Set(['icons.ts', 'ui/kit/icons.ts']);

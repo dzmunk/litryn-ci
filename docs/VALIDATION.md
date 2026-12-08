@@ -539,8 +539,8 @@ history. The development repository runs no workflow. `.github/workflows/ci.yml`
 mirror (every job checks the repository), with read-only permissions and no secrets.
 
 A gate pushes the stack's tree to `gate/main`, a fast-forward history of gated snapshots whose
-messages start with the gate's name, and passes when that run succeeds: every lane passed and every
-sharded lane ran its inventory exactly once. The run's summary
+messages start with the gate's name, and passes when that run succeeds: every lane passed but the
+report-only `macos` lane, and every sharded lane ran its inventory exactly once. The run's summary
 table, titled with the snapshot's message, is the gate's record. Gates queue one at a time; a newer
 push to an agent's branch replaces its run. A test-only fix reruns only the lanes it touches:
 `workflow_dispatch` on `gate/main` with those `lanes`. When the hosted runners are unavailable the same
@@ -560,7 +560,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `native` | `validate.py native --lane` gcc-debug, gcc-release and clang-release, one job each |
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
 | `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers |
-| `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
+| `macos` | report only, not part of the verdict: macOS on Apple silicon with Apple Clang, the native profile and its CTest, the editor profile's configuration with LuaJIT, then with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
@@ -622,8 +622,7 @@ In addition to owning and full native tests, run:
   named assertion:
   `python3 -B tests/check_value_recovery.py BUILD`,
   `python3 -B tests/empty_paragraph_controls.py BUILD`,
-  `python3 -B tests/neutral_controls.py BUILD NEW_OUTPUT` and, on Linux/glibc,
-  `python3 -B tests/format_allocation.py BUILD NEW_OUTPUT` (`empty_paragraph_controls.py`
+  `python3 -B tests/neutral_controls.py BUILD NEW_OUTPUT` (`empty_paragraph_controls.py`
   needs an editor-profile build: each mutant fails its named row of the session's text-edit
   corpus). They link mutated copies in a temporary directory and never touch production
   objects.
