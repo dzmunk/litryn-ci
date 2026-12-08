@@ -11,7 +11,7 @@ import {
     UNKNOWN_COMMAND_VALUE,
     UNKNOWN_OPTION,
     VALUE_KIND,
-} from '../../edits/problem_codes';
+} from '../../edits/problem_fixes';
 import { Refusal, say } from '../../messages/say';
 
 const asking = new Set([UNKNOWN_COMMAND, UNKNOWN_COMMAND_VALUE, UNKNOWN_OPTION, VALUE_KIND]);

@@ -530,10 +530,8 @@ with `litryn compile`, and no editor state supplies meaning ([EDITOR_APP](EDITOR
   only the last frame's `height` (an auto-size frame already fits) to the least, in 0.01in steps by
   binary search between its inset and its page's foot, at which nothing is overset; the height written
   was composed. *Extend* adds the fewest `\page` and `\frame` declarations, each page after the last
-  frame's with its paper and bleed where they are not the document's, each frame copying its box
-  (`x:` and `y:` only where not zero) and the `inset:`, `gutter:`, `columns:`, `column-balance:`,
-  `fill:`, `stroke:`, `corner:`, `overprint:`, `column-rule:` and `style:` it writes itself (what its
-  style gives, the copied style gives), its id the first free `frameN`, at most 16 pages
+  frame's with its paper, each frame copying its box and its own `fill:`, `stroke:`, `corner:`,
+  `overprint:`, `column-rule:` and `style:`, its id the first free `frameN`, at most 16 pages
   (`LITRYN_PUBLISHING_EXTEND_PAGES`) or nothing. Both refuse with a reason and no change when the last
   frame would receive no text, the text does not fit its page's tallest height, the last frame is on a
   generated page (Extend), a proposal does not compose, trust is needed, 24 compositions were reached

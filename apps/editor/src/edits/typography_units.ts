@@ -52,8 +52,6 @@ const rangeHelp = (part: RangePart) => `${RANGE_PARTS[part].low}% to ${RANGE_PAR
 
 // The editor's shortcuts write ordinary values: each is the fields it sets, as the composition
 // and style intentions take them (a range's part as its source value, a length exact in inches).
-// Each is the whole set; the session writes only the fields that change what the target would
-// otherwise have, read from the document's styles where the bytes are made.
 type CompositionPair = readonly [string, number | string];
 const GLYPH_SCALING: readonly CompositionPair[] = [
     ['glyph-scaling.min', '99%'],

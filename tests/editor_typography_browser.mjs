@@ -773,8 +773,10 @@ try {
             await b.wait(
                 () =>
                     text() ===
-                        headings.replace('\\heading(intro)', '\\heading(intro, style: aside)') &&
-                    app.snapshot().preview === 'current',
+                        headings.replace(
+                            '\\heading(intro, level: 1)',
+                            '\\heading(intro, level: 1, style: aside)',
+                        ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
             await click(hook('edit.undo'));
