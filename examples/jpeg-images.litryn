@@ -1,0 +1,33 @@
+-- JPEG images, placed as PNGs are: by their file and its SHA-256, at their natural size (the
+-- file's JFIF density, else its EXIF or XMP resolution) or at a width or height you give. The PDF
+-- embeds each file's exact bytes.
+\document(title: "JPEG images", description: "Colour, grey, CMYK, turned and wide-gamut JPEGs")
+
+\style(note, font-size: 10pt, leading: 13pt, space-after: 4pt)
+
+\page(sheet, width: 6in, height: 10in){
+ \image("resources/harbour.jpg", x: 1in, y: 0.75in, width: 4in,
+   sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
+ \image("resources/harbour-grey.jpg", x: 1in, y: 3.5in,
+   sha256: "c3fd4559ed8c218de3f23ce33ecef0d2f1c67853926c8eeafca65817a76aa298")
+ \image("resources/harbour-cmyk.jpg", x: 3in, y: 3.5in,
+   sha256: "cb61b0912cdf52eba8ceeca1c7e2e3dd263027f328d195ff3db7ededd938e71a")
+ \image("resources/harbour-turned.jpg", x: 1in, y: 5in,
+   sha256: "8664c1f3db6a97a8a562270b0ec5b4780743f2fee165e68970d8e319fdb8fa0a")
+ \image("resources/harbour-wide.jpg", x: 3in, y: 5in,
+   sha256: "664f878353665889d4ed811d6b20dc53b3355b05b293732dc8a773622f305ef6")
+ \frame(text, x: 1in, y: 6.6in, width: 4in, height: 3.1in, text-style: note){
+The harbour above is a baseline colour JPEG at 120 pixels per inch, tagged with an sRGB colour
+profile as cameras write one, placed 4in wide. Below, the same picture as a progressive grey JPEG
+and as a CMYK JPEG, each at its natural size: 480 by 300 pixels at 240 per inch, 2in by 1.25in.
+
+Under them, the harbour as a phone stores a photo taken on its side: 300 by 480 pixels, with an
+EXIF orientation asking for a quarter turn and an EXIF resolution of 240 per inch. It stands
+upright, 2in by 1.25in, on screen and in the PDF alike. Beside it, the harbour in Adobe RGB's
+wider colours with that profile embedded: the screen shows it through the profile, and the PDF
+carries the profile with the pixels, so both look like the first.
+
+A colour profile that cannot be used, damaged or for other colours than the image's, is refused
+where the image names it, as is a JPEG coded in a way that is not read.
+}
+}

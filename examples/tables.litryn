@@ -1,0 +1,249 @@
+-- Tables: a \table holds \rows, and a row holds its cells, separated by |. A cell is its text,
+-- or one \cell(...){...} when it takes options or holds several paragraphs; \| writes a bar
+-- that is not a separator. column-widths are lengths, percentages of the table's width, or fr
+-- shares of what is left (each column 1fr unless written). Tables, rows and cells are boxes,
+-- with fill, stroke (whole or by edge) and corner, and every cell keeps cell-inset from its
+-- edges. A header row takes the table's header-style: its text properties go to the row's
+-- cells, its box properties make the row's box, so booktabs is a style with a heavy top and a
+-- hairline below, and a heavy line under the last row. A table is numbered by itself, Table 1,
+-- with its \caption above or below it, and \ref names it by its id. Rows never split: a table
+-- breaks between rows across columns and pages, and its header-rows and footer-rows repeat at
+-- the top and foot of every part. A \cell(row-span: n) stands beside the n rows it spans,
+-- which keep together; alternate-fill fills every other body row; span: all sets a table
+-- across its frame's columns. \contents(\table) lists the tables by number and caption, and
+-- with page-numbers: true each with its page. A \cell(rotation: 90deg) is turned to read upwards,
+-- its row as deep as its longest line, 270deg downwards and 180deg upside down; its text takes a
+-- caret turned with it, and a strike or an underline in it, or a picture in its line (a sized
+-- \group, in a body row), is drawn turned with its letters. Cell
+-- text is typed into, deleted in and made bold, italic or struck in place; Enter in a cell writes
+-- \newline{}, and a bare cell emptied is written \cell{}, which keeps its caret. Backspace at a
+-- cell's start, or a selection across a |, is refused, since cells are joined in Source. A cell
+-- holds any block content: the Heron's notice is a \block with a paragraph box, standing inside
+-- the cell's inset, its row as deep as the box, and the keepers' duties are split into two lanes
+-- of the cell's width, its row as deep as their band. A \style(for: \cell) styles every cell,
+-- written as \cell or bare between |: here all cell text is set in ink.
+\let(ink: (r: 32, g: 40, b: 52), hairline: (paint: ink, width: 0.5pt),
+  sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), chalk: (r: 255, g: 255, b: 255),
+  flare: (r: 250, g: 214, b: 160))
+\document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5,
+  margin: 18mm)
+\style(table-head, font-weight: 700, stroke: (top: (paint: ink, width: 1pt), bottom: hairline))
+\style(notice, fill: flare, stroke: (paint: rust, width: 0.5pt), inset: 1mm, space-after: 0pt)
+\style(duties, split: 2, split-gutter: 4mm, space-after: 0pt)
+\style(for: \cell, color: ink)
+
+\paginate(story){
+\heading{Tide readings}
+
+The readings in \ref(tides) were taken at the outer wall on the morning of the survey. The
+table is set in booktabs style: no vertical rules, a heavy line above and below, and a hairline
+under the header.
+
+\table(tides, column-widths: [18mm, 1fr, 2fr], header-rows: 1, header-style: table-head){
+  \row{Time | Height | Note}
+  \row{06:12 | 2.4 m | High water at the outer wall}
+  \row{09:40 | 1.1 m | The ebb uncovers the mud flats}
+  \row(stroke: (bottom: (paint: ink, width: 1pt))){\cell(span: 2){Calm all morning} | 0.3 m at
+    the lowest}
+  \caption{Readings at the outer wall.}
+}
+
+Cells can take their own fill, stroke, inset and vertical alignment. The table in \ref(boats)
+is a fixed 80 millimetres wide and centred in the column; its rows have a least height, and its
+second column's cells sit at the bottom of their rows.
+
+\table(boats, width: 80mm, column-widths: [40%, 1fr], cell-inset: 2mm,
+    stroke: (paint: rust, width: 0.75pt), row-rule: hairline, column-rule: hairline){
+  \caption{Boats at the quay.}
+  \row(fill: sand, min-height: 9mm){\cell(vertical-align: center){\strong{Boat}} |
+    \cell(vertical-align: bottom){\strong{Moored}}}
+  \row(min-height: 9mm){Curlew | \cell(vertical-align: bottom){North quay}}
+  \row(min-height: 9mm){Grey Lady | \cell(vertical-align: bottom, fill: sand){South quay}}
+  \row{Heron | \cell{\block(notice){Laid up for repairs}}}
+}
+
+After the tables the text goes on as before.
+}
+
+\paginate(watch, columns: 2, gutter: 6mm){
+\heading(level: 2){Tables in columns}
+
+In columns a table takes its column's width: its columns share the column's measure, and the
+text before and after it runs on down the column and into the next. The watch list in
+\ref(watch-list) is set in the first column of this page.
+
+\table(watch-list, column-widths: [1fr, 2fr], header-rows: 1, header-style: table-head){
+  \row{Watch | Crew}
+  \row{First | Ada and Tom}
+  \row{Middle | Ruth, at the wheel until four}
+  \row{Morning | Sam}
+  \caption{The night watches.}
+}
+
+Each watch is four hours. The crew change at the bell, and whoever comes off watch writes the
+log before going below: the wind, the sea, the course steered and any ship sighted.
+
+The first watch begins at eight in the evening, when the lamps are lit and the deck is cleared.
+Ada keeps the log while Tom stands at the wheel, and they change places at the half hour so that
+neither tires; the cook leaves them a pot of tea on the galley stove before turning in.
+
+The middle watch is the longest of the night. Ruth takes the wheel alone, calling the mate only
+for a change of wind, a light on the horizon or a sail that needs reefing. She sounds the bell
+each half hour, eight bells at four, and the morning watch comes on deck to relieve her.
+
+On a quiet night the middle watch hears nothing but the water along the hull and the creak of the
+rigging; on a rough one every hand may be called, and the watches lose their order until the
+weather moderates and the bell is kept again.
+
+The morning watch ends at eight, when the day's work begins and the deck is washed down.
+}
+
+\paginate(boats-crews, columns: 2, gutter: 6mm){
+\heading(level: 2){A table across both columns}
+
+The crews in \ref(crews) are listed by boat. The table is set across both columns of the page:
+a cell naming a boat spans its crew's rows, and every other row is filled.
+
+\table(crews, span: all, column-widths: [30mm, 1fr, 1fr], header-rows: 1,
+    header-style: table-head, alternate-fill: sand, row-rule: hairline){
+  \row{Boat | Crew | Station}
+  \row{\cell(row-span: 2, vertical-align: center, fill: chalk){Curlew} | Ada | Bow}
+  \row{Tom | Helm}
+  \row{\cell(row-span: 3, vertical-align: center, fill: chalk){Grey Lady} | Ruth | Bow}
+  \row{Sam | Mast}
+  \row{Jo | Helm}
+  \caption{The crews by boat.}
+}
+
+After the table the text goes back to the page's two columns.
+
+\heading(level: 3){List of tables}
+
+\contents(\table, page-numbers: true)
+}
+
+\artwork(barrier){
+  \rectangle(width: 4mm, height: 2mm, fill: rust)
+  \rectangle(width: 1mm, height: 2mm, fill: chalk)
+}
+
+\paginate(gauge-pages){
+\heading(level: 2){Turned cells}
+
+The gauges along the wall are read at every change of watch. In \ref(gauges) each gauge's name is
+turned a quarter, reading up its narrow column from the foot, and the header row is as deep as the
+longest name; the last reads downwards, turned three quarters. The outer wall's gauge was under
+repairs for two watches: its cell spans both rows, turned a quarter, a barrier pictured in its line
+turned with the word. A cell turned half over marks a
+gauge out of service, its word an underlined link to the gauge's record, turned with it, line and
+all. Turned text is typed into where it stands, its caret turned with it.
+
+\table(gauges, column-widths: [1fr, 14mm, 14mm, 14mm], header-rows: 1, header-style: table-head,
+    row-rule: hairline, column-rule: hairline){
+  \row{Watch | \cell(rotation: 90deg, vertical-align: bottom){North pier} | \cell(rotation: 90deg, vertical-align: bottom){Outer wall} | \cell(rotation: 270deg){Inner basin}}
+  \row{First | 2.1 m | 2.4 m | 1.8 m}
+  \row{Middle | 1.6 m | \cell(rotation: 90deg, row-span: 2){repairs \group(width: 4mm, height: 2mm, alt: "Barrier"){\barrier}} | \cell(rotation: 180deg){\link("https://example.org/gauges/inner-basin"){\underline{off}}}}
+  \row{Morning | 0.9 m | 0.7 m}
+  \caption{Gauges along the wall.}
+}
+
+Each gauge has a keeper, whose duties are listed beside the gauge in \ref(keepers). A cell holds
+any block content, lanes among them: each keeper's duties are split in two lanes of the cell's
+width, filled down the first and then the second, and the row is as deep as the longer lane.
+
+\table(keepers, column-widths: [24mm, 1fr], cell-inset: 1.5mm, row-rule: hairline){
+  \row{North pier | \cell{\block(duties){Reads the gauge at the change of every watch, writes the
+    height in the log, and rings the bell at high water so the boats in the creek know to sail.}}}
+  \row{Outer wall | \cell{\block(duties){Keeps the steps\newline{}Lights the lamp\newline{}Clears
+    the weed\newline{}Mends the rail\newline{}Paints the marks}}}
+  \caption{The keepers' duties.}
+}
+}
+
+\paginate(log, columns: 2, gutter: 6mm){
+\heading(level: 2){A table across columns and pages}
+
+The half-hourly log in \ref(log-table) is longer than a column. It breaks between its rows into
+the next column and onto the next page; its header row is repeated at the top of every part and
+its footer row at the foot of every part but the last, where it stands once, as written. The
+repeated rows are painted, not written: they have no caret, and editing the header row changes
+every repetition.
+
+\table(log-table, column-widths: [15mm, 15mm, 1fr], header-rows: 1, footer-rows: 1,
+    header-style: table-head, row-rule: hairline){
+  \caption{The day's log at the outer wall.}
+  \row{Time | Height | Note}
+  \row{05:00 | 2.5 m | Slack water}
+  \row{05:15 | 2.5 m | The ebb begins}
+  \row{05:30 | 2.6 m | Wind light, west}
+  \row{05:45 | 2.6 m | Buoys swing}
+  \row{06:00 | 2.6 m | First boats out}
+  \row{06:15 | 2.6 m | Sandbar shows}
+  \row{06:30 | 2.6 m | Gulls on the bar}
+  \row{06:45 | 2.5 m | Mud flats uncovered}
+  \row{07:00 | 2.5 m | Wind backs south}
+  \row{07:15 | 2.4 m | Channel narrows}
+  \row{07:30 | 2.3 m | Moorings aground}
+  \row{07:45 | 2.2 m | Low water near}
+  \row{08:00 | 2.1 m | Low water}
+  \row{08:15 | 1.9 m | The flood begins}
+  \row{08:30 | 1.8 m | Rain from the west}
+  \row{08:45 | 1.7 m | Flats covered}
+  \row{09:00 | 1.5 m | Boats afloat again}
+  \row{09:15 | 1.4 m | Wind freshens}
+  \row{09:30 | 1.2 m | Sandbar covered}
+  \row{09:45 | 1.1 m | Swell at the wall}
+  \row{10:00 | 0.9 m | Ferry crosses}
+  \row{10:15 | 0.8 m | Spray over the quay}
+  \row{10:30 | 0.7 m | High water}
+  \row{10:45 | 0.6 m | Slack water}
+  \row{11:00 | 0.5 m | The ebb begins again}
+  \row{11:15 | 0.4 m | Lamps lit on the quay}
+  \row{11:30 | 0.4 m | Wind drops}
+  \row{11:45 | 0.3 m | Calm at dusk}
+  \row{12:00 | 0.3 m | Last boats in}
+  \row{12:15 | 0.3 m | Night watch posted}
+  \row{12:30 | 0.3 m | Quiet on the quay}
+  \row{12:45 | 0.3 m | Lights on the bar}
+  \row{13:00 | 0.4 m | Mist over the flats}
+  \row{13:15 | 0.5 m | Bell at the wall}
+  \row{13:30 | 0.5 m | Slack water}
+  \row{13:45 | 0.6 m | The ebb begins}
+  \row{14:00 | 0.7 m | Wind light, west}
+  \row{14:15 | 0.9 m | Buoys swing}
+  \row{14:30 | 1.0 m | First boats out}
+  \row{14:45 | 1.1 m | Sandbar shows}
+  \row{15:00 | 1.3 m | Gulls on the bar}
+  \row{15:15 | 1.4 m | Mud flats uncovered}
+  \row{15:30 | 1.6 m | Wind backs south}
+  \row{15:45 | 1.7 m | Channel narrows}
+  \row{16:00 | 1.8 m | Moorings aground}
+  \row{16:15 | 2.0 m | Low water near}
+  \row{16:30 | 2.1 m | Low water}
+  \row{16:45 | 2.2 m | The flood begins}
+  \row{17:00 | 2.3 m | Rain from the west}
+  \row{17:15 | 2.4 m | Flats covered}
+  \row{17:30 | 2.5 m | Boats afloat again}
+  \row{17:45 | 2.5 m | Wind freshens}
+  \row{18:00 | 2.6 m | Sandbar covered}
+  \row{18:15 | 2.6 m | Swell at the wall}
+  \row{18:30 | 2.6 m | Ferry crosses}
+  \row{18:45 | 2.6 m | Spray over the quay}
+  \row{19:00 | 2.5 m | High water}
+  \row{19:15 | 2.5 m | Slack water}
+  \row{19:30 | 2.4 m | The ebb begins again}
+  \row{19:45 | 2.3 m | Lamps lit on the quay}
+  \row{20:00 | 2.2 m | Wind drops}
+  \row{20:15 | 2.1 m | Calm at dusk}
+  \row{20:30 | 2.0 m | Last boats in}
+  \row{20:45 | 1.9 m | Night watch posted}
+  \row{21:00 | 1.7 m | Quiet on the quay}
+  \row{21:15 | 1.6 m | Lights on the bar}
+  \row{21:30 | 1.5 m | Mist over the flats}
+  \row{21:45 | 1.3 m | Bell at the wall}
+  \row(stroke: (top: hairline, bottom: (paint: ink, width: 1pt))){Range | 2.3 m | Low water
+    at noon}
+}
+
+The log closes at nightfall, when the watch takes over.
+}

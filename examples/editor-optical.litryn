@@ -1,0 +1,14 @@
+\document(font-size: 14pt, align: justify, word-spacing: (min: 75%, max: 200%), protrusion: true)
+\paginate(text, width: 4in, height: 6in, margin: (top: 0.5in, right: 1in, bottom: 0.5in, left: 0.5in)){
+“Typography, ink, type, words, space, fonts, lines, pages, text, ink, type, words.”
+
+“Short final line.”
+
+(An opening parenthesis marks the physical start. Closing punctuation can receive an allowance at a physical line end.)
+
+\blankline
+
+“Edit this quoted paragraph, turn optical alignment off, and Undo. The asymmetric margins belong to the page; optical offsets belong to each native line.”
+
+\block(drop-cap: 2){Wherever a drop cap stands, “Volume” or “Yes” beside it starts at its edge: a line there hangs nothing toward the cap, and below it lines hang as anywhere else.}
+}
