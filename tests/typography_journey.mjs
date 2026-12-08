@@ -55,14 +55,14 @@ export async function typographyJourney(engine, source) {
             ['letter-spacing.max', '0%'],
             ['protrusion', 1],
             ['scoring.line-penalty', 10],
-            ['scoring.auto-hyphen-penalty', 100],
+            ['scoring.auto-hyphen-penalty', 50],
         ],
     });
     check(!s.trusted, 'Creating a preset cannot grant trust');
     const declared = await engine.typography(token(s), { style: 'BookBody' });
     check(
         declared.settings?.justify === true &&
-            declared.settings.scoring[1] === 100 &&
+            declared.settings.scoring[1] === 50 &&
             JSON.stringify([
                 declared.settings.wordSpacing,
                 declared.settings.glyphScaling,
@@ -124,7 +124,8 @@ export async function typographyJourney(engine, source) {
         restored.settings?.hyphenation && restored.settings.scopes[1] === 3,
         'Reset restores inheritance',
     );
-    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited.
+    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited,
+    // the engine's: the preset left out the 0% its document already has.
     await mutate({
         kind: 'paragraph-composition',
         target,
@@ -139,7 +140,7 @@ export async function typographyJourney(engine, source) {
         spaced.settings?.letterSpacing.min === '-0.4%' &&
             spaced.settings.letterSpacing.max === '0%' &&
             spaced.settings.scopes[11] === 4 &&
-            spaced.settings.scopes[13] === 3,
+            spaced.settings.scopes[13] === 0,
         'Local letter spacing minimum reaches paragraph',
     );
     // A local desired value, between the style's min and max: every line of the paragraph is
@@ -185,7 +186,7 @@ export async function typographyJourney(engine, source) {
     };
 }
 export const typographySource = storySource(
-    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify)
+    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify,hyphenate:false)
 \document(style:basic)
 `,
     `First paragraph has enough ordinary words to demonstrate a declared style and its explicit local override. The same native owner chooses every line.

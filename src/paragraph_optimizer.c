@@ -55,8 +55,8 @@ static bool litryn_optimizer_first_barred(const builder *b, const candidate *c, 
 bool litryn_optimizer_hyphen_barred(const builder *b, const candidate *c, const state *previous)
 {
     const litryn_u32 limit = b->request->scoring.hyphenate_limit;
-    return limit && !c->mandatory && c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
-           previous->hyphens >= limit;
+    return !c->mandatory && c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
+           ((limit && previous->hyphens >= limit) || b->pass == LITRYN_OPTIMIZER_PASS_UNHYPHENATED);
 }
 
 size_t litryn_optimizer_zone_start(const builder *b, size_t ci, size_t line_start)
@@ -901,8 +901,7 @@ static litryn_result flow_measure(builder *b, candidate *c, size_t start, size_t
         }
         ++b->report.interactive.vertical_exact_edges;
     }
-    return litryn_optimizer_evaluate_measure(b, c, start, previous->prefix, measure, measure,
-                                             previous->lines, e);
+    return litryn_optimizer_evaluate_measure(b, c, start, previous->prefix, measure, measure, e);
 }
 
 /* Text wrap (litryn_paragraph_flow.wraps) and shaped regions: the stretches a band
@@ -1408,8 +1407,8 @@ static litryn_result flow_evaluate(builder *b, candidate *c, size_t start, size_
                 {
                     litryn_compose_prefix_destroy(e.composed.prefix);
                     e = (evaluated){0};
-                    status = litryn_optimizer_evaluate_measure(
-                        b, c, start, previous->prefix, measure, following, previous->lines, &e);
+                    status = litryn_optimizer_evaluate_measure(b, c, start, previous->prefix,
+                                                               measure, following, &e);
                     if (status != LITRYN_OK)
                     {
                         break;

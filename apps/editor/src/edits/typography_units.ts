@@ -52,6 +52,8 @@ const rangeHelp = (part: RangePart) => `${RANGE_PARTS[part].low}% to ${RANGE_PAR
 
 // The editor's shortcuts write ordinary values: each is the fields it sets, as the composition
 // and style intentions take them (a range's part as its source value, a length exact in inches).
+// Each is the whole set; the session writes only the fields that change what the target would
+// otherwise have, read from the document's styles where the bytes are made.
 type CompositionPair = readonly [string, number | string];
 const GLYPH_SCALING: readonly CompositionPair[] = [
     ['glyph-scaling.min', '99%'],
@@ -108,7 +110,7 @@ const newStyle = (size: number, leading: number, display: boolean, narrow: boole
         ['letter-spacing.max', '0%'],
         ['protrusion', display ? 0 : 1],
         ['scoring.line-penalty', 10],
-        ['scoring.auto-hyphen-penalty', display ? 0 : narrow ? 50 : 100],
+        ['scoring.auto-hyphen-penalty', display ? 0 : narrow ? 25 : 50],
     ] as CompositionPair[],
 });
 /** New Style from Preset's starting sets: Book body, Narrow column, Display heading. */

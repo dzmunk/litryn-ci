@@ -340,7 +340,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator,
 bool litryn_optimizer_cap_barred(litryn_optimizer_builder *, const litryn_optimizer_candidate *,
                                  size_t first, size_t last);
 /* An automatic hyphenation break the paragraph's hyphenate limit bars after `previous`, which
- * already ends that many lines in a hyphen. */
+ * already ends that many lines in a hyphen, or that the unhyphenated pass bars. */
 bool litryn_optimizer_hyphen_barred(const litryn_optimizer_builder *,
                                     const litryn_optimizer_candidate *,
                                     const litryn_optimizer_state *previous);
@@ -392,11 +392,13 @@ litryn_result litryn_optimizer_admit(litryn_optimizer_builder *, litryn_optimize
                                      const litryn_optimizer_state *);
 
 /* The tolerance passes, in the order a segment is searched in them (PARAGRAPH_OPTIMIZATION
- * "Tolerance passes"): edges whose lines are all WITHIN tolerance, then WIDENED ones too, then
- * every edge. The first that reaches the segment's end selects; a paragraph reports its number. */
+ * "Tolerance passes"): with litryn_paragraph_scoring.unhyphenated_first, edges whose lines are
+ * all WITHIN tolerance and that end at no automatic hyphenation break; then WITHIN ones, then
+ * WIDENED ones too, then every edge. The first that reaches the segment's end selects. */
 typedef enum litryn_optimizer_pass
 {
-    LITRYN_OPTIMIZER_PASS_WITHIN = 1,
+    LITRYN_OPTIMIZER_PASS_UNHYPHENATED,
+    LITRYN_OPTIMIZER_PASS_WITHIN,
     LITRYN_OPTIMIZER_PASS_WIDENED,
     LITRYN_OPTIMIZER_PASS_ANY
 } litryn_optimizer_pass;
@@ -412,14 +414,10 @@ litryn_result litryn_optimizer_evaluate(litryn_optimizer_builder *,
                                         const litryn_optimizer_candidate *, size_t,
                                         const litryn_compose_prefix *, size_t line_ordinal,
                                         litryn_optimizer_evaluated *);
-/* A candidate's line from byte `start` at a measure, its following line's at `following`; the
- * line is number `line_in_paragraph` of its paragraph (litryn_optical_fitting_request). */
 litryn_result litryn_optimizer_evaluate_measure(litryn_optimizer_builder *,
-                                                const litryn_optimizer_candidate *, size_t start,
+                                                const litryn_optimizer_candidate *, size_t,
                                                 const litryn_compose_prefix *, litryn_layout_unit,
-                                                litryn_layout_unit following,
-                                                size_t line_in_paragraph,
-                                                litryn_optimizer_evaluated *);
+                                                litryn_layout_unit, litryn_optimizer_evaluated *);
 litryn_result litryn_optimizer_flow_spacing(litryn_optimizer_builder *, litryn_layout_unit);
 litryn_result litryn_optimizer_flow_before(litryn_optimizer_builder *, size_t);
 /* Past a full region to the next one's top. */

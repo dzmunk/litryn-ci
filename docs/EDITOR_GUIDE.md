@@ -187,7 +187,8 @@ Open **Headings**.
    the last heading is. **No style**'s menu takes it away again.
 4. Click in **Exact source** and open **Properties**: type `roman` in **Numbering** and press
    Enter. Source writes `numbering: roman` in the level-2 style, and each level-2 heading shows
-   its number. **Start here at** `5` starts this heading's count at 5.
+   its number. Type `none`, what headings take already, and the option goes again rather than
+   being written. **Start here at** `5` starts this heading's count at 5.
 5. In Source write `\style(for: \heading(level: 7), font-size: 9pt)`: Problems says a level is
    1 to 6.
 
@@ -497,8 +498,10 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    mark says where its value comes from. Choose **Off** for **Hyphenation**: the mark reads
    **Written on this paragraph**; **Reset** in its menu removes it.
 2. Choose **Type → New Style from Preset…**, name it `BookBody`, start from **Book body** and
-   press **Create**; choose **BookBody** in the style bar's **Paragraph style**: the paragraph takes
-   it.
+   press **Create**: Source writes only what changes the document's values, so this justified,
+   hyphenated document's `BookBody` has `font-size: 11pt` and `leading: 14pt` but no `align`,
+   `hyphenate` or `language`. Choose **BookBody** in the style bar's **Paragraph style**: the
+   paragraph takes it.
 3. In the paragraph that writes `hyphenate:false` itself, the style bar shows **+1**. In its
    **Style Actions** menu choose **New Style from Selection…** and name it `Lead`: Source declares
    `\style(Lead, base: Body, hyphenate: false)` and the paragraph takes it, one Undo step. Undo.
@@ -821,9 +824,7 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
    `glyph-scaling: (min: 99%, max: 100.4%)`, and the justified lines compose again.
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
-3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+3. **Optical margin alignment** writes `protrusion:`, hanging punctuation past the margin.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -831,9 +832,8 @@ Rules: [Justification](LANGUAGE.md#justification).
 
 Open **Typography preferences**, then **File → Document Settings**.
 
-1. Under **Composition** drag the **Hyphen penalty** slider from **Better spacing** toward
-   **Fewer hyphens**: on release Source changes that one value. Type `100000` in its field, and a
-   hyphen becomes the composer's last choice, never forbidden. Undo.
+1. Under **Composition** set **Hyphen penalty** to `100000`: Source changes that one value, and
+   a hyphen becomes the composer's last choice, never forbidden. Undo.
 2. For a paragraph of its own, use **Properties** for text; for a shared style, **Type → Edit
    Style…**; for a new style, **Type → New Style from Preset…**.
 

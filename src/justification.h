@@ -109,7 +109,6 @@ typedef struct litryn_optical_fitting_request
 {
     const litryn_line_compose_view *composition;
     size_t line, first_suppressed, after_suppressed;
-    size_t line_in_paragraph; /* The line's number in its paragraph, its first 0. */
 } litryn_optical_fitting_request;
 
 typedef struct litryn_optical_fitting_allowance
@@ -165,9 +164,6 @@ typedef struct litryn_justification_request
      * the line's residual. Lines past the count, and every line without one, take none. */
     const litryn_layout_unit *scaled_first;
     size_t scaled_first_count;
-    /* Where the composition opens inside a paragraph (a candidate line's), its first line's number
-     * there (litryn_optical_fitting_request.line_in_paragraph); zero otherwise. */
-    size_t first_line_in_paragraph;
     /* The result may be kept by a store: its records go to a shared chunk sized exactly. */
     bool keep;
 } litryn_justification_request;

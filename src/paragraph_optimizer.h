@@ -18,8 +18,9 @@ typedef enum litryn_paragraph_fitness
  * scaling and letter spacing) to be WITHIN, at most twice that to be WIDENED; a ragged soft line
  * leaves at most its rag zone empty (`hyphenate-zone`, else a quarter of its measure), or twice
  * it. A line that overflows is BEYOND; a ragged last or forced line, and an empty one, WITHIN.
- * The search's first pass takes WITHIN lines only, its second WIDENED ones too, its third any
- * line; a line past WITHIN is set and reported, never refused. */
+ * The search takes WITHIN lines only (first without automatic hyphenation breaks where
+ * litryn_paragraph_scoring.unhyphenated_first asks), then WIDENED ones too, then any line; a line
+ * past WITHIN is set and reported, never refused. */
 typedef enum litryn_paragraph_tolerance
 {
     LITRYN_PARAGRAPH_WITHIN_TOLERANCE = 0,
@@ -42,6 +43,10 @@ typedef struct litryn_paragraph_scoring
      * the same line ended at the break before its word would leave more than this much of its
      * measure empty; zero for anywhere. */
     litryn_layout_unit hyphenate_zone;
+    /* A first tolerance pass that admits no automatic hyphenation break, as TeX's \pretolerance
+     * pass does: a paragraph its ranges set within tolerance without hyphens takes none
+     * (PARAGRAPH_OPTIMIZATION "Tolerance passes"). Authored breaks stay admitted. */
+    bool unhyphenated_first;
 } litryn_paragraph_scoring;
 
 /* Independently owned selected-plan values. Opt-in only for callbacks whose
@@ -895,9 +900,10 @@ typedef struct litryn_paragraph_optimizer_paragraph
     litryn_u32 demerit_parts; /* 65536ths beyond demerits (litryn_paragraph_ragged_demerits). */
     size_t automatic_hyphens, authored_discretionaries, discretionaries;
     size_t states, edges, refusals, peak_active_states;
-    /* The pass that selected its lines, 1 to 3 ("Tolerance passes": within, widened, any; the
-     * latest of its mandatory segments'), zero where it was composed line by line; and how many
-     * of its lines are BEYOND tolerance, past even its widened tolerance, which a host reports. */
+    /* The pass that selected its lines, 1 to 3 ("Tolerance passes": within, the unhyphenated pass
+     * reported as it; widened; any; the latest of its mandatory segments'), zero where it was
+     * composed line by line; and how many of its lines are BEYOND
+     * tolerance, past even its widened tolerance, which a host reports. */
     unsigned pass;
     size_t beyond_tolerance;
     /* Nonzero when a reuse store records this paragraph: equal identities, in any two results of
