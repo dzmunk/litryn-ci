@@ -14,36 +14,6 @@ if(EMSCRIPTEN AND LITRYN_WASM_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 include(cmake/Options.cmake)
-
-# A native Clang Release build of the programs alone (no tests or benchmarks) links with ThinLTO:
-# the CLI's cold compile and the native worker's typing took 4 to 6 % less CPU on x86-64 and
-# aarch64 (EDITOR_PERFORMANCE "Native builds"). Every test and benchmark program would link the
-# whole engine with ThinLTO too, a tenfold longer build, so a build with them links as before.
-# GCC's link-time optimization made the same programs slower, so GCC builds without it. ThinLTO
-# needs Clang for the vendored HarfBuzz's C++ too (CXX=clang++) and an LTO archiver (llvm-ar); a
-# build without either links as before and says so.
-option(LITRYN_NATIVE_LTO "ThinLTO for native Clang Release builds without tests or benchmarks" ON)
-if(LITRYN_NATIVE_LTO AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release" AND
-   CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT LITRYN_BUILD_TESTS AND NOT LITRYN_BUILD_BENCHMARKS)
-    set(litryn_lto_languages C)
-    if(LITRYN_BUILD_HARFBUZZ_ADAPTER AND LITRYN_HARFBUZZ_PROVIDER STREQUAL "vendored")
-        enable_language(CXX)
-        list(APPEND litryn_lto_languages CXX)
-    endif()
-    if("CXX" IN_LIST litryn_lto_languages AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        message(STATUS "LITRYN_NATIVE_LTO: no ThinLTO, since C++ is not compiled by Clang")
-    else()
-        include(CheckIPOSupported)
-        check_ipo_supported(RESULT litryn_lto LANGUAGES ${litryn_lto_languages})
-        if(litryn_lto)
-            set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
-        else()
-            message(STATUS "LITRYN_NATIVE_LTO: no ThinLTO, since this toolchain cannot link it "
-                           "(no llvm-ar?)")
-        endif()
-    endif()
-endif()
-
 include(cmake/Warnings.cmake)
 include(cmake/HyphenationPacks.cmake)
 include(cmake/Providers.cmake)

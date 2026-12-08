@@ -262,7 +262,7 @@ static litryn_result decode(builder *b, const litryn_text_paragraph *input,
                 .logical_start = (litryn_u32)start,
                 .first_scalar = (litryn_u32)r->scalars.length,
                 .hard_break = current.kind == LITRYN_TEXT_ITEM_HARD_BREAK};
-            TRY(litryn_vector_push(&r->graphemes, &record, sizeof(record)));
+            TRY(litryn_vector_append(&r->graphemes, &record, 1));
         }
         litryn_typesetting_grapheme *g =
             &((litryn_typesetting_grapheme *)r->graphemes.data)[grapheme];
@@ -276,9 +276,9 @@ static litryn_result decode(builder *b, const litryn_text_paragraph *input,
                                                   .item = (litryn_u32)item,
                                                   .grapheme = (litryn_u32)grapheme,
                                                   .kind = current.kind};
-        TRY(litryn_vector_push(&r->scalars, &scalar, sizeof(scalar)));
+        TRY(litryn_vector_append(&r->scalars, &scalar, 1));
         const uint32_t bidi = scalar.kind == LITRYN_TEXT_ITEM_HARD_BREAK ? UINT32_C(0x2028) : value;
-        TRY(litryn_vector_push(&b->codepoints, &bidi, sizeof(bidi)));
+        TRY(litryn_vector_append(&b->codepoints, &bidi, 1));
         start = offset + 1;
     }
     if (decoder.have != 0)

@@ -832,7 +832,7 @@ litryn_result litryn_optimizer_tracking_prepare(builder *b, litryn_compose_prepa
         }
         if (status == LITRYN_OK)
         {
-            status = litryn_vector_push(&b->fast->tracking_sides, &s, sizeof(s));
+            status = litryn_vector_append(&b->fast->tracking_sides, &s, 1);
         }
         if (status != LITRYN_OK)
         {

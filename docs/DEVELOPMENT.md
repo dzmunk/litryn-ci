@@ -28,12 +28,6 @@ Configure/build is offline.
 editor host; it requires `LITRYN_BUILD_PARAGRAPH_OPTIMIZER=ON` (configure refuses
 otherwise) because paragraph-wide optimization is the only line breaking. `LITRYN_BUILD_NATIVE_PUBLICATION` builds the native publication stack behind `litryn compile`.
 
-A native Clang Release build of the programs alone (`LITRYN_BUILD_TESTS=OFF`, no benchmarks,
-`CC=clang CXX=clang++`, `llvm-ar` installed) links with ThinLTO, which makes the CLI and the
-worker 4 to 6 % faster; `LITRYN_NATIVE_LTO=OFF` turns it off. GCC builds and builds with tests
-link without it ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#native-builds)). Emscripten Release
-builds use full link-time optimization (`LITRYN_WASM_LTO`).
-
 Root CMake composes options/warnings, providers, engine targets, host tools,
 EditorHost, TextDisplay, native hosts, tests and benchmarks. Upstream settings stay
 isolated. `Warnings.cmake` applies strict C17 warnings and warnings-as-errors to
@@ -85,7 +79,7 @@ host elements), then the core services with their typed dependencies on one anot
 | `transport.ts` | Request/replay and connection outcomes |
 | `core/session.ts` (with `session_state.ts`, `session_adopt.ts`, `session_queue.ts`, `session_command.ts`, `session_queries.ts`, `session_publishing.ts`), `core/source_queue.ts`, `core/session_phase.ts` | The session service: current document, adoption, mutation queue, commands, queries and source barriers |
 | `core/source.ts` (with `source_projection.ts`, `source_state.ts`, `source_composition.ts`, `source_problems.ts`, `source_syntax.ts`) | The source projection service: the CodeMirror view, selection and source composition |
-| `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts`, `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |
+| `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts` (with `section_units.ts`, `section_head.ts` and `sha256.ts`), `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |
 | `core/visual_input.ts` (with `visual_input_state.ts`, `visual_continue.ts`, `visual_pending.ts`, `visual_frame.ts`, `visual_formats.ts`), `core/visual_continuation.ts` | The visual input service: current native input authority, bounded accepted continuations, the input the page hands over while an edit lands, the page's bridge back to the editor and the selection's format states |
 | `core/recovery.ts` (with `recovery_records.ts`, `recovery_store.ts`), `ui/dialogs/recovery_panel.ts` | The local recovery service: opt-in acknowledged-byte checkpoints, atomic storage ownership and explicit untrusted Restore; its panel lists the kept copies |
 | `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure and code; the native journal remains authoritative |

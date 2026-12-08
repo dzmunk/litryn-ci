@@ -293,6 +293,10 @@ static const struct
     {3416u, "this record lacks a field its option needs, as a tab stop its at:: give it, as the option's section shows", LITRYN_PROBLEM_CLASS_OPTION},
     {3418u, "a table in a footnote is not implemented, and its cells are set as plain paragraphs of the note: write the table after the note, or write \\endnote", LITRYN_PROBLEM_CLASS_LAYOUT},
     {3419u, "an object at its column's top or bottom written in a table's cell is not implemented, and it stands at its anchor line: anchor it above, or write it after the table", LITRYN_PROBLEM_CLASS_LAYOUT},
+    {3600u, "a numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3601u, "a list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3602u, "a page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3603u, "label-separator is a String of at most 15 bytes with no control character, as \": \", the text between a caption's label and its text: write one", LITRYN_PROBLEM_CLASS_OPTION},
     {4001u, "this shape has no fill and no stroke, so it paints nothing: give it fill: or stroke:", LITRYN_PROBLEM_CLASS_NONE},
     {4002u, "no text or object uses this style: name it where it applies, or give it for:", LITRYN_PROBLEM_CLASS_NONE},
     {4003u, "this frame reaches past its page's bleed, where output trims it away: move it or make it smaller", LITRYN_PROBLEM_CLASS_NONE},
@@ -310,6 +314,7 @@ static const struct
     {4066u, "this text's words could not be found, because its script's word list (Thai, Lao, Khmer or Burmese) could not be had, so it breaks only at its spaces until it can: the list is asked for again when the editor is back online", LITRYN_PROBLEM_CLASS_NONE},
     {4067u, "this Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms", LITRYN_PROBLEM_CLASS_NONE},
     {4068u, "this editor has been updated: save, then reload to continue with the new version", LITRYN_PROBLEM_CLASS_NONE},
+    {4600u, "this formats nothing, since nothing is written in its braces: remove it", LITRYN_PROBLEM_CLASS_NONE},
 };
 
 /* The row holding `code`, or the table's length. */

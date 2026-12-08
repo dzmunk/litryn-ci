@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeNames } from './close_names';
 import {
+    EMPTY_BODY,
     MATH_NAME,
     problemFixes,
     problemNote,
@@ -316,4 +317,18 @@ test('a value its option refuses says what the option takes, by the context its 
         valueNote('\\page(p, width: -1in)', { code: VALUE_KIND, from: 16, to: 20 }),
         note('\\page(p, width: -1in)', '-1in'),
     );
+});
+
+test('an inline format with nothing in its braces offers Remove, which takes its bytes away', () => {
+    const text = 'A \\color((r: 200, g: 0, b: 0)){} B \\emph{} C';
+    for (const call of ['\\color((r: 200, g: 0, b: 0)){}', '\\emph{}']) {
+        const from = text.indexOf(call);
+        const fixes = problemFixes(text, { code: EMPTY_BODY, from, to: from + call.length }, names);
+        assert.deepEqual(
+            fixes.map((f) => [f.kind, f.label]),
+            [['remove', 'Remove']],
+        );
+        assert.equal(apply(text, fixes[0]!).includes(call), false);
+        assert.equal(fixes[0]!.caret, from);
+    }
 });
