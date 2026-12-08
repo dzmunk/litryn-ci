@@ -1,57 +1,6 @@
 import { hashedName } from './hashed_name.mjs';
 import { engineRoute } from './routes.mjs';
 import { engineResponse } from './engine_response.mjs';
-
-// What the start says before the app's own message line exists (the app mounts it): a line of its
-// own at the top of the page, calm while it waits, an alert when the start cannot complete.
-function say(text, alert = false) {
-    let line = document.querySelector('#notice') ?? document.querySelector('#start-notice');
-    if (!line) {
-        line = document.createElement('p');
-        line.id = 'start-notice';
-        line.className = 'kit-notice';
-        line.dataset.test = 'start.notice';
-        document.body.prepend(line);
-    }
-    line.hidden = text === null;
-    line.setAttribute('role', alert ? 'alert' : 'status');
-    line.textContent = text ?? '';
-}
-
-// A newer release than the one this page's service worker holds: the page takes it, never starting
-// the held one, when it is the only page open; with other pages open it keeps the held release, as
-// they do. Resolves when this page is to start the release its worker holds (no newer one, other
-// pages open, offline, or the newer one failed to install); taking over, it reloads instead.
-async function takeNewer(registration) {
-    // The host's release, checked now: offline or unreachable, the held release starts.
-    await registration.update().catch(() => {});
-    const newer = registration.installing ?? registration.waiting;
-    if (!newer) return;
-    // Taking over, the newer release controls the page, which starts again from it.
-    const restart = () => location.reload();
-    navigator.serviceWorker.addEventListener('controllerchange', restart);
-    const taking = await new Promise((resolve) => {
-        const answer = (event) => {
-            if (event.data?.kind !== 'litryn-take-over') return;
-            navigator.serviceWorker.removeEventListener('message', answer);
-            resolve(event.data.taking === true);
-        };
-        navigator.serviceWorker.addEventListener('message', answer);
-        // A worker that stops before it answers (its install failed) leaves the held release.
-        newer.addEventListener('statechange', () => newer.state === 'redundant' && resolve(false));
-        navigator.serviceWorker.startMessages();
-        newer.postMessage({ kind: 'litryn-take-over' });
-    });
-    if (taking) {
-        say('Updating Litryn…');
-        await new Promise((resolve) => {
-            newer.addEventListener('statechange', () => newer.state === 'redundant' && resolve());
-        });
-        say(null);
-    }
-    navigator.serviceWorker.removeEventListener('controllerchange', restart);
-}
-
 async function start() {
     // One local engine per page. No document or edit request is sent to the server.
     if (!isSecureContext || !navigator.serviceWorker)
@@ -72,57 +21,36 @@ async function start() {
     document.body.hidden = false;
     const token = path[1];
     const base = new URL('./', location.href);
-    // A page of a held release asks the host for a newer one first; the engine starts beside the
-    // question, and the app (the person's first sight of the release) after its answer.
-    const held = await navigator.serviceWorker.getRegistration('/');
-    const current = held ? takeNewer(held) : Promise.resolve();
     const manifest = await (await fetch(new URL('manifest.json', base))).json();
     if (manifest.execution !== 'browser-lua51-v1')
         throw Error('Incompatible browser engine assets');
-    // The page and its manifest are one release's: every content-named file the page names is one
-    // the manifest lists. A page fetched from the host just as a deploy replaced the manifest is
-    // fetched again, once; a host that keeps serving two releases' files is named as the cause.
-    const listed = new Set(
-        Object.entries(manifest.files).map(([name, sha]) => '/' + hashedName(name, sha)),
-    );
-    const mixed = [...document.querySelectorAll('script[src], link[href]')]
-        .map((element) => new URL(element.src || element.href, location.href))
-        .filter((url) => url.origin === location.origin)
-        .map((url) => url.pathname)
-        .filter((name) => /\.[0-9a-f]{16}(\.[^./]+)?$/.test(name) && !listed.has(name));
-    if (mixed.length) {
-        if (!sessionStorage.getItem('litryn-mixed-release')) {
-            sessionStorage.setItem('litryn-mixed-release', '1');
-            location.reload();
-            await new Promise(() => {});
-        }
-        throw Error(`the host serves files of two releases (${mixed[0].slice(1)})`);
-    }
-    sessionStorage.removeItem('litryn-mixed-release');
     // The engine starts at once, beside the service worker's install (on a first visit its
     // requests then go to the network, for the same content-named files the release's cache
     // holds); the page's requests wait for both.
     const controlled = (async () => {
-        const registration = await navigator.serviceWorker.register('/browser-service.js', {
+        await navigator.serviceWorker.register('/browser-service.js', {
             scope: '/',
             type: 'module',
             updateViaCache: 'none',
         });
-        await navigator.serviceWorker.ready;
-        if (navigator.serviceWorker.controller) return;
-        const claimed = new Promise((resolve) =>
-            navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }),
-        );
-        // A page its release's worker does not control (a reload that bypassed it, or one that
-        // began before the worker was active) asks to be controlled: the active worker claims it.
-        registration.active?.postMessage({ kind: 'litryn-claim' });
-        await claimed;
+        const registration = await navigator.serviceWorker.ready;
+        // A newer release waiting takes over when this is the only page open, and the page
+        // starts again from it: a page never runs two releases' files.
+        if (registration.waiting) {
+            navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
+            registration.waiting.postMessage({ kind: 'litryn-take-over' });
+        }
+        if (!navigator.serviceWorker.controller)
+            await new Promise((resolve) =>
+                navigator.serviceWorker.addEventListener('controllerchange', resolve, {
+                    once: true,
+                }),
+            );
     })();
     controlled.catch(() => {}); // awaited below, with the engine's start
     // The release this page runs is gone from its host, as the engine or the service worker
     // found: the app says so once (EDITOR_APP "Serving the browser app"), and the registration
-    // looks for the new release, which this page never mixes with its own. Said before the app
-    // listens, it is kept for the app (release_gone.ts).
+    // looks for the new release, which this page never mixes with its own.
     let goneSaid = false;
     const releaseGone = () => {
         if (goneSaid) return;
@@ -131,7 +59,6 @@ async function start() {
             .getRegistration('/')
             .then((registration) => registration?.update())
             .catch(() => {});
-        window.litrynReleaseGone = true;
         window.dispatchEvent(new Event('litryn-release-gone'));
     };
     navigator.serviceWorker.addEventListener('message', (event) => {
@@ -182,7 +109,7 @@ async function start() {
     // Progressive start: the app (its shell and canvas) loads while the engine starts, by its
     // content-named copy whether or not the service worker controls the page yet; its requests
     // wait below for the engine and for the service worker, which serves the frame's navigations.
-    const started = Promise.all([ready, controlled, current]);
+    const started = Promise.all([ready, controlled]);
     document.documentElement.dataset.litrynBrowserOwned = 'true';
     // The Language lists' marks and the setting that keeps every language offline, which the
     // service worker owns (service.mjs): each call answers once it controls the page and has
@@ -208,7 +135,7 @@ async function start() {
         held: () => ask({ kind: 'litryn-languages' }, 'litryn-languages'),
         keepAll: (on) => ask({ kind: 'litryn-keep-all-languages', on }, 'litryn-kept-languages'),
     };
-    const appLoaded = current.then(() => import(named('app.js').href));
+    const appLoaded = import(named('app.js').href);
     navigator.serviceWorker.addEventListener('message', (event) => {
         if (
             event.source !== navigator.serviceWorker.controller ||
@@ -284,5 +211,8 @@ async function start() {
 }
 await start().catch((error) => {
     document.body.hidden = false;
-    say(`Local engine could not start: ${error.message}`, true);
+    const notice = document.querySelector('#notice');
+    notice.hidden = false;
+    notice.setAttribute('role', 'alert');
+    notice.textContent = `Local engine could not start: ${error.message}`;
 });

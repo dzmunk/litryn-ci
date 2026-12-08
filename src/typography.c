@@ -8646,6 +8646,7 @@ static litryn_result literal_scope(builder *b, litryn_authored_handle node, bool
         out->paragraph_composition.justify = out->paragraph_composition.hyphenation = false;
         out->paragraph_composition.placement = LITRYN_COMPOSITION_PLACE_START;
         out->paragraph_composition.protrusion = false;
+        litryn_composition_settle(&out->paragraph_composition);
     }
     return LITRYN_OK;
 }
@@ -8804,6 +8805,7 @@ static litryn_result equation_paragraph(builder *b, litryn_authored_handle node,
         out->paragraph_composition.justify = out->paragraph_composition.hyphenation = false;
         out->paragraph_composition.placement = LITRYN_COMPOSITION_PLACE_START;
         out->paragraph_composition.protrusion = false;
+        litryn_composition_settle(&out->paragraph_composition);
     }
     return LITRYN_OK;
 }

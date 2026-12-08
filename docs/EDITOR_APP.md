@@ -720,17 +720,8 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
-Litryn…* while the new worker fetches its files, and starts again from the new release, never from
-the held one: one reload after a deploy is enough, whether or not the host kept the old release.
-With other pages open it starts the held release, which they keep. A page the worker does not
-control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
-only from its own release's manifest, served by its worker or fetched with it from the host, listing
-every hashed file the page names; a page and manifest of two releases (a first visit racing a
-deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
-releases.
+all its files first and takes over when no page of the old one is open, or when the one starting
+page asks; a page never mixes releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and

@@ -851,7 +851,7 @@ static const litryn_value_row rows[] = {
      "scoring",
      "a record of whole-number coefficients",
      inherit,
-     DERIVED("line-penalty 10; auto-hyphen-penalty 50 in justified text, else 5"),
+     DERIVED("line-penalty 10; auto-hyphen-penalty 100 in justified text, else 5"),
      "",
      EVALUATION,
      COMPOSITION("", "scoring", ""),
@@ -868,7 +868,7 @@ static const litryn_value_row rows[] = {
         } \
     }
     SCORE("line-penalty", WRITTEN, "10"),
-    SCORE("auto-hyphen-penalty", DERIVED, "50 in justified text, else 5"),
+    SCORE("auto-hyphen-penalty", DERIVED, "100 in justified text, else 5"),
 #undef SCORE
     {"paragraph",
      "tab-size",

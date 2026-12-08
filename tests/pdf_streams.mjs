@@ -30,3 +30,48 @@ export function pdfText(bytes) {
     }
     return out + text.slice(at);
 }
+
+// Each glyph a PDF's content streams show, in stream order (OUTPUT "PDF fonts"): its font
+// resource, size, two-byte code, and the baseline it stands on (the text matrix's y moved by the
+// rise, for an upright matrix). Font programs and image samples are skipped.
+export function pdfGlyphs(bytes) {
+    const text = pdfText(bytes);
+    const glyphs = [];
+    let at = 0;
+    for (;;) {
+        const begin = text.indexOf('stream\n', at);
+        if (begin < 0) break;
+        const end = text.indexOf('\nendstream', begin);
+        if (end < 0) break;
+        const head = text.slice(text.lastIndexOf(' 0 obj\n', begin), begin);
+        at = end + '\nendstream'.length;
+        if (/\/Length1 |\/CIDFontType0C|\/Subtype \/Image|\/CMapName/.test(head)) continue;
+        let font = null;
+        let size = 0;
+        let matrix = [1, 0, 0, 1, 0, 0];
+        let rise = 0;
+        const body = text.slice(begin + 7, end);
+        for (const [, op] of body.matchAll(
+            /(\/[A-Za-z0-9]+ [-0-9.]+ Tf|(?:[-0-9.]+ ){6}Tm|[-0-9.]+ Ts|\[[^\]]*\]TJ)/g,
+        )) {
+            const words = op.split(' ');
+            if (op.endsWith(' Tf')) {
+                font = words[0].slice(1);
+                size = Number(words[1]);
+            } else if (op.endsWith(' Tm')) {
+                matrix = words.slice(0, 6).map(Number);
+                rise = 0;
+            } else if (op.endsWith(' Ts')) {
+                rise = Number(words[0]);
+            } else {
+                for (const [, hex] of op.matchAll(/<([0-9A-F]*)>/g)) {
+                    for (let k = 0; k + 4 <= hex.length; k += 4) {
+                        const code = parseInt(hex.slice(k, k + 4), 16);
+                        glyphs.push({ font, size, code, y: matrix[5] + matrix[3] * rise });
+                    }
+                }
+            }
+        }
+    }
+    return glyphs;
+}
