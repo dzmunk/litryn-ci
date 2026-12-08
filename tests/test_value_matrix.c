@@ -131,9 +131,8 @@ static bool admitted(const litryn_value_row *row, const char *value, bool *out)
                    litryn_document_problem_count(r.result) == 0 &&
                    litryn_document_left_out(r.result) == 0;
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     litryn_library_bank_destroy(bank);
     destroy(&f);
     *out = accepted;
@@ -571,11 +570,11 @@ static bool diagnostics_name_expectation(void)
         litryn_document_request q = document_policy(f.source, f.authored, source_id);
         litryn_document_report r;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
-        const char *diagnostic = r.diagnostic ? (const char *)r.diagnostic : "";
+        char diagnostic[sizeof(r.diagnostic) + 1] = {0};
+        memcpy(diagnostic, r.diagnostic, r.runtime.diagnostic_length);
         if (strstr(diagnostic, cases[i].message) == NULL)
             fprintf(stderr, "case %zu outcome %d: [%s]\n", i, r.outcome, diagnostic);
         CHECK(r.result == NULL && strstr(diagnostic, cases[i].message) != NULL);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
     puts("PASS refusal diagnostics name the expected kind and unsupported context");
@@ -1537,11 +1536,7 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
         DIGEST(p->use);
         digest_length(out, p->at[0]);
         digest_length(out, p->at[1]);
-        DIGEST(p->layer_count);
-        for (size_t k = 0; k < p->layer_count; ++k)
-        {
-            DIGEST(v->placement_layers[p->first_layer + k]);
-        }
+        DIGEST(p->layers);
         DIGEST(p->spread);
         DIGEST(p->refused);
     }
@@ -1554,11 +1549,7 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
         digest_length(out, o->natural[0]);
         digest_length(out, o->natural[1]);
     }
-    DIGEST(v->document_layer_count);
-    for (size_t i = 0; i < v->document_layer_count; ++i)
-    {
-        DIGEST(v->non_printing_layers[i]);
-    }
+    DIGEST(v->non_printing);
     digest_text(out, (const char *)v->hyphenate_exceptions, v->hyphenate_exceptions_length);
     digest_length(out, v->baseline_grid);
     digest_length(out, v->baseline_grid_start);

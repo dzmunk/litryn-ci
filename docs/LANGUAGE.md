@@ -1069,9 +1069,9 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `letter-spacing.desired` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `letter-spacing.max` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `protrusion` | a Boolean | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring` | a record of whole-number coefficients | `(line-penalty: 10, auto-hyphen-penalty: 5)` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.line-penalty` | a whole number from 0 to 1000000 | `10` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | `5` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 <!-- options:end -->
 
 **Object style**
@@ -1093,7 +1093,7 @@ stops and lists](#tab-stops-and-lists).
 
 **Declaring.** A style's properties are written flat as its options, and it needs a name, `for:` or
 both. Each property its `base:` (a library's as `house.body`) leaves unset comes from that base,
-nearest first, each on its own; a chain is of any length and never a cycle. Properties take
+nearest first, each on its own; a chain is at most 16 styles long and never a cycle. Properties take
 the same kinds and ranges in a library's styles and in Lua's `doc.format`
 ([SCRIPTING](SCRIPTING.md)).
 
@@ -1245,8 +1245,7 @@ Counters' default labels are listed under **Counters** in §8.
 
 `word-spacing`, `glyph-scaling` and `letter-spacing` are ranges whose parts merge by name, so
 writing one never changes another, and a merged range keeps min ≤ desired ≤ max. Every line,
-justified or not, is set at the desired values; a justified line adjusts between min and max,
-glyph scaling first, then word spacing, then letter spacing, and is measured against all three
+justified or not, is set at the desired values; a justified line adjusts between min and max
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#justification-ranges)). `letter-spacing` and
 `glyph-scaling` are off at their defaults. The ranges are a paragraph's tolerance: a justified line
 needing more than twice their stretch, a ragged line leaving more than twice its rag zone empty
@@ -1401,6 +1400,7 @@ narrows the cap and the indent its lines leave. A first line's style may set the
 | A text owner's options on a story's frame | 3368 | `text-style:`, `footnote-rule:` or `footnote-space:` on a frame a story runs through |
 | Overset by a keep | 3091 | a keep no column can hold, in a paginate, at the paragraph holding the first unplaced line |
 | A `base:` chain that circles | 3400 | at the `base:` closing the circle, which is left out |
+| A `base:` chain past 16 styles | — | at the style |
 | Text set beyond its tolerance | 4040 | warning, at the line |
 | No hyphenation patterns for this language | 4041 | warning, at each run in a paragraph |
 | Hyphenation patterns not yet supplied | 4042 | warning, until the host supplies them |
@@ -1893,7 +1893,7 @@ document uses by qualified name.
 A `\use` stands at the root; its subject is a one-segment name the document chooses. `file:` is
 relative to the project (the input's directory for `litryn compile`): `/`-separated ASCII segments
 of letters, digits, `.`, `_` and `-`, ending in `.litryn`, with no `.` or `..` segment, leading `/`
-or backslash, of any length. A document uses as many libraries as it declares; a library cannot
+or backslash, under 256 bytes. A document uses as many libraries as it declares; a library cannot
 `\use` another.
 
 **A library file is ordinary source admitting only declarations:** `\style`, `\let`, `\command`,
@@ -2003,15 +2003,14 @@ included file is edited in its own session within its book
 | A file included twice | 3124 | the same file anywhere in the book, at the second `\include` |
 | `\document` belongs to the main file | 3125 | a `\document` in an included file |
 | An include cycle | 3126 | a file naming a file of its own chain |
-| A book's depth | 3156 | an included file more than 16 includes below the main file |
+| A book's size | 3156 | more than 256 files, or more than 16 includes below the main file |
 | The main file no longer includes this file | 3157 | an included file's session whose main file dropped it |
 
 ### Layers and output
 
 - **Layers**: `\document(layers: [background, images, text, notes], default-layer: text)` declares
-  their order, bottom first, as many as the document needs, and `default-layer` is required with
-  them. A top-level child of a page may take `layer:` (usually a group), in the declared order;
-  content without one is in the default
+  their order, bottom first, and `default-layer` is required with them. A top-level child of a page
+  may take `layer:` (usually a group), in the declared order; content without one is in the default
   layer at its source position, as is a paginate's text unless `\paginate(layer:)` says otherwise. A
   decoration's children are top-level children of the page, painted before its own content, each in
   its layer: an artwork painting on a layer holds a top-level `\group(layer: furniture){…}`.
@@ -2053,7 +2052,7 @@ links and references. Styles reach text by [the inheritance rule](#style): a sty
     A note's mark in the text is styled by `mark-style:` ("Notes");
   - `reset-at: \heading(level: k) | page | none`: where the counter restarts by itself
     (`page` not implemented);
-  - `start: <n>`: a whole number from 1 to 4294967295, element-only, written on the element and
+  - `start: <n>`: a whole number from 1 to 99999, element-only, written on the element and
     never in a style: the counter restarts here at `n` (`\heading(start: 1, style:
     appendix){Tide tables}`).
 
@@ -2413,7 +2412,7 @@ vocabulary and does not change.
 | --- | --- | --- | --- | --- |
 | `level` | a whole number from 1 to 6 | `1` | — | no |
 | `numbering` | a counter style's name, none, or a format such as "Chapter {n}" | `none` | — | its style, then for: \heading |
-| `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \heading |
 | `id` | a Symbol, the subject | no id | — | no |
 | `style` | a declared style's name | its `for:` styles | — | no |
@@ -2539,7 +2538,7 @@ content](#where-blocks-stand); in PDF it is a `BlockQuote` ([OUTPUT](OUTPUT.md#t
 | --- | --- | --- | --- | --- |
 | `kind` | bulleted or numbered, identifying; bulleted when omitted | `bulleted` | — | no |
 | `numbering` | a counter style's name, none, or a format such as "{p}{n}." | `arabic` | — | its style, then for: \list(kind: numbered) |
-| `start` | a whole number from 1 to 4294967295 | `1` | — | no |
+| `start` | a whole number from 1 to 99999 | `1` | — | no |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \list(kind: numbered) |
 <!-- options:end -->
 
@@ -2724,7 +2723,7 @@ only spaces and tabs with the line ending before it; those bytes stay in the sou
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
 | `numbering` | a counter style's name, none, or a format such as "({n})" | `none` | — | its style, then for: \equation |
-| `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \equation |
 <!-- options:end -->
 
@@ -2850,7 +2849,7 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | figure picture | `clip` | `bounds`, the box | unclipped | — | no |
 | figure | `kind` | any word, identifying: the kind it is counted and listed by, `"Plate {n}"` for plate; figure when omitted | `figure` | — | no |
 | figure | `numbering` | a counter style's name, none, or a format such as "Plate {n}" | `arabic` | — | its style, then for: \figure |
-| figure | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| figure | `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | figure | `label-style` | a declared style's name | its element's own style | — | its style, then for: \figure |
 <!-- options:end -->
 
@@ -3018,7 +3017,7 @@ Each is refused where written, at the option or value unless the table says othe
 | cell | `rotation` | an Angle of 0deg, 90deg, 180deg or 270deg, counter-clockwise; at 90deg and 270deg the cell is the widest of its lines set unbroken, and its insets, deep | `0deg` | — | no |
 | table | `row-rule` | a line between body rows: a paint or a line record; none when omitted; `column-rule` the same between columns | `none` | — | no |
 | table | `numbering` | a counter style's name, none, or a format such as "Table {n}" | `arabic` | — | its style, then for: \table |
-| table | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| table | `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | table | `label-style` | a declared style's name | its element's own style | — | its style, then for: \table |
 <!-- options:end -->
 
@@ -3147,10 +3146,10 @@ entries' one stop is `(at: end, align: end)` unless a style sets `tab-stops`.
 | Context | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- | --- |
 | footnote | `numbering` | a counter style's name, none, or a format such as "[{n}]" | `arabic` | — | its style, then for: \footnote |
-| footnote | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| footnote | `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | footnote | `mark-style` | a declared style's name | the text's own, raised | — | its style, then for: \footnote |
 | endnote | `numbering` | a counter style's name, none, or a format such as "[{n}]" | `arabic` | — | its style, then for: \endnote |
-| endnote | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| endnote | `start` | a whole number from 1 to 99999 | its counter goes on | — | no |
 | endnote | `mark-style` | a declared style's name | the text's own, raised | — | its style, then for: \endnote |
 | footnote | `label-style` | a declared style's name | its element's own style | — | its style, then for: \footnote |
 | endnote | `label-style` | a declared style's name | its element's own style | — | its style, then for: \endnote |
@@ -3697,21 +3696,18 @@ it (STATUS). Each is refused where written, with the problem named.
 | Syntax nesting | 64 levels of brackets and bodies (a call in an argument takes about four) | *bound*: the parser's recursion |
 | Calls in arguments | none of their own: as deep as the syntax lets them (fourteen) | memory: a value's evaluation is held within the graph's depth quota, 128 |
 | A command's inputs | at most 128 | Lua's: each input is a Lua local, of which a function holds 200, leaving the code room for its own |
-| `\include` | 16 below the main file (3156); files, any number | *bound*: the book walk's chain of open files |
+| `\include` | 256 files, 16 below the main file (3156) | *bound*: a book's file table |
 | A gradient | 2 or more colours (3061) | none: each distinct list of stops held once, which every paint naming it shares |
 | A line's `dash` | 1 or more lengths | none: each distinct list held once, which every line naming it shares |
-| A `\choice`'s values; a list value's items | 1 or more; any number | none: each held in the graph's growing lists |
-| Wraps reaching one column | any number | none: a column reads every wrap that reaches it, and a line's room is cut by each |
 | A drawn outline | 4096 segments within ±4096in (3017) | *bound*: the outline clipper's exact grid |
-| A counter's `start`; a page producer's | 1 to 4294967295 | a counter's width: a count numbers nothing past it, and none starts at 0, which a record holds as no start |
+| A counter's `start` | 1 to 99999 | *bound*: a label's record; a document numbers nothing past it |
 | `stylistic-sets` | 1 to 20 | OpenType's `ss01` to `ss20` |
 | Page-reference settlement | four passes (3077) | a reference that moves its own target may never settle: four passes report it, located |
 | Settling objects in text with a wrap | four compositions (warning 4061) | an object whose wrap moves its own anchor line may never settle: the fourth composition is kept, with a warning at the first wrap that moved |
 | Prose scripts (`^{…}`, `_{…}`) | 17 levels (3201) | *bound*: each level is 7/12 of the size holding it, exact on the layout grid to that depth; a deeper one takes the deepest exact size |
 | A placed SVG | its elements, nesting and scopes, coordinates within a million units (3118) | *bound*: the SVG reader's budgets |
 | A marker | 1 to 15 bytes (3172) | a list marker is a short sign |
-| A spot ink's name | 1 to 127 bytes of UTF-8 | PDF's limit for a name: the ink's separation is written as one |
 | Stretchable spaces in one piece of inline maths | 255; any after stay rigid | *bound*: a maths glyph's record of the spaces before it. Only maths kept whole by `\nobreak` holds so many, since a piece ends at each operator it may break after |
 | Figure kinds | none | each kind counts apart |
-| Document layers | any number | none: a name is found among them sorted, and a page visits only the layers its content paints on |
-| Text values: `\let` strings, titles, tab leaders, ids, names, numbering formats, page labels, language tags, project file paths, font family names | any length | none: each is held whole wherever it is read |
+| Text values: `\let` strings, titles, tab leaders, ids, names, numbering formats, page labels | any length | none: each is held whole wherever it is read |
+| A table a script builds | 192 settings, each written column width one | *bound*: the script table builder's record of settings |

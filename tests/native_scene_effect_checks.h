@@ -489,7 +489,7 @@ static bool composed_shadow_alpha(litryn_font_opentype *fonts)
     free(bytes);
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* The same PNG set in a frame's text as an object: a blurred shadow covers it by its alpha; a
      * hard one copies it as its rectangle in the shadow's paint through an alpha mask of the PNG
@@ -549,7 +549,7 @@ static bool composed_shadow_alpha(litryn_font_opentype *fonts)
             litryn_vector_destroy(&svg);
             litryn_native_publication_destroy(publication);
         }
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS shadow from a PNG's alpha: each quadrant its corner's alpha, exactly; the PNG in "
@@ -602,7 +602,7 @@ static bool composed_refused(const char *source, litryn_font_opentype *fonts,
     }
     CHECK(report.native.hint == hint && report.native.has_origin &&
           !strncmp(source + report.native.origin.start, at, strlen(at)));
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return true;
 }
@@ -986,7 +986,7 @@ static bool shade_source_image(const char *source, const char *drawing, litryn_f
     free(alpha);
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return alpha != NULL || n < 0;
 }
@@ -1245,7 +1245,7 @@ static bool composed_effect_quota(litryn_font_opentype *fonts)
     }
     CHECK(status == LITRYN_ERROR_LIMIT && !publication && !report.native.hint &&
           !memory.live_count && !memory.metadata_error);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS no count of effect pixels: a 7-inch shadow at the finest step composes, its PDF "
          "written under SVG's peak and the compressor of its page's contents; under too small a "

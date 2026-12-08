@@ -35,9 +35,6 @@ typedef struct litryn_optimizer_candidate
 {
     litryn_line_plan_line line;
     bool mandatory, terminal, authored;
-    /* A base break right after a hard hyphen (U+002D, U+2010) or an en dash: its line ends in a
-     * hyphen as a hyphenated one does, for the consecutive-hyphen and final-hyphen demerits. */
-    bool hyphen_end;
     /* A break inside inline maths (math_parse.h): TeX's penalty there, squared into its line's
      * demerits; zero for any other break. */
     litryn_u32 penalty;
@@ -92,8 +89,6 @@ typedef struct litryn_optimizer_state
     litryn_u64 score, overflow;
     litryn_u32 parts; /* 65536ths of a demerit beyond score (LITRYN_PARAGRAPH_DEMERIT_PARTS). */
     litryn_paragraph_fitness fitness;
-    /* Its last line ends in a hyphen (litryn_optimizer_candidate.hyphen_end, or a discretionary
-     * break), which the next line's consecutive-hyphen and final-hyphen demerits read. */
     bool discretionary;
     /* With a hyphenate limit (litryn_paragraph_scoring.hyphenate_limit), the consecutive lines
      * ending here in a hyphen, at most the limit (each more bars the same); zero without one, so
@@ -238,7 +233,8 @@ typedef struct litryn_optimizer_builder
      * bound the full search (`bounded`), which admits no state worse than both, since a state's
      * overflow and score only grow along its path. */
     bool relaxed, bounded;
-    /* The tolerance pass (litryn_optimizer_pass, PARAGRAPH_OPTIMIZATION "Tolerance passes"). */
+    /* The tolerance pass (litryn_optimizer_passes): 1 admits only edges whose lines are all
+     * WITHIN tolerance, 2 WIDENED ones too, 3 every edge. */
     unsigned pass;
     litryn_u64 bound_overflow, bound_score;
     litryn_u32 bound_parts;
@@ -340,7 +336,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator,
 bool litryn_optimizer_cap_barred(litryn_optimizer_builder *, const litryn_optimizer_candidate *,
                                  size_t first, size_t last);
 /* An automatic hyphenation break the paragraph's hyphenate limit bars after `previous`, which
- * already ends that many lines in a hyphen, or that the unhyphenated pass bars. */
+ * already ends that many lines in a hyphen. */
 bool litryn_optimizer_hyphen_barred(const litryn_optimizer_builder *,
                                     const litryn_optimizer_candidate *,
                                     const litryn_optimizer_state *previous);
@@ -390,19 +386,6 @@ void litryn_optimizer_line_window_cap(litryn_optimizer_builder *, litryn_optimiz
 bool litryn_optimizer_line_oriented(const litryn_optimizer_builder *, size_t pi);
 litryn_result litryn_optimizer_admit(litryn_optimizer_builder *, litryn_optimizer_candidate *,
                                      const litryn_optimizer_state *);
-
-/* The tolerance passes, in the order a segment is searched in them (PARAGRAPH_OPTIMIZATION
- * "Tolerance passes"): with litryn_paragraph_scoring.unhyphenated_first, edges whose lines are
- * all WITHIN tolerance and that end at no automatic hyphenation break; then WITHIN ones, then
- * WIDENED ones too, then every edge. The first that reaches the segment's end selects. */
-typedef enum litryn_optimizer_pass
-{
-    LITRYN_OPTIMIZER_PASS_UNHYPHENATED,
-    LITRYN_OPTIMIZER_PASS_WITHIN,
-    LITRYN_OPTIMIZER_PASS_WIDENED,
-    LITRYN_OPTIMIZER_PASS_ANY
-} litryn_optimizer_pass;
-
 /* Whether the builder's pass admits a scored edge (builder.pass); a refusal is counted. */
 bool litryn_optimizer_tolerated(litryn_optimizer_builder *, const litryn_optimizer_state *);
 /* Put one finished destination's states in value order; see "Dynamic program". */

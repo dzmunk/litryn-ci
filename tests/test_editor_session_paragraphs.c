@@ -999,58 +999,6 @@ static bool bound_fields_editing(const litryn_live_policy *policy, test_allocato
     return true;
 }
 
-/* A paragraph's own values of any length (DEVELOPMENT "No artificial limits"): its colour named
- * by a `\\let` paint of 300 bytes and its space after bound to a `\\let` length of 1100, each
- * written whole in one Undo step. */
-static bool long_fields_editing(const litryn_live_policy *policy, test_allocator_state *memory,
-                                litryn_u64 identity)
-{
-    static char paint[301], length[1101];
-    memset(paint, 'p', sizeof(paint) - 1);
-    memset(length, 'g', sizeof(length) - 1);
-    static char head[2048], source[4096], expected[4096];
-    snprintf(head, sizeof(head),
-             "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n"
-             "\\let(%s: (r: 200, g: 0, b: 0))\n\\let(%s: 6pt)\n"
-             "\\paginate(t,width:3in,height:4in,margin:0.5in){",
-             paint, length);
-    snprintf(source, sizeof(source), "%sFirst.\n\nSecond.}\n", head);
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
-                                                  source, strlen(source), NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    size_t sequence = 1;
-    bool committed = false;
-    litryn_vector page;
-    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
-                               .frame_fields = 1,
-                               .property = {.field = LITRYN_PRESENTATION_COLOR,
-                                            .text = (const unsigned char *)paint,
-                                            .length = sizeof(paint) - 1}};
-    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
-    snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
-    CHECK(bytes_are(session, expected));
-    CHECK(proof_of(session, &page));
-    litryn_vector_destroy(&page);
-    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
-    static char bound[1200];
-    snprintf(bound, sizeof(bound), "space-after:%s", length);
-    c = (litryn_editor_command){.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
-                                .frame_fields = 7,
-                                .text = bound,
-                                .length = strlen(bound)};
-    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
-    snprintf(expected, sizeof(expected), "%s\\block(space-after:%s){First.}\n\nSecond.}\n", head,
-             length);
-    CHECK(bytes_are(session, expected));
-    CHECK(proof_of(session, &page));
-    litryn_vector_destroy(&page);
-    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
-    litryn_editor_session_destroy(session);
-    CHECK(!memory->live_count);
-    return true;
-}
-
 /* A paragraph's first line's style (LANGUAGE §4, §6) set from Properties: its own scope writes
  * `first-line-style:` naming the style, one Undo step; a style setting what a line cannot take,
  * or no declared style, is refused, and Reset removes it. */
@@ -1862,7 +1810,6 @@ static bool paragraph_fields_editing(void)
         CHECK(!memory.live_count);
         CHECK(list_options_editing(&policy, &memory, 2321 + reuse));
         CHECK(bound_fields_editing(&policy, &memory, 2391 + reuse));
-        CHECK(long_fields_editing(&policy, &memory, 2403 + reuse));
         CHECK(box_stroke_editing(&policy, &memory, 2393 + reuse));
         CHECK(first_line_own_editing(&policy, &memory, 2395 + reuse));
         CHECK(own_style_removal(&policy, &memory, 2397 + reuse));

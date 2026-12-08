@@ -966,13 +966,8 @@ static bool same_dash(const litryn_text_display_line *a, const litryn_text_displ
     return (a && a->dash_count ? a->dash : 0) == (b && b->dash_count ? b->dash : 0);
 }
 
-/* The rules a display's dashed and bent lines add beyond one per run: `extra` of them so far, at
- * most `budget`, the rules the caller's storage quota has room for (each dash or piece is one
- * rule, so tiny dashes are bounded work, never a fixed count). */
-typedef struct rule_work
-{
-    size_t extra, budget;
-} rule_work;
+/* The most rules a display's dashed lines add beyond one per run. */
+#define DASH_RULES ((size_t)1 << 20)
 
 /* A run of a line as its rules: the whole run, or for a dashed line (`drawn`, LANGUAGE §5) one
  * rule per dash, on and off alternately from the run's left edge, an odd list read twice, the last
@@ -987,11 +982,10 @@ typedef struct bent_line
 
 /* One rule of a run, or on a bent line its pieces (litryn_text_rule.bent): the parts of
  * [inline_start, inline_end) over each inked cluster, in line order left to right, each with that
- * cluster's first glyph's turn. Every piece past the first is counted in `work`, bounded as dashes
+ * cluster's first glyph's turn. Every piece past the first is counted in `extra`, bounded as dashes
  * are. */
 static litryn_result put_piece(const litryn_text_display *r, litryn_text_rule *rules, size_t *count,
-                               rule_work *work, const litryn_text_rule *piece,
-                               const bent_line *bent)
+                               size_t *extra, const litryn_text_rule *piece, const bent_line *bent)
 {
     if (!bent)
     {
@@ -1031,7 +1025,7 @@ static litryn_result put_piece(const litryn_text_display *r, litryn_text_rule *r
         {
             continue;
         }
-        if (!first && ++work->extra > work->budget)
+        if (!first && ++*extra > DASH_RULES)
         {
             return LITRYN_ERROR_LIMIT;
         }
@@ -1057,13 +1051,13 @@ static litryn_result put_piece(const litryn_text_display *r, litryn_text_rule *r
 /* A run's rule, or its dashes (each from the run's start in line space, so a bent line's dashes
  * run on across its clusters), each put by put_piece. */
 static litryn_result put_run(const litryn_text_display *r, const litryn_stop_table *stops,
-                             litryn_text_rule *rules, size_t *count, rule_work *work,
+                             litryn_text_rule *rules, size_t *count, size_t *extra,
                              const litryn_text_rule *span, const litryn_text_display_line *drawn,
                              const bent_line *bent)
 {
     if (!drawn || !drawn->dash_count)
     {
-        return put_piece(r, rules, count, work, span, bent);
+        return put_piece(r, rules, count, extra, span, bent);
     }
     const litryn_quantity_length *dash = NULL;
     size_t n = 0;
@@ -1081,7 +1075,7 @@ static litryn_result put_run(const litryn_text_display *r, const litryn_stop_tab
             length >= span->inline_end - at ? span->inline_end : at + length;
         if (!(k & 1u))
         {
-            if (!first && ++work->extra > work->budget)
+            if (!first && ++*extra > DASH_RULES)
             {
                 return LITRYN_ERROR_LIMIT;
             }
@@ -1089,9 +1083,9 @@ static litryn_result put_run(const litryn_text_display *r, const litryn_stop_tab
             litryn_text_rule dash_piece = *span;
             dash_piece.inline_start = at;
             dash_piece.inline_end = end;
-            TRY(put_piece(r, rules, count, work, &dash_piece, bent));
+            TRY(put_piece(r, rules, count, extra, &dash_piece, bent));
         }
-        else if (work->extra > work->budget)
+        else if (*extra > DASH_RULES)
         {
             return LITRYN_ERROR_LIMIT; /* Gaps too, so tiny dashes are bounded work. */
         }
@@ -1286,15 +1280,11 @@ static litryn_result strike_rules(litryn_text_display *r, const litryn_line_comp
         return LITRYN_OK;
     }
     litryn_text_rule *rules = NULL;
-    size_t count = 0;
-    rule_work work = {.budget =
-                          r->view.storage_bytes > storage_limit
-                              ? 0
-                              : (storage_limit - r->view.storage_bytes) / sizeof(litryn_text_rule)};
+    size_t count = 0, extra = 0;
     for (int pass = 0; pass < 2; ++pass)
     {
         count = 0;
-        work.extra = 0;
+        extra = 0;
         for (size_t i = 0; i < r->view.line_count; ++i)
         {
             const litryn_glyph_geometry_line *line = &r->view.lines[i];
@@ -1435,7 +1425,7 @@ static litryn_result strike_rules(litryn_text_display *r, const litryn_line_comp
                     }
                     if (open && span.inline_start < span.inline_end)
                     {
-                        TRY(put_run(r, q->stops, rules, &count, &work, &span, span_drawn, bent));
+                        TRY(put_run(r, q->stops, rules, &count, &extra, &span, span_drawn, bent));
                     }
                     open = struck;
                     span = next;
@@ -1479,7 +1469,7 @@ static litryn_result strike_rules(litryn_text_display *r, const litryn_line_comp
             {
                 return LITRYN_OK;
             }
-            if (count - work.extra > r->view.cluster_count * 3 + maths ||
+            if (count - extra > r->view.cluster_count * 3 + maths ||
                 r->view.storage_bytes > storage_limit ||
                 count > (storage_limit - r->view.storage_bytes) / sizeof(litryn_text_rule))
             {

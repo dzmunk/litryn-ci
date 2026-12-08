@@ -253,7 +253,7 @@ static litryn_deflate *made(litryn_deflate_mode mode)
 }
 
 /* The state a writer keeps for a stream of n bytes: its own while it takes n, otherwise one made
- * for n in its place (text_svg_pdf.c's pdf_deflater). */
+ * for n in its place (text_svg.c's pdf_deflater). */
 static litryn_deflate *grown(litryn_deflate *d, litryn_deflate_mode mode, size_t n)
 {
     if (d && litryn_deflate_longest(d) >= n)

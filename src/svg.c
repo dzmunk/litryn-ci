@@ -75,17 +75,6 @@ typedef struct reader
     size_t fit_count, fit_capacity;
     litryn_svg_box_gradient *gradients; /* Texts' box gradients (litryn_svg_drawing.gradients). */
     size_t gradient_count, gradient_capacity;
-    litryn_svg_stop *stops; /* Gradients' stops (litryn_svg_drawing.stops). */
-    size_t stop_count, stop_capacity;
-    /* The stops last read, stops_length from stops_first, of the node one before stops_held (zero
-     * for none): a gradient read again from that node shares them. */
-    size_t stops_held, stops_first, stops_length;
-    int64_t *dashes; /* Strokes' dashes (litryn_svg_drawing.dashes); dash_last the last list's. */
-    size_t dash_count, dash_capacity, dash_last;
-    /* Each stroke-dasharray read (style.dash_first), in user units; style_dash_last the last
-     * list's first. */
-    double *style_dashes;
-    size_t style_dash_count, style_dash_capacity, style_dash_last;
     decorator *decorators; /* Each decorating element met (style.decorators). */
     size_t decorator_count, decorator_capacity;
     size_t text_decorators; /* The decorators reaching the text being read (text_element). */
@@ -178,22 +167,6 @@ static bool grow(reader *r, void **buffer, size_t *capacity, size_t length, size
     *buffer = moved;
     *capacity = next;
     return true;
-}
-
-/* The last `n` of the `count` entries of `pool`, each of `size` bytes, held once: when they repeat
- * the list just before them (from *last), the pool is cut back to that list and its first
- * returned; otherwise they become the last list. */
-static size_t shared_list(const void *pool, size_t *count, size_t *last, size_t n, size_t size)
-{
-    const size_t first = *count - n;
-    const unsigned char *bytes = pool;
-    if (n && first - *last == n && !memcmp(bytes + *last * size, bytes + first * size, n * size))
-    {
-        *count = first;
-        return *last;
-    }
-    *last = first;
-    return first;
 }
 
 /* ---- XML ------------------------------------------------------------------------------------ */
@@ -1911,7 +1884,8 @@ typedef struct style
     double fill_opacity, stroke_opacity, width, miter;
     unsigned char cap, join, color[3];
     bool even_odd, clip_even_odd;
-    size_t dash_first, dash_count; /* An even count of the reader's style_dashes; zero solid. */
+    unsigned dash_count;
+    double dash[2 * LITRYN_SVG_DASHES];
     /* Text's: font-family (bytes of the reader's text; zero length for none), font-size in user
      * units, weight, italic, anchor; where each of text_initial was given another value, and
      * where xml:space is preserve, each one past its byte (zero for none). */
@@ -2213,9 +2187,9 @@ static bool colour(reader *r, const char *s, unsigned char rgb[3], bool *current
 }
 
 /* The node an `#id` names, or SIZE_MAX. */
-/* The node whose `id` is id[0 .. n). */
-static size_t named_span(const reader *r, const char *id, size_t n)
+static size_t named(const reader *r, const char *id)
 {
+    const size_t n = strlen(id);
     for (size_t i = 0; i < r->node_count; ++i)
     {
         const attribute *a = find(r, i, "id");
@@ -2228,14 +2202,8 @@ static size_t named_span(const reader *r, const char *id, size_t n)
     return SIZE_MAX;
 }
 
-static size_t named(const reader *r, const char *id)
-{
-    return named_span(r, id, strlen(id));
-}
-
-/* `url(#id)`: the id, *id[0 .. *length) within `s`, of any length. Anything else in url() is a
- * reference outside. */
-static bool url(reader *r, const char **s, const char **id, size_t *length, size_t at)
+/* `url(#id)`: the id, written into `id`. Anything else in url() is a reference outside. */
+static bool url(reader *r, const char **s, char *id, size_t size, size_t at)
 {
     const char *p = *s + 4;
     while (*p == ' ')
@@ -2249,12 +2217,16 @@ static bool url(reader *r, const char **s, const char **id, size_t *length, size
         return refuse_at(r, LITRYN_SVG_REFERENCE, at);
     }
     ++p;
-    *id = p;
+    size_t n = 0;
     while (*p && *p != ')' && *p != quote && *p != ' ')
     {
-        ++p;
+        if (n + 1 >= size)
+        {
+            return refuse_at(r, LITRYN_SVG_BOUND, at);
+        }
+        id[n++] = *p++;
     }
-    *length = (size_t)(p - *id);
+    id[n] = 0;
     if (quote && *p++ != quote)
     {
         return refuse_at(r, LITRYN_SVG_MALFORMED, at);
@@ -2263,7 +2235,7 @@ static bool url(reader *r, const char **s, const char **id, size_t *length, size
     {
         ++p;
     }
-    if (*p != ')' || !*length)
+    if (*p != ')' || !n)
     {
         return refuse_at(r, LITRYN_SVG_MALFORMED, at);
     }
@@ -2280,9 +2252,8 @@ static bool paint_value(reader *r, const char *s, paint *out, size_t at)
     }
     if (!strncmp(s, "url(", 4))
     {
-        const char *id = NULL;
-        size_t id_length = 0;
-        if (!url(r, &s, &id, &id_length, at))
+        char id[256];
+        if (!url(r, &s, id, sizeof(id), at))
         {
             return false;
         }
@@ -2290,7 +2261,7 @@ static bool paint_value(reader *r, const char *s, paint *out, size_t at)
         {
             ++s;
         }
-        const size_t target = named_span(r, id, id_length);
+        const size_t target = named(r, id);
         paint fallback = {0};
         bool current = false;
         unsigned char kind = 0;
@@ -2852,12 +2823,15 @@ static bool property(reader *r, style *st, const char *name, char *raw, size_t a
         {
             return true;
         }
-        const size_t first = r->style_dash_count;
         const char *p = v;
         double sum = 0;
         while (*p)
         {
             double d;
+            if (st->dash_count == LITRYN_SVG_DASHES)
+            {
+                return refuse_at(r, LITRYN_SVG_UNSUPPORTED, at);
+            }
             if (!length_of(r, &p, &d, at))
             {
                 return false;
@@ -2866,41 +2840,30 @@ static bool property(reader *r, style *st, const char *name, char *raw, size_t a
             {
                 return refuse_at(r, LITRYN_SVG_MALFORMED, at);
             }
-            if (!grow(r, (void **)&r->style_dashes, &r->style_dash_capacity, r->style_dash_count,
-                      sizeof(double)))
-            {
-                return false;
-            }
-            r->style_dashes[r->style_dash_count++] = d;
+            st->dash[st->dash_count++] = d;
             sum += d;
             skip_separators(&p, true);
         }
-        const size_t count = r->style_dash_count - first;
         if (sum == 0)
         {
-            r->style_dash_count = first; /* Solid. */
-            return true;
+            st->dash_count = 0; /* Solid. */
         }
-        for (size_t k = 0; k < count; ++k)
+        for (unsigned k = 0; k < st->dash_count; ++k)
         {
             /* A dash paint writes as zero, below a billionth, is refused as a zero one is. */
-            if (r->style_dashes[first + k] < 1e-9)
+            if (st->dash[k] < 1e-9)
             {
                 return refuse_at(r, LITRYN_SVG_UNSUPPORTED, at);
             }
         }
-        for (size_t k = 0; count % 2 && k < count; ++k)
+        if (st->dash_count % 2)
         {
-            if (!grow(r, (void **)&r->style_dashes, &r->style_dash_capacity, r->style_dash_count,
-                      sizeof(double)))
+            for (unsigned k = 0; k < st->dash_count; ++k)
             {
-                return false;
+                st->dash[st->dash_count + k] = st->dash[k];
             }
-            r->style_dashes[r->style_dash_count++] = r->style_dashes[first + k];
+            st->dash_count *= 2;
         }
-        st->dash_count = r->style_dash_count - first;
-        st->dash_first = shared_list(r->style_dashes, &r->style_dash_count, &r->style_dash_last,
-                                     st->dash_count, sizeof(double));
         return true;
     }
     if (!strcmp(name, "stroke-dashoffset"))
@@ -2933,14 +2896,13 @@ static bool property(reader *r, style *st, const char *name, char *raw, size_t a
         {
             return refuse_at(r, LITRYN_SVG_UNSUPPORTED, at);
         }
-        const char *id = NULL;
-        size_t id_length = 0;
+        char id[256];
         const char *p = v;
-        if (!url(r, &p, &id, &id_length, at))
+        if (!url(r, &p, id, sizeof(id), at))
         {
             return false;
         }
-        const size_t target = named_span(r, id, id_length);
+        const size_t target = named(r, id);
         if (*p || target == SIZE_MAX || !span_is(r, r->nodes[target].local, "clipPath"))
         {
             return refuse_at(r, LITRYN_SVG_MALFORMED, at);
@@ -3355,92 +3317,6 @@ static bool gradient_number(reader *r, size_t g, const char *name, double fallba
     return true;
 }
 
-/* The stops of `holder` (none for SIZE_MAX), appended to the drawing's: out's first and count. */
-static bool gradient_stops(reader *r, size_t holder, litryn_svg_gradient *out)
-{
-    const size_t first = r->stop_count;
-    double last = 0;
-    for (size_t c = holder == SIZE_MAX ? SIZE_MAX : r->nodes[holder].first_child; c != SIZE_MAX;
-         c = r->nodes[c].next)
-    {
-        if (!r->nodes[c].svg || !span_is(r, r->nodes[c].local, "stop"))
-        {
-            continue;
-        }
-        style base = {0};
-        base.opacity = 1;
-        style st;
-        if (!style_of(r, c, &base, &st))
-        {
-            return false;
-        }
-        if (st.stop_current)
-        {
-            return refuse_at(r, LITRYN_SVG_UNSUPPORTED, r->nodes[c].offset);
-        }
-        /* The offset, exactly: a decimal of at most nine places, or a percentage. */
-        const attribute *o = find(r, c, "offset");
-        uint64_t numerator = 0;
-        uint64_t denominator = 1;
-        if (o)
-        {
-            if (!decode(r, o, r->value))
-            {
-                return false;
-            }
-            const char *s = trimmed(r->value);
-            decimal d;
-            if (!number(&s, &d) || !d.exact || d.exponent > 0 || d.exponent < -9)
-            {
-                return refuse_at(r, LITRYN_SVG_MALFORMED, o->name.start);
-            }
-            numerator = d.negative ? 0 : d.mantissa;
-            for (int k = 0; k > d.exponent; --k)
-            {
-                denominator *= 10;
-            }
-            if (*s == '%')
-            {
-                denominator *= 100;
-                ++s;
-            }
-            if (*s)
-            {
-                return refuse_at(r, LITRYN_SVG_MALFORMED, o->name.start);
-            }
-            if (numerator > denominator)
-            {
-                numerator = denominator = 1;
-            }
-        }
-        const double v = (double)numerator / (double)denominator;
-        if (r->stop_count > first && v < last)
-        {
-            /* Never decreasing: an earlier stop's offset. */
-            numerator = r->stops[r->stop_count - 1].at_numerator;
-            denominator = r->stops[r->stop_count - 1].at_denominator;
-        }
-        last = v > last ? v : last;
-        if (!grow(r, (void **)&r->stops, &r->stop_capacity, r->stop_count, sizeof(litryn_svg_stop)))
-        {
-            return false;
-        }
-        litryn_svg_stop *stop = &r->stops[r->stop_count++];
-        memcpy(stop->rgb, st.stop, 3);
-        stop->at_numerator = numerator;
-        stop->at_denominator = denominator;
-    }
-    out->first = first;
-    out->count = r->stop_count - first;
-    if (holder != SIZE_MAX)
-    {
-        r->stops_held = holder + 1;
-        r->stops_first = first;
-        r->stops_length = out->count;
-    }
-    return true;
-}
-
 /* A gradient as read (litryn_svg_box_gradient): its units, transform, stops (of the nearest
  * gradient in its chain that has any) and geometry, before any box places it. */
 static bool gradient_read(reader *r, size_t g, litryn_svg_box_gradient *out)
@@ -3520,18 +3396,90 @@ static bool gradient_read(reader *r, size_t g, litryn_svg_box_gradient *out)
             return refuse_at(r, LITRYN_SVG_MALFORMED, h->name.start);
         }
     }
+    unsigned count = 0;
+    double last = 0;
+    unsigned char rgb[LITRYN_SVG_STOPS][3];
+    uint64_t numerators[LITRYN_SVG_STOPS];
+    uint64_t denominators[LITRYN_SVG_STOPS];
+    for (size_t c = holder == SIZE_MAX ? SIZE_MAX : r->nodes[holder].first_child; c != SIZE_MAX;
+         c = r->nodes[c].next)
+    {
+        if (!r->nodes[c].svg || !span_is(r, r->nodes[c].local, "stop"))
+        {
+            continue;
+        }
+        if (count == LITRYN_SVG_STOPS)
+        {
+            return refuse_at(r, LITRYN_SVG_UNSUPPORTED, r->nodes[c].offset);
+        }
+        style base = {0};
+        base.opacity = 1;
+        style st;
+        if (!style_of(r, c, &base, &st))
+        {
+            return false;
+        }
+        if (st.stop_current)
+        {
+            return refuse_at(r, LITRYN_SVG_UNSUPPORTED, r->nodes[c].offset);
+        }
+        /* The offset, exactly: a decimal of at most nine places, or a percentage. */
+        const attribute *o = find(r, c, "offset");
+        uint64_t numerator = 0;
+        uint64_t denominator = 1;
+        if (o)
+        {
+            if (!decode(r, o, r->value))
+            {
+                return false;
+            }
+            const char *s = trimmed(r->value);
+            decimal d;
+            if (!number(&s, &d) || !d.exact || d.exponent > 0 || d.exponent < -9)
+            {
+                return refuse_at(r, LITRYN_SVG_MALFORMED, o->name.start);
+            }
+            numerator = d.negative ? 0 : d.mantissa;
+            for (int k = 0; k > d.exponent; --k)
+            {
+                denominator *= 10;
+            }
+            if (*s == '%')
+            {
+                denominator *= 100;
+                ++s;
+            }
+            if (*s)
+            {
+                return refuse_at(r, LITRYN_SVG_MALFORMED, o->name.start);
+            }
+            if (numerator > denominator)
+            {
+                numerator = denominator = 1;
+            }
+        }
+        const double v = (double)numerator / (double)denominator;
+        if (count && v < last)
+        {
+            /* Never decreasing: an earlier stop's offset. */
+            numerator = numerators[count - 1];
+            denominator = denominators[count - 1];
+        }
+        last = v > last ? v : last;
+        memcpy(rgb[count], st.stop, 3);
+        numerators[count] = numerator;
+        denominators[count] = denominator;
+        ++count;
+    }
+    out->stops.count = count;
     out->stops.radial = radial;
     out->user = user;
-    if (holder != SIZE_MAX && r->stops_held == holder + 1)
+    for (unsigned k = 0; k < count; ++k)
     {
-        out->stops.first = r->stops_first;
-        out->stops.count = r->stops_length;
+        memcpy(out->stops.rgb[k], rgb[k], 3);
+        out->stops.at_numerator[k] = numerators[k];
+        out->stops.at_denominator[k] = denominators[k];
     }
-    else if (!gradient_stops(r, holder, &out->stops))
-    {
-        return false;
-    }
-    const size_t count = out->stops.count;
     const double map[6] = {t.a, t.b, t.c, t.d, t.e, t.f};
     memcpy(out->transform, map, sizeof(map));
     if (count < 2)
@@ -3578,14 +3526,13 @@ static bool fixed_value(double v, int64_t *out)
     return true;
 }
 
-bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_svg_stop *stops,
-                               const double box[4], litryn_svg_gradient *out, unsigned char rgb[3],
-                               bool *none, litryn_svg_refusal *why)
+bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const double box[4],
+                               litryn_svg_gradient *out, unsigned char rgb[3], bool *none,
+                               litryn_svg_refusal *why)
 {
     *none = false;
     *out = (litryn_svg_gradient){0};
-    const size_t count = g->stops.count;
-    const litryn_svg_stop *own = count ? stops + g->stops.first : NULL;
+    const unsigned count = g->stops.count;
     if (count == 0)
     {
         *none = true;
@@ -3593,7 +3540,7 @@ bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_sv
     }
     if (count == 1)
     {
-        memcpy(rgb, own[0].rgb, 3);
+        memcpy(rgb, g->stops.rgb[0], 3);
         return true;
     }
     const double bw = g->user ? 0 : box[2] - box[0];
@@ -3623,7 +3570,7 @@ bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_sv
         }
         if (v[2] == 0)
         {
-            memcpy(rgb, own[count - 1].rgb, 3);
+            memcpy(rgb, g->stops.rgb[count - 1], 3);
             return true;
         }
         const double scale_x = m.a * m.a + m.b * m.b;
@@ -3674,7 +3621,7 @@ bool litryn_svg_gradient_place(const litryn_svg_box_gradient *g, const litryn_sv
         if (geometry[0] == geometry[2] && geometry[1] == geometry[3])
         {
             /* No length: the last stop's colour. */
-            memcpy(rgb, own[count - 1].rgb, 3);
+            memcpy(rgb, g->stops.rgb[count - 1], 3);
             return true;
         }
     }
@@ -3702,8 +3649,7 @@ static bool gradient_fill(reader *r, size_t g, const double box[4], litryn_svg_i
         return false;
     }
     litryn_svg_refusal why = LITRYN_SVG_ADMITTED;
-    return litryn_svg_gradient_place(&read, r->stops, box, &item->gradient, item->rgb, none,
-                                     &why) ||
+    return litryn_svg_gradient_place(&read, box, &item->gradient, item->rgb, none, &why) ||
            refuse_at(r, why, r->nodes[g].offset);
 }
 
@@ -3851,23 +3797,6 @@ static bool refused_element(reader *r, size_t at)
     return true;
 }
 
-/* `st`'s dashes in Q31.32 user units, held once in the drawing's dashes: *first. */
-static bool item_dashes(reader *r, const style *st, size_t where, size_t *first)
-{
-    *first = 0;
-    for (size_t k = 0; k < st->dash_count; ++k)
-    {
-        if (!grow(r, (void **)&r->dashes, &r->dash_capacity, r->dash_count, sizeof(int64_t)) ||
-            !fixed(r, r->style_dashes[st->dash_first + k], &r->dashes[r->dash_count], where))
-        {
-            return false;
-        }
-        ++r->dash_count;
-    }
-    *first = shared_list(r->dashes, &r->dash_count, &r->dash_last, st->dash_count, sizeof(int64_t));
-    return true;
-}
-
 static bool paint_shape(reader *r, size_t at, const style *st)
 {
     const size_t where = r->nodes[at].offset;
@@ -3938,9 +3867,12 @@ static bool paint_shape(reader *r, size_t at, const style *st)
             {
                 return false;
             }
-            if (!item_dashes(r, st, where, &item.dash_first))
+            for (unsigned k = 0; k < st->dash_count; ++k)
             {
-                return false;
+                if (!fixed(r, st->dash[k], &item.dash[k], where))
+                {
+                    return false;
+                }
             }
         }
         const bool scoped = opacity < 1;
@@ -4365,7 +4297,7 @@ static bool text_paint(reader *r, const style *st, size_t where, litryn_svg_item
         }
         litryn_svg_refusal why = LITRYN_SVG_ADMITTED;
         unplaced = !read.user && read.stops.count > 1;
-        if (!unplaced && !litryn_svg_gradient_place(&read, r->stops, (const double[4]){0, 0, 0, 0},
+        if (!unplaced && !litryn_svg_gradient_place(&read, (const double[4]){0, 0, 0, 0},
                                                     &out->gradient, single, &none, &why))
         {
             return refuse_at(r, why, r->nodes[st->fill.gradient].offset);
@@ -4403,9 +4335,12 @@ static bool text_paint(reader *r, const style *st, size_t where, litryn_svg_item
         {
             return false;
         }
-        if (!item_dashes(r, st, where, &out->dash_first))
+        for (unsigned k = 0; k < st->dash_count; ++k)
         {
-            return false;
+            if (!fixed(r, st->dash[k], &out->dash[k], where))
+            {
+                return false;
+            }
         }
     }
     return true;
@@ -4424,12 +4359,12 @@ static void text_paint_copy(litryn_svg_item *item, const litryn_svg_item *from)
         memcpy(item->stroke_rgb, from->stroke_rgb, 3);
         item->cap = from->cap;
         item->join = from->join;
-        item->dash_first = from->dash_first;
         item->dash_count = from->dash_count;
         item->width = from->width;
         item->miter = from->miter;
         item->fill_opacity = from->fill_opacity;
         item->stroke_opacity = from->stroke_opacity;
+        memcpy(item->dash, from->dash, sizeof(from->dash));
     }
 }
 
@@ -5823,16 +5758,6 @@ void litryn_svg_release(litryn_allocator allocator, litryn_svg_drawing *drawing)
                           drawing->gradient_capacity * sizeof(litryn_svg_box_gradient),
                           _Alignof(max_align_t));
     }
-    if (drawing->owned_stops)
-    {
-        litryn_deallocate(allocator, drawing->owned_stops,
-                          drawing->stop_capacity * sizeof(litryn_svg_stop), _Alignof(max_align_t));
-    }
-    if (drawing->owned_dashes)
-    {
-        litryn_deallocate(allocator, drawing->owned_dashes,
-                          drawing->dash_capacity * sizeof(int64_t), _Alignof(max_align_t));
-    }
     *drawing = (litryn_svg_drawing){.refused_at = SIZE_MAX, .text_at = SIZE_MAX};
 }
 
@@ -5905,7 +5830,6 @@ litryn_result litryn_svg_read(litryn_allocator allocator, const unsigned char *b
     drop(r, r->nodes, r->node_capacity * sizeof(node));
     drop(r, r->attributes, r->attribute_capacity * sizeof(attribute));
     drop(r, r->decorators, r->decorator_capacity * sizeof(decorator));
-    drop(r, r->style_dashes, r->style_dash_capacity * sizeof(double));
     const size_t peak = r->peak;
     const litryn_result result = r->result;
     if (result == LITRYN_OK && keep)
@@ -5938,14 +5862,6 @@ litryn_result litryn_svg_read(litryn_allocator allocator, const unsigned char *b
         out->gradient_capacity = r->gradient_capacity;
         out->gradients = r->gradients;
         out->gradient_count = r->gradient_count;
-        out->owned_stops = r->stops;
-        out->stop_capacity = r->stop_capacity;
-        out->stops = r->stops;
-        out->stop_count = r->stop_count;
-        out->owned_dashes = r->dashes;
-        out->dash_capacity = r->dash_capacity;
-        out->dashes = r->dashes;
-        out->dash_count = r->dash_count;
     }
     else
     {
@@ -5956,8 +5872,6 @@ litryn_result litryn_svg_read(litryn_allocator allocator, const unsigned char *b
         drop(r, r->paths, r->path_capacity * sizeof(litryn_svg_text_path));
         drop(r, r->fits, r->fit_capacity * sizeof(litryn_svg_fit));
         drop(r, r->gradients, r->gradient_capacity * sizeof(litryn_svg_box_gradient));
-        drop(r, r->stops, r->stop_capacity * sizeof(litryn_svg_stop));
-        drop(r, r->dashes, r->dash_capacity * sizeof(int64_t));
     }
     out->text_runs = result == LITRYN_OK ? r->text_runs : 0;
     out->text_at = result == LITRYN_OK ? r->text_at : SIZE_MAX;

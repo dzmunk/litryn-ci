@@ -132,13 +132,12 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *, size_t fra
  * and blocks its x extent there (each edge's ends at the band's heights, rounded outward), grown
  * by its left and right gap, to the column's edge on the side it keeps text from; the pieces left
  * at least a quarter of the column wide, left to right, at most LITRYN_PUBLISHING_STRETCHES, in
- * place. Any number of outlines: past 64, their intervals take `allocator`'s storage for the
- * call. Deterministic. */
+ * place. At most 64 outlines. Deterministic, allocation-free. */
 litryn_result litryn_publishing_outline_cut(
     const litryn_path_segment *rings, const litryn_publishing_wrap_outline *, size_t count,
     litryn_layout_unit left, litryn_layout_unit right, litryn_layout_unit top,
-    litryn_layout_unit bottom, litryn_allocator allocator,
-    litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES], size_t *rooms);
+    litryn_layout_unit bottom, litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES],
+    size_t *rooms);
 
 /* The room a line has inside an outline's `rings` (page coordinates): the intervals of x that are
  * inside at every height of the band [top - inset, bottom + inset) (a band of no height is one

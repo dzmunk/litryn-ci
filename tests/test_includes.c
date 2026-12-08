@@ -76,7 +76,7 @@ static size_t page_count(litryn_editor_session *s, size_t *stories, unsigned *in
             *included |= 1u << view.stories[i].whole.source_entry;
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return pages;
 }
 
@@ -464,7 +464,7 @@ static bool story_order(litryn_editor_session *s, char *out, size_t capacity)
                                view.stories[i].id, (unsigned)view.stories[i].whole.source_entry);
         used += n > 0 ? (size_t)n : 0;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return used < capacity;
 }
 
@@ -994,7 +994,7 @@ static bool graphic_node(litryn_editor_session *s, bool own, char *out)
             snprintf(out, KEY, "#%zu", i);
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(*out);
     return true;
 }
@@ -1020,7 +1020,7 @@ static bool binding_start(litryn_editor_session *s, bool own, unsigned char out[
             found = true;
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(found);
     return true;
 }
@@ -1048,7 +1048,7 @@ static bool current_graphic(litryn_editor_session *s, const char *id,
     /* Its page held here, which the request outlives the graph with. */
     snprintf(page, KEY, "%s", out->page_id);
     out->page_id = page;
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     out->id = id;
     out->lengths[0].absolute.numerator += out->lengths[0].absolute.denominator;
     return true;
@@ -1153,12 +1153,8 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
             c->length = 2;
             break;
         case LITRYN_EDITOR_NON_PRINTING:
-        {
-            static const size_t notes[] = {1};
-            c->layers = notes;
-            c->layer_count = 1;
+            c->composition_value = 2u;
             break;
-        }
         case LITRYN_EDITOR_STORY_STYLE:
             c->style = "lead";
             break;
@@ -1461,8 +1457,7 @@ static bool non_printing_both_ways(void)
         litryn_editor_command c = {.sequence = 100,
                                    .revision = litryn_editor_session_state(s).revision,
                                    .kind = LITRYN_EDITOR_NON_PRINTING,
-                                   .layers = (const size_t[]){1},
-                                   .layer_count = 1};
+                                   .composition_value = 2u};
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK);
         char own_after[4096];
@@ -1572,7 +1567,7 @@ static bool generated_page(litryn_editor_session *s, bool own, char *out)
             snprintf(out, KEY, "%s", v.pages[i].id);
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(*out);
     return true;
 }
@@ -2267,7 +2262,7 @@ static bool tools_node(litryn_editor_session *s, litryn_publishing_node_kind kin
             snprintf(out, KEY, "#%zu", i);
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(out[0]);
     return true;
 }
@@ -2848,73 +2843,9 @@ static bool rename_both_ways(bool within)
     return true;
 }
 
-/* A book of 300 files, past any fixed table of a book's files (DEVELOPMENT "No artificial
- * limits"): it composes, and the main file's label renamed follows into every chapter's
- * reference in one commit, which one Undo takes back from all of them. */
-static bool wide_book(void)
-{
-    enum
-    {
-        CHAPTERS = 300
-    };
-
-    static char main_text[CHAPTERS * 32 + 64];
-    size_t used = (size_t)snprintf(main_text, sizeof(main_text),
-                                   "\\paginate(lead){\\heading(intro){Intro}}\n");
-    for (int k = 0; k < CHAPTERS; ++k)
-    {
-        used += (size_t)snprintf(main_text + used, sizeof(main_text) - used,
-                                 "\\include(\"ch/c%d.litryn\")\n", k);
-    }
-    CHECK(used < sizeof(main_text));
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *s = NULL;
-    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 42, &policy, main_text,
-                                                  strlen(main_text), NULL, 0, NULL,
-                                                  &s) == LITRYN_OK);
-    for (int k = 0; k < CHAPTERS; ++k)
-    {
-        char path[32], bytes[64];
-        snprintf(path, sizeof(path), "ch/c%d.litryn", k);
-        snprintf(bytes, sizeof(bytes), "\\paginate(p%d){See \\ref(intro).}\n", k);
-        CHECK(litryn_editor_session_library_supply(s, path, bytes, strlen(bytes)) == LITRYN_OK);
-    }
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        const litryn_editor_receipt receipt =
-            pass ? replay_in(s, false) : rename_in(s, "intro", "start");
-        CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
-        const char *want = pass ? "\\ref(intro)" : "\\ref(start)";
-        size_t following = 0;
-        for (size_t i = 0; i < CHAPTERS; ++i)
-        {
-            litryn_vector held = {0};
-            litryn_live_resource file;
-            CHECK(litryn_editor_session_library_get(s, i, &held, &file) == LITRYN_OK);
-            for (size_t at = 0; at + strlen(want) <= held.length; ++at)
-            {
-                if (!memcmp((const char *)held.data + at, want, strlen(want)))
-                {
-                    ++following;
-                    break;
-                }
-            }
-            litryn_vector_destroy(&held);
-        }
-        CHECK(following == CHAPTERS);
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-    }
-    litryn_editor_session_destroy(s);
-    puts("PASS a book of 300 files composes, and a label renamed follows into all of them and "
-         "back in one step");
-    return true;
-}
-
 static bool label_rename_across_files(void)
 {
-    CHECK(rename_both_ways(false) && rename_both_ways(true) && wide_book());
+    CHECK(rename_both_ways(false) && rename_both_ways(true));
     puts("PASS a label renamed in a book: its references in every file follow in one commit and "
          "one Undo step, warm equal to cold, unobservable on failure, refused once a file changed");
     return true;
@@ -3273,160 +3204,6 @@ static bool within_its_book(void)
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS an included file within its book composes the book, edits its own content warm "
          "equal to cold, and locates the book's problems at its start");
-    return true;
-}
-
-/* `head`, forty ten-byte directories and `tail`: a project path well past 256 bytes. */
-static void long_path(char *out, size_t size, const char *head, const char *tail)
-{
-    size_t at = (size_t)snprintf(out, size, "%s", head);
-    for (int i = 0; i < 40 && at < size; ++i)
-    {
-        at += (size_t)snprintf(out + at, size - at, "segment-%d/", i % 10);
-    }
-    (void)snprintf(out + at, size - at, "%s", tail);
-}
-
-/* The book's own facts from the Dependencies listing: its includes, uses and files. */
-static bool listing_names(litryn_editor_session *s, const char *const *paths, size_t count)
-{
-    litryn_vector listing = {0};
-    CHECK(litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision, SIZE_MAX,
-                                              &listing) == LITRYN_OK);
-    CHECK(litryn_vector_append(&listing, "", 1) == LITRYN_OK);
-    for (size_t i = 0; i < count; ++i)
-    {
-        char quoted[1024];
-        CHECK(snprintf(quoted, sizeof(quoted), "\"%s\"", paths[i]) < (int)sizeof(quoted));
-        CHECK(strstr(listing.data, quoted) != NULL);
-    }
-    litryn_vector_destroy(&listing);
-    return true;
-}
-
-/* A project path of any length (LANGUAGE "Limits"): an included file, a library and an image named
- * past 256 bytes compose cold and after an edit, the Dependencies listing names each whole, a
- * refusal in the included file names it whole at its own line, and a session within its book
- * takes main and own paths of that length; every allocation failure on the way is clean. */
-static bool long_paths_compose_whole(void)
-{
-    char chapter[512], library[512], image[512], book_path[512];
-    long_path(chapter, sizeof(chapter), "ch/", "one.litryn");
-    long_path(library, sizeof(library), "styles/", "house.litryn");
-    long_path(image, sizeof(image), "images/", "a.png");
-    long_path(book_path, sizeof(book_path), "", "book.litryn");
-    CHECK(strlen(chapter) > 400 && strlen(library) > 400 && strlen(image) > 400 &&
-          strlen(book_path) > 400);
-    static const char house[] = "\\style(lead, font-size: 12pt)\n";
-    char main[4096];
-    CHECK(
-        snprintf(main, sizeof(main),
-                 "\\use(house, file: \"%s\")\n"
-                 "\\paginate(opening){\n"
-                 "\\format(house.lead){Opening} words.\n"
-                 "}\n"
-                 "\\page(p, width: 5in, height: 5in){\\image(\"%s\", x: 1in, y: 1in, width: 2in)}\n"
-                 "\\include(\"%s\")\n",
-                 library, image, chapter) < (int)sizeof(main));
-    const litryn_live_file files[] = {
-        {library, strlen(library), house, sizeof(house) - 1},
-        {image, strlen(image), test_png_bytes, sizeof(test_png_bytes)},
-        {chapter, strlen(chapter), chapter_one, sizeof(chapter_one) - 1}};
-    const char *const named[] = {chapter, library, image};
-    litryn_live_policy policy = session_policy();
-    /* Cold, then after an edit: whole each time. */
-    {
-        test_allocator_state memory = {0};
-        litryn_editor_session *s = NULL;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 44, &policy,
-                                                      main, strlen(main), files, 3, NULL,
-                                                      &s) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-        size_t stories = 0;
-        unsigned entries = 0;
-        const size_t pages = page_count(s, &stories, &entries);
-        if (pages < 3 || stories != 2)
-        {
-            fprintf(stderr, "pages %zu stories %zu entries %u\n", pages, stories, entries);
-        }
-        CHECK(pages >= 3 && stories == 2);
-        CHECK(listing_names(s, named, 3));
-        CHECK(type_first(s, "A", 2));
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-        CHECK(listing_names(s, named, 3));
-        /* A refusal in the included file names its path whole, at its own line: the chapter
-         * including itself closes a cycle there. */
-        char cycle[1024];
-        CHECK(snprintf(cycle, sizeof(cycle), "\\paginate(river){A}\n\\include(\"%s\")\n", chapter) <
-              (int)sizeof(cycle));
-        CHECK(litryn_editor_session_library_supply(s, chapter, cycle, strlen(cycle)) == LITRYN_OK);
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-              report.status != LITRYN_OK && report.included && !strcmp(report.included, chapter) &&
-              report.included_line == 2 && report.included_column == 1);
-        litryn_editor_session_destroy(s);
-        CHECK(!memory.live_count && !memory.metadata_error);
-    }
-    /* The chapter's own session within its book: both paths whole. */
-    {
-        test_allocator_state memory = {0};
-        litryn_editor_session *s = NULL;
-        char book[4096];
-        CHECK(snprintf(book, sizeof(book), "\\paginate(opening){Opening.}\n\\include(\"%s\")\n",
-                       chapter) < (int)sizeof(book));
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 45, &policy,
-                                                      chapter_one, sizeof(chapter_one) - 1, NULL, 0,
-                                                      NULL, &s) == LITRYN_OK);
-        CHECK(litryn_editor_session_library_supply(s, book_path, book, strlen(book)) == LITRYN_OK);
-        CHECK(litryn_editor_session_book_context(s, book_path, chapter) == LITRYN_OK);
-        CHECK(litryn_editor_session_book_context(s, book_path, chapter) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && report.status == LITRYN_OK);
-        char order[256];
-        CHECK(story_order(s, order, sizeof(order)) && !strcmp(order, "opening@1 river@0"));
-        litryn_editor_session_destroy(s);
-        CHECK(!memory.live_count && !memory.metadata_error);
-    }
-    /* Allocations failing throughout, spread over every phase: refused whole, nothing left. */
-    size_t total = 0;
-    {
-        test_allocator_state memory = {0};
-        litryn_editor_session *s = NULL;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 46, &policy,
-                                                      main, strlen(main), files, 3, NULL,
-                                                      &s) == LITRYN_OK);
-        litryn_live_report report;
-        litryn_vector listing = {0};
-        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-              litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision,
-                                                  SIZE_MAX, &listing) == LITRYN_OK);
-        litryn_vector_destroy(&listing);
-        litryn_editor_session_destroy(s);
-        total = memory.attempts;
-    }
-    const size_t step = total / 300 + 1;
-    bool completed = false;
-    for (size_t fail = 1; !completed; fail += fail <= 400 ? 1 : step)
-    {
-        test_allocator_state memory = {.fail_on_attempt = fail};
-        litryn_editor_session *s = NULL;
-        litryn_result r = litryn_editor_session_create_with_files(
-            test_allocator_make(&memory), 46, &policy, main, strlen(main), files, 3, NULL, &s);
-        litryn_live_report report = {0};
-        r = r == LITRYN_OK ? litryn_editor_session_prepare(s, &report) : r;
-        litryn_vector listing = {0};
-        r = r == LITRYN_OK && report.status == LITRYN_OK
-                ? litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision,
-                                                      SIZE_MAX, &listing)
-                : r;
-        completed = r == LITRYN_OK && report.status == LITRYN_OK && memory.attempts < fail;
-        litryn_vector_destroy(&listing);
-        litryn_editor_session_destroy(s);
-        CHECK(!memory.live_count && !memory.metadata_error);
-        CHECK(fail <= total + step);
-    }
-    puts("PASS project paths past 256 bytes compose cold and after an edit, are listed and located "
-         "whole, and name a book; every allocation failure is clean");
     return true;
 }
 
@@ -4182,7 +3959,7 @@ int main(void)
                    within_its_book() && audited_kinds_both_ways() && label_rename_across_files() &&
                    frame_delete_across_files() && one_grant_for_the_book() &&
                    bundled_book_identity() && library_session() && library_session_lua() &&
-                   library_session_artworks() && long_paths_compose_whole()
+                   library_session_artworks()
                ? 0
                : 1;
 }

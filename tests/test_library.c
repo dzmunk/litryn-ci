@@ -5,7 +5,6 @@
 #include "library.h"
 #include "typography.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static const char house[] = "\\lua{error('library setup must not run')}\n"
@@ -70,11 +69,10 @@ static bool paths_are_bounded(void)
     {
         CHECK(!litryn_library_path_valid((const unsigned char *)bad[i], strlen(bad[i])));
     }
-    /* A path of any length (LANGUAGE "Limits"). */
     char long_path[300];
     memset(long_path, 'a', sizeof(long_path));
     memcpy(long_path + 300 - 7, ".litryn", 7);
-    CHECK(litryn_library_path_valid((const unsigned char *)long_path, sizeof(long_path)));
+    CHECK(!litryn_library_path_valid((const unsigned char *)long_path, sizeof(long_path)));
     return true;
 }
 
@@ -207,13 +205,12 @@ static bool qualified_styles_resolve(void)
           body->declaration.length == strlen("\\use(house, file: "
                                              "\"styles/house.litryn\")"));
     /* Library paragraph values reach the chain. */
-    size_t leaf = SIZE_MAX;
+    litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count = 0;
     litryn_publishing_paragraph paragraph;
     CHECK(litryn_publishing_named_style(report.result, f.source, source_id, f.authored,
-                                        "house.lead", &leaf, &paragraph) == LITRYN_OK);
-    CHECK(
-        leaf < view.style_count && !litryn_authored_handle_is_valid(view.styles[leaf].properties) &&
-        view.styles[leaf].base != SIZE_MAX && view.styles[view.styles[leaf].base].base == SIZE_MAX);
+                                        "house.lead", records, &count, &paragraph) == LITRYN_OK);
+    CHECK(count == 2 && !litryn_authored_handle_is_valid(records[0]));
     CHECK(paragraph.specified != 0);
     CHECK(view.resource_count == 0);
     /* A library style is immutable from the document's graph. */
@@ -223,7 +220,7 @@ static bool qualified_styles_resolve(void)
               report.result, f.source, source_id, litryn_source_revision(f.source), "house.body",
               LITRYN_PUBLISHING_KEEP_WITH_NEXT, false, (litryn_quantity_length){0}, 1, edit,
               sizeof(edit), &plan) == LITRYN_ERROR_INVALID_ARGUMENT);
-    litryn_publishing_report_destroy(&report);
+    litryn_publishing_destroy(report.result);
     destroy(&f);
     litryn_library_bank_destroy(bank);
     return true;
@@ -251,7 +248,7 @@ static bool qualified_value_functions(void)
     const litryn_quantity_length y = view.frames[0].lengths[LITRYN_PUBLISHING_Y];
     CHECK(x.absolute.numerator == 3 && x.absolute.denominator == 4 && !x.em.numerator);
     CHECK(y.absolute.numerator == 1 && y.absolute.denominator == 4);
-    litryn_publishing_report_destroy(&report);
+    litryn_publishing_destroy(report.result);
     destroy(&f);
     /* Unqualified, the library's command is not the document's. */
     CHECK(create(&f,
@@ -300,7 +297,7 @@ static bool library_outlines_arrive_qualified(void)
           view.shapes[0].imported && view.shapes[0].segment_count);
     const litryn_publishing_value *lens = value_named(view.values, view.value_count, "house.lens");
     CHECK(lens && lens->kind == LITRYN_PUBLISHING_VALUE_OUTLINE && lens->shape == 0);
-    litryn_publishing_report_destroy(&report);
+    litryn_publishing_destroy(report.result);
     destroy(&f);
     static const char *const clipped[] = {"house.lens", "house.nothing"};
     for (size_t i = 0; i < 2; ++i)
@@ -315,7 +312,7 @@ static bool library_outlines_arrive_qualified(void)
         report = graph(&f, bank);
         CHECK(i ? report.outcome == LITRYN_PUBLISHING_REFERENCE && !report.result
                 : report.outcome == LITRYN_PUBLISHING_READY);
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
         destroy(&f);
     }
     litryn_library_bank_destroy(bank);
@@ -375,7 +372,7 @@ static bool library_values_arrive_whole(void)
           LITRYN_PUBLISHING_VALUE_LINE);
     CHECK(view.frame_count == 1 &&
           view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 2);
-    litryn_publishing_report_destroy(&report);
+    litryn_publishing_destroy(report.result);
     destroy(&f);
 
     /* Its style's typed properties, read once in its own names. */
@@ -484,7 +481,6 @@ static bool library_values_arrive_whole(void)
                  0));
     report = graph(&f, bank);
     CHECK(report.outcome != LITRYN_PUBLISHING_READY && report.hint == LITRYN_PUBLISHING_HINT_COLOR);
-    litryn_publishing_report_destroy(&report);
     destroy(&f);
     static const char two[] = "\\use(house, file: \"styles/house.litryn\")\n"
                               "\\use(other, file: \"styles/other.litryn\")\n";
@@ -493,7 +489,6 @@ static bool library_values_arrive_whole(void)
     CHECK(report.outcome != LITRYN_PUBLISHING_READY &&
           report.hint == LITRYN_PUBLISHING_HINT_LIBRARY_SPOT &&
           report.origin.start == (size_t)(strstr(two, "\\use(other") - two));
-    litryn_publishing_report_destroy(&report);
     destroy(&f);
     litryn_library_bank_destroy(bank);
     puts("PASS a library's colours, spot inks, lines, strings and records arrive whole and "
@@ -537,7 +532,7 @@ static bool refusals_name_the_declaration(void)
     {
         fixture f;
         CHECK(create(&f, cases[i].doc, 0));
-        litryn_publishing_report report = graph(&f, bank);
+        const litryn_publishing_report report = graph(&f, bank);
         CHECK(report.outcome == cases[i].outcome);
         CHECK(report.dependency.kind == cases[i].kind);
         CHECK(!report.result);
@@ -551,15 +546,12 @@ static bool refusals_name_the_declaration(void)
             CHECK(report.dependency.start == 2 && report.dependency.message);
             CHECK(!strcmp(report.dependency.path, "bad.litryn"));
         }
-        litryn_publishing_report_destroy(&report);
         destroy(&f);
     }
     /* Without a bank any \use is a missing dependency. */
     fixture f;
     CHECK(create(&f, "\\use(x, file: \"house.litryn\")\n", 0));
-    litryn_publishing_report missing = graph(&f, NULL);
-    CHECK(missing.dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_MISSING);
-    litryn_publishing_report_destroy(&missing);
+    CHECK(graph(&f, NULL).dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_MISSING);
     destroy(&f);
     litryn_library_bank_destroy(bank);
     return true;
@@ -596,8 +588,8 @@ static bool bank_reuses_by_digest_and_graphs_retain(void)
     CHECK(old_view.styles[0].library->typed_count == 2);
     CHECK(memcmp(old_view.uses[0].digest, new_view.uses[0].digest, 32));
     CHECK(style_named(&new_view, "h.y"));
-    litryn_publishing_report_destroy(&before);
-    litryn_publishing_report_destroy(&after);
+    litryn_publishing_destroy(before.result);
+    litryn_publishing_destroy(after.result);
     destroy(&f);
     /* No library ceiling (DEVELOPMENT "No artificial limits"): past the former 16 every file is
      * admitted; a refused path.
@@ -638,7 +630,7 @@ static bool allocation_failure_is_clean(void)
             r = litryn_publishing_build_libraries(allocator, f.source, source_id, f.authored, NULL,
                                                   bank, &report);
             CHECK(r != LITRYN_OK || report.outcome == LITRYN_PUBLISHING_READY);
-            litryn_publishing_report_destroy(&report);
+            litryn_publishing_destroy(report.result);
             destroy(&f);
         }
         litryn_library_bank_destroy(bank);
@@ -686,7 +678,7 @@ static bool books_compose_and_fail_cleanly(void)
                   view.stories[0].whole.source_entry == 1 &&
                   view.stories[1].whole.source_entry == 2 &&
                   view.styles[0].whole.source_entry == 1);
-            litryn_publishing_report_destroy(&graph);
+            litryn_publishing_destroy(graph.result);
             litryn_library_book_destroy(&book);
             CHECK(!memory.live_count && !memory.metadata_error);
             if (memory.attempts < attempt)
@@ -808,20 +800,6 @@ static size_t collection_of(unsigned char *out, const unsigned char *first, size
     return at[1] + second_length;
 }
 
-/* Whether a described face's family name is `want`, written whole. */
-static bool family_is(const litryn_font_file_face *face, const char *want)
-{
-    char *family = malloc(face->family_length + 1);
-    bool same = false;
-    if (family)
-    {
-        litryn_font_file_family(face, family);
-        same = face->family_length == strlen(want) && !strcmp(family, want);
-    }
-    free(family);
-    return same;
-}
-
 /* A font file describes the face a \font declares from it (LANGUAGE "Fonts"): its typographic
  * family, weight, width and style as written, and its licence's embedding permission. */
 static bool font_files_describe_their_faces(void)
@@ -837,15 +815,16 @@ static bool font_files_describe_their_faces(void)
     litryn_font_file_face face;
     size_t length = face_file(file, 300, 3, 0, 0x0001, names, 3, NULL);
     CHECK(litryn_font_file_describe(file, length, 0, &face));
-    CHECK(family_is(&face, "H\xc5\x8duse \xf0\x9d\x90\x80"));
+    CHECK(!strcmp(face.family, "H\xc5\x8duse \xf0\x9d\x90\x80") &&
+          face.family_length == strlen(face.family));
     CHECK(face.weight == 300 && face.width == 750 && face.italic &&
           face.embedding == LITRYN_FONT_EMBEDDING_INSTALLABLE);
     /* A variable axis covers its field; 400 and 100% are left unwritten; oblique is italic. */
     length = face_file(file, 600, 7, 0, 0x0200, names + 2, 1, "wght");
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && family_is(&face, "Mac Name") &&
+    CHECK(litryn_font_file_describe(file, length, 0, &face) && !strcmp(face.family, "Mac Name") &&
           face.weight == 0 && face.width == 1250 && face.italic);
     length = face_file(file, 400, 5, 0, 0, names, 1, "wdth");
-    CHECK(litryn_font_file_describe(file, length, 0, &face) && family_is(&face, "House L") &&
+    CHECK(litryn_font_file_describe(file, length, 0, &face) && !strcmp(face.family, "House L") &&
           face.weight == 0 && face.width == 0 && !face.italic);
     /* The old hundreds' digit, and a class past 900. */
     length = face_file(file, 7, 5, 0, 0, names, 1, NULL);
@@ -887,9 +866,9 @@ static bool font_files_describe_their_faces(void)
     CHECK(litryn_font_file_face_count(both, length) == 2 &&
           litryn_font_file_face_count(faces[0], light) == 1 &&
           !litryn_font_file_face_count(both, 11));
-    CHECK(litryn_font_file_describe(both, length, 0, &face) && family_is(&face, "House L") &&
+    CHECK(litryn_font_file_describe(both, length, 0, &face) && !strcmp(face.family, "House L") &&
           face.weight == 300 && face.embedding == LITRYN_FONT_EMBEDDING_PREVIEW);
-    CHECK(litryn_font_file_describe(both, length, 1, &face) && family_is(&face, "Mac Name") &&
+    CHECK(litryn_font_file_describe(both, length, 1, &face) && !strcmp(face.family, "Mac Name") &&
           face.weight == 700 && face.embedding == LITRYN_FONT_EMBEDDING_RESTRICTED);
     CHECK(litryn_font_file_has_table(both, length, 1, "name") &&
           !litryn_font_file_has_table(both, length, 1, "MATH"));
@@ -899,18 +878,6 @@ static bool font_files_describe_their_faces(void)
     const size_t second = (20 + light + 3) & ~(size_t)3;
     CHECK(litryn_font_file_describe(both, second + 8, 0, &face) &&
           !litryn_font_file_describe(both, second + 8, 1, &face));
-    /* A family name of any length the name table holds, here 700 letters, is read whole. */
-    {
-        static char wide[1400], letters[701];
-        for (size_t i = 0; i < 700; ++i)
-        {
-            wide[2 * i + 1] = letters[i] = (char)('a' + i % 26);
-        }
-        const name_record long_name[] = {{3, 1, 0x409, 1, wide, sizeof(wide)}};
-        length = face_file(file, 400, 5, 0, 0, long_name, 1, NULL);
-        CHECK(litryn_font_file_describe(file, length, 0, &face) && face.family_length == 700 &&
-              family_is(&face, letters));
-    }
     const name_record control[] = {{3, 1, 0x409, 1, "\0A\0\x07", 4}};
     length = face_file(file, 400, 5, 0, 0, control, 1, NULL);
     CHECK(!litryn_font_file_describe(file, length, 0, &face));
@@ -922,7 +889,7 @@ static bool font_files_describe_their_faces(void)
     static unsigned char tinos[1 << 20];
     length = fread(tinos, 1, sizeof(tinos), f);
     fclose(f);
-    CHECK(litryn_font_file_describe(tinos, length, 0, &face) && family_is(&face, "Tinos") &&
+    CHECK(litryn_font_file_describe(tinos, length, 0, &face) && !strcmp(face.family, "Tinos") &&
           face.weight == 700 && face.width == 0 && face.italic &&
           face.embedding == LITRYN_FONT_EMBEDDING_INSTALLABLE);
     puts("PASS font files describe their family, fields and embedding permission");

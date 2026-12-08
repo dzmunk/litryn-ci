@@ -78,12 +78,6 @@ assert.notEqual(tab.record.owner, replacement.record.owner);
 assert.notEqual(tab.record.id, replacement.record.id);
 tab.resolve();
 await checkedRecovery({ id: tab.record.id, value: tab.record });
-// A name of any length is kept whole, here 300 characters.
-const named = `${'n'.repeat(293)}.litryn`;
-assert.equal(
-    (await checkedRecovery({ id: tab.record.id, value: { ...tab.record, name: named } })).name,
-    named,
-);
 await assert.rejects(checkedRecovery({ id: tab.record.id, value: { ...tab.record, version: 99 } }));
 await assert.rejects(
     checkedRecovery({ id: tab.record.id, value: { ...tab.record, bytes: new Uint8Array([0]) } }),

@@ -51,14 +51,17 @@ typedef struct litryn_command_value
 /* Whether a value of `type` is held in `as.string`'s bytes: strings, symbols, names and lists. */
 bool litryn_command_type_bytes(litryn_command_type type);
 
-/* A list's items, any number of them, each a number, length, percentage, angle, string, symbol or
- * boolean; a list holds no list or record. Its bytes are their encoding, which only these functions
- * read or write. */
+/* A list's items, each a number, length, percentage, angle, string, symbol or boolean; a list holds
+ * no list or record. Its bytes are their encoding, which only these functions read or write. */
+#define LITRYN_COMMAND_MAX_LIST_ITEMS 256u
 litryn_result litryn_command_list_append(litryn_vector *bytes, const litryn_command_value *item);
 /* The item at `*cursor` of `list`, advancing it; false at the end or on bytes no list holds. A
  * string item's bytes point into the list's. */
 bool litryn_command_list_next(litryn_command_bytes list, size_t *cursor, litryn_command_value *out);
 size_t litryn_command_list_count(litryn_command_bytes list);
+
+/* A finite enumeration is short enough to read in a completion list. */
+#define LITRYN_COMMAND_MAX_CHOICES 64u
 
 typedef struct litryn_command_field
 {

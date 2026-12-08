@@ -65,8 +65,7 @@ static bool sizing_capture_layout(void)
           a->unavailable_policy == b->unavailable_policy);
     CHECK(a->optimizer_states == b->optimizer_states && a->optimizer_edges == b->optimizer_edges);
     litryn_document_destroy(document.result);
-    litryn_document_report_release(&document);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     litryn_font_opentype_destroy(fonts);
     destroy(&f);
     litryn_deallocate(litryn_allocator_system(), text, capacity, 1);

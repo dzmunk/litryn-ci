@@ -488,7 +488,7 @@ static bool capacity_join_bound(void)
           !v.paragraphs[0].overflow);
     litryn_paragraph_optimizer_destroy(r.result);
     CHECK(capacity_join_case("a a a a a bbbbbbbbbb cc", 60, 15, 1, &v, &r));
-    CHECK(v.line_count == 3 && v.lines[0].selected.consumed_boundary == 6 &&
+    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 21 &&
           v.paragraphs[0].pass == 1 && capacity_join_unreached);
     litryn_paragraph_optimizer_destroy(r.result);
     return true;

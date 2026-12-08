@@ -35,8 +35,7 @@ const sameExceptions = (a: readonly Exception[] | null, b: readonly Exception[] 
         a.length === b.length &&
         a.every((e, k) => e.language === b[k]!.language && e.words === b[k]!.words));
 
-// A language tag of any length (LANGUAGE §6): a letter, then letters, digits or hyphens.
-const TAG = /^[A-Za-z][A-Za-z0-9-]*$/;
+const TAG = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
 
 /** The languages' fields, in their order: each commits its language's words. */
 function languageFields(commit: Commit, error: Refusal) {
@@ -91,6 +90,7 @@ export function exceptionsSection(ui: UiContext, commit: Commit) {
     const add = textField({
         label: 'Add language',
         placeholder: 'en-us',
+        maxLength: 63,
         test: 'exceptions.language',
         onCommit: (value) => {
             const language = value.trim();

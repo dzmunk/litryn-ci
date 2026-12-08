@@ -40,6 +40,7 @@ enum
     EXIT_NO_PAGES = 8
 };
 
+#define DIAGNOSTICS 32
 #define NO_OFFSET SIZE_MAX
 /* No fixed allowance, like the interactive worker (DEVELOPMENT "No artificial limits"): a file's
  * bytes are read as they are, and the host's quota (job.memory.limit) is the memory the platform
@@ -177,12 +178,11 @@ typedef struct quota
     bool limited;
 } quota;
 
-/* Each text held whole in the job's texts. */
 typedef struct diagnostic
 {
-    size_t line, column; /* Zero when the message has no source location. */
-    const char *file;    /* An included file's project path; "" for INPUT. */
-    const char *message;
+    size_t line, column;                     /* Zero when the message has no source location. */
+    char file[LITRYN_PUBLISHING_PATH_BYTES]; /* An included file's project path; "" for INPUT. */
+    char message[480];
 } diagnostic;
 
 /* What actually governed this run: host baseline, and what source settings chose. */
@@ -199,10 +199,8 @@ typedef struct job
     options o;
     quota memory;
     litryn_allocator allocator;
-    litryn_vector diagnostics; /* diagnostic, however many the run reports. */
-    /* The diagnostics' texts and the paths a run tried, whole, for the run. */
-    litryn_held_text texts;
-    bool diagnostic_lost; /* One could not be recorded: the run fails as out of memory. */
+    diagnostic diagnostics[DIAGNOSTICS];
+    size_t diagnostic_count;
     /* The document's problems, each standing in where it is (LANGUAGE "Problems and their
      * stand-ins"): composition goes on, and output is refused unless --allow-problems. `meaning`
      * counts the rest of its meaning's issues (a reference with no target, a duplicate label),
@@ -268,6 +266,10 @@ typedef struct job
     litryn_compatibility_report compatibility;
     bool compatibility_checked;
     litryn_vector explanations;
+    /* A problem's text with the close name it suggests (said), and that name kept while the
+     * declarations it came from are read. */
+    char said[1024];
+    char close_kept[LITRYN_CLOSE_NAME_BYTES + 1];
 } job;
 
 static bool font_digests_reserve(job *j, size_t count);
@@ -323,58 +325,16 @@ static void locate(const job *j, size_t offset, size_t *line, size_t *column)
 }
 
 /* An included file's path as INPUT's directory reaches it. */
-/* An included file's project path as the terminal names it: in INPUT's directory. */
-static void print_included(const job *j, const char *path)
+static void included_path(const job *j, const char *path, char *out, size_t capacity)
 {
     const char *slash = strrchr(j->o.input, '/');
     if (slash)
     {
-        fwrite(j->o.input, 1, (size_t)(slash - j->o.input) + 1, stderr);
+        (void)snprintf(out, capacity, "%.*s/%s", (int)(slash - j->o.input), j->o.input, path);
     }
-    fputs(path, stderr);
-}
-
-/* A message spelled whole, however long, held in the job's texts; NULL when it cannot be. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 2, 0)))
-#endif
-static const char *held_message(job *j, const char *format, va_list arguments)
-{
-    va_list measured;
-    va_copy(measured, arguments);
-    const int n = vsnprintf(NULL, 0, format, measured);
-    va_end(measured);
-    if (n <= 0)
+    else
     {
-        return n ? NULL : "";
-    }
-    char *text = NULL;
-    if (litryn_held_text_make(&j->texts, (size_t)n, &text) != LITRYN_OK)
-    {
-        return NULL;
-    }
-    (void)vsnprintf(text, (size_t)n + 1, format, arguments);
-    return text;
-}
-
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 2, 3)))
-#endif
-static const char *held_messagef(job *j, const char *format, ...)
-{
-    va_list arguments;
-    va_start(arguments, format);
-    const char *text = held_message(j, format, arguments);
-    va_end(arguments);
-    return text;
-}
-
-/* Kept for --json; one that cannot be held fails the run as out of memory. */
-static void record(job *j, diagnostic d)
-{
-    if (!d.message || !d.file || litryn_vector_append(&j->diagnostics, &d, 1) != LITRYN_OK)
-    {
-        j->diagnostic_lost = true;
+        (void)snprintf(out, capacity, "%s", path);
     }
 }
 
@@ -409,29 +369,26 @@ __attribute__((format(printf, 3, 0)))
 static void report_located(job *j, litryn_authored_origin origin, const char *format,
                            va_list arguments)
 {
-    diagnostic d = {.file = ""};
-    d.message = held_message(j, format, arguments);
+    diagnostic d = {0};
+    (void)vsnprintf(d.message, sizeof(d.message), format, arguments);
     const litryn_library_include *file = litryn_library_book_file(&j->book, origin);
     const bool located = file || (origin.source_entry == 0 && origin.start != NO_OFFSET);
+    char path[LITRYN_PUBLISHING_PATH_BYTES + 512];
     if (file)
     {
         /* Its own bytes: never a position in INPUT. */
         litryn_library_position(file->module, origin.start, &d.line, &d.column);
-        /* Held by the run: a later round composes its book again. */
-        if (litryn_held_text_copy(&j->texts, file->path, &d.file) != LITRYN_OK)
-        {
-            d.file = NULL;
-        }
+        (void)snprintf(d.file, sizeof(d.file), "%s", file->path);
+        included_path(j, file->path, path, sizeof(path));
     }
     else if (located)
     {
         locate(j, origin.start, &d.line, &d.column);
+        (void)snprintf(path, sizeof(path), "%s", j->o.input);
     }
-    record(j, d);
-    if (!d.message)
+    if (j->diagnostic_count < DIAGNOSTICS)
     {
-        fputs("litryn compile: out of memory\n", stderr);
-        return;
+        j->diagnostics[j->diagnostic_count++] = d;
     }
     /* A note says what the run used, not what went wrong: only --verbose prints it, and --json
      * lists it with the rest. */
@@ -444,15 +401,7 @@ static void report_located(job *j, litryn_authored_origin origin, const char *fo
         fprintf(stderr, "litryn compile: %s\n", d.message);
         return;
     }
-    if (file)
-    {
-        print_included(j, file->path);
-    }
-    else
-    {
-        fputs(j->o.input, stderr);
-    }
-    fprintf(stderr, ":%zu:%zu: %s\n", d.line, d.column, d.message);
+    fprintf(stderr, "%s:%zu:%zu: %s\n", path, d.line, d.column, d.message);
     excerpt(j, file, origin, d.line);
 }
 
@@ -479,55 +428,18 @@ static void report_in(job *j, litryn_authored_origin origin, const char *format,
     va_end(arguments);
 }
 
-/* Offers one name, held in the job's texts when it is the closest so far: `name` may be read
- * from declarations freed before the search ends. One that cannot be held is offered no more,
- * and the run fails as out of memory. */
+/* Offers one name, kept in the job when it is the closest so far: `name` may be read from
+ * declarations freed before the search ends. */
 static void offer_kept(job *j, litryn_close_name *search, const char *name, size_t length)
 {
     const char *before = search->found;
     litryn_close_name_offer(search, name, length);
-    if (search->found != before &&
-        litryn_held_text_hold(&j->texts, name, length, &search->found) != LITRYN_OK)
+    if (search->found != before && length <= LITRYN_CLOSE_NAME_BYTES)
     {
-        search->found = NULL;
-        search->found_length = 0;
-        j->diagnostic_lost = true;
+        memcpy(j->close_kept, name, length);
+        j->close_kept[length] = 0;
+        search->found = j->close_kept;
     }
-}
-
-/* A growing message: bytes appended, held once whole. */
-typedef struct growing_message
-{
-    litryn_vector bytes;
-    bool lost;
-} growing_message;
-
-static void message_put(growing_message *m, const void *bytes, size_t length)
-{
-    if (length && !m->lost && litryn_vector_append(&m->bytes, bytes, length) != LITRYN_OK)
-    {
-        m->lost = true;
-    }
-}
-
-static void message_puts(growing_message *m, const char *text)
-{
-    message_put(m, text, strlen(text));
-}
-
-/* The message held in the job's texts, NULL when it was empty or could not be (the run then
- * fails as out of memory); the builder is released. */
-static const char *message_held(job *j, growing_message *m)
-{
-    const char *held = NULL;
-    if (m->lost || (m->bytes.length && litryn_held_text_hold(&j->texts, m->bytes.data,
-                                                             m->bytes.length, &held) != LITRYN_OK))
-    {
-        j->diagnostic_lost = true;
-        held = NULL;
-    }
-    litryn_vector_destroy(&m->bytes);
-    return held;
 }
 
 /* One walk of the declared commands: offers each one's name, or the inputs of `owner`, or names
@@ -537,9 +449,9 @@ typedef struct declared_walk
     litryn_close_name *search;
     const unsigned char *owner, *option;
     size_t owner_length, option_length;
-    /* The takers of `option`: how many, the first three by name, held in the job's texts. */
+    /* The takers of `option`: how many, the first three by name. */
     size_t takers;
-    const char *taker[3];
+    char taker[3][LITRYN_CLOSE_NAME_BYTES + 1];
 } declared_walk;
 
 static bool same_bytes(const unsigned char *a, size_t n, const void *b, size_t m)
@@ -552,14 +464,7 @@ static bool same_bytes(const unsigned char *a, size_t n, const void *b, size_t m
 static void walk_manifest(job *j, declared_walk *walk, const litryn_command_manifest *manifest,
                           const char *qualifier)
 {
-    /* Each name spelled whole in one growing buffer, of any length. */
-    litryn_vector spelled;
-    if (litryn_vector_init(&spelled, j->allocator, 1, 1) != LITRYN_OK)
-    {
-        j->diagnostic_lost = true;
-        return;
-    }
-    const size_t prefix = qualifier ? strlen(qualifier) : 0;
+    char name[LITRYN_CLOSE_NAME_BYTES + 1];
     for (size_t i = 0; manifest && i < litryn_command_manifest_count(manifest); ++i)
     {
         litryn_command_manifest_entry entry;
@@ -567,27 +472,19 @@ static void walk_manifest(job *j, declared_walk *walk, const litryn_command_mani
         {
             continue;
         }
-        litryn_vector_clear(&spelled);
-        if ((prefix && (litryn_vector_append(&spelled, qualifier, prefix) != LITRYN_OK ||
-                        litryn_vector_append(&spelled, ".", 1) != LITRYN_OK)) ||
-            (entry.id.length &&
-             litryn_vector_append(&spelled, entry.id.data, entry.id.length) != LITRYN_OK))
-        {
-            j->diagnostic_lost = true;
-            break;
-        }
-        const char *name = spelled.data;
-        const size_t n = spelled.length;
-        if (!n)
+        const int n =
+            snprintf(name, sizeof(name), "%s%s%.*s", qualifier ? qualifier : "",
+                     qualifier ? "." : "", (int)entry.id.length, (const char *)entry.id.data);
+        if (n <= 0 || (size_t)n >= sizeof(name))
         {
             continue;
         }
         if (!walk->owner && !walk->option)
         {
-            offer_kept(j, walk->search, name, n);
+            offer_kept(j, walk->search, name, (size_t)n);
             continue;
         }
-        if (walk->owner && !same_bytes(walk->owner, walk->owner_length, name, n))
+        if (walk->owner && !same_bytes(walk->owner, walk->owner_length, name, (size_t)n))
         {
             continue;
         }
@@ -607,19 +504,15 @@ static void walk_manifest(job *j, declared_walk *walk, const litryn_command_mani
             else if (same_bytes(walk->option, walk->option_length, field.name.data,
                                 field.name.length))
             {
-                if (walk->takers < 3 &&
-                    litryn_held_text_hold(&j->texts, name, n, &walk->taker[walk->takers]) !=
-                        LITRYN_OK)
+                if (walk->takers < 3)
                 {
-                    j->diagnostic_lost = true;
-                    walk->taker[walk->takers] = "";
+                    memcpy(walk->taker[walk->takers], name, (size_t)n + 1);
                 }
                 ++walk->takers;
                 break;
             }
         }
     }
-    litryn_vector_destroy(&spelled);
 }
 
 /* Walks the commands the document and the libraries it uses declare, as the editor's command
@@ -661,11 +554,12 @@ static void walk_declared(job *j, declared_walk *walk)
     litryn_held_text_destroy(&names);
 }
 
-/* Which commands other than the one it is written on take the option bytes[from, to), held:
- * "`font-weight` is an option of `\block`, `\format` and `\style`", built-in ones in byte
- * order, then declared ones, at most three named; NULL for none. */
-static const char *option_takers(job *j, const unsigned char *bytes, size_t from, size_t to,
-                                 const unsigned char *owner, size_t owner_length)
+/* Appends to `note` which commands other than the one it is written on take the option
+ * bytes[from, to): "`font-weight` is an option of `\block`, `\format` and `\style`", built-in
+ * ones in byte order, then declared ones, at most three named. */
+static void option_takers(job *j, const unsigned char *bytes, size_t from, size_t to,
+                          const unsigned char *owner, size_t owner_length, char *note,
+                          size_t capacity)
 {
     const char *built_in[3];
     const size_t built_ins =
@@ -675,25 +569,20 @@ static const char *option_takers(job *j, const unsigned char *bytes, size_t from
     const size_t count = built_ins + walk.takers;
     if (!count)
     {
-        return NULL;
+        return;
     }
-    growing_message note = {0};
-    (void)litryn_vector_init(&note.bytes, j->allocator, 1, 1);
-    message_puts(&note, "`");
-    message_put(&note, bytes + from, to - from);
-    message_puts(&note, "` is an option of ");
-    for (size_t i = 0; i < count && i < 3; ++i)
+    size_t used = (size_t)snprintf(note, capacity, "`%.*s` is an option of ", (int)(to - from),
+                                   (const char *)bytes + from);
+    for (size_t i = 0; i < count && i < 3 && used < capacity; ++i)
     {
-        message_puts(&note, i == 0 ? "" : (i + 1 == count && count <= 3) ? " and " : ", ");
-        message_puts(&note, "`\\");
-        message_puts(&note, i < built_ins ? built_in[i] : walk.taker[i - built_ins]);
-        message_puts(&note, "`");
+        const char *name = i < built_ins ? built_in[i] : walk.taker[i - built_ins];
+        const char *between = i == 0 ? "" : (i + 1 == count && count <= 3) ? " and " : ", ";
+        used += (size_t)snprintf(note + used, capacity - used, "%s`\\%s`", between, name);
     }
-    if (count > 3)
+    if (count > 3 && used < capacity)
     {
-        message_puts(&note, " and others");
+        (void)snprintf(note + used, capacity - used, " and others");
     }
-    return message_held(j, &note);
 }
 
 /* The character Windows-1252, whose first half is Latin-1's, gives `byte` (0x80 and above), in
@@ -708,42 +597,39 @@ static size_t windows_1252(unsigned char byte, unsigned char out[4])
     return scalar ? litryn_utf8_encode_scalar(scalar, out) : 0;
 }
 
-/* What malformed bytes[from, to) read as, when the file was saved as Latin-1 or Windows-1252,
- * held: "did you mean `é`?"; NULL when a byte reads as nothing there. */
-static const char *malformed_note(job *j, const unsigned char *bytes, size_t from, size_t to)
+/* Appends to `note` what malformed bytes[from, to) read as, when the file was saved as Latin-1 or
+ * Windows-1252: "did you mean `é`?". */
+static void malformed_note(const unsigned char *bytes, size_t from, size_t to, char *note,
+                           size_t capacity)
 {
-    growing_message note = {0};
-    (void)litryn_vector_init(&note.bytes, j->allocator, 1, 1);
-    message_puts(&note, "did you mean `");
+    char read[64];
+    size_t used = 0;
     for (size_t i = from; i < to; ++i)
     {
         unsigned char utf8[4];
         const size_t n = bytes[i] >= 0x80u ? windows_1252(bytes[i], utf8) : 0;
-        if (!n)
+        if (!n || used + n >= sizeof(read))
         {
-            litryn_vector_destroy(&note.bytes);
-            return NULL;
+            return;
         }
-        message_put(&note, utf8, n);
+        memcpy(read + used, utf8, n);
+        used += n;
     }
-    if (from == to)
+    if (used)
     {
-        litryn_vector_destroy(&note.bytes);
-        return NULL;
+        (void)snprintf(note, capacity, "did you mean `%.*s`?", (int)used, read);
     }
-    message_puts(&note, "`?");
-    return message_held(j, &note);
 }
 
 /* A problem's text (protocol/problems.txt) and, where it names nothing by a name written in the
  * document, the closest current name in scope (cli/scope_names.h), as the editor's Problems list
  * offers it: "did you mean `\\strong`?". An option no name close to it renames says which commands
  * take it; a value its option refuses, what the option takes (its value matrix row); text that is
- * not UTF-8 says what its bytes read as in Latin-1. The text is held in the job, whole, until the
- * run ends; one that cannot be held is said as `text`, and the run fails as out of memory. */
+ * not UTF-8 says what its bytes read as in Latin-1. The text is kept in the job until the next
+ * problem. */
 static const char *said(job *j, unsigned code, const char *text, litryn_authored_origin origin)
 {
-    text = text ? text : "";
+    (void)snprintf(j->said, sizeof(j->said), "%s", text ? text : "");
     litryn_scope_kind kind = litryn_scope_kind_of(code);
     const bool malformed =
         code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_MALFORMED_TEXT;
@@ -755,7 +641,7 @@ static const char *said(job *j, unsigned code, const char *text, litryn_authored
     if ((kind == LITRYN_SCOPE_NONE && !malformed && !valued) || origin.start == NO_OFFSET ||
         (!file && origin.source_entry != 0))
     {
-        return text;
+        return j->said;
     }
     /* The name is read in the file that holds it: INPUT, or an included file's own bytes. */
     const unsigned char *bytes = j->input.data;
@@ -767,8 +653,7 @@ static const char *said(job *j, unsigned code, const char *text, litryn_authored
         length = litryn_source_length(source);
         if (!length || litryn_allocate(j->allocator, length, 1, (void **)&copy) != LITRYN_OK)
         {
-            j->diagnostic_lost |= length != 0;
-            return text;
+            return j->said;
         }
         if (litryn_source_copy(source, litryn_source_revision(source), 0, length, copy) !=
             LITRYN_OK)
@@ -785,21 +670,20 @@ static const char *said(job *j, unsigned code, const char *text, litryn_authored
     size_t from = 0;
     size_t to = 0;
     const char *found = NULL;
-    const char *note = NULL;
+    size_t found_length = 0;
+    char note[768] = "";
     if (malformed && origin.start < length && origin.length <= length - origin.start)
     {
-        note = malformed_note(j, bytes, origin.start, origin.start + origin.length);
+        malformed_note(bytes, origin.start, origin.start + origin.length, note, sizeof(note));
     }
     else if (litryn_scope_written(kind, bytes, length, origin.start, &from, &to))
     {
         litryn_close_name search;
-        if (litryn_close_name_start(&search, j->allocator, bytes + from, to - from) != LITRYN_OK)
-        {
-            j->diagnostic_lost = true;
-        }
+        litryn_close_name_start(&search, bytes + from, to - from);
         if (kind == LITRYN_SCOPE_MATH)
         {
             found = litryn_math_close_name(bytes + from, to - from);
+            found_length = found ? strlen(found) : 0;
         }
         else
         {
@@ -816,49 +700,42 @@ static const char *said(job *j, unsigned code, const char *text, litryn_authored
                                       .owner_length = owner_end - owner};
                 walk_declared(j, &walk);
             }
-            size_t found_length = 0;
             found = litryn_close_name_found(&search, &found_length);
-            /* Read from the bytes freed below: held, as offer_kept holds a declared one. */
-            if (found && litryn_held_text_hold(&j->texts, found, found_length, &found) != LITRYN_OK)
+            if (found && found != j->close_kept)
             {
-                j->diagnostic_lost = true;
-                found = NULL;
+                /* Read from the bytes freed below. */
+                memcpy(j->close_kept, found, found_length);
+                j->close_kept[found_length] = 0;
+                found = j->close_kept;
             }
             if (!found && owned)
             {
-                note = option_takers(j, bytes, from, to, bytes + owner, owner_end - owner);
+                option_takers(j, bytes, from, to, bytes + owner, owner_end - owner, note,
+                              sizeof(note));
             }
         }
-        litryn_close_name_finish(&search);
     }
-    /* What a value matrix row's Expected says: the matrix's own text. */
-    char takes[768];
-    if (valued && !found && !note &&
-        litryn_scope_option_takes(bytes, length, origin.start, takes, sizeof(takes)))
+    if (valued && !found && !note[0])
     {
-        note = takes;
+        (void)litryn_scope_option_takes(bytes, length, origin.start, note, sizeof(note));
     }
     if (copy)
     {
         litryn_deallocate(j->allocator, copy,
                           litryn_source_length(litryn_library_module_view(file->module).source), 1);
     }
-    const char *whole = text;
+    const size_t used = strlen(j->said);
     if (found)
     {
         const bool called = kind == LITRYN_SCOPE_COMMAND || kind == LITRYN_SCOPE_MATH;
-        whole = held_messagef(j, "%s; did you mean `%s%s`?", text, called ? "\\" : "", found);
+        (void)snprintf(j->said + used, sizeof(j->said) - used, "; did you mean `%s%.*s`?",
+                       called ? "\\" : "", (int)found_length, found);
     }
-    else if (note && note[0])
+    else if (note[0])
     {
-        whole = held_messagef(j, "%s; %s", text, note);
+        (void)snprintf(j->said + used, sizeof(j->said) - used, "; %s", note);
     }
-    if (!whole)
-    {
-        j->diagnostic_lost = true;
-        whole = text;
-    }
-    return whole;
+    return j->said;
 }
 
 /* A semantic issue's text and the id it is about, with the close name it suggests. */
@@ -866,13 +743,9 @@ static const char *issue_said(job *j, const litryn_semantic_issue *issue)
 {
     const unsigned code = litryn_semantic_issue_code(issue);
     const char *label = issue->label;
-    const char *text = held_messagef(j, "%s%s%s%s", litryn_problem_text(code), label[0] ? " (" : "",
-                                     label, label[0] ? ")" : "");
-    if (!text)
-    {
-        j->diagnostic_lost = true;
-        text = litryn_problem_text(code);
-    }
+    char text[512];
+    (void)snprintf(text, sizeof(text), "%s%s%s%s", litryn_problem_text(code), label[0] ? " (" : "",
+                   label, label[0] ? ")" : "");
     return said(j, code, text, issue->origin);
 }
 
@@ -1206,19 +1079,16 @@ static int read_project(job *j)
     litryn_vector_destroy(&transport);
     if (r != LITRYN_OK)
     {
-        litryn_project_report_release(&report);
         return r == LITRYN_ERROR_OUT_OF_MEMORY ? EXIT_OPERATIONAL : EXIT_USAGE;
     }
     if (report.outcome != LITRYN_PROJECT_READ)
     {
         report_at(j, NO_OFFSET, "%s%s%s", report.message, report.subject[0] ? ": " : "",
                   report.subject);
-        litryn_project_report_release(&report);
         return report.outcome == LITRYN_PROJECT_IDENTITY ? EXIT_DEPENDENCY
                : report.outcome == LITRYN_PROJECT_LIMIT  ? EXIT_WORK
                                                          : EXIT_USAGE;
     }
-    litryn_project_report_release(&report);
     j->from_project = true;
     r = litryn_vector_init(&j->input, j->allocator, 1, 1);
     if (r == LITRYN_OK)
@@ -1300,30 +1170,27 @@ static int operational(job *j, const char *stage, litryn_result r);
 static litryn_result project_file(job *j, const char *path, size_t limit, litryn_vector *out,
                                   struct stat *found)
 {
-    /* The library root, or INPUT's directory: "/" at the top, "." for none. */
     const char *root = j->o.library_root;
-    size_t root_length = root ? strlen(root) : 0;
+    char directory[4096];
     if (!root)
     {
         const char *slash = strrchr(j->o.input, '/');
-        root = slash ? (slash > j->o.input ? j->o.input : "/") : ".";
-        root_length = slash && slash > j->o.input ? (size_t)(slash - j->o.input) : 1;
+        const size_t n = slash ? (size_t)(slash - j->o.input) : 0;
+        if (n >= sizeof(directory))
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        memcpy(directory, j->o.input, n);
+        directory[n] = 0;
+        root = slash ? (n ? directory : "/") : ".";
     }
-    /* The root, then each segment: room for the whole path, however long. */
-    const size_t path_length = strlen(path);
-    if (root_length > SIZE_MAX - 2 - path_length)
+    char walked[4096 + LITRYN_PUBLISHING_PATH_BYTES];
+    int n = snprintf(walked, sizeof(walked), "%s", root);
+    if (n < 0 || (size_t)n >= sizeof(walked) - LITRYN_PUBLISHING_PATH_BYTES)
     {
-        return LITRYN_ERROR_OVERFLOW;
+        return LITRYN_ERROR_LIMIT;
     }
-    const size_t size = root_length + path_length + 2;
-    char *walked = NULL;
-    const litryn_result room = litryn_allocate(j->allocator, size, 1, (void **)&walked);
-    if (room != LITRYN_OK)
-    {
-        return room;
-    }
-    memcpy(walked, root, root_length);
-    size_t at = root_length;
+    size_t at = (size_t)n;
     for (const char *segment = path;;)
     {
         const char *end = strchr(segment, '/');
@@ -1341,7 +1208,6 @@ static litryn_result project_file(job *j, const char *path, size_t limit, litryn
             {
                 noted(j, walked, NULL);
             }
-            litryn_deallocate(j->allocator, walked, size, 1);
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         if (!end)
@@ -1352,7 +1218,6 @@ static litryn_result project_file(job *j, const char *path, size_t limit, litryn
     }
     const litryn_result read = litryn_native_read_file(j->allocator, walked, limit, out, found);
     noted(j, walked, read == LITRYN_OK ? found : NULL);
-    litryn_deallocate(j->allocator, walked, size, 1);
     return read;
 }
 
@@ -1457,15 +1322,15 @@ static int supply_missing(job *j, const litryn_publishing_view *view, bool stand
         bool seen = d->kind != LITRYN_PUBLISHING_DEPENDENCY_MISSING;
         for (size_t t = 0; t < tried->length && !seen; ++t)
         {
-            seen = !strcmp(((const char *const *)tried->data)[t], d->path);
+            seen = !strcmp((const char *)tried->data + t * LITRYN_PUBLISHING_PATH_BYTES, d->path);
         }
         if (seen)
         {
             continue;
         }
-        const char *path = NULL;
-        if (litryn_held_text_copy(&j->texts, d->path, &path) != LITRYN_OK ||
-            litryn_vector_append(tried, &path, 1) != LITRYN_OK)
+        char path[LITRYN_PUBLISHING_PATH_BYTES] = {0};
+        memcpy(path, d->path, strlen(d->path) + 1);
+        if (litryn_vector_append(tried, path, 1) != LITRYN_OK)
         {
             return operational(j, "reading a project file", LITRYN_ERROR_OUT_OF_MEMORY);
         }
@@ -1489,8 +1354,7 @@ static int load_files(job *j, litryn_vector *tried);
 static int load_libraries(job *j)
 {
     litryn_vector tried;
-    if (litryn_vector_init(&tried, j->allocator, sizeof(const char *), _Alignof(const char *)) !=
-        LITRYN_OK)
+    if (litryn_vector_init(&tried, j->allocator, LITRYN_PUBLISHING_PATH_BYTES, 1) != LITRYN_OK)
     {
         return operational(j, "reading a project file", LITRYN_ERROR_OUT_OF_MEMORY);
     }
@@ -1525,7 +1389,6 @@ static int load_files(job *j, litryn_vector *tried)
         bool built = false;
         if (graph.outcome == LITRYN_PUBLISHING_READY)
         {
-            litryn_publishing_report_destroy(&graph); /* Its texts: the build writes it anew. */
             const litryn_result r =
                 litryn_preview_graph(j->allocator, j->source, (litryn_source_id){11103},
                                      j->authored, NULL, j->libraries, j->o.evaluate, &graph);
@@ -1538,9 +1401,7 @@ static int load_files(job *j, litryn_vector *tried)
         else if (graph.outcome != LITRYN_PUBLISHING_DEPENDENCY ||
                  graph.dependency.kind != LITRYN_PUBLISHING_DEPENDENCY_MISSING || j->from_project)
         {
-            const int refused = book_refusal(j, &graph);
-            litryn_publishing_report_destroy(&graph);
-            return refused;
+            return book_refusal(j, &graph);
         }
         bool more = false;
         if (built && graph.outcome == LITRYN_PUBLISHING_READY && !j->from_project)
@@ -1552,7 +1413,7 @@ static int load_files(job *j, litryn_vector *tried)
                     : EXIT_OPERATIONAL;
             if (supplied != EXIT_DONE)
             {
-                litryn_publishing_report_destroy(&graph);
+                litryn_publishing_destroy(graph.result);
                 return supplied;
             }
         }
@@ -1574,11 +1435,14 @@ static int load_files(job *j, litryn_vector *tried)
             }
             return EXIT_DONE;
         }
-        /* The dependency is read from the report: it is destroyed once that is supplied. */
+        if (built)
+        {
+            litryn_publishing_destroy(graph.result);
+            graph.result = NULL;
+        }
         bool read = false;
         const int supplied =
             more ? EXIT_DONE : supply_dependency(j, &graph.dependency, graph.origin, false, &read);
-        litryn_publishing_report_destroy(&graph);
         if (supplied != EXIT_DONE)
         {
             return supplied;
@@ -2262,7 +2126,7 @@ static int resource_add(job *j, const unsigned char *bytes, size_t length, const
          * one that refuses it. */
         if (j->graph_built)
         {
-            litryn_publishing_report_destroy(&j->graph);
+            litryn_publishing_destroy(j->graph.result);
             j->graph = (litryn_publishing_report){0};
             j->graph_built = false;
         }
@@ -2573,9 +2437,7 @@ static litryn_result keep_declared(job *j, const litryn_publishing_view *view)
     for (size_t i = 0; r == LITRYN_OK && i < view->use_count; ++i)
     {
         litryn_publishing_use use = view->uses[i];
-        /* Its names are the graph's, which goes before the listing: held here. */
         r = litryn_held_text_copy(&j->use_names, use.library, &use.library);
-        r = r == LITRYN_OK ? litryn_held_text_copy(&j->use_names, use.path, &use.path) : r;
         r = r == LITRYN_OK ? litryn_vector_append(&j->uses, &use, 1) : r;
     }
     j->declared_profile = profile_of(j, j->declared);
@@ -2601,9 +2463,6 @@ static int graph_declared(job *j)
     j->declared = graph.result;
     j->graph = (litryn_publishing_report){0};
     j->graph_built = false;
-    /* Its texts name only what a refusal depends on, which the route reads from the
-     * composition's own. */
-    litryn_held_text_destroy(&graph.text);
     litryn_publishing_view view;
     if (graph.result && litryn_publishing_get(graph.result, &view) == LITRYN_OK)
     {
@@ -2675,17 +2534,18 @@ static int dependency_refusal(job *j, const litryn_publishing_dependency *d,
                                                    &first) == LITRYN_OK
                     ? syntax_message(first.code)
                     : d->message;
-            const char *chain = d->chain ? d->chain : "";
+            char path[LITRYN_PUBLISHING_PATH_BYTES + 512];
+            included_path(j, d->path, path, sizeof(path));
             diagnostic located = {.line = d->line, .column = d->column};
-            /* Both held by the run: the book report's texts do not outlive it. */
-            (void)litryn_held_text_copy(&j->texts, d->path, &located.file);
+            (void)snprintf(located.file, sizeof(located.file), "%s", d->path);
             /* A cycle names its files: "a.litryn > b.litryn > a.litryn". */
-            located.message = held_messagef(j, "%s%s%s%s", message, chain[0] ? " (" : "", chain,
-                                            chain[0] ? ")" : "");
-            print_included(j, d->path);
-            fprintf(stderr, ":%zu:%zu: %s\n", d->line, d->column,
-                    located.message ? located.message : message);
-            record(j, located);
+            (void)snprintf(located.message, sizeof(located.message), "%s%s%s%s", message,
+                           d->chain[0] ? " (" : "", d->chain, d->chain[0] ? ")" : "");
+            fprintf(stderr, "%s:%zu:%zu: %s\n", path, d->line, d->column, located.message);
+            if (j->diagnostic_count < DIAGNOSTICS)
+            {
+                j->diagnostics[j->diagnostic_count++] = located;
+            }
             (void)origin;
             return EXIT_LANGUAGE;
         }
@@ -2801,22 +2661,18 @@ static int document_refusal(job *j, const litryn_document_report *d)
     const char *evaluation_refused = litryn_problem_text(1000u + LITRYN_LIVE_EVALUATION);
     const litryn_authored_origin at =
         d->route_count ? d->route[0].whole : (litryn_authored_origin){.start = NO_OFFSET};
-    /* The diagnostic whole, each control character a space, held as the job's messages are. */
-    const size_t length = d->runtime.diagnostic_length;
-    char *made = NULL;
-    if (length && litryn_held_text_make(&j->texts, length, &made) == LITRYN_OK)
+    char text[257];
+    size_t length = d->runtime.diagnostic_length;
+    if (length > sizeof(d->diagnostic))
     {
-        for (size_t i = 0; i < length; ++i)
-        {
-            const unsigned char c = d->diagnostic[i];
-            made[i] = c < 0x20 || c == 0x7f ? ' ' : (char)c;
-        }
+        length = sizeof(d->diagnostic);
     }
-    else if (length)
+    for (size_t i = 0; i < length; ++i)
     {
-        j->diagnostic_lost = true;
+        const unsigned char c = d->diagnostic[i];
+        text[i] = c < 0x20 || c == 0x7f ? ' ' : (char)c;
     }
-    const char *const text = made ? made : "";
+    text[length] = 0;
     switch (d->outcome)
     {
         case LITRYN_DOCUMENT_SETUP:
@@ -2991,7 +2847,7 @@ static litryn_result compile_route(job *j)
         .libraries = j->libraries,
         .minimum = minimum.result ? &minimum : NULL};
     const litryn_result r = litryn_publication_compile(j->allocator, &q, &j->compiled, &j->report);
-    litryn_publishing_report_destroy(&minimum); /* NULL once the composition took it. */
+    litryn_publishing_destroy(minimum.result); /* NULL once the composition took it. */
     return r;
 }
 
@@ -3006,8 +2862,7 @@ static int compose(job *j)
      * so the files its pictures name bound the rounds. What the graph lists and cannot be read
      * stands in; the one that stopped it is refused there. */
     litryn_vector tried;
-    if (litryn_vector_init(&tried, j->allocator, sizeof(const char *), _Alignof(const char *)) !=
-        LITRYN_OK)
+    if (litryn_vector_init(&tried, j->allocator, LITRYN_PUBLISHING_PATH_BYTES, 1) != LITRYN_OK)
     {
         return EXIT_OPERATIONAL;
     }
@@ -3080,64 +2935,24 @@ static int compose(job *j)
  * what it writes with a warning, which never blocks. */
 static int pdfx_check(job *j, const litryn_native_scene *scene)
 {
-    /* Counted first, then each one read: every problem and warning, however many. */
+    litryn_native_output_problem problems[DIAGNOSTICS];
+    litryn_native_pdfx_warning warnings[DIAGNOSTICS];
     size_t count = 0, warned = 0;
-    if (litryn_native_scene_pdfx(scene, j->compiled.graph, j->allocator, NULL, 0, &count, NULL, 0,
-                                 &warned) != LITRYN_OK)
+    if (litryn_native_scene_pdfx(scene, j->compiled.graph, j->allocator, problems, DIAGNOSTICS,
+                                 &count, warnings, DIAGNOSTICS, &warned) != LITRYN_OK)
     {
         return EXIT_OPERATIONAL;
     }
-    litryn_native_output_problem *problems = NULL;
-    litryn_native_pdfx_warning *warnings = NULL;
-    const size_t asked = count, warnings_asked = warned;
-    litryn_result r = LITRYN_OK;
-    if (asked)
-    {
-        r = asked > SIZE_MAX / sizeof(*problems)
-                ? LITRYN_ERROR_OVERFLOW
-                : litryn_allocate(j->allocator, asked * sizeof(*problems),
-                                  _Alignof(litryn_native_output_problem), (void **)&problems);
-    }
-    if (r == LITRYN_OK && warnings_asked)
-    {
-        r = warnings_asked > SIZE_MAX / sizeof(*warnings)
-                ? LITRYN_ERROR_OVERFLOW
-                : litryn_allocate(j->allocator, warnings_asked * sizeof(*warnings),
-                                  _Alignof(litryn_native_pdfx_warning), (void **)&warnings);
-    }
-    if (r == LITRYN_OK && (asked || warnings_asked))
-    {
-        r = litryn_native_scene_pdfx(scene, j->compiled.graph, j->allocator, problems, asked,
-                                     &count, warnings, warnings_asked, &warned);
-    }
-    if (r != LITRYN_OK)
-    {
-        count = warned = 0;
-    }
-    for (size_t i = 0; i < count && i < asked; ++i)
+    for (size_t i = 0; i < count && i < DIAGNOSTICS; ++i)
     {
         report_in(j, problems[i].origin, "%s", litryn_publishing_hint_message(problems[i].hint));
     }
-    for (size_t i = 0; i < warned && i < warnings_asked; ++i)
+    for (size_t i = 0; i < warned && i < DIAGNOSTICS; ++i)
     {
         const uint32_t version = warnings[i].version;
         report_in(j, warnings[i].warning.origin, "warning: %s (ICC version %u.%u)",
                   litryn_publishing_warning_message(warnings[i].warning.kind),
                   (unsigned)(version >> 24), (unsigned)(version >> 20 & 0xFu));
-    }
-    if (problems)
-    {
-        litryn_deallocate(j->allocator, problems, asked * sizeof(*problems),
-                          _Alignof(litryn_native_output_problem));
-    }
-    if (warnings)
-    {
-        litryn_deallocate(j->allocator, warnings, warnings_asked * sizeof(*warnings),
-                          _Alignof(litryn_native_pdfx_warning));
-    }
-    if (r != LITRYN_OK)
-    {
-        return operational(j, "checking PDF/X-4", r);
     }
     j->output_refused |= count != 0;
     return count ? EXIT_BLOCKED : EXIT_DONE;
@@ -3148,6 +2963,7 @@ static int pdfx_check(job *j, const litryn_native_scene *scene)
  * restricted face the document declares is a warning. */
 static int embedding_check(job *j, const litryn_native_scene *scene)
 {
+    litryn_native_output_problem problems[DIAGNOSTICS];
     size_t count = 0;
     if (j->o.licensed_count && !j->licensed)
     {
@@ -3192,39 +3008,15 @@ static int embedding_check(job *j, const litryn_native_scene *scene)
             }
         }
     }
-    /* Counted first, then each one read: every face refused, however many. */
-    const size_t licensed = j->licensed ? j->o.licensed_count : 0;
-    if (litryn_native_scene_embedding(scene, j->compiled.graph, j->allocator, j->licensed, licensed,
-                                      NULL, 0, &count) != LITRYN_OK)
+    if (litryn_native_scene_embedding(scene, j->compiled.graph, j->allocator, j->licensed,
+                                      j->licensed ? j->o.licensed_count : 0, problems, DIAGNOSTICS,
+                                      &count) != LITRYN_OK)
     {
         return EXIT_OPERATIONAL;
     }
-    const size_t asked = count;
-    litryn_native_output_problem *problems = NULL;
-    litryn_result r = LITRYN_OK;
-    if (asked)
-    {
-        r = asked > SIZE_MAX / sizeof(*problems)
-                ? LITRYN_ERROR_OVERFLOW
-                : litryn_allocate(j->allocator, asked * sizeof(*problems),
-                                  _Alignof(litryn_native_output_problem), (void **)&problems);
-        r = r == LITRYN_OK
-                ? litryn_native_scene_embedding(scene, j->compiled.graph, j->allocator, j->licensed,
-                                                licensed, problems, asked, &count)
-                : r;
-    }
-    for (size_t i = 0; r == LITRYN_OK && i < count && i < asked; ++i)
+    for (size_t i = 0; i < count && i < DIAGNOSTICS; ++i)
     {
         report_in(j, problems[i].origin, "%s", litryn_publishing_hint_message(problems[i].hint));
-    }
-    if (problems)
-    {
-        litryn_deallocate(j->allocator, problems, asked * sizeof(*problems),
-                          _Alignof(litryn_native_output_problem));
-    }
-    if (r != LITRYN_OK)
-    {
-        return operational(j, "checking embedding licences", r);
     }
     j->output_refused |= count != 0;
     return count ? EXIT_BLOCKED : EXIT_DONE;
@@ -3367,14 +3159,13 @@ static int check(job *j)
         const size_t n = low;
         litryn_publishing_warning *warnings = NULL;
         uint32_t *ppi = NULL;
-        const char **paths = NULL;
-        if (n > SIZE_MAX / sizeof(*warnings) ||
+        char (*paths)[LITRYN_PUBLISHING_PATH_BYTES] = NULL;
+        if (n > SIZE_MAX / sizeof(*paths) ||
             litryn_allocate(j->allocator, n * sizeof(*warnings),
                             _Alignof(litryn_publishing_warning), (void **)&warnings) != LITRYN_OK ||
             litryn_allocate(j->allocator, n * sizeof(*ppi), _Alignof(uint32_t), (void **)&ppi) !=
                 LITRYN_OK ||
-            litryn_allocate(j->allocator, n * sizeof(*paths), _Alignof(const char *),
-                            (void **)&paths) != LITRYN_OK ||
+            litryn_allocate(j->allocator, n * sizeof(*paths), 1, (void **)&paths) != LITRYN_OK ||
             litryn_publication_resolution_warnings(scene, j->compiled.graph, j->allocator, warnings,
                                                    ppi, paths, n, &low) != LITRYN_OK)
         {
@@ -3398,8 +3189,7 @@ static int check(job *j)
         litryn_deallocate(j->allocator, warnings, warnings ? n * sizeof(*warnings) : 0,
                           _Alignof(litryn_publishing_warning));
         litryn_deallocate(j->allocator, ppi, ppi ? n * sizeof(*ppi) : 0, _Alignof(uint32_t));
-        litryn_deallocate(j->allocator, paths, paths ? n * sizeof(*paths) : 0,
-                          _Alignof(const char *));
+        litryn_deallocate(j->allocator, paths, paths ? n * sizeof(*paths) : 0, 1);
     }
     if (j->o.format == FORMAT_PDF || j->o.format == FORMAT_SVG)
     {
@@ -4187,10 +3977,9 @@ static void report_json(const job *j, const effective *e, int status)
         printf("]");
     }
     printf(",\"diagnostics\":[");
-    const diagnostic *recorded = j->diagnostics.data;
-    for (size_t i = 0; i < j->diagnostics.length; ++i)
+    for (size_t i = 0; i < j->diagnostic_count; ++i)
     {
-        const diagnostic *d = &recorded[i];
+        const diagnostic *d = &j->diagnostics[i];
         printf("%s{", i ? "," : "");
         if (d->file[0])
         {
@@ -4260,9 +4049,7 @@ static void cleanup(job *j)
     litryn_vector_destroy(&j->story_starts);
     litryn_vector_destroy(&j->uses);
     litryn_held_text_destroy(&j->use_names);
-    litryn_vector_destroy(&j->diagnostics);
-    litryn_held_text_destroy(&j->texts);
-    litryn_publishing_report_destroy(&j->graph);
+    litryn_publishing_destroy(j->graph.result);
 #if LITRYN_NATIVE_RASTER
     for (size_t i = 0; i < j->resource_count; ++i)
     {
@@ -4328,16 +4115,7 @@ static int compile_once(job *j)
                              j->o.memory);
     }
     j->allocator = (litryn_allocator){&j->memory, allocate, release};
-    litryn_held_text_init(&j->texts, j->allocator);
-    /* Allocates nothing: it cannot fail for a valid allocator. */
-    (void)litryn_vector_init(&j->diagnostics, j->allocator, sizeof(diagnostic),
-                             _Alignof(diagnostic));
     status = run(j);
-    if (j->diagnostic_lost)
-    {
-        fputs("litryn compile: out of memory recording a diagnostic\n", stderr);
-        status = EXIT_OPERATIONAL;
-    }
     summarize(j, status);
     if (j->watching)
     {

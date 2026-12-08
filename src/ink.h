@@ -42,10 +42,8 @@ typedef struct litryn_ink
 } litryn_ink;
 
 /* A spot ink (LANGUAGE §5): its name, 1 to LITRYN_INK_NAME_BYTES - 1 bytes of UTF-8, and the
- * CMYK it stands for where the ink is not printed, each channel to LITRYN_INK_ONE. The bound is
- * PDF's own: a name object's bytes are at most 127 (ISO 32000-1 Annex C), and the separation is
- * named by the ink's name. */
-#define LITRYN_INK_NAME_BYTES 128u
+ * CMYK it stands for where the ink is not printed, each channel to LITRYN_INK_ONE. */
+#define LITRYN_INK_NAME_BYTES 64u
 
 typedef struct litryn_spot_ink
 {

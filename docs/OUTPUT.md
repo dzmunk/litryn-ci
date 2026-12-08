@@ -451,7 +451,7 @@ that form, and a rule ends a glyph run, so a changed rule repaints its page.
 
 [Skipping ink](TEXT_COMPOSITION.md#underlines-and-overlines-skip-ink) is one function shared by SVG,
 PDF and the effect raster (`rule_keep` in `src/text_svg.c`), glyph outlines with SVG decorations'
-intercepts (`litryn_text_svg_band_reach`, shared with `cli/native_scene_drawing.c`); each part is its own
+intercepts (`litryn_text_svg_band_reach`, shared with `cli/native_scene.c`); each part is its own
 element and `re`, and the raster's outline (`litryn_text_svg_rule_outline`) holds a box a part. A
 rule is whole under `LITRYN_TEXT_RULE_WHOLE`, written for `skip: false`
 (`LITRYN_TYPOGRAPHY_LINE_WHOLE`) and the scripts that keep it whole.
@@ -460,8 +460,8 @@ A written line reaches capture as its kind's span list (`rule_lines[kind]`) of p
 text's, or a gradient), width, offset and dash; the face's line in the text's colour has none. Its
 width replaces the face's thickness, about the face's centre or the offset below the baseline. A
 dashed run is a rule per dash from its left edge (an odd list read twice, the last cut at the run's
-end); dashes and bent pieces beyond one a run count against the caller's storage quota as a rule
-each (else a limit), so tiny dashes are bounded work and no count is fixed. Signatures, equality and the paint key include spans, so a changed line is never reused. A rule in a
+end); dashes and bent pieces beyond one a run are bounded (2^20 a display, else a limit).
+Signatures, equality and the paint key include spans, so a changed line is never reused. A rule in a
 gradient (`litryn_text_rule.gradient`) spans the text's frame, shaded through a clip in PDF and
 filled from the page's definition in SVG. A rule on a line turned as one block carries its turn
 (`litryn_text_rule.axes`, `place`, `anchor`); on a bent line each rule or dash is a piece per inked
@@ -778,7 +778,7 @@ attribute (3109); an `href` or `url()` outside the file (3110); `image`, `foreig
 filter or mask (3112); a `style` element, `xml-stylesheet` or CSS beyond presentation declarations
 (3113); animation (3114); text the document cannot set (3115); any element, attribute or value the
 lists above do not admit, among them `overflow` in a nested `style`, a non-zero dash offset, a zero
-dash, stop opacity, gradient strokes and font-relative lengths (3116); no size
+dash, stop opacity, gradient strokes, more than eight stops and font-relative lengths (3116); no size
 (3117); past 16,384 elements (as many again by `use`), 64 levels, 24 scopes, 4,096 items or a
 million units (3118); memory is bounded only by allocation.
 

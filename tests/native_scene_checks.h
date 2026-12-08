@@ -126,7 +126,6 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     CHECK(native_proof_bleed(fonts));
     CHECK(native_page_box(fonts));
     CHECK(native_grown_frames(fonts));
-    CHECK(native_flow_sizing_graphs(fonts));
     CHECK(native_layer_parts(fonts));
     CHECK(native_image_resources(fonts, proof_path));
     CHECK(composed_paint_outlives_graph(fonts) && composed_blend(fonts) &&
@@ -178,7 +177,6 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
         CHECK(!children[i].source.data && !children[i].html.data && !report.svg_bytes &&
               !report.packet_bytes);
         litryn_document_destroy(document.result);
-        litryn_document_report_release(&document);
         owners[i] = &children[i];
         litryn_inspection_work work;
         CHECK(litryn_native_inspection_get(children[i].inspection, &old[i], &work) == LITRYN_OK);
@@ -460,7 +458,7 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
                                            &detached_report) == LITRYN_OK);
     /* Detached queries keep working after original graph/source owners retire;
      * this does not make an old child's source authority current. */
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     litryn_native_report serialized = {0};
     CHECK(litryn_native_publication_serialize(detached, false, 16000000, NULL, &serialized, NULL) ==

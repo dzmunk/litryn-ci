@@ -319,39 +319,9 @@ static void account(coordinator *c, const litryn_luajit_view *v)
     w->callbacks += v->work.callback_executions;
 }
 
-void litryn_document_report_release(litryn_document_report *report)
-{
-    if (report)
-    {
-        litryn_held_text_destroy(&report->text);
-        report->diagnostic = NULL;
-        report->runtime.diagnostic_length = 0;
-    }
-}
-
-/* The report's diagnostic: `message`, static text, as it stands. */
-static void said(coordinator *c, const char *message)
-{
-    c->report.diagnostic = (const unsigned char *)message;
-    c->report.runtime.diagnostic_length = strlen(message);
-}
-
-/* The report's diagnostic: `length` bytes held whole in the report's own text. */
-static litryn_result said_held(coordinator *c, const void *bytes, size_t length)
-{
-    const char *held = "";
-    const litryn_result s = litryn_held_text_hold(&c->report.text, bytes, length, &held);
-    if (s == LITRYN_OK)
-    {
-        c->report.diagnostic = (const unsigned char *)held;
-        c->report.runtime.diagnostic_length = length;
-    }
-    return s;
-}
-
 static void located(coordinator *c, litryn_authored_origin origin, litryn_publishing_hint hint);
 
-static litryn_result runtime_refusal(coordinator *c, const litryn_luajit_view *v, bool preparation)
+static void runtime_refusal(coordinator *c, const litryn_luajit_view *v, bool preparation)
 {
     c->report.outcome = preparation ? LITRYN_DOCUMENT_SETUP : LITRYN_DOCUMENT_CALL;
     if (c->use && preparation)
@@ -360,9 +330,14 @@ static litryn_result runtime_refusal(coordinator *c, const litryn_luajit_view *v
     }
     c->report.runtime = *v;
     litryn_luajit_view *copy = &c->report.runtime;
-    copy->diagnostic_length = 0;
+    const size_t count = minimum(v->diagnostic_length, sizeof(c->report.diagnostic));
+    if (count != 0)
+    {
+        memcpy(c->report.diagnostic, v->diagnostic, count);
+    }
+    copy->diagnostic_length = count;
+    copy->diagnostic_truncated |= count != v->diagnostic_length;
     copy->diagnostic = NULL;
-    const litryn_result s = said_held(c, v->diagnostic, v->diagnostic_length);
     copy->bytes = NULL;
     copy->content = NULL;
     copy->dependencies = NULL;
@@ -391,7 +366,6 @@ static litryn_result runtime_refusal(coordinator *c, const litryn_luajit_view *v
             }
         }
     }
-    return s;
 }
 
 /* Declarations are data: refused before setup runs. */
@@ -402,7 +376,9 @@ static void manifest_refusal(coordinator *c, litryn_command_manifest_outcome out
     c->report.manifest = outcome;
     c->report.origin = origin;
     c->report.has_origin = true;
-    said(c, message);
+    const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
+    memcpy(c->report.diagnostic, message, length);
+    c->report.runtime.diagnostic_length = length;
 }
 
 /* The first \\lua island at or below h, by children and entries, within a small bound: a
@@ -515,15 +491,18 @@ static litryn_publishing_hint typography_hint(litryn_typography_outcome t)
 /* A located refusal: its problem, and that problem's text as the diagnostic. */
 static void located(coordinator *c, litryn_authored_origin origin, litryn_publishing_hint hint)
 {
+    const char *message = litryn_publishing_hint_message(hint);
+    const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
     c->report.origin = origin;
     c->report.has_origin = true;
     c->report.hint = hint;
-    said(c, litryn_publishing_hint_message(hint));
+    memcpy(c->report.diagnostic, message, length);
+    c->report.runtime.diagnostic_length = length;
 }
 
 /* A refusal at a call to no command, whose stand-in cannot stand where it is written (a figure's
  * picture is no text): the problem is that no command has its name, which it names. */
-static litryn_result unknown_refused(coordinator *c, litryn_authored_origin at)
+static void unknown_refused(coordinator *c, litryn_authored_origin at)
 {
     const litryn_semantic_issue *unknown = c->result->unknown.data;
     for (size_t i = 0; i < c->result->unknown.length; ++i)
@@ -533,33 +512,18 @@ static litryn_result unknown_refused(coordinator *c, litryn_authored_origin at)
         {
             located(c, at, LITRYN_PUBLISHING_HINT_COMMAND_UNKNOWN);
             const size_t name = strlen(unknown[i].label);
-            if (!name)
+            size_t length = c->report.runtime.diagnostic_length;
+            if (name && length + name + 3 <= sizeof(c->report.diagnostic))
             {
-                return LITRYN_OK;
+                memcpy(c->report.diagnostic + length, " (", 2);
+                memcpy(c->report.diagnostic + length + 2, unknown[i].label, name);
+                length += name + 2;
+                c->report.diagnostic[length++] = ')';
+                c->report.runtime.diagnostic_length = length;
             }
-            /* The problem's text, then the name in parentheses, whole. */
-            const size_t length = c->report.runtime.diagnostic_length;
-            if (name > SIZE_MAX - length - 3)
-            {
-                return LITRYN_ERROR_OVERFLOW;
-            }
-            char *text = NULL;
-            const litryn_result s =
-                litryn_held_text_make(&c->report.text, length + name + 3, &text);
-            if (s != LITRYN_OK)
-            {
-                return s;
-            }
-            memcpy(text, c->report.diagnostic, length);
-            memcpy(text + length, " (", 2);
-            memcpy(text + length + 2, unknown[i].label, name);
-            text[length + name + 2] = ')';
-            c->report.diagnostic = (const unsigned char *)text;
-            c->report.runtime.diagnostic_length = length + name + 3;
-            return LITRYN_OK;
+            return;
         }
     }
-    return LITRYN_OK;
 }
 
 /* The problem (LANGUAGE "Problems and their stand-ins") for which graph `p` left out what lies
@@ -642,7 +606,8 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
         if (o.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
         {
             located(c, o, left_out_hint(c, o, hint));
-            return unknown_refused(c, o);
+            unknown_refused(c, o);
+            break;
         }
     }
     return LITRYN_OK;
@@ -725,7 +690,7 @@ static litryn_result prepare(coordinator *c, litryn_luajit_result **slot)
     account(c, &view);
     if (view.outcome != LITRYN_LUAJIT_PREPARED)
     {
-        return runtime_refusal(c, &view, true);
+        runtime_refusal(c, &view, true);
     }
     return LITRYN_OK;
 }
@@ -898,7 +863,8 @@ static litryn_result evaluate_call(coordinator *c)
     account(c, &v);
     if (v.outcome != LITRYN_LUAJIT_EVALUATED)
     {
-        return runtime_refusal(c, &v, false);
+        runtime_refusal(c, &v, false);
+        return LITRYN_OK;
     }
     if (c->returns == LITRYN_COMMAND_RETURNS_INLINE)
     {
@@ -916,7 +882,9 @@ static litryn_result evaluate_call(coordinator *c)
                 "figure, \\block or an object anchored above, top or bottom; declare returns: "
                 "blocks";
             c->report.outcome = LITRYN_DOCUMENT_CALL;
-            said(c, message);
+            const size_t length = minimum(sizeof(message) - 1, sizeof(c->report.diagnostic));
+            memcpy(c->report.diagnostic, message, length);
+            c->report.runtime.diagnostic_length = length;
             return LITRYN_OK;
         }
     }
@@ -1771,7 +1739,7 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
     if (litryn_content_setting_find(v, e->native, "start", &found) &&
         found.quantity.kind == LITRYN_QUANTITY_SCALAR && !found.quantity.as.scalar.negative &&
         found.quantity.as.scalar.denominator == 1 && found.quantity.as.scalar.numerator >= 1 &&
-        found.quantity.as.scalar.numerator <= UINT_MAX)
+        found.quantity.as.scalar.numerator <= 99999)
     {
         entry.start = (unsigned)found.quantity.as.scalar.numerator;
     }
@@ -2035,15 +2003,8 @@ static litryn_result evaluate(coordinator *c)
     if (c->report.composition.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
     {
         c->report.outcome = LITRYN_DOCUMENT_COMPOSITION;
-        unsigned char explained[256]; /* One sentence of the field's own words. */
-        const size_t length =
-            litryn_composition_explain(&c->report.composition, explained, sizeof(explained));
-        s = said_held(c, explained, length);
-        if (s != LITRYN_OK)
-        {
-            return s;
-        }
-        const unsigned char *const words = c->report.diagnostic;
+        c->report.runtime.diagnostic_length = litryn_composition_explain(
+            &c->report.composition, c->report.diagnostic, sizeof(c->report.diagnostic));
         if (litryn_authored_handle_is_valid(c->report.composition.subject) &&
             c->report.composition.origin.length)
         {
@@ -2054,8 +2015,8 @@ static litryn_result evaluate(coordinator *c)
                         ? LITRYN_PUBLISHING_HINT_OPTION_TWICE
                         : LITRYN_PUBLISHING_HINT_VALUE_KIND);
             /* Its words are composition's, which name the field and what it takes. */
-            c->report.diagnostic = words;
-            c->report.runtime.diagnostic_length = length;
+            c->report.runtime.diagnostic_length = litryn_composition_explain(
+                &c->report.composition, c->report.diagnostic, sizeof(c->report.diagnostic));
         }
         return LITRYN_OK;
     }
@@ -2172,7 +2133,9 @@ static litryn_result evaluate(coordinator *c)
             static const char message[] =
                 "This is a value: command; it stands in an option value, as in width: \\name(2)";
             c->report.outcome = LITRYN_DOCUMENT_CALL;
-            said(c, message);
+            const size_t length = minimum(sizeof(message) - 1, sizeof(c->report.diagnostic));
+            memcpy(c->report.diagnostic, message, length);
+            c->report.runtime.diagnostic_length = length;
             return LITRYN_OK;
         }
         if (!known)
@@ -2200,7 +2163,9 @@ static litryn_result evaluate(coordinator *c)
             const char *message =
                 returns == LITRYN_COMMAND_RETURNS_VALUE ? value_message : visual_message;
             c->report.outcome = LITRYN_DOCUMENT_CALL;
-            said(c, message);
+            const size_t length = minimum(strlen(message), sizeof(c->report.diagnostic));
+            memcpy(c->report.diagnostic, message, length);
+            c->report.runtime.diagnostic_length = length;
             return LITRYN_OK;
         }
         if (returns == LITRYN_COMMAND_RETURNS_BLOCKS)
@@ -2218,7 +2183,9 @@ static litryn_result evaluate(coordinator *c)
                     "This command returns blocks: it stands on its own lines, not inside a "
                     "paragraph";
                 c->report.outcome = LITRYN_DOCUMENT_CALL;
-                said(c, message);
+                const size_t length = minimum(sizeof(message) - 1, sizeof(c->report.diagnostic));
+                memcpy(c->report.diagnostic, message, length);
+                c->report.runtime.diagnostic_length = length;
                 return LITRYN_OK;
             }
         }
@@ -2236,7 +2203,9 @@ static litryn_result evaluate(coordinator *c)
                     "This command takes inline text: its body is one paragraph, with no blank "
                     "line";
                 c->report.outcome = LITRYN_DOCUMENT_CALL;
-                said(c, message);
+                const size_t length = minimum(sizeof(message) - 1, sizeof(c->report.diagnostic));
+                memcpy(c->report.diagnostic, message, length);
+                c->report.runtime.diagnostic_length = length;
                 return LITRYN_OK;
             }
         }
@@ -2422,8 +2391,6 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
                      .report = initial,
                      .pass = pass,
                      .allocator = {.user = result, .allocate = allocate, .deallocate = release}};
-    /* Its diagnostic is the caller's, past the result's life. */
-    litryn_held_text_init(&c.report.text, allocator);
     if (r->document.publishing)
     {
         /* A call's arguments sit in the document, a library's command's too. */
@@ -2487,10 +2454,6 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
         {
             c.report.work.live_bytes = 0;
             *out = c.report;
-        }
-        else
-        {
-            litryn_document_report_release(&c.report);
         }
         return s;
     }
@@ -2663,9 +2626,6 @@ litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_
             litryn_publishing_destroy(reading);
             reading = next;
             request.document.publishing = reading;
-            /* The refusal before this round gives back its text: this round's replaces it. */
-            litryn_document_report_release(out);
-            *out = (litryn_document_report){0};
             s = run(allocator, &request, NULL, out);
             continue;
         }
@@ -2721,9 +2681,7 @@ litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_
         {
             break;
         }
-        /* The refusal before this round, kept with its text until this round's is known. */
-        litryn_document_report before = *out;
-        *out = (litryn_document_report){0};
+        const litryn_document_report before = *out;
         s = run(allocator, &request, NULL, out);
         bool again = false;
         if (s == LITRYN_OK && out->outcome != LITRYN_DOCUMENT_EVALUATED && out->has_origin)
@@ -2739,15 +2697,11 @@ litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_
             if (s != LITRYN_OK || !litryn_authored_handle_is_valid(around) ||
                 around.index >= count || (standing[around.index] & LITRYN_CONTENT_STAND_IN_CALL))
             {
-                litryn_document_report_release(out);
                 *out = before;
-                before = (litryn_document_report){0};
                 break;
             }
             standing[around.index] |= LITRYN_CONTENT_STAND_IN_CALL;
             call = around;
-            litryn_document_report_release(out);
-            *out = (litryn_document_report){0};
             s = run(allocator, &request, NULL, out);
             again = false;
             if (s == LITRYN_OK && out->outcome != LITRYN_DOCUMENT_EVALUATED && out->has_origin)
@@ -2755,7 +2709,6 @@ litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_
                 s = within(r->document.authored, call, out->origin, &again);
             }
         }
-        litryn_document_report_release(&before);
         if (again)
         {
             break;
@@ -2965,12 +2918,11 @@ litryn_result litryn_document_semantics_collect(litryn_allocator allocator,
             pass.story = story;
             pass.reading = stories[i].reading;
             pass.non_printing = stories[i].non_printing;
-            litryn_document_report report = {0};
+            litryn_document_report report;
             const size_t before = pass.calls;
             s = run(allocator, &request, &pass, &report);
             complete = s == LITRYN_OK && report.outcome == LITRYN_DOCUMENT_EVALUATED &&
                        debit_semantics(&request.limits, &report.work, pass.calls - before);
-            litryn_document_report_release(&report);
             continue;
         }
         for (; s == LITRYN_OK && entry < authored->entries.length && entries[entry].story == story;

@@ -86,8 +86,7 @@ static bool faces_edit_kept(const litryn_live_session *, litryn_u64 revision,
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
-    litryn_held_text report_names;   /* Its last report's issues' labels. */
-    litryn_vector report_diagnostic; /* Its last report's diagnostic, whole. */
+    litryn_held_text report_names; /* Its last report's issues' labels. */
     litryn_live_policy policy;
     /* The caller trusts the document's Lua: its graph runs the Lua-valued calls in options
      * (LANGUAGE §9); otherwise such a call is refused as needing trust. The grant is bound to
@@ -135,10 +134,8 @@ struct litryn_live_session
     litryn_library_book book;
     litryn_publishing_report book_report;
     /* An included file's session within its book (litryn_live_book_context): the main file's
-     * project path in the bank and this file's own, whole, held in book_paths; both NULL for
-     * the main file's session. */
-    const char *book_main, *book_own;
-    litryn_held_text book_paths;
+     * project path in the bank and this file's own; both "" for the main file's session. */
+    char book_main[LITRYN_PUBLISHING_PATH_BYTES], book_own[LITRYN_PUBLISHING_PATH_BYTES];
     litryn_u64 book_revision, book_generation;
     bool book_valid;
     snapshot good, candidate;
@@ -151,11 +148,9 @@ struct litryn_live_session
     litryn_vector composed_missing;
     litryn_u64 composed_missing_revision;
     litryn_u64 composed_missing_generation; /* The file bank's when it was missed. */
-    /* The files that composition's graph read (const char *, held in composed_text), a
+    /* The files that composition's graph read (char[LITRYN_PUBLISHING_PATH_BYTES] each), a
      * picture's among them, and its revision; 0 when not recorded. */
     litryn_vector composed_reads;
-    /* The texts of composed_reads and composed_missing: until the next composition. */
-    litryn_held_text composed_text;
     litryn_u64 composed_reads_revision;
     /* What that composition's graph left out to build the rest (litryn_publishing_problem), and
      * its revision; 0 when not recorded (LANGUAGE "Problems and their stand-ins"). */
@@ -270,7 +265,6 @@ static litryn_result recompose(litryn_live_session *s)
         drop_snapshot(&s->good);
     }
     litryn_library_book_destroy(&s->book);
-    litryn_publishing_report_destroy(&s->book_report);
     s->book_report = (litryn_publishing_report){.outcome = LITRYN_PUBLISHING_READY};
     s->book_valid = false;
     if (!s->authored || !s->syntax)
@@ -279,7 +273,8 @@ static litryn_result recompose(litryn_live_session *s)
     }
     const litryn_result r = litryn_library_book_compose(
         s->allocator, s->source, s->syntax, (litryn_source_id){11103}, s->authored, s->libraries,
-        s->book_main, s->book_main ? s->book_own : NULL, &s->book, &s->book_report);
+        s->book_main[0] ? s->book_main : NULL, s->book_main[0] ? s->book_own : NULL, &s->book,
+        &s->book_report);
     if (r != LITRYN_OK)
     {
         return r;
@@ -327,7 +322,6 @@ static litryn_result recompose(litryn_live_session *s)
         if (stale)
         {
             litryn_library_book_destroy(&s->book);
-            litryn_publishing_report_destroy(&s->book_report);
             s->book_report = (litryn_publishing_report){.outcome = LITRYN_PUBLISHING_READY};
             const litryn_result again = litryn_library_book_compose(
                 s->allocator, s->source, s->syntax, (litryn_source_id){11103}, s->authored,
@@ -354,10 +348,10 @@ static void locate_at(litryn_live_session *s, litryn_live_report *report,
     const litryn_authored_origin at = litryn_library_book_place(&s->book, origin);
     report->native_origin_start = at.start;
     report->native_origin_length = at.length;
-    report->included = "";
+    report->included[0] = 0;
     if (file)
     {
-        report->included = file->path; /* Held by the session's book. */
+        memcpy(report->included, file->path, sizeof(report->included)); /* Both are paths. */
         litryn_library_position(file->module, origin.start, &report->included_line,
                                 &report->included_column);
     }
@@ -374,7 +368,7 @@ static void locate_own_library(litryn_live_session *s, litryn_live_report *repor
         report->native_has_origin = true;
         report->native_origin_start = d->start;
         report->native_origin_length = d->length;
-        report->included = "";
+        report->included[0] = 0;
         report->included_line = 0;
         report->included_column = 0;
     }
@@ -465,7 +459,7 @@ static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id
         }
         if (r == LITRYN_OK && stale)
         {
-            litryn_publishing_report_destroy(&report);
+            litryn_publishing_destroy(report.result);
             continue;
         }
         if (r == LITRYN_OK && s->results)
@@ -478,7 +472,7 @@ static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id
         }
         else
         {
-            litryn_publishing_report_destroy(&report);
+            litryn_publishing_destroy(report.result);
         }
         return r;
     }
@@ -499,7 +493,6 @@ static litryn_result graph_drawing(litryn_live_session *s, litryn_source_id id,
     {
         *out = s->book_report;
         out->result = NULL;
-        litryn_held_text_init(&out->text, s->allocator); /* Its texts stay the session's. */
         return LITRYN_OK;
     }
     const litryn_publishing_pictures kept = {s->pictures.items, s->pictures.count};
@@ -763,7 +756,7 @@ static void locate_library_refusal(litryn_live_session *s, litryn_live_report *r
             locate_at(s, report, view.uses[i].declaration);
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
 }
 
 #if LITRYN_NATIVE_RASTER
@@ -878,28 +871,21 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
 
 litryn_result litryn_live_book_context(litryn_live_session *s, const char *book, const char *own)
 {
-    if (!s || !book || !own ||
+    if (!s || !book || !own || strlen(book) >= sizeof(s->book_main) ||
+        strlen(own) >= sizeof(s->book_own) ||
         !litryn_library_path_valid((const unsigned char *)book, strlen(book)) ||
         !litryn_library_path_valid((const unsigned char *)own, strlen(own)) || !strcmp(book, own) ||
         !litryn_library_bank_find(s->libraries, book) ||
-        (s->book_main && (strcmp(s->book_main, book) || strcmp(s->book_own, own))))
+        (s->book_main[0] && (strcmp(s->book_main, book) || strcmp(s->book_own, own))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Once per session, and the same again. */
     }
-    if (s->book_main)
+    if (s->book_main[0])
     {
         return LITRYN_OK;
     }
-    const char *main_path = NULL, *own_path = NULL;
-    litryn_result held = litryn_held_text_copy(&s->book_paths, book, &main_path);
-    held = held == LITRYN_OK ? litryn_held_text_copy(&s->book_paths, own, &own_path) : held;
-    if (held != LITRYN_OK)
-    {
-        litryn_held_text_destroy(&s->book_paths);
-        return held;
-    }
-    s->book_main = main_path;
-    s->book_own = own_path;
+    memcpy(s->book_main, book, strlen(book) + 1);
+    memcpy(s->book_own, own, strlen(own) + 1);
     /* The book composes afresh: no publication of this file alone is queried again. */
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
@@ -986,7 +972,7 @@ static litryn_result story_current(litryn_live_session *s, size_t story)
                 ? litryn_native_publication_story_current(s->good.complete, graph.result, story)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return s->limited ? LITRYN_ERROR_LIMIT : r;
 #else
     (void)s;
@@ -1020,7 +1006,7 @@ static void drop_frontend(litryn_live_session *s)
 {
     litryn_library_book_destroy(&s->book);
     s->book_valid = false;
-    litryn_publishing_report_destroy(&s->book_report);
+    s->book_report = (litryn_publishing_report){0};
     litryn_authored_sidecar_destroy(s->sidecar);
     litryn_authored_result_destroy(s->authored);
     litryn_syntax_tree_destroy(s->syntax);
@@ -1220,9 +1206,6 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
                                          .peak_bytes = sizeof(*s)}};
     s->allocator = (litryn_allocator){.user = s, .allocate = allocate, .deallocate = release};
     litryn_held_text_init(&s->report_names, s->allocator);
-    litryn_vector_init(&s->report_diagnostic, s->allocator, 1, 1);
-    litryn_held_text_init(&s->book_paths, s->allocator);
-    litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
     r = litryn_source_create(s->allocator, bytes, length, &s->source);
     if (r == LITRYN_OK)
@@ -1261,7 +1244,7 @@ litryn_result litryn_live_files_admit(const litryn_live_policy *policy, size_t s
         const litryn_live_file *f = files + i;
         const unsigned char *path = (const unsigned char *)f->path;
         litryn_result r = LITRYN_OK;
-        if (!path || !f->path_length || f->path_length == SIZE_MAX ||
+        if (!path || !f->path_length || f->path_length >= LITRYN_PUBLISHING_PATH_BYTES ||
             memchr(path, 0, f->path_length) || (!f->bytes && f->length))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1324,16 +1307,10 @@ litryn_result litryn_live_create_with_files(litryn_allocator allocator, litryn_u
     r = litryn_live_create(allocator, epoch, policy, bytes, length, &s);
     for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
     {
-        /* NUL-terminated for the bank, which holds its own copy. */
-        char *path = NULL;
-        r = litryn_allocate(s->allocator, files[i].path_length + 1, 1, (void **)&path);
-        if (r == LITRYN_OK)
-        {
-            memcpy(path, files[i].path, files[i].path_length);
-            path[files[i].path_length] = 0;
-            r = library_supply(s, path, files[i].bytes, files[i].length, true);
-            litryn_deallocate(s->allocator, path, files[i].path_length + 1, 1);
-        }
+        char path[LITRYN_PUBLISHING_PATH_BYTES];
+        memcpy(path, files[i].path, files[i].path_length);
+        path[files[i].path_length] = 0;
+        r = library_supply(s, path, files[i].bytes, files[i].length, true);
         if (r != LITRYN_OK && refused)
         {
             *refused = i;
@@ -1446,10 +1423,10 @@ bool litryn_live_composed_reads(const litryn_live_session *s, litryn_u64 revisio
     {
         return false;
     }
-    const char *const *paths = s->composed_reads.data;
+    const char *paths = s->composed_reads.data;
     for (size_t i = 0; i < s->composed_reads.length; ++i)
     {
-        if (!strcmp(paths[i], path))
+        if (!strncmp(paths + i * LITRYN_PUBLISHING_PATH_BYTES, path, LITRYN_PUBLISHING_PATH_BYTES))
         {
             return true;
         }
@@ -1476,10 +1453,8 @@ void litryn_live_destroy(litryn_live_session *s)
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
     litryn_held_text_destroy(&s->report_names);
-    litryn_vector_destroy(&s->report_diagnostic);
-    litryn_held_text_destroy(&s->book_paths);
     litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
-    litryn_publishing_report_destroy(&s->font_graph);
+    litryn_publishing_destroy(s->font_graph.result);
     faces_drop(s);
     for (size_t i = 0; i < s->font_set_count; ++i)
     {
@@ -1519,7 +1494,6 @@ void litryn_live_destroy(litryn_live_session *s)
 #endif
     litryn_vector_destroy(&s->composed_reads);
     litryn_vector_destroy(&s->composed_missing);
-    litryn_held_text_destroy(&s->composed_text);
     litryn_vector_destroy(&s->composed_problems);
     if (s->flow_counts)
     {
@@ -1605,7 +1579,7 @@ const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *s,
 
 void litryn_live_book_paths(const litryn_live_session *s, const char **book, const char **own)
 {
-    const bool within = s && s->book_main;
+    const bool within = s && s->book_main[0];
     *book = within ? s->book_main : NULL;
     *own = within ? s->book_own : NULL;
 }
@@ -1820,14 +1794,13 @@ litryn_result litryn_live_apply_planned(litryn_live_session *s, litryn_u64 epoch
                   : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-/* A book transaction's other files, as many as it changes: one allocation of each file's
- * change, its staged module and its digests before and after. */
 typedef struct staged_files
 {
-    litryn_live_file_change *changes;
-    litryn_library_module **modules;
-    unsigned char (*digests)[2][32];
-    size_t count, capacity, bytes;
+    litryn_live_file_change changes[LITRYN_LIBRARY_INCLUDE_FILES];
+    litryn_library_module *modules[LITRYN_LIBRARY_INCLUDE_FILES];
+    unsigned char before[LITRYN_LIBRARY_INCLUDE_FILES][32];
+    unsigned char after[LITRYN_LIBRARY_INCLUDE_FILES][32];
+    size_t count;
 } staged_files;
 
 static void staged_release(staged_files *f)
@@ -1838,48 +1811,14 @@ static void staged_release(staged_files *f)
     }
 }
 
-/* Room for `count` files, none staged; LITRYN_ERROR_OVERFLOW when they cannot be counted. */
-static litryn_result staged_open(litryn_live_session *s, size_t count, staged_files *out)
-{
-    *out = (staged_files){0};
-    const size_t each = sizeof(*out->changes) + sizeof(*out->modules) + sizeof(*out->digests);
-    if (!count || count > SIZE_MAX / each)
-    {
-        return count ? LITRYN_ERROR_OVERFLOW : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    unsigned char *block = NULL;
-    const litryn_result r = litryn_allocate(s->allocator, count * each,
-                                            _Alignof(litryn_live_file_change), (void **)&block);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    out->changes = (litryn_live_file_change *)(void *)block;
-    out->modules = (litryn_library_module **)(void *)(block + count * sizeof(*out->changes));
-    out->digests = (unsigned char (*)[2][32])(
-        void *)(block + count * (sizeof(*out->changes) + sizeof(*out->modules)));
-    out->capacity = count;
-    out->bytes = count * each;
-    return LITRYN_OK;
-}
-
-static void staged_close(litryn_live_session *s, staged_files *f)
-{
-    if (f->changes)
-    {
-        litryn_deallocate(s->allocator, f->changes, f->bytes, _Alignof(litryn_live_file_change));
-    }
-    *f = (staged_files){0};
-}
-
 /* Each other file's new module, made before commitment from its bank bytes and edits. */
 static litryn_result stage_files(litryn_live_session *s, const litryn_live_file_edit *files,
                                  size_t file_count, bool replay, staged_files *out)
 {
     out->count = 0;
-    if (file_count > out->capacity || (file_count && !files))
+    if (file_count > LITRYN_LIBRARY_INCLUDE_FILES || (file_count && !files))
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        return LITRYN_ERROR_LIMIT;
     }
     litryn_result r = LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < file_count; ++i)
@@ -1963,13 +1902,13 @@ static litryn_result stage_files(litryn_live_session *s, const litryn_live_file_
         {
             const size_t n = out->count++;
             out->modules[n] = staged;
-            memcpy(out->digests[n][0], view.digest, sizeof(view.digest));
-            memcpy(out->digests[n][1], litryn_library_module_view(staged).digest, 32);
+            memcpy(out->before[n], view.digest, sizeof(view.digest));
+            memcpy(out->after[n], litryn_library_module_view(staged).digest, 32);
             out->changes[n] = (litryn_live_file_change){
                 .path = f->path,
                 .source = view.source,
-                .before = out->digests[n][0],
-                .after = out->digests[n][1],
+                .before = out->before[n],
+                .after = out->after[n],
                 .edits = f->edits,
                 .count = f->count,
             };
@@ -2167,14 +2106,13 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             (litryn_text_change){edits[i].start, edits[i].delete_length, edits[i].insert_length};
     }
     /* A book transaction's other files are staged whole before anything commits. */
-    staged_files held = {0};
     staged_files *staged = NULL;
     if (file_count)
     {
-        r = staged_open(s, file_count, &held);
+        r = litryn_allocate(s->allocator, sizeof(*staged), _Alignof(staged_files),
+                            (void **)&staged);
         if (r == LITRYN_OK)
         {
-            staged = &held;
             r = stage_files(s, files, file_count, replay, staged);
             bool parses = true;
             if (r == LITRYN_OK && !replay)
@@ -2188,7 +2126,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             }
             if (r != LITRYN_OK)
             {
-                staged_close(s, staged);
+                litryn_deallocate(s->allocator, staged, sizeof(*staged), _Alignof(staged_files));
                 staged = NULL;
             }
         }
@@ -2240,7 +2178,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             s->flow_valid = false;
             s->flow_ready = false;
         }
-        staged_close(s, staged);
+        litryn_deallocate(s->allocator, staged, sizeof(*staged), _Alignof(staged_files));
     }
     if (r != LITRYN_OK)
     {
@@ -2439,12 +2377,12 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
                                          revision, operation, &image, bytes, sizeof(bytes), &plan,
                                          compact_source);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
 #if LITRYN_NATIVE_RASTER
     /* A new resource's source names a project path, whose bytes must be there when it resolves.
      * Supplied before commit: a refused commit leaves one unreferenced file, never a dangling path.
      */
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char located[LITRYN_PUBLISHING_PATH_BYTES];
     bool supplied = false;
     if (r == LITRYN_OK && length)
     {
@@ -3105,7 +3043,7 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
 {
     /* Declared faces do not depend on occurrence counts, so the minimum graph serves. */
     s->faces_kept = false;
-    litryn_publishing_report_destroy(&s->font_graph);
+    litryn_publishing_destroy(s->font_graph.result);
     s->font_graph = (litryn_publishing_report){0};
     litryn_publishing_report graph = {0};
     bool trusted = false;
@@ -3216,7 +3154,7 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
     }
     else
     {
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
     }
     return r;
 }
@@ -3246,32 +3184,9 @@ static void graph_geometry_diagnostic(litryn_live_report *report)
         "this declaration takes an absolute Length such as 6in or a whole number, in "
         "range: a Ratio or Relative needs a containing measure and em a font size, and "
         "neither exists here";
-    report->document.diagnostic = (const unsigned char *)message;
-    report->document.runtime.diagnostic_length = sizeof(message) - 1;
-}
-
-/* An evaluation's report as the live report's, its diagnostic held by the session past the
- * publication that found it, whole, until the session prepares again. Without room for it, the
- * report keeps no diagnostic, and the preparation fails as the allocation does. */
-static litryn_result report_document(litryn_live_session *s, litryn_live_report *report,
-                                     const litryn_document_report *from)
-{
-    report->document = *from;
-    report->document.text = (litryn_held_text){0};
-    report->document.diagnostic = NULL;
-    report->document.runtime.diagnostic_length = 0;
-    s->report_diagnostic.length = 0;
-    const size_t length = from->runtime.diagnostic_length;
-    litryn_result r =
-        length ? litryn_vector_append(&s->report_diagnostic, from->diagnostic, length) : LITRYN_OK;
-    r = r == LITRYN_OK && length ? litryn_vector_append(&s->report_diagnostic, "", 1) : r;
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    report->document.diagnostic = length ? s->report_diagnostic.data : NULL;
+    const size_t length = sizeof(message) - 1;
+    memcpy(report->document.diagnostic, message, length);
     report->document.runtime.diagnostic_length = length;
-    return LITRYN_OK;
 }
 
 /* Records the files `graph` reads, composed from `revision`; on failure none is recorded. */
@@ -3311,8 +3226,7 @@ static void composed_reads(litryn_live_session *s, const litryn_publishing *grap
     litryn_result r = litryn_publishing_get(graph, &view);
     if (r == LITRYN_OK && !s->composed_reads.element_size)
     {
-        r = litryn_vector_init(&s->composed_reads, s->allocator, sizeof(const char *),
-                               _Alignof(const char *));
+        r = litryn_vector_init(&s->composed_reads, s->allocator, LITRYN_PUBLISHING_PATH_BYTES, 1);
     }
     if (r == LITRYN_OK)
     {
@@ -3320,19 +3234,12 @@ static void composed_reads(litryn_live_session *s, const litryn_publishing *grap
     }
     for (size_t i = 0; r == LITRYN_OK && i < view.resource_count; ++i)
     {
-        const char *path = NULL;
-        r = litryn_held_text_copy(&s->composed_text, view.resources[i].path, &path);
-        r = r == LITRYN_OK ? litryn_vector_append(&s->composed_reads, &path, 1) : r;
+        r = litryn_vector_append(&s->composed_reads, view.resources[i].path, 1);
     }
     s->composed_reads_revision = r == LITRYN_OK ? revision : 0;
     if (r == LITRYN_OK && view.missing_count)
     {
-        for (size_t i = 0; r == LITRYN_OK && i < view.missing_count; ++i)
-        {
-            litryn_publishing_dependency held;
-            r = litryn_publishing_dependency_hold(&s->composed_text, view.missing + i, &held);
-            r = r == LITRYN_OK ? litryn_vector_append(&s->composed_missing, &held, 1) : r;
-        }
+        r = litryn_vector_append(&s->composed_missing, view.missing, view.missing_count);
         s->composed_missing_revision = r == LITRYN_OK ? revision : 0;
         s->composed_missing_generation = litryn_library_bank_generation(s->libraries);
     }
@@ -3497,11 +3404,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .stated = true, .since = request.revision, .revision = request.revision};
     report->page_passes = c.page_passes;
     report->wrap_passes = c.wrap_passes;
-    litryn_publishing_report_destroy(&s->font_graph);
+    litryn_publishing_destroy(s->font_graph.result);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;
-    s->composed_reads_revision = 0;
-    litryn_held_text_destroy(&s->composed_text);
     if (!s->composed_missing.element_size)
     {
         /* Allocates nothing: it cannot fail for a valid allocator. */
@@ -3510,11 +3415,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                                  _Alignof(litryn_publishing_dependency));
     }
     litryn_vector_clear(&s->composed_missing);
-    litryn_publishing_dependency missed;
     if (c.stage == LITRYN_PUBLICATION_COMPILE_GRAPH && c.graph == LITRYN_PUBLISHING_DEPENDENCY &&
         c.dependency.asset &&
-        litryn_publishing_dependency_hold(&s->composed_text, &c.dependency, &missed) == LITRYN_OK &&
-        litryn_vector_append(&s->composed_missing, &missed, 1) == LITRYN_OK)
+        litryn_vector_append(&s->composed_missing, &c.dependency, 1) == LITRYN_OK)
     {
         s->composed_missing_revision = request.revision;
         s->composed_missing_generation =
@@ -3702,8 +3605,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         if (flow->evaluation_refused)
         {
             report->phase = LITRYN_LIVE_EVALUATION;
-            const litryn_result held = report_document(s, report, &flow->document);
-            r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
+            report->document = flow->document;
         }
         if (flow->layout_refused && flow->layout.has_origin)
         {
@@ -3842,8 +3744,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     report->stories_evaluated = produced.stories_captured;
     report->stories_retained = produced.stories_retained;
     report->phase = LITRYN_LIVE_EVALUATION;
-    const litryn_result held = report_document(s, report, &produced.document);
-    r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
+    report->document = produced.document;
     if (r == LITRYN_OK || produced.document.outcome == LITRYN_DOCUMENT_EVALUATED)
     {
         native_report_copy(s, report, r == LITRYN_OK ? &produced.total : &produced.native);
@@ -4051,8 +3952,9 @@ litryn_result litryn_live_measure(litryn_live_session *s, const void *bytes, siz
     if (r == LITRYN_OK)
     {
         r = litryn_library_book_compose(s->allocator, source, syntax, (litryn_source_id){11103},
-                                        authored, s->libraries, s->book_main,
-                                        s->book_main ? s->book_own : NULL, &book, &composed);
+                                        authored, s->libraries,
+                                        s->book_main[0] ? s->book_main : NULL,
+                                        s->book_main[0] ? s->book_own : NULL, &book, &composed);
     }
     if (r == LITRYN_OK && composed.outcome != LITRYN_PUBLISHING_READY)
     {
@@ -4064,7 +3966,6 @@ litryn_result litryn_live_measure(litryn_live_session *s, const void *bytes, siz
                              out);
     }
     litryn_library_book_destroy(&book);
-    litryn_publishing_report_destroy(&composed);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -4124,8 +4025,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     {
         return LITRYN_ERROR_LIMIT;
     }
-    litryn_live_report report = {.included = "",
-                                 .flow_failed = SIZE_MAX,
+    litryn_live_report report = {.flow_failed = SIZE_MAX,
                                  .epoch = epoch,
                                  .revision = revision,
                                  .generation = generation,
@@ -4151,7 +4051,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         report.publishing_hint = s->book_report.hint;
         if (d->include && d->kind == LITRYN_PUBLISHING_DEPENDENCY_INCLUDED && d->line)
         {
-            report.included = d->path; /* Held by the session's book report. */
+            memcpy(report.included, d->path, sizeof(report.included)); /* Both are paths. */
             report.included_line = d->line;
             report.included_column = d->column;
         }
@@ -4236,7 +4136,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         }
         if (r == LITRYN_OK)
         {
-            litryn_publishing_report_destroy(&graph);
+            litryn_publishing_destroy(graph.result);
             graph = drawn;
             request.document.publishing = graph.result;
             /* Kept for this revision: its facts and proofs draw them too (graph_drawing). */
@@ -4246,7 +4146,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         }
         else
         {
-            litryn_publishing_report_destroy(&drawn);
+            litryn_publishing_destroy(drawn.result);
         }
     }
     if (r == LITRYN_OK && !story_id)
@@ -4266,8 +4166,8 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
             p = (snapshot){0};
             report.phase = LITRYN_LIVE_READY;
         }
-        litryn_publishing_report_destroy(&graph);
-        litryn_publishing_report_destroy(&s->font_graph);
+        litryn_publishing_destroy(graph.result);
+        litryn_publishing_destroy(s->font_graph.result);
         s->font_graph = (litryn_publishing_report){0};
         drop_snapshot(&p);
         report.status = s->limited ? LITRYN_ERROR_LIMIT : r;
@@ -4371,16 +4271,11 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         }
     }
     litryn_document_destroy(document);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     litryn_document_semantics_release(semantics);
-    litryn_publishing_report_destroy(&s->font_graph);
+    litryn_publishing_destroy(s->font_graph.result);
     s->font_graph = (litryn_publishing_report){0};
     report.document.result = NULL;
-    /* Its diagnostic is held by the session, as the complete route's. */
-    litryn_document_report evaluated = report.document;
-    const litryn_result held = report_document(s, &report, &evaluated);
-    litryn_document_report_release(&evaluated);
-    r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
     drop_snapshot(&p);
     report.status = s->limited ? LITRYN_ERROR_LIMIT : r;
     *out = report;
@@ -4473,7 +4368,7 @@ litryn_result litryn_live_facts(litryn_live_session *s, litryn_u64 epoch, litryn
                                             s->allocator, cap, &facts)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     if (s->limited)
     {
         r = LITRYN_ERROR_LIMIT;
@@ -4532,7 +4427,7 @@ static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litry
                                            &checked, output ? &bytes : NULL)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     if (s->limited)
     {
         r = LITRYN_ERROR_LIMIT;
@@ -4588,7 +4483,7 @@ litryn_result litryn_live_explain(litryn_live_session *s, litryn_u64 epoch, litr
         r = litryn_native_scene_explain(scene, s->source, document_authored(s), graph.result,
                                         s->flow_outcome, s->flow_failed, &staged);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     if (r != LITRYN_OK)
     {
         litryn_vector_destroy(&staged);
@@ -5170,7 +5065,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
     {
         litryn_deallocate(s->allocator, seen, proof.view.context_count, 1);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     if (r == LITRYN_OK)
     {
         *out = state;
@@ -7598,7 +7493,7 @@ static litryn_result new_style_declaration(litryn_live_session *s, litryn_source
                                                   spelled.length + 8, edit)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     litryn_vector_destroy(&spelled);
     return r;
 }
@@ -7632,7 +7527,7 @@ static litryn_result style_update(litryn_live_session *s, litryn_source_id id, c
         r = litryn_options_plan(s->allocator, s->source, id, s->state.revision,
                                 document_authored(s), style->call, NULL, fields, count, out, edit);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return r;
 }
 
@@ -7755,7 +7650,7 @@ static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id
         header->count = plan.count != 0;
         *boxed = true;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     litryn_spelling_destroy(&planned);
     litryn_spelling_destroy(&value);
     return r;
@@ -8184,14 +8079,15 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
         r = graph_build(s, targets->identity.source_id, &graph);
         if (r == LITRYN_OK)
         {
-            size_t style;
+            litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
+            size_t count;
             r = graph.outcome == LITRYN_PUBLISHING_READY
-                    ? litryn_publishing_named_style(graph.result, s->source,
-                                                    targets->identity.source_id,
-                                                    document_authored(s), named, &style, NULL)
+                    ? litryn_publishing_named_style(
+                          graph.result, s->source, targets->identity.source_id,
+                          document_authored(s), named, records, &count, NULL)
                     : LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         if (r != LITRYN_OK)
         {
             return r;
