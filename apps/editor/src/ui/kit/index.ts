@@ -4,6 +4,7 @@
 // and loading. A control reports what a person did through its callback; it owns no document
 // state and writes no source itself.
 export * from './button';
+export * from './check_field';
 export * from './checkbox';
 export * from './colour_field';
 export * from './dialog';

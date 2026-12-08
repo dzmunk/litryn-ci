@@ -6,7 +6,7 @@
 // option's bare name), and a name maths has not, are renamed to a close one; a reference asking
 // for the number of an unnumbered target numbers that target, numbers every one of its kind (its
 // `for:` style), or shows its title instead; one asking for the title of a target with none shows
-// its page instead. Close names come from the names in scope alone, as `litryn compile` suggests
+// its page instead; an inline format with nothing in its braces is removed. Close names come from the names in scope alone, as `litryn compile` suggests
 // them (src/close_name.h, cli/scope_names.c): the built-in commands and the commands the document
 // and its libraries declare, a built-in command's options and a declared one's inputs, the styles
 // and shared values the document declares, the built-in colours, the names maths knows.
@@ -36,6 +36,9 @@ export const UNNUMBERED_TARGET = 2006;
 /** A `\\ref(show: title)` to a target with none (2000 + LITRYN_SEMANTIC_UNTITLED_TARGET). */
 export const UNTITLED_TARGET = 2007;
 
+/** An inline format with nothing in its braces, `\\emph{}` (4000 +
+ * LITRYN_PUBLISHING_WARNING_EMPTY_BODY): the warning stands at the whole command. */
+export const EMPTY_BODY = 4600;
 /** A name maths has not (3000 + LITRYN_PUBLISHING_HINT_MATH_NAME). */
 export const MATH_NAME = 3150;
 /** A call in a value to no command (3000 + LITRYN_PUBLISHING_HINT_COMMAND_UNKNOWN). */
@@ -54,6 +57,7 @@ export const VALUE_CONTEXT = 3034;
 /** What a fix does, one word for each: a key the views carry (`data-test-key`). */
 export type FixKind =
     | 'remove-command'
+    | 'remove'
     | 'rename'
     | 'remove-option'
     | 'number-one'
@@ -283,6 +287,13 @@ function namedNothing(text: string, problem: Problem, names: readonly string[]) 
     return undefined;
 }
 
+/** An inline format with nothing in its braces, removed whole. */
+function removeEmpty(text: string, problem: Problem): ProblemFix[] {
+    if (problem.to <= problem.from || text[problem.from] !== '\\') return [];
+    const change = { from: problem.from, to: problem.to, insert: '' };
+    return [{ kind: 'remove', label: 'Remove', change, caret: problem.from }];
+}
+
 /** The fixes `problem` offers in `text`, given the commands the document and its libraries
  * declare. */
 export function problemFixes(
@@ -293,6 +304,7 @@ export function problemFixes(
     const names = declared.map((c) => c.name);
     if (problem.from < 0 || problem.to > text.length || problem.from > problem.to) return [];
     if (problem.code === UNNUMBERED_TARGET) return numberTarget(text, problem.from);
+    if (problem.code === EMPTY_BODY) return removeEmpty(text, problem);
     if (problem.code === UNTITLED_TARGET) {
         const fix = show(text, problem.from, 'page');
         return fix ? [fix] : [];

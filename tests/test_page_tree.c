@@ -1439,19 +1439,20 @@ static bool print_colours(void)
 #undef BOX
 
 /* Page numbers (LANGUAGE §7): every page counts in page order; numbering is the page's, its
- * paginate's or the document's, start: sets the count, and each page has its label. */
+ * paginate's or the document's, start: sets the count, and each page has its label, a format's
+ * `{{` and `}}` a brace. */
 static bool page_numbers(void)
 {
     doc d;
     CHECK(doc_open(&d, "\\document(width:4in,height:4in,numbering:upper-roman)\n"
                        "\\page(cover,numbering:none)\n"
                        "\\paginate(front,numbering:roman){Preface.}\n"
-                       "\\paginate(body,start:1,numbering:\"A-{n}\"){Body.\n\n"
+                       "\\paginate(body,start:1,numbering:\"{{A}}-{n}\"){Body.\n\n"
                        "\\page(plate,numbering:\"{n:*}\")\n\nMore.}\n"
                        "\\page(index)\n"
                        "\\page(late,start:27,numbering:alpha)\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 6);
-    static const char *const labels[] = {"", "ii", "A-1", "\xe2\x80\xa0", "III", "aa"};
+    static const char *const labels[] = {"", "ii", "{A}-1", "\xe2\x80\xa0", "III", "aa"};
     static const unsigned numbers[] = {1, 2, 1, 2, 3, 27};
     for (size_t i = 0; i < 6; ++i)
     {
@@ -1461,22 +1462,31 @@ static bool page_numbers(void)
         }
         CHECK(!strcmp(d.view.pages[i].label, labels[i]) && d.view.pages[i].number == numbers[i]);
     }
-    CHECK(d.view.pages[2].label_prefix == 2);
+    CHECK(d.view.pages[2].label_prefix == 4); /* `{{` and `}}` are one brace each. */
     doc_close(&d);
-    /* Misuse is located: no style, text after the number, start 0, numbering twice. */
-    static const char *const refused[] = {
-        "\\page(p,width:4in,height:4in,numbering:greek)\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{n} of\")\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{1}.{n}\")\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{n:x}\")\n",
-        "\\page(p,width:4in,height:4in,start:0)\n",
-        "\\page(p,width:4in,height:4in,start:1.5)\n",
-        "\\paginate(t,width:4in,height:4in,numbering:3){A}\n",
+
+    /* Misuse is located: no style, start 0, numbering twice; a format's own fault (text after
+     * the number, a placeholder a page does not take) is a page format's problem. */
+    static const struct
+    {
+        const char *text;
+        litryn_publishing_hint hint;
+    } refused[] = {
+        {"\\page(p,width:4in,height:4in,numbering:greek)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\page(p,width:4in,height:4in,numbering:\"{n} of\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,numbering:\"{1}.{n}\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,numbering:\"{n:x}\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,start:0)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\page(p,width:4in,height:4in,start:1.5)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\paginate(t,width:4in,height:4in,numbering:3){A}\n", LITRYN_PUBLISHING_HINT_NUMBERING},
     };
+
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
     {
-        CHECK(outcome_is(refused[i], LITRYN_PUBLISHING_UNSUPPORTED,
-                         LITRYN_PUBLISHING_HINT_NUMBERING));
+        CHECK(outcome_is(refused[i].text, LITRYN_PUBLISHING_UNSUPPORTED, refused[i].hint));
     }
     puts("PASS page numbers: labels by producer, start, formats, located refusals");
     return true;

@@ -3,9 +3,10 @@
 // Expected by its context and property, and the contexts each built-in command's options are read
 // in, nearest first.
 export const commandContexts: Readonly<Record<string, readonly string[]>> = Object.freeze({
-    "block": ["text", "named text", "paragraph", "composition", "paragraph box"],
-    "caption": ["text", "named text", "paragraph", "composition", "paragraph box"],
+    "block": ["block", "text", "named text", "paragraph", "composition", "paragraph box"],
+    "caption": ["caption", "text", "named text", "paragraph", "composition", "paragraph box"],
     "cell": ["cell", "text", "named text", "paragraph", "composition", "paragraph box"],
+    "contents": ["contents"],
     "document": ["document", "text", "named text", "paragraph", "composition", "paragraph box"],
     "endnote": ["endnote"],
     "equation": ["equation"],
@@ -25,7 +26,7 @@ export const commandContexts: Readonly<Record<string, readonly string[]>> = Obje
     "page": ["page"],
     "paginate": ["paginate"],
     "path": ["path"],
-    "quote": ["text", "named text", "paragraph", "composition", "paragraph box"],
+    "quote": ["quote", "text", "named text", "paragraph", "composition", "paragraph box"],
     "rectangle": ["rectangle", "rectangle value"],
     "ref": ["ref"],
     "row": ["row"],
@@ -38,7 +39,7 @@ export const commandContexts: Readonly<Record<string, readonly string[]>> = Obje
     "union": ["union"],
     "use": ["use"],
     "verb": ["text", "named text", "paragraph", "paragraph box", "composition"],
-    "verbatim": ["text", "named text"],
+    "verbatim": ["verbatim", "text", "named text"],
 });
 
 export const optionTakes: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
@@ -225,6 +226,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "cell-inset": "a nonnegative absolute Length, or a record of `top`, `right`, `bottom`, `left`",
         "align": "`start`, `center` or `end`: where a table narrower than its column stands",
         "row-rule": "a line between body rows: a paint or a line record; none when omitted; `column-rule` the same between columns",
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
         "numbering": "a counter style's name, none, or a format such as \"Table {n}\"",
         "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
@@ -243,6 +245,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "span": "`all` of its frame's columns or 2 or more of them from the first, its caption with it; not on a margin note",
         "align": "`start`, `center` or `end`: where a figure narrower than its column stands",
         "kind": "any word, identifying: the kind it is counted and listed by, `\"Plate {n}\"` for plate; figure when omitted",
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
         "numbering": "a counter style's name, none, or a format such as \"Plate {n}\"",
         "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
@@ -346,6 +349,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
     },
     "list": {
         "kind": "bulleted or numbered, identifying; bulleted when omitted",
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
         "numbering": "a counter style's name, none, or a format such as \"{p}{n}.\"",
         "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
@@ -357,14 +361,28 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "level": "a whole number from 1 to 6",
         "numbering": "a counter style's name, none, or a format such as \"Chapter {n}\"",
         "start": "a whole number from 1 to 99999",
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
         "label-style": "a declared style's name",
         "id": "a Symbol, the subject",
         "style": "a declared style's name",
     },
+    "block": {
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
+    },
+    "quote": {
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
+    },
     "equation": {
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
         "numbering": "a counter style's name, none, or a format such as \"({n})\"",
         "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
+    },
+    "verbatim": {
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
+    },
+    "contents": {
+        "indent-after": "a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE \u00a74); never inherited",
     },
     "footnote": {
         "numbering": "a counter style's name, none, or a format such as \"[{n}]\"",
@@ -377,5 +395,8 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "start": "a whole number from 1 to 99999",
         "mark-style": "a declared style's name",
         "label-style": "a declared style's name",
+    },
+    "caption": {
+        "label-separator": "a String of at most 15 bytes with no control character: the text between its label and its text, as \": \"",
     },
 });

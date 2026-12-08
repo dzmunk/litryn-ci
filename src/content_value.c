@@ -1062,16 +1062,13 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
     {
         return LITRYN_CONTENT_INVALID_INPUT;
     }
-    for (size_t at = 0; numbering && kind == LITRYN_CONTENT_LIST && at < read.length; ++at)
+    size_t fault = 0;
+    if (numbering && kind == LITRYN_CONTENT_LIST &&
+        litryn_counter_format_fault(read.format, read.length,
+                                    LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
+                                    &fault) < read.length)
     {
-        char what = 0;
-        unsigned char style = 0;
-        if (read.format[at] == '{' &&
-            litryn_counter_placeholder(read.format, read.length, at, &what, &style) &&
-            what != 'n' && what != 'p')
-        {
-            return LITRYN_CONTENT_INVALID_INPUT;
-        }
+        return LITRYN_CONTENT_INVALID_INPUT;
     }
     const litryn_content_setting *first = NULL;
     switch (kind)

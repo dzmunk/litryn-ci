@@ -752,7 +752,9 @@ source representatives of a transparent boundary reach the same grapheme
 (`litryn_native_edit_beside`): Delete after `a` in `a\strong{bc}d` deletes `b`, the caret never
 moving. A grapheme across owners is deleted as a range. A whole leaf beside other text goes with
 its scopes kept (`a\strong{bc}`). Deleting all of a wrapper's text deletes the wrapper (`ad`) and
-any scope it empties, the caret where it stood; typing over it keeps the wrapper (`a\strong{x}d`, a
+any scope it empties, the caret where it stood, in one transaction that Undo restores whole, for
+every inline format (`\strong`, `\emph`, `\strike`, `\underline`, `\color`, `\format`, `\nobreak`, a
+prose script), so editing leaves no empty one (LANGUAGE warns of one written by hand, 4600); typing over it keeps the wrapper (`a\strong{x}d`, a
 space as `a\strong{ }d`, `\strong{\space{}}` at a paragraph's start). A `\link` behaves alike,
 deleted with its target (`a\link(intro){bc}d` → `ad`). A space left inside a paragraph stays; at a
 whole paragraph's edges it goes with the scope. A line end left before a forced break, or hidden

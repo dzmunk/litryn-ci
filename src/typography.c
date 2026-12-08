@@ -2389,6 +2389,9 @@ static void paragraph_field(litryn_publishing_paragraph *into,
         case LITRYN_PUBLISHING_KEEP_TOGETHER:
             into->keep_together = from->keep_together;
             break;
+        case LITRYN_PUBLISHING_INDENT_AFTER:
+            into->indent_after = from->indent_after;
+            break;
         default:
             break;
     }
@@ -2461,6 +2464,11 @@ static bool own_property(shape *out, litryn_authored_handle node, const char *ke
 {
     const litryn_property_class kind =
         litryn_property_class_of((const unsigned char *)key, strlen(key));
+    if (kind == LITRYN_PROPERTY_PARAGRAPH && !strcmp(key, "indent-after") &&
+        (!out->takes_indent_after || !(out->own_classes & (1u << kind))))
+    {
+        return out->takes_indent_after; /* Read by indent_after_of where taken. */
+    }
     if (kind == LITRYN_PROPERTY_UNKNOWN || !(out->own_classes & (1u << kind)))
     {
         return false;
@@ -2893,6 +2901,110 @@ static litryn_result collect_for(builder *b, const char *command, unsigned level
     return collect_for_id(b, command, level, kind, node, own, NULL, paragraph, style_id, text_set);
 }
 
+static litryn_result written_binding(builder *b, litryn_authored_handle node, const char *key,
+                                     litryn_authored_handle *out);
+
+/* An `indent-after` written on `node` is a Boolean, which the graph reads (element_paragraphs);
+ * text in braces is none. */
+static litryn_result indent_after_value(builder *b, litryn_authored_handle node)
+{
+    litryn_authored_handle binding = litryn_authored_handle_null();
+    if (litryn_authored_handle_is_valid(node))
+    {
+        TRY(written_binding(b, node, "indent-after", &binding));
+    }
+    if (litryn_authored_handle_is_valid(binding))
+    {
+        litryn_authored_entry value;
+        TRY(litryn_authored_result_entry(b->request->authored, binding, 0, &value));
+        litryn_authored_node_info written;
+        TRY(litryn_authored_result_node(b->request->authored, value.target, &written));
+        if (value.kind != LITRYN_AUTHORED_ENTRY_VALUE ||
+            written.kind == LITRYN_AUTHORED_CONTENT_VALUE)
+        {
+            return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, value.target,
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* An element's `indent-after` (LANGUAGE §4), into out->indent_after where set: written on it,
+ * else in the chain of its own style (`own`, or the style `own_id` names), else in its most
+ * specific `for: \\command` style setting it. It never inherits. */
+static litryn_result indent_after_of(builder *b, litryn_authored_handle node, const char *command,
+                                     unsigned level, const char *kind, litryn_authored_handle own,
+                                     const char *own_id, shape *out)
+{
+    const unsigned bit = 1u << LITRYN_PUBLISHING_INDENT_AFTER;
+    out->takes_indent_after = true;
+    out->indent_after_set = false;
+    if (!b->request->publishing || b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    TRY(indent_after_value(b, node));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    litryn_publishing_paragraph written;
+    if (litryn_authored_handle_is_valid(node) &&
+        litryn_publishing_element_paragraph(b->request->publishing, node, &written) &&
+        (written.specified & bit))
+    {
+        out->indent_after_set = true;
+        out->indent_after = written.indent_after;
+        return LITRYN_OK;
+    }
+    litryn_publishing_view view;
+    TRY(litryn_publishing_get(b->request->publishing, &view));
+    const char *id = own_id ? own_id : "";
+    if (litryn_authored_handle_is_valid(own))
+    {
+        TRY(style_reference(b, own, &id));
+        if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+        {
+            return LITRYN_OK;
+        }
+    }
+    if (id[0])
+    {
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, view.style_count));
+        for (size_t at = 0; at < view.style_count; ++at)
+        {
+            if (!strcmp(view.styles[at].id, id))
+            {
+                if (view.styles[at].paragraph.specified & bit)
+                {
+                    out->indent_after_set = true;
+                    out->indent_after = view.styles[at].paragraph.indent_after;
+                    return LITRYN_OK;
+                }
+                break;
+            }
+        }
+    }
+    size_t matched[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count = 0;
+    if (litryn_publishing_for_styles(b->request->publishing, command, level, kind, matched,
+                                     LITRYN_PUBLISHING_STYLE_DEPTH, &count) != LITRYN_OK)
+    {
+        return structure_error(b, node);
+    }
+    for (size_t m = 0; m < count && m < LITRYN_PUBLISHING_STYLE_DEPTH; ++m)
+    {
+        const litryn_publishing_paragraph *declared = &view.styles[matched[m]].paragraph;
+        if (declared->specified & bit)
+        {
+            out->indent_after_set = true;
+            out->indent_after = declared->indent_after;
+            return LITRYN_OK;
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* A heading's styles (LANGUAGE §6): its `for: \\heading` styles, most specific first; the
  * native heading look (bold, a size factor, keep-with-next) fills, per property, only what they
  * leave unset, as a built-in style below every declared one. */
@@ -2909,7 +3021,7 @@ static litryn_result heading_styles(builder *b, litryn_authored_handle node, sha
     }
     out->paragraph_defaults = declared;
     out->heading_default = true;
-    return LITRYN_OK;
+    return indent_after_of(b, node, "heading", out->heading_level, "", out->own_style, NULL, out);
 }
 
 static litryn_result collect_named_value(builder *b, litryn_authored_handle value_node,
@@ -3238,16 +3350,14 @@ static litryn_result counter_value(builder *b, litryn_authored_handle value, boo
         }
         else
         {
-            /* A format, read whole however long. */
+            /* A format, read whole however long. One holding a placeholder its element does not
+             * take is the semantic index's problem, at that placeholder. */
             litryn_vector bytes = {0};
             TRY(litryn_vector_init(&bytes, b->result->allocator, 1, 1));
             size_t read = 0;
-            bool decoded = false;
             litryn_result r = litryn_authored_decode_string(
                 b->request->source, b->request->source_id, b->request->authored, value, b->budget,
-                &bytes, &read, &decoded);
-            valid = r == LITRYN_OK && decoded &&
-                    litryn_semantic_numbering_read(bytes.data, bytes.length, true, &n);
+                &bytes, &read, &valid);
             litryn_vector_destroy(&bytes);
             TRY(r);
         }
@@ -3272,6 +3382,7 @@ static litryn_result collect_heading(builder *b, litryn_authored_handle node, sh
     }
     out->style = out->paragraph = true;
     out->own_classes = OWN_ALL;
+    out->takes_indent_after = true;
     bool seen[7] = {false};
     size_t arguments = 0;
     litryn_authored_handle label = litryn_authored_handle_null();
@@ -3724,6 +3835,7 @@ static litryn_result collect_quote(builder *b, litryn_authored_handle node, shap
     static const char *const keys[] = {"style", NULL};
     litryn_authored_handle values[1];
     out->own_classes = OWN_ALL;
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, true));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
     {
@@ -3743,8 +3855,9 @@ static litryn_result collect_quote(builder *b, litryn_authored_handle node, shap
     }
     out->style = out->paragraph = out->list_item = true;
     out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_QUOTE;
-    return collect_for(b, "quote", 0, "", node, out->own_style, &out->paragraph_defaults,
-                       &out->paragraph_style, NULL);
+    TRY(collect_for(b, "quote", 0, "", node, out->own_style, &out->paragraph_defaults,
+                    &out->paragraph_style, NULL));
+    return indent_after_of(b, node, "quote", 0, "", out->own_style, NULL, out);
 }
 
 /* One of a closed set of words, `numbered` or `title`: never qualified by a library, since it
@@ -3776,6 +3889,26 @@ typedef enum reference_show
 /* What a reference reads of its target: its label, its number, its title, or its label and title.
  * A label, number or title asked of a target with none stands as `?`, a problem of its own
  * (LANGUAGE §8 "\ref"). */
+/* A label as a reference reads it (LANGUAGE §8): a `{tab}` at either end left out and one
+ * between its parts a space, then `after`. */
+static litryn_result read_label(builder *b, shape *out, const char *label, const char *after)
+{
+    size_t start = 0, end = strlen(label);
+    for (; start < end && label[start] == '\t'; ++start)
+    {
+    }
+    for (; end > start && label[end - 1] == '\t'; --end)
+    {
+    }
+    TRY(generated_bytes(b, out, label + start, end - start, after));
+    char *const held = (char *)b->generated.data + out->generated_at;
+    for (size_t k = 0; k < end - start; ++k)
+    {
+        held[k] = held[k] == '\t' ? ' ' : held[k];
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result entry_text(builder *b, const litryn_semantic_entry *target,
                                 reference_show show, shape *out)
 {
@@ -3784,11 +3917,12 @@ static litryn_result entry_text(builder *b, const litryn_semantic_entry *target,
         const char *const label = target->number[0] ? target->number : "?";
         const char *const title = target->title[0] ? target->title : "?";
         const size_t title_length = strlen(title);
-        TRY(generated_text(b, out, label, " "));
+        TRY(read_label(b, out, label, " "));
+        const size_t label_length = out->generated_length;
         TRY(litryn_vector_append(&b->generated, title, title_length));
         out->generated_length += title_length;
         out->generated_title = true;
-        out->generated_title_start = strlen(label) + 1;
+        out->generated_title_start = label_length;
         return LITRYN_OK;
     }
     if (show != SHOW_TITLE && !target->number[0])
@@ -3799,7 +3933,7 @@ static litryn_result entry_text(builder *b, const litryn_semantic_entry *target,
     {
         if (show == SHOW_LABEL)
         {
-            return generated_text(b, out, "", target->number); /* "1.2", "Figure 3". */
+            return read_label(b, out, target->number, ""); /* "1.2", "Figure 3". */
         }
         const size_t start = target->number_start;
         const size_t end = target->number_end;
@@ -4165,6 +4299,7 @@ static litryn_result collect_contents(builder *b, litryn_authored_handle node, s
 {
     static const char *const keys[] = {"of", "depth", "style", "page-numbers", NULL};
     litryn_authored_handle values[4];
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, false));
     out->own_style = values[2];
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -4278,6 +4413,7 @@ static litryn_result contents_paragraph(builder *b, litryn_authored_handle node,
     out->leaf = out->paragraph = true;
     TRY(collect_for_id(b, "contents", 0, "", node, out->own_style, own_id, &out->paragraph_defaults,
                        &out->paragraph_style, NULL));
+    TRY(indent_after_of(b, node, "contents", 0, "", out->own_style, own_id, out));
     const unsigned stops = 1u << LITRYN_PUBLISHING_TAB_STOPS;
     if (out->contents_page_numbers && !(out->paragraph_defaults.specified & stops))
     {
@@ -4291,9 +4427,18 @@ static litryn_result contents_paragraph(builder *b, litryn_authored_handle node,
 /* A numbered element's `mark-style:` (a note's mark in the text) or `label-style:` (its label,
  * `label`; LANGUAGE §8): written on it, else the nearest in its `style:` chain, else the most
  * specific `for:` style of its kind setting one; "" when none does. */
+/* Which counter property counter_style_of reads (LANGUAGE §8): a note's `mark-style:`, a
+ * label's `label-style:`, or a caption's `label-separator:`. */
+enum
+{
+    COUNTER_MARK_STYLE,
+    COUNTER_LABEL_STYLE,
+    COUNTER_SEPARATOR
+};
+
 static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
                                       litryn_authored_handle own, const char *named,
-                                      counted_kind kind, bool label, const char **id);
+                                      counted_kind kind, unsigned which, const char **id);
 
 static litryn_result counter_style(builder *b, litryn_authored_handle node,
                                    litryn_authored_handle own, litryn_authored_handle written,
@@ -4316,18 +4461,23 @@ static litryn_result counter_style(builder *b, litryn_authored_handle node,
     return counter_style_of(b, node, own, named, kind, label, id);
 }
 
-static const char *counter_style_set(const litryn_publishing_style *style, bool label)
+/* The counter property `which` a style sets, NULL when it sets none. */
+static const char *counter_style_set(const litryn_publishing_style *style, unsigned which)
 {
-    return label ? style->label_style : style->mark_style;
+    const char *set = which == COUNTER_SEPARATOR     ? style->label_separator
+                      : which == COUNTER_LABEL_STYLE ? style->label_style
+                                                     : style->mark_style;
+    return set && (which == COUNTER_SEPARATOR || set[0]) ? set : NULL;
 }
 
-/* The style an element's `style:` chain (`named`, "" for none) or its kind's `for:` styles set;
- * `own` locates an unknown style, null for a generated element's. */
+/* The style (or for COUNTER_SEPARATOR the separator) an element's `style:` chain (`named`, ""
+ * for none) or its kind's `for:` styles set, "" (a separator NULL) when none does; `own`
+ * locates an unknown style, null for a generated element's. */
 static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
                                       litryn_authored_handle own, const char *named,
-                                      counted_kind kind, bool label, const char **id)
+                                      counted_kind kind, unsigned which, const char **id)
 {
-    *id = "";
+    *id = which == COUNTER_SEPARATOR ? NULL : "";
     litryn_publishing_view view;
     if (litryn_publishing_get(b->request->publishing, &view) != LITRYN_OK)
     {
@@ -4349,9 +4499,9 @@ static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
         }
         for (size_t depth = 0; at != SIZE_MAX && depth <= LITRYN_PUBLISHING_STYLE_DEPTH; ++depth)
         {
-            if (counter_style_set(&view.styles[at], label)[0])
+            if (counter_style_set(&view.styles[at], which))
             {
-                *id = counter_style_set(&view.styles[at], label);
+                *id = counter_style_set(&view.styles[at], which);
                 return LITRYN_OK;
             }
             at = view.styles[at].base;
@@ -4367,9 +4517,9 @@ static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, count));
     for (size_t m = 0; m < count && m < LITRYN_PUBLISHING_STYLE_DEPTH; ++m)
     {
-        if (counter_style_set(&view.styles[matched[m]], label)[0])
+        if (counter_style_set(&view.styles[matched[m]], which))
         {
-            *id = counter_style_set(&view.styles[matched[m]], label);
+            *id = counter_style_set(&view.styles[matched[m]], which);
             return LITRYN_OK;
         }
     }
@@ -4910,6 +5060,7 @@ static litryn_result collect_list(builder *b, litryn_authored_handle node, shape
     static const char *const keys[] = {"kind", "start", "numbering", "style", "label-style", NULL};
     litryn_authored_handle values[5];
     out->own_classes = OWN_ALL;
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, true));
     out->own_count = 0; /* Read by each item. */
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
@@ -4962,6 +5113,15 @@ static litryn_result collect_list(builder *b, litryn_authored_handle node, shape
     {
         TRY(counter_value(b, values[1], true)); /* Every counter's start (LANGUAGE §8). */
     }
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    /* Its level as `for: \\list(level: n)` selects it: one deeper than the list it stands in. */
+    const litryn_typography_context *up =
+        &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
+    TRY(indent_after_of(b, node, "list", up->list_depth + 1, numbered ? "numbered" : "bulleted",
+                        values[3], NULL, out));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
     {
         return LITRYN_OK;
@@ -6457,6 +6617,7 @@ static litryn_result collect_figure(builder *b, litryn_authored_handle node, sha
         "id",        "numbering", "start", "anchor", "align", "span",     "wrap",        "wrap-gap",
         "wrap-side", "kind",      "style", "x",      "y",     "contents", "label-style", NULL};
     litryn_authored_handle values[15];
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, true));
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
         litryn_authored_handle_is_valid(values[14]))
@@ -6576,6 +6737,16 @@ static litryn_result collect_figure(builder *b, litryn_authored_handle node, sha
         return refuse(b, LITRYN_TYPOGRAPHY_ANCHOR_MARGIN_CAPTION, parts.caption,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
+    const char *kind = "";
+    if (litryn_authored_handle_is_valid(values[9]))
+    {
+        TRY(value_symbol(b, values[9], &kind));
+    }
+    TRY(indent_after_of(b, node, "figure", 0, kind, values[10], NULL, out));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
     out->style = out->figure = true;
     out->figure_late = caption && parts.caption_first;
     out->figure_keep = caption && !parts.caption_first;
@@ -6624,11 +6795,61 @@ static litryn_result caption_label(builder *b, const litryn_semantic_index *inde
     return label_style(b, owner->node, own, written, kind, out);
 }
 
-/* \\caption{inline}: the figure's paragraph, styled by the declared `caption` style. */
+/* A caption's `label-separator:` (LANGUAGE §8), the text between its label and its text,
+ * NUL-terminated into `separator`: its own (`written`), its `style:` chain's (`named`, "" for
+ * none), or its `for: \\caption` styles', ". " without one. An own value
+ * litryn_counter_separator_valid refuses is the semantic index's problem, and the default stands
+ * in. */
+static litryn_result caption_separator(builder *b, litryn_authored_handle node,
+                                       litryn_authored_handle written, const char *named,
+                                       char separator[LITRYN_COUNTER_SEPARATOR_MAX + 1])
+{
+    memcpy(separator, LITRYN_COUNTER_SEPARATOR_DEFAULT, sizeof(LITRYN_COUNTER_SEPARATOR_DEFAULT));
+    if (litryn_authored_handle_is_valid(written))
+    {
+        litryn_authored_node_info v;
+        TRY(litryn_authored_result_node(b->request->authored, written, &v));
+        litryn_vector bytes = {0};
+        TRY(litryn_vector_init(&bytes, b->result->allocator, 1, 1));
+        size_t read = 0;
+        bool decoded = false;
+        litryn_result r = v.kind == LITRYN_AUTHORED_STRING_LITERAL
+                              ? litryn_authored_decode_string(
+                                    b->request->source, b->request->source_id, b->request->authored,
+                                    written, b->budget, &bytes, &read, &decoded)
+                              : LITRYN_OK;
+        if (r == LITRYN_OK && decoded && litryn_counter_separator_valid(bytes.data, bytes.length))
+        {
+            if (bytes.length) /* An empty string holds no bytes to copy. */
+            {
+                memcpy(separator, bytes.data, bytes.length);
+            }
+            separator[bytes.length] = 0;
+        }
+        litryn_vector_destroy(&bytes);
+        return r;
+    }
+    const char *set = NULL;
+    TRY(counter_style_of(b, node, litryn_authored_handle_null(), named,
+                         (counted_kind){"caption", 0, ""}, COUNTER_SEPARATOR, &set));
+    const size_t length = set ? strlen(set) : 0;
+    if (set && !litryn_counter_separator_valid(set, length))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* The graph holds none it refused. */
+    }
+    if (set)
+    {
+        memcpy(separator, set, length + 1);
+    }
+    return LITRYN_OK;
+}
+
+/* \\caption{inline}: the figure's paragraph, styled by the declared `caption` style, its label
+ * and separator before its text. */
 static litryn_result collect_caption(builder *b, litryn_authored_handle node, shape *out)
 {
-    static const char *const keys[] = {"style", NULL};
-    litryn_authored_handle values[1];
+    static const char *const keys[] = {"style", "label-separator", NULL};
+    litryn_authored_handle values[2];
     out->own_classes = OWN_ALL;
     TRY(native_options(b, node, out, keys, values, true));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -6641,7 +6862,22 @@ static litryn_result collect_caption(builder *b, litryn_authored_handle node, sh
     const litryn_semantic_entry *entry = index ? litryn_semantic_find_node(index, node) : NULL;
     if (entry)
     {
-        TRY(generated_text(b, out, entry->number, " "));
+        const char *named = "";
+        if (litryn_authored_handle_is_valid(values[0]))
+        {
+            TRY(style_reference(b, values[0], &named));
+            if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+            {
+                return LITRYN_OK;
+            }
+        }
+        char separator[LITRYN_COUNTER_SEPARATOR_MAX + 1];
+        TRY(caption_separator(b, node, values[1], named, separator));
+        if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+        {
+            return LITRYN_OK;
+        }
+        TRY(generated_text(b, out, entry->number, entry->number[0] ? separator : ""));
         TRY(entry->number[0] ? caption_label(b, index, entry, out) : LITRYN_OK);
         if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
         {
@@ -7411,6 +7647,7 @@ static litryn_result collect_table(builder *b, litryn_authored_handle node, shap
     };
 
     litryn_authored_handle values[KEYS];
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, true));
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
         litryn_authored_handle_is_valid(values[LABEL_STYLE]))
@@ -7647,6 +7884,7 @@ static litryn_result collect_table(builder *b, litryn_authored_handle node, shap
     out->table_kind = 1; /* Before its style's composition (scope_composition). */
     TRY(collect_for(b, "table", 0, "", node, out->own_style, &out->paragraph_defaults,
                     &out->paragraph_style, NULL));
+    TRY(indent_after_of(b, node, "table", 0, "", out->own_style, NULL, out));
     const litryn_authored_handle own[3] = {values[FILL], values[STROKE], values[CORNER]};
     for (size_t k = 0; k < 3; ++k)
     {
@@ -8555,6 +8793,7 @@ static litryn_result collect_literal_command(builder *b, litryn_authored_handle 
     static const char *const keys[] = {"style", NULL};
     litryn_authored_handle values[1];
     out->own_classes = OWN_TEXT;
+    out->takes_indent_after = listing;
     TRY(native_options(b, node, out, keys, values, true));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
     {
@@ -8587,6 +8826,7 @@ static litryn_result literal_scope(builder *b, litryn_authored_handle node, bool
     out->paragraph = true;
     TRY(collect_for(b, "verbatim", 0, "", node, out->own_style, &out->paragraph_defaults,
                     &out->paragraph_style, NULL));
+    TRY(indent_after_of(b, node, "verbatim", 0, "", out->own_style, NULL, out));
     const bool declared = out->paragraph_style && out->paragraph_style[0];
     const char *id = out->paragraph_style;
     if (b->request->publishing)
@@ -8619,6 +8859,7 @@ static litryn_result collect_equation(builder *b, litryn_authored_handle node, s
     static const char *const keys[] = {"id",    "style", "numbering",   "start", "anchor",
                                        "align", "span",  "label-style", NULL};
     litryn_authored_handle values[8];
+    out->takes_indent_after = true;
     TRY(native_options(b, node, out, keys, values, true));
     for (size_t k = 2; k < 4 && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED; ++k)
     {
@@ -8740,6 +8981,7 @@ static litryn_result equation_paragraph(builder *b, litryn_authored_handle node,
     out->style = out->paragraph = out->equation = out->leaf = true;
     TRY(collect_for_id(b, "equation", 0, "", node, out->own_style, own_id, &out->paragraph_defaults,
                        &out->paragraph_style, NULL));
+    TRY(indent_after_of(b, node, "equation", 0, "", out->own_style, own_id, out));
     litryn_publishing_paragraph *p = &out->paragraph_defaults;
     p->specified |= 1u << LITRYN_PUBLISHING_TAB_STOPS | 1u << LITRYN_PUBLISHING_FIRST_INDENT;
     p->first_indent = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
@@ -9163,6 +9405,15 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
         {
             return structure_error(b, out->body);
         }
+        /* Its `indent-after` (LANGUAGE §4): its own over its style's, as its paragraph's are. */
+        if (block)
+        {
+            TRY(indent_after_value(b, node));
+        }
+        const unsigned after = 1u << LITRYN_PUBLISHING_INDENT_AFTER;
+        out->takes_indent_after = block;
+        out->indent_after_set = block && (out->paragraph_defaults.specified & after);
+        out->indent_after = out->paragraph_defaults.indent_after;
         /* Duplicate contributions are diagnosed by selection before own issues. */
         return LITRYN_OK;
     }
@@ -10627,7 +10878,8 @@ static void plain_paragraph(litryn_publishing_paragraph *out)
     PLAIN_GAP(p, out, lengths, break_before);
     PLAIN_GAP(p, out, break_before, keep_with_next);
     PLAIN_GAP(p, out, keep_with_next, keep_together);
-    PLAIN_GAP(p, out, keep_together, orphans);
+    PLAIN_GAP(p, out, keep_together, indent_after);
+    PLAIN_GAP(p, out, indent_after, orphans);
     PLAIN_GAP(p, out, orphans, widows);
     PLAIN_GAP(p, out, widows, start_indent);
     plain_length(&out->start_indent);
@@ -10804,6 +11056,7 @@ static void inherit_paragraph(litryn_publishing_paragraph *into,
     {
         const unsigned bit = 1u << field;
         if (field == LITRYN_PUBLISHING_FIRST_LINE_STYLE || field == LITRYN_PUBLISHING_MARKER ||
+            field == LITRYN_PUBLISHING_INDENT_AFTER ||
             (field == LITRYN_PUBLISHING_START_INDENT && !start_indent) ||
             !(from->specified & bit) || (into->specified & bit))
         {
@@ -10850,6 +11103,7 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
      * scope's font size is known. */
     litryn_quantity_length hang = {0};
     bool hang_pending = false;
+    bool first_indent_own = false;
     const litryn_typography_context parent_context =
         ((const litryn_typography_context *)b->result->store->contexts.data)[parent];
     if (out_shape->paragraph && parent_context.paragraph_scope && !parent_context.list_item &&
@@ -10900,6 +11154,12 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         {
             out_shape->paragraph_defaults.specified |= bit;
         }
+        /* Its first indent is its own where its own options or styles set it (LANGUAGE §4); its
+         * `indent-after` is its element's alone (unindent_next), in no paragraph record. */
+        first_indent_own =
+            (out_shape->paragraph_defaults.specified & (1u << LITRYN_PUBLISHING_FIRST_INDENT)) != 0;
+        out_shape->paragraph_defaults.specified &= ~(1u << LITRYN_PUBLISHING_INDENT_AFTER);
+        out_shape->paragraph_defaults.indent_after = false;
         /* What its own styles leave unset it takes from the enclosing scope; a list item's start
          * indent is the sum above. A table's rows and cells take theirs below. */
         if (out_shape->table_kind < 2)
@@ -10969,6 +11229,10 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
                     parent_context.table_kind == 1)
                 {
                     continue;
+                }
+                if (field == LITRYN_PUBLISHING_INDENT_AFTER)
+                {
+                    continue; /* Its element's own (LANGUAGE §4). */
                 }
                 if ((parent_context.paragraph_defaults->specified & bit) &&
                     !(out_shape->paragraph_defaults.specified & bit))
@@ -11111,8 +11375,16 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         context->local_composition = out_shape->local_composition;
         context->list_item = out_shape->list_item;
         context->container = out_shape->container;
+        context->first_indent_own = first_indent_own;
         TRY(set_paragraph(b, *out_context, &out_shape->paragraph_defaults));
     }
+    /* The paragraph after it takes no inherited first indent where its `indent-after` is false,
+     * a heading's unless set (LANGUAGE §4); an element only, never one its children copy. */
+    ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].unindent_next =
+        out_shape->takes_indent_after &&
+        (out_shape->indent_after_set ? !out_shape->indent_after : out_shape->heading_level != 0);
+    ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].passed_over =
+        out_shape->figure || out_shape->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE;
     ((litryn_typography_context *)b->result->store->contexts.data)[*out_context].inner_block =
         out_shape->list ||
         (out_shape->figure && !(out_shape->object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED)) ||
@@ -12039,6 +12311,37 @@ litryn_typography_context_at(const litryn_typography_result *result, size_t inde
                : NULL;
 }
 
+/* The outermost \\nobreak context holding `index` (its text's contexts inherit `nobreak`), or
+ * SIZE_MAX outside one. */
+static size_t nobreak_body(const litryn_typography_result *result, size_t index)
+{
+    size_t body = SIZE_MAX;
+    const size_t count = result ? result->store->contexts.length : 0;
+    for (size_t at = index, steps = 0; at < count && steps < count; ++steps)
+    {
+        const litryn_typography_context *c =
+            &((const litryn_typography_context *)result->store->contexts.data)[at];
+        if (!c->nobreak)
+        {
+            break;
+        }
+        body = at;
+        if (c->parent == at)
+        {
+            break;
+        }
+        at = c->parent;
+    }
+    return body;
+}
+
+bool litryn_typography_nobreak_joins(const litryn_typography_result *result, size_t before,
+                                     size_t after)
+{
+    const size_t body = nobreak_body(result, before);
+    return body != SIZE_MAX && body == nobreak_body(result, after);
+}
+
 litryn_result litryn_typography_get_fragment(const litryn_typography_result *result, size_t index,
                                              litryn_typography_fragment *out)
 {
@@ -12228,12 +12531,17 @@ static litryn_result generated_number(builder *b, shape *out)
     {
         return LITRYN_OK;
     }
-    TRY(generated_text(b, out, entry->number, " "));
-    /* Its label's style (LANGUAGE §8): its kind's `for:` styles', and a caption's its figure's. */
+    /* Its label's style (LANGUAGE §8): its kind's `for:` styles', and a caption's its figure's;
+     * a caption's label is followed by its separator, its `for: \\caption` styles'. */
     if (entry->kind == LITRYN_SEMANTIC_CAPTION)
     {
+        char separator[LITRYN_COUNTER_SEPARATOR_MAX + 1];
+        TRY(caption_separator(b, litryn_authored_handle_null(), litryn_authored_handle_null(),
+                              entry->style ? entry->style : "", separator));
+        TRY(generated_text(b, out, entry->number, separator));
         return caption_label(b, b->request->semantics, entry, out);
     }
+    TRY(generated_text(b, out, entry->number, " "));
     const litryn_authored_handle none = litryn_authored_handle_null();
     const char *id = "";
     TRY(counter_style_of(b, none, none, entry->style ? entry->style : "",
