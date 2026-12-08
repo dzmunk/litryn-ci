@@ -650,17 +650,17 @@ typedef struct litryn_text_svg_structure
     size_t page_label_count;
 } litryn_text_svg_structure;
 
-/* Vector-outline PDF 1.7 from the identical checked paint projection, in each colour's own
+/* Vector PDF 1.7 from the identical checked paint projection, in each colour's own
  * space (OUTPUT, Print colour): sRGB as DeviceRGB, grey as DeviceGray, CMYK as
  * DeviceCMYK (with the profile as the output intent), Lab as /Lab (D50), a spot ink as its
  * /Separation and registration as /Separation /All; overprinting paint, and text in the built-in
  * black, under an ExtGState with /OP, /op and /OPM 1. Bleed has one nonnegative Q31.32-inch value
  * per authored page. TrimBox is the paper; MediaBox/CropBox/BleedBox extend it by that bleed. Text
- * is offered on top of the outlines, and tagged (OUTPUT, PDF text layer and tagged
- * profile), each heading read in it a bookmark. With inks->pdfx it is PDF/X-4 as that struct
- * says; no press certification is claimed.
- * Resources and pixels are borrowed from immutable native owners. No image decoding here. Same
- * budgets and failure-atomic outputs as the SVG backend. */
+ * is shown in embedded subset fonts in reading order, and tagged (OUTPUT, PDF fonts, PDF text
+ * order and tagged profile), each heading read in it a bookmark. With inks->pdfx it is PDF/X-4 as
+ * that struct says; no press certification is claimed. Resources and pixels are borrowed from
+ * immutable native owners. No image decoding here. Same budgets and failure-atomic outputs as the
+ * SVG backend. */
 litryn_result litryn_text_svg_publication_pdf(
     litryn_allocator, const litryn_text_display *const *, size_t, const litryn_text_svg_line *,
     size_t, const litryn_text_svg_graphic *, size_t, const litryn_text_svg_page_extent *bleed,

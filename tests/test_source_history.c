@@ -295,7 +295,7 @@ static bool typed_steps(void)
     /* "i" over "outside", then "nside" and " it" key by key or at once. */
     const litryn_source_edit first = {4, 7, "i", 1};
     CHECK(typed(h, s, &first, false, NULL, 0) && matches(s, "say i.", 6));
-    const litryn_source_edit stray = {4, 0, "x", 1};
+    const litryn_source_edit stray = {3, 0, "x", 1};
     litryn_source_history_entry *entry = NULL;
     const litryn_source_history_info before = litryn_source_history_get(h);
     CHECK(litryn_source_history_prepare_typed(h, s, litryn_source_revision(s), &stray, 17, true,
@@ -364,6 +364,25 @@ static bool typed_steps(void)
         CHECK(replay(h, s, false));
     }
     CHECK(matches(s, "say inside .", 12));
+    litryn_source_history_destroy(h);
+    litryn_source_destroy(s);
+    /* Typing goes on inside the formatting a step wrote around its text: "y" in `\strong{Z}`
+     * joins it, one step; a join before or past the step's insertion refuses. */
+    CHECK(litryn_source_create(allocator, "ad", 2, &s) == LITRYN_OK);
+    CHECK(litryn_source_history_create(allocator, 8, 16384, &h) == LITRYN_OK);
+    const litryn_source_edit styled = {1, 0, "\\strong{Z}", 10};
+    CHECK(typed(h, s, &styled, false, NULL, 0) && matches(s, "a\\strong{Z}d", 12));
+    const litryn_source_edit before_step = {0, 0, "y", 1}, past_step = {12, 0, "y", 1};
+    CHECK(litryn_source_history_prepare_typed(h, s, litryn_source_revision(s), &before_step, 17,
+                                              true, NULL, 0,
+                                              &entry) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_source_history_prepare_typed(h, s, litryn_source_revision(s), &past_step, 17, true,
+                                              NULL, 0, &entry) == LITRYN_ERROR_INVALID_ARGUMENT);
+    const litryn_source_edit inside = {10, 0, "y", 1};
+    CHECK(typed(h, s, &inside, true, NULL, 0) && matches(s, "a\\strong{Zy}d", 13));
+    CHECK(litryn_source_history_get(h).steps == 1);
+    CHECK(replay(h, s, false) && matches(s, "ad", 2));
+    CHECK(replay(h, s, true) && matches(s, "a\\strong{Zy}d", 13));
     litryn_source_history_destroy(h);
     litryn_source_destroy(s);
     CHECK(!state.live_count && !state.metadata_error);

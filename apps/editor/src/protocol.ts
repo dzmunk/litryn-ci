@@ -5,7 +5,7 @@ type CountedElement = 'heading' | 'figure' | 'list' | 'table' | 'footnote' | 'en
 /** The numbered element round a paragraph (LANGUAGE §8): its kind, its label, and the counter
  * options it writes itself (`numbering`, `start`, `style`) and those its kind's `for:` style
  * writes (`numbering`, `reset-at`, `mark-style`, `label-style`; null when no editable style sets any), each as
- * written. */
+ * written; in a caption, the `label-separator` its `for: \caption` style writes (null outside one). */
 /** One option a call writes itself: its name, its value as written (null when it is no text) and
  * the byte where that value starts in the source, which a fixed value replaces. */
 export type WrittenOption = readonly [name: string, value: string | null, start?: number];
@@ -19,6 +19,7 @@ export interface CountedReading {
     number: string;
     own: readonly WrittenOption[];
     style: readonly WrittenOption[] | null;
+    caption: readonly WrittenOption[] | null;
 }
 
 /** A declared artwork's name: no `@artworkN`, an artwork no declaration names (a one-off mask, a
@@ -240,7 +241,8 @@ type ParagraphFieldChange = {
         | 'hyphenate-limit'
         | 'hyphenate-capitalized'
         | 'hyphenate-zone'
-        | 'keep-together';
+        | 'keep-together'
+        | 'indent-after';
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
@@ -311,9 +313,10 @@ export type PublishingChange =
           /** The numbering, start or style of the numbered element round the paragraph (a
            * heading, a caption's figure, a cell's table, a note, an equation), written on it. */
           counted?: { field: 'numbering' | 'start' | 'style' | 'label-style'; value: string };
-          /** An option of the numbered element's kind, in its `for:` style (or a new one). */
+          /** An option of the numbered element's kind, in its `for:` style (or a new one); a
+           * caption's `label-separator` in its `for: \caption` style. */
           countedKind?: {
-              field: 'numbering' | 'reset-at' | 'mark-style' | 'label-style';
+              field: 'numbering' | 'reset-at' | 'mark-style' | 'label-style' | 'label-separator';
               value: string;
           };
           /** An option bound to a shared value: `field` written as `value`, an expression
@@ -986,6 +989,9 @@ function validBook(value: unknown): value is { main: string; path: string } {
 export interface ParagraphScope {
     own: boolean;
     cell: boolean;
+    /** Its `indent-after` (LANGUAGE §4) as the publication resolved it, from its options, its
+     * style and its `for:` styles; null where it takes none. */
+    after: boolean | null;
     style: string;
     fields: readonly WrittenOption[];
 }
