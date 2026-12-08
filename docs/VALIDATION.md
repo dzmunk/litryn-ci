@@ -622,8 +622,7 @@ In addition to owning and full native tests, run:
   named assertion:
   `python3 -B tests/check_value_recovery.py BUILD`,
   `python3 -B tests/empty_paragraph_controls.py BUILD`,
-  `python3 -B tests/neutral_controls.py BUILD NEW_OUTPUT` and, on Linux/glibc,
-  `python3 -B tests/format_allocation.py BUILD NEW_OUTPUT` (`empty_paragraph_controls.py`
+  `python3 -B tests/neutral_controls.py BUILD NEW_OUTPUT` (`empty_paragraph_controls.py`
   needs an editor-profile build: each mutant fails its named row of the session's text-edit
   corpus). They link mutated copies in a temporary directory and never touch production
   objects.

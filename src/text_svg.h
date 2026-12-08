@@ -371,6 +371,8 @@ typedef struct litryn_text_svg_image_unit
 {
     size_t start, end; /* Its element in the output. */
     unsigned char digest[32];
+    /* The record it was defined from, borrowing what that record borrows. */
+    litryn_text_svg_image image;
 } litryn_text_svg_image_unit;
 
 typedef struct litryn_text_svg_paging
@@ -388,8 +390,9 @@ typedef struct litryn_text_svg_paging
      * ending at frames_ends[p]; a page that wrote its retained ones adds none. */
     litryn_vector *frames;
     size_t *frames_ends;
-    size_t reused_pages; /* Output. */
-    bool *reused;        /* Optional output, one per page: its retained paint was copied. */
+    size_t reused_pages;  /* Output. */
+    size_t pending_pages; /* Output: pages pending (PUBLISHING "Pending pages"), reused or blank. */
+    bool *reused;         /* Optional output, one per page: its retained paint was copied. */
     /* With reused: a reused page's paint and key are left out instead of copied, so its span
      * is empty and its key ends where the previous page's does; the retained bytes stand for
      * them, and the caller places them. */
@@ -429,6 +432,12 @@ typedef struct litryn_text_svg_paging
      * the outline definitions, in first-use order over the publication's graphics, and placed by a
      * <use> of it; the vector receives those elements. NULL: each placement embeds its file. */
     litryn_vector *image_units;
+    /* Optional, with image_units: the pictures the last paint defined (each unit's image), its
+     * pixels borrowed for the call. With a pending page (PUBLISHING "Pending pages"), each one no
+     * graphic places is defined after them all the same, since a pending page's kept paint may
+     * place it; a pending page never paints less than it last did. */
+    const litryn_text_svg_image *retained_images;
+    size_t retained_image_count;
 } litryn_text_svg_paging;
 
 /* A page's output beyond its trim in layout units, each top, right, bottom, left (LANGUAGE

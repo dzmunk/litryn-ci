@@ -36,6 +36,7 @@ import {
     armUsableFrame,
     visualPartition,
     validateFrameEndpoints,
+    visualSummary,
 } from './editor_responsiveness_observation.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -54,6 +55,9 @@ const [
     order = 'source-first',
     coldRequirement = '',
     extraList = '',
+    // Untimed samples before the measured ones: each runs and is checked as a measured one, and
+    // writes nothing.
+    warmupCount = '0',
 ] = process.argv.slice(2);
 assert(['native', 'wasm'].includes(route));
 assert(['', 'parity'].includes(parity));
@@ -109,7 +113,9 @@ const editorial = caseName === 'field-notes',
     numbered = numberedCount > 0;
 const numberedAt = `Paragraph ${Math.floor(numberedCount / 2)}. `;
 const live = editorial || simpleLive || mixedTypography || frozenFlow || numbered;
-assert(['source-first', 'visual-first', 'layout-controls'].includes(order));
+assert(['source-first', 'visual-first', 'visual-only', 'layout-controls'].includes(order));
+const warmups = Number(warmupCount);
+assert(Number.isSafeInteger(warmups) && warmups >= 0);
 const samples = Number(count),
     editorialSource = editorial
         ? await fs.readFile('examples/field-notes.litryn', 'utf8')
@@ -280,8 +286,10 @@ try {
                 await fs.readFile(path.join(coldOptions.assets, 'manifest.json'), 'utf8'),
             ),
         },
+        // Reflow is observed where it is checked: the editorial samples (unrelated stories keep
+        // their text and cells) and the layout controls.
         reflowScope:
-            'warm pre/post editable-cell geometry and relative line order; zero-cell stories and nontext paint need independent canonical facts',
+            'editorial samples and layout controls: warm pre/post editable-cell geometry and relative line order; zero-cell stories and nontext paint need independent canonical facts',
         cpuUsMeaning:
             route === 'native'
                 ? 'process CPU microseconds'
@@ -305,20 +313,43 @@ try {
         // The browser engine answers state after the request ahead of it: opening a 100-page
         // story in Firefox's Wasm engine outlasts one script evaluation's deadline, so the page
         // gives up on a wait after ten seconds and asks again.
-        const state = async () => {
+        // Each sample's time in the journey's own reads and checks around its keystroke, by kind
+        // (ms): what a lane spends besides typing.
+        let checks = {};
+        const timed =
+            (name, f) =>
+            async (...args) => {
+                const t0 = performance.now();
+                try {
+                    return await f(...args);
+                } finally {
+                    checks[name] = (checks[name] ?? 0) + performance.now() - t0;
+                }
+            };
+        // The whole state, or with `light` only its identities, cursor and preview: on the browser
+        // engine's route the state crosses the driver, and its source and projection are over a
+        // megabyte on a 100-page story.
+        const readState = async (light) => {
             if (route === 'native') return app.snapshot();
+            const pick = light
+                ? '.then((s)=>({document:s.document,revision:s.revision,cursor:s.cursor,preview:s.preview,artifact:s.artifact&&{publication:s.artifact.publication,generation:s.artifact.generation}}))'
+                : '';
             for (const end = performance.now() + 600000; ; ) {
                 const s = await b.evaluate(
-                    '(async()=>await Promise.race([fetch("state").then((r)=>r.json()),new Promise((r)=>setTimeout(()=>r(null),10000))]))()',
+                    `(async()=>await Promise.race([fetch("state").then((r)=>r.json())${pick},new Promise((r)=>setTimeout(()=>r(null),10000))]))()`,
                 );
                 if (s) return s;
                 if (performance.now() > end) throw Error('Browser engine state unavailable');
             }
         };
+        const state = timed('state', () => readState(false)),
+            lightState = timed('lightState', () => readState(true));
         // Observing and the reflow check read the frame's whole packet: on a 100-page story in
         // Firefox's Wasm route that outlasts one evaluation's usual deadline.
-        const observation = async () =>
-            (lastObservation = await b.evaluate(`(${observe.toString()})()`, 120000));
+        const observation = timed(
+            'observation',
+            async () => (lastObservation = await b.evaluate(`(${observe.toString()})()`, 120000)),
+        );
         const point = async (selector) => {
             await b.wait(() =>
                 b.evaluate(
@@ -347,8 +378,10 @@ try {
                 await b.click(p.x, p.y);
             }
         };
-        const ready = async () => {
+        // The whole state and the frame's observation are read only once the preview is current.
+        const ready = timed('ready', async () => {
             await b.wait(async () => {
+                if ((await lightState()).preview !== 'current') return false;
                 const s = await state();
                 return (
                     s.preview === 'current' &&
@@ -356,7 +389,7 @@ try {
                         .publication
                 );
             });
-        };
+        });
         if (breakdown && route === 'wasm') {
             // Observe startup too, including the real fresh-tab navigation, without
             // modifying the production receiver or storing observations in the app.
@@ -446,7 +479,7 @@ try {
             `(()=>{const original=window.fetch.bind(window);let requests=[],armed=false;window.measurement={events:[],get requests(){return requests;},set requests(v){requests=v;if(armed)window.litrynExchangeObservations=v;},get armed(){return armed;},set armed(v){armed=v;window.litrynExchangeObservations=v?requests:undefined;}};window.fetch=async(...args)=>{const m=window.measurement,route=String(args[0]),body=args[1]?.body&&['command','render'].includes(route)?JSON.parse(args[1].body):null,start=performance.now();if(body?.writer&&body?.page)m.owner={writer:body.writer,page:body.page};const r=await original(...args);if(!body&&m.armed&&m.secondary&&args[1]?.method==='POST'){if(m.secondary.length<256)m.secondary.push({route,start,end:performance.now(),status:r.status});else m.secondaryDropped=(m.secondaryDropped||0)+1;}return r;};const record=e=>{const m=window.measurement;if(m.armed){if(m.events.length>=(m.maximum||128)*2){m.droppedEvents=(m.droppedEvents||0)+1;return;}const row={type:e.type,trusted:e.isTrusted,at:performance.now(),inputType:e.inputType,data:e.data,key:e.key,target:e.target?.getAttribute?.('aria-label')||e.target?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent};m.events.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}};for(const d of [document,document.querySelector(${jsHook('preview.frame')}).contentDocument])for(const event of ['beforeinput','input','keydown','paste','focusin','focusout','pointerdown','pointermove','pointerup'])d.addEventListener(event,record,true);})()`,
         );
 
-        const position = async (paragraph, native) => {
+        const position = timed('position', async (paragraph, native) => {
             await openSourcePane(b);
             await click('.cm-content');
             if (live) {
@@ -483,6 +516,7 @@ try {
             if (native) {
                 await click(hook('selection.reveal-document'));
                 await b.wait(async () => {
+                    if ((await lightState()).preview !== 'current') return false;
                     const s = await state();
                     return endpoints(await observation(), {
                         ...stateFields(s),
@@ -490,19 +524,19 @@ try {
                     }).usable;
                 });
             }
-        };
+        });
         const undoTo = async (before, maximum = 16) => {
             let s = await state();
             for (let i = 0; s.cursor > before.cursor && i < maximum; i++) {
                 await click(hook('edit.undo'));
-                await b.wait(async () => (await state()).cursor === s.cursor - 1);
+                await b.wait(async () => (await lightState()).cursor === s.cursor - 1);
                 await ready();
                 s = await state();
             }
             assert.equal(s.cursor, before.cursor);
             assert.equal(s.source, before.source);
         };
-        const marker = async () => {
+        const marker = timed('marker', async () => {
             const before = await state();
             // Source measurements explicitly reveal before this point; visual edits
             // must already have a current caret. Never replace it with guessed geometry.
@@ -511,29 +545,20 @@ try {
             await b.key('ArrowLeft');
             await b.key('ArrowRight');
             await b.type('Q');
-            await b.wait(async () => (await state()).revision !== before.revision);
+            await b.wait(async () => (await lightState()).revision !== before.revision);
             await ready();
             const after = await state();
             assert.equal(after.cursor, before.cursor + 1);
             assert.equal(after.projection.length, before.projection.length + 1);
             assert.equal(after.projection.replace('Q', ''), before.projection);
             await undoTo(before);
-        };
-        const reflow = async () => {
-            const rows = await b.evaluate(
-                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,snapshot=await ${snapshotExpression('w')};return (${nativeReflow.toString()})(snapshot,w.litrynFlatPacket(snapshot.native));})()`,
+        });
+        const reflow = timed('reflow', () =>
+            b.evaluate(
+                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,snapshot=await ${snapshotExpression('w')};return await (${nativeReflow.toString()})(snapshot,w.litrynFlatPacket(snapshot.native));})()`,
                 120000,
-            );
-            return rows.map((s) => ({
-                ...s,
-                text: createHash('sha256').update(s.text).digest('hex'),
-                lines: s.lines.map((l) => ({
-                    box: l.box,
-                    cells: l.cells.length,
-                    hash: createHash('sha256').update(JSON.stringify(l.cells)).digest('hex'),
-                })),
-            }));
-        };
+            ),
+        );
         const coldParity = async (after) => {
             if (!coldOptions) return null;
             const current = await b.evaluate(
@@ -585,13 +610,16 @@ try {
                 engine.close();
             }
         };
-        let profiling = false;
+        let profiling = false,
+            warming = false;
+        const visualSamples = [];
         const run = async (operation, sample, paragraph = Math.floor(row.paragraphs / 2)) => {
             stage = `${operation}:${sample}`;
+            checks = {};
             const sourceMode = operation === 'source' || operation === 'mixed-source';
             await position(paragraph, !sourceMode);
             const before = await state(),
-                beforeReflow = live ? await reflow() : null,
+                beforeReflow = editorial ? await reflow() : null,
                 beforeObservation = await observation(),
                 liveBurst = operation === 'live-burst';
             // Opt-in placement-changing visual edit: Enter at the paragraph start
@@ -625,7 +653,7 @@ try {
             // Opt-in Chrome CPU profile and trace of one visual keystroke through its usable
             // caret, begun before its start: LITRYN_MEASURE_CPU_PROFILE and LITRYN_MEASURE_TRACE
             // name output directories. The trace marks the start (`litryn-journey-start`).
-            const observed = operation === 'visual' && !b.firefox && !liveBurst;
+            const observed = operation === 'visual' && !b.firefox && !liveBurst && !warming;
             profiling = !!process.env.LITRYN_MEASURE_CPU_PROFILE && observed;
             const tracing = !!process.env.LITRYN_MEASURE_TRACE && observed;
             if (profiling) {
@@ -757,9 +785,19 @@ try {
                 await click(hook('selection.reveal-document'));
                 // The reveal's usable time is its first usable observation; the sample then
                 // waits for follow-up queries to drain, as its endpoints require.
+                // Completion may publish the revision's pending pages meanwhile (PUBLISHING
+                // "Pending pages"): the reveal stands in the revision's current publication.
                 let revealUsable;
                 await b.wait(async () => {
                     final = await observation();
+                    if (final.revision === expected.revision)
+                        expected = {
+                            ...expected,
+                            artifact: {
+                                publication: final.timing.frame?.publication,
+                                generation: final.timing.frame?.generation,
+                            },
+                        };
                     const e = endpoints(final, expected);
                     if (e.usable) revealUsable ??= final.at;
                     return e.usable && e.drained;
@@ -903,7 +941,7 @@ try {
             // Explicit byte-parity control, after endpoint clocks and before the marker.
             // This extra artifact request is not part of telemetry or primary sampling.
             let artifactHash;
-            if (parity && sample === 0) {
+            if (parity && sample === 0 && !warming) {
                 const bytes = await b.evaluate(`(async()=>{
           const r=await fetch('artifact/'+${JSON.stringify(after.document)}+'/'+${JSON.stringify(after.artifact.generation)}+'/update.bin');
           if(!r.ok)throw Error('Parity artifact unavailable');
@@ -915,7 +953,7 @@ try {
                 artifactHash = createHash('sha256').update(payload).digest('hex');
                 await fs.writeFile(output + '.' + operation + '.bin', payload, { flag: 'wx' });
             }
-            const afterReflow = live ? await reflow() : null;
+            const afterReflow = editorial ? await reflow() : null;
             if (editorial) {
                 assert.equal(afterReflow.length, beforeReflow.length);
                 for (const original of beforeReflow) {
@@ -963,6 +1001,7 @@ try {
                 operation,
                 sample,
                 paragraph,
+                checks,
                 unit: 'ms',
                 clock: 'top-window-performance',
                 start,
@@ -1001,7 +1040,10 @@ try {
             };
             validateSamples([result]);
             if (frameEndpoints) validateFrameEndpoints(result, frameRecord.settled);
-            await write(result);
+            if (!warming) {
+                await write(result);
+                if (operation === 'visual') visualSamples.push(result);
+            }
             await undoTo(before, liveBurst ? 81 : 16);
             assert.equal((await state()).source, Buffer.from(row.source).toString('base64'));
         };
@@ -1021,7 +1063,7 @@ try {
                     await b.key('ArrowRight');
                 }
                 await b.type('u');
-                await b.wait(async () => (await state()).cursor === previous.cursor + 1);
+                await b.wait(async () => (await lightState()).cursor === previous.cursor + 1);
                 await b.wait(async () => {
                     const s = await state();
                     return (
@@ -1099,15 +1141,27 @@ try {
             });
         };
         if (live && order !== 'layout-controls') {
-            for (let i = 0; i < samples; i++)
-                for (const operation of order === 'source-first'
+            const operations =
+                order === 'source-first'
                     ? ['source', 'visual']
-                    : ['visual', 'source'])
+                    : order === 'visual-first'
+                      ? ['visual', 'source']
+                      : ['visual'];
+            for (let i = -warmups; i < samples; i++) {
+                warming = i < 0;
+                for (const operation of operations)
                     await run(
                         operation,
-                        i,
-                        editorial ? [0, 8, 15][i % 3] : mixedTypography ? [0, 1, 3][i % 3] : 0,
+                        Math.max(i, 0),
+                        editorial
+                            ? [0, 8, 15][(i + 3 * warmups) % 3]
+                            : mixedTypography
+                              ? [0, 1, 3][(i + 3 * warmups) % 3]
+                              : 0,
                     );
+            }
+            warming = false;
+            if (frameEndpoints) await write(visualSummary(visualSamples));
             if (editorial && (!frameEndpoints || extras.includes('live-burst'))) {
                 // Clipboard acquisition is an explicit trusted setup gesture before timing.
                 await b.evaluate(

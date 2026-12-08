@@ -294,19 +294,16 @@ capture; a placement-changing edit repaints and reparses only the pages it chang
 pages install lazily, only under a separately designed authority rule. What
 [PUBLISHING](PUBLISHING.md#proportionate-updates) states as built stays; not built:
 
-- *Visible pages first.* A partial generation of a revision whose pages up to the edited one (and
-  the next paragraph a keep may pull back) are exact and every later page pending, showing the
-  previous paint, marked, with no hit regions or edit targets; the completing generation follows in
-  batches when no command is queued. A command names its generation; edit targets are admitted only
-  on its exact pages, a press on a pending page waits, and outputs, preflight and layout facts take
-  complete generations only. A page is exact only when nothing on it reads a later page
-  ([Dependency categories](PUBLISHING.md#dependency-categories)); a generated read-only field alone
-  may be pending on an exact page.
-- *Page states and marks.* Directory unit kind 4, one per publication: per page a state word (bit 0
-  exact, bit 1 pending generated fields, other bits refusing) and its mark unit's digest, a generation
-  naming its revision's base generation; kind 5, one per page with marks: each problem's code,
-  severity, page-relative box and source range relative to the page. Marks grant no authority;
-  `LITRYN_PUBLICATION_UPDATE=full` stays the all-exact control.
+- *An edit as a range of paragraphs* is taken where the range keeps its lines
+  ([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)); with exact pages the composer, the line
+  proof, display and geometry, page semantics and the sections take it up to the last exact page,
+  so a range that moves later lines leaves the later pages pending.
+- *Visible pages first* stops a publication at the viewport's, the edit's and the caret's page and
+  completes the rest when the session is quiet ([PUBLISHING](PUBLISHING.md#pending-pages)). Not
+  built: composition stopped with the display rather than kept whole; a completion batch given up
+  for input rather than finished before it.
+- *Mark units.* Kind 5, one per page with marks: each problem's code, severity, page-relative box
+  and source range relative to the page. Marks grant no authority.
 - *Remaining whole-story stages.* Shared text and per-paragraph lists in place of story-wide arrays;
   prefix sums in the line-flow engine; the graph kept across prepares; per-page scene and
   serialization comparison across several stories; the SVG writer and packet units made per page

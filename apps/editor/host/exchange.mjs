@@ -97,6 +97,7 @@ export async function answerExchange({
         rendered = await session.post('render', {
             writer: body.writer,
             page: body.page,
+            viewport: body.viewport,
             document: reply.document,
             revision: reply.revision,
             sections: asked.sections,
