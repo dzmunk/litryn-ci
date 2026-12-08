@@ -29,6 +29,7 @@ typedef struct litryn_margin_protrusion_geometry
 typedef struct litryn_margin_protrusion_policy_request
 {
     size_t paragraph;
+    size_t line_in_paragraph; /* The edge's line's number in its paragraph, its first 0. */
     const litryn_linebreak_result *linebreak;
     const unsigned char *display_utf8;
     size_t display_length;

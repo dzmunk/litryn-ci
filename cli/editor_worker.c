@@ -1792,7 +1792,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * and 7 the top edge's, 8 and 9 the bottom edge's), list option (0 marker, 1
              * marker-gap, 2 numbering, 3 label-style), numbered element's option (0 numbering, 1
              * start, 2 style, 3 label-style) or kind's (0 numbering, 1 reset-at, 2 mark-style, 3
-             * label-style); the 40-byte tail of a
+             * label-style, 4 a caption's label-separator); the 40-byte tail of a
              * style's property (op 35) or paragraph field (op 34); a new style's name, or the first
              * line's style set; then a property's text, a box option's value or an
              * option's spelling, none to remove it. */
@@ -1842,8 +1842,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             else if (!united || target[7] > SIZE_MAX || target[8] > SIZE_MAX ||
                      target[9] > SIZE_MAX || action > 4 ||
                      (action ? what != 0 : what < 1 || what > 7) || (what < 3 && option) ||
-                     (what == 7 && (option || !text)) || option > (what == 3 ? 9 : 3) || !zero ||
-                     (what == 2 && text) || (what == 0 && text) || inherit > 1 ||
+                     (what == 7 && (option || !text)) ||
+                     option > (what == 3   ? 9
+                               : what == 6 ? 4
+                                           : 3) ||
+                     !zero || (what == 2 && text) || (what == 0 && text) || inherit > 1 ||
                      (what == 1 && field >= LITRYN_PRESENTATION_PROPERTY_COUNT) ||
                      (what == 2 && (field >= LITRYN_PUBLISHING_PARAGRAPH_FIELDS ||
                                     third > UINT32_MAX || denominator == 0)) ||
@@ -2030,7 +2033,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     ((field == LITRYN_PUBLISHING_FIRST_INDENT ||
                       field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
                       field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED ||
-                      field == LITRYN_PUBLISHING_KEEP_TOGETHER) &&
+                      field == LITRYN_PUBLISHING_KEEP_TOGETHER ||
+                      field == LITRYN_PUBLISHING_INDENT_AFTER) &&
                      choice > 1) ||
                     (field == LITRYN_PUBLISHING_BREAK_BEFORE && choice > 5) ||
                     ((inherit || (field >= LITRYN_PUBLISHING_PARAGRAPH_LENGTHS && !indent)) &&

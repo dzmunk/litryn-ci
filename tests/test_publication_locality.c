@@ -4778,6 +4778,98 @@ static bool anchored_wraps(void)
     return true;
 }
 
+/* The paragraph composed with the complete search, the optimizer's reference oracle, from the
+ * same bytes cold: equal to the session's facts. */
+static bool equals_reference_search(litryn_editor_session *s, const litryn_live_report *warm_report)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
+    test_allocator_state memory = {.tracking = session_tracking[2],
+                                   .tracking_capacity = sizeof(session_tracking[2]) /
+                                                        sizeof(session_tracking[2][0])};
+    litryn_live_native_policy native = session_native;
+    native.reference_search = true;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 7, &policy,
+                                                  (const char *)bytes, length, NULL, 0, NULL,
+                                                  &cold) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_vector warm = {0}, expected = {0};
+    CHECK(litryn_editor_session_facts(s, warm_report->revision, warm_report->publication,
+                                      16 * 1024 * 1024, &warm) == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, 16 * 1024 * 1024,
+                                      &expected) == LITRYN_OK);
+    CHECK(warm.length == expected.length && !memcmp(warm.data, expected.data, expected.length));
+    litryn_vector_destroy(&warm);
+    litryn_vector_destroy(&expected);
+    litryn_editor_session_destroy(cold);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+/* What precedes a paragraph is in its plan's key (LANGUAGE §4 "Indents"): the first paragraph
+ * after a heading takes no first indent, so writing the heading's `indent-after`, a `for:
+ * \heading` style setting it, and deleting the heading each compose the paragraph after it alone
+ * (one per heading), every other plan reused, and taking either back composes none; each
+ * publication equal to cold, to verify's, to one without plan reuse and to the complete
+ * search's. */
+static bool indent_after_recomposes_next(void)
+{
+    char text[8192];
+    size_t n = (size_t)snprintf(
+        text, sizeof(text),
+        "\\document(first-indent: 1.5em)\n\\paginate(a,width:3in,height:9in,margin:0.25in){");
+    for (size_t k = 0; k < 8; ++k)
+    {
+        n +=
+            (size_t)snprintf(text + n, sizeof(text) - n,
+                             "%sParagraph %zu has words enough to wrap across a line or two of its "
+                             "column.\n\n",
+                             k == 3   ? "\\heading{Middle}\n\n"
+                             : k == 6 ? "\\heading{Late}\n\n"
+                                      : "",
+                             k);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
+    CHECK(n < sizeof(text));
+    session t[3];
+    CHECK(open_three(t, text, n));
+
+    /* Paragraphs the reusing session composes: taking an edit back finds the plans it had. */
+    static const struct
+    {
+        const char *from, *to;
+        size_t composed;
+    } edits[] = {{"\\heading{Middle}", "\\heading(indent-after: true){Middle}", 1},
+                 {"\\heading(indent-after: true){Middle}", "\\heading{Middle}", 0},
+                 {"\\document(first-indent: 1.5em)",
+                  "\\document(first-indent: 1.5em)\n\\style(for: \\heading, indent-after: true)",
+                  2},
+                 {"\n\\style(for: \\heading, indent-after: true)", "", 0},
+                 {"\\heading{Middle}\n\n", "", 1}};
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, "indent after"));
+        size_t plans[2] = {0};
+        CHECK(reuse_tuple(t[0].s, "planReuse", plans, 2) == 2);
+        if (plans[1] != edits[e].composed)
+            fprintf(stderr, "indent after \"%s\": %zu plans found, %zu composed, not %zu\n",
+                    edits[e].from, plans[0], plans[1], edits[e].composed);
+        CHECK(plans[1] == edits[e].composed && plans[0] >= 6);
+        CHECK(equals_reference_search(t[0].s, &t[0].report));
+    }
+    CHECK(close_three(t));
+    puts("PASS indent-after: a heading's, its style's and the heading itself each recompose the "
+         "paragraph after it alone, equal to cold, verify, no plan reuse and the complete search");
+    return true;
+}
+
 /* Two sessions of `text` for pending pages (PUBLISHING "Pending pages"): t[0] always whole, the
  * reference; t[1] verifying, asked to stop, its first publication at `exact` pages. */
 static bool open_stopping(session t[2], const char *text, size_t n, size_t exact)
@@ -5245,7 +5337,8 @@ int main(int argc, char **argv)
                     grid_follows_edits() && tabs_follow_direction() &&
                     repeated_rows_follow_edits() && repeated_rows_never_fit() &&
                     footnotes_follow_edits() && footnoted_pages_follow_edits() &&
-                    drop_caps_follow_direction() && anchored_wraps()
+                    drop_caps_follow_direction() && anchored_wraps() &&
+                    indent_after_recomposes_next()
                 ? 0
                 : 1;
     litryn_font_opentype_destroy(session_native.fonts);
