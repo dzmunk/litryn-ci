@@ -10,7 +10,6 @@ import { contextMenu, menuButton } from '../kit/menu';
 import { numberField } from '../kit/number_field';
 import { panelSection } from '../kit/section';
 import { selectField } from '../kit/select_field';
-import { sliderNumber } from '../kit/slider_number';
 import { type UiContext, runCommand } from '../shell/context';
 import {
     type CompositionFacts,
@@ -171,10 +170,6 @@ function createFields(
     return { bound, add, choice, align, language, hyphenate };
 }
 
-/** The hyphen penalty's slider: a low penalty spaces better, a high one hyphenates less (100 is
- * justified text's default, 5 ragged text's; TEXT_COMPOSITION "Scoring"). */
-export const HYPHEN_PENALTY_ENDS = { max: 1000, low: 'Better spacing', high: 'Fewer hyphens' };
-
 /** The word, letter and glyph ranges, the optical edges and the line-breaking penalties. */
 function createRanges(fields: ReturnType<typeof createFields>) {
     const { add, choice } = fields;
@@ -195,11 +190,10 @@ function createRanges(fields: ReturnType<typeof createFields>) {
         numberField({ label: 'Line penalty', step: 10, test: 'typography.line-penalty', onCommit }),
     );
     const hyphenPenalty = add('scoring.auto-hyphen-penalty', (onCommit) =>
-        sliderNumber({
+        numberField({
             label: 'Hyphen penalty',
             step: 10,
             test: 'typography.auto-hyphen-penalty',
-            ...HYPHEN_PENALTY_ENDS,
             onCommit,
         }),
     );

@@ -545,6 +545,14 @@ try {
         await click(hook('menu.inline-artwork'));
         await until(example.slice(0, word) + '\\buoy{}' + example.slice(word));
         assert.equal((await state()).cursor, inserted + 1, 'one history step');
+        for (let i = 0; i < 40; i++) {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview,pages=[...f.contentDocument.querySelectorAll('svg.page')].map((g,i)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length+(g.closest('[data-pending]')||g.dataset.pending!==undefined?'P':'')),act=document.activeElement;return JSON.stringify({t:performance.now()|0,rev:s.revision,pub:s.artifact?.publication,preview:s.preview,steps:s.steps,cursor:s.cursor,ppub:p?.identity?.publication,prev:p?.identity?.revision,pending:p?.pendingPages?.(),held:!!window.litrynCompletionHeld,active:act?.tagName+'.'+(act?.className||'').toString().slice(0,40),pages});})()`,
+            );
+            console.log('DIAG ' + d);
+            if ((await sand()) > sanded) break;
+            await new Promise((r) => setTimeout(r, 250));
+        }
         await b.wait(async () => (await sand()) > sanded);
         await click(hook('edit.undo'));
         await until(example);

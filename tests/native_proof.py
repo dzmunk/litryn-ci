@@ -48,13 +48,8 @@ def objects(data):
         if b"\nstream\n" not in record:
             continue
         header, body = record.split(b"\nstream\n", 1)
-        # A font program's length is written direct, every other stream's indirect.
-        indirect = re.search(rb"/Length ([0-9]+) 0 R", header)
-        length = (
-            int(result[int(indirect[1])])
-            if indirect
-            else int(re.search(rb"/Length ([0-9]+)", header)[1])
-        )
+        length_id = int(re.search(rb"/Length ([0-9]+) 0 R", header)[1])
+        length = int(result[length_id])
         assert body[length:] == b"\nendstream", (key, length, len(body))
     return result
 
@@ -269,98 +264,14 @@ def bounds(drawing):
 
 
 def painted_only(content):
-    """The stream without its text objects (each in its own saved state, its overprinting state
-    and a gradient's shade with it), compared on their own (text_matrices), and marked content."""
+    """The stream without what draws nothing: the text layer, its scopes, and marked content."""
     content = re.sub(
-        r"q\n(?:/ov[fs]? gs\n)?BT\n.*?ET\n(?:/tg[0-9]+ sh\n)?Q\n", "", content, flags=re.S
+        r"(?:/[A-Za-z0-9]+ <<[^>]*>> BDC\n)?BT\n.*?ET\n(?:EMC\n)?", "", content, flags=re.S
     )
     content = re.sub(r"^/[A-Za-z0-9]+ (?:<<[^>]*>> BDC|BMC)\n", "", content, flags=re.M)
     content = re.sub(r"^EMC\n", "", content, flags=re.M)
-    # A scope only text was shown in holds nothing now, and paint keeps no empty scope.
+    # A scope that only the text layer opened holds nothing now, and paint keeps no empty scope.
     return re.sub(r"q\n(?:(?:" + NUMBER + r" ){6}cm\n)?Q\n(?=Q\n$)", "", content)
-
-
-def shown_fonts(entries, resources):
-    """Each font resource (OUTPUT "PDF fonts"): a Type 0 font over Identity-H with a ToUnicode
-    map, whose descendant's /W gives each code's width in thousandths, and its program's units
-    per em (a TrueType program's head; a CFF one's 1000)."""
-    fonts = {}
-    for name, object_id in re.findall(r"/F([0-9]+) ([0-9]+) 0 R", resources):
-        record = entries[int(object_id)].decode("latin1")
-        assert record.startswith("<< /Type /Font /Subtype /Type0 /BaseFont /")
-        assert "/Encoding /Identity-H " in record and "/ToUnicode " in record
-        descendant = entries[int(re.search(r"/DescendantFonts \[([0-9]+) 0 R", record)[1])]
-        descendant = descendant.decode("latin1")
-        widths = {}
-        for first, run in re.findall(r"([0-9]+) \[([^]]*)\]", descendant.split("/W [", 1)[1]):
-            for k, width in enumerate(run.split()):
-                widths[int(first) + k] = Fraction(width)
-        descriptor = entries[int(re.search(r"/FontDescriptor ([0-9]+) 0 R", descendant)[1])]
-        program = re.search(rb"/FontFile([23]) ([0-9]+) 0 R", descriptor)
-        upem = 1000
-        if program[1] == b"2":
-            data = stream(entries[int(program[2])])
-            tables = int.from_bytes(data[4:6], "big")
-            for k in range(tables):
-                entry = data[12 + 16 * k : 28 + 16 * k]
-                if entry[:4] == b"head":
-                    at = int.from_bytes(entry[8:12], "big")
-                    upem = int.from_bytes(data[at + 18 : at + 20], "big")
-        fonts[name] = (widths, upem)
-    return fonts
-
-
-def text_matrices(content, fonts):
-    """Each shown glyph's matrix from design units to the page, as a reader shows it (ISO 32000-1
-    9.4.4): its text matrix, size, horizontal scale and rise, and the widths before it in its
-    TJ array, in the SVG's form matrix(s h a, s h b, s c, s d, x, y)."""
-    matrices = []
-    font, size, scale, rise, pen, tm = None, Fraction(0), Fraction(100), Fraction(0), 0, None
-    for match in re.finditer(
-        r"/F([0-9]+) ("
-        + NUMBER
-        + r") Tf|((?:"
-        + NUMBER
-        + r" ){6})Tm|("
-        + NUMBER
-        + r") Tz|("
-        + NUMBER
-        + r") Ts|\[([^]]*)\]TJ|^(Q)$",
-        content,
-        flags=re.M,
-    ):
-        if match[1]:
-            font, size = fonts[match[1]], Fraction(match[2])
-        elif match[3]:
-            tm, pen, rise = [Fraction(v) for v in match[3].split()], 0, Fraction(0)
-        elif match[4]:
-            scale = Fraction(match[4])
-        elif match[5]:
-            rise = Fraction(match[5])
-        elif match[7]:
-            scale, rise = Fraction(100), Fraction(0)
-        else:
-            for number, codes in re.findall(r"(" + NUMBER + r")|<([0-9A-F]*)>", match[6]):
-                h = scale / 100
-                if number:
-                    pen -= Fraction(number) / 1000 * size * h
-                    continue
-                widths, upem = font
-                for k in range(0, len(codes), 4):
-                    s = size / upem
-                    a, b, c, d, e, f = tm
-                    matrices.append(
-                        (
-                            s * h * a,
-                            s * h * b,
-                            s * c,
-                            s * d,
-                            e + pen * a + rise * c,
-                            f + pen * b + rise * d,
-                        )
-                    )
-                    pen += widths[int(codes[k : k + 4], 16)] / 1000 * size * h
-    return matrices
 
 
 def compare_paint(content, paper, graphic_index, spots):
@@ -382,18 +293,42 @@ def compare_paint(content, paper, graphic_index, spots):
         "k",
     ]
     clips = {}
-    # Text is compared on its own (text_matrices); what overprints among it is its built-in black.
-    text_overprints = False
+    # Text in the built-in black overprints: a run of such glyphs in one line shares one
+    # overprinting state, closed before anything else paints.
+    text = {"line": None, "overprinting": False}
+
+    def close_text():
+        nonlocal expected
+        if text["overprinting"]:
+            expected += ["Q"]
+        text["overprinting"] = False
+        text["line"] = None
 
     def walk(nodes):
-        nonlocal expected, graphic_index, text_overprints
+        nonlocal expected, graphic_index
         for node in nodes:
             tag = node.tag.split("}")[-1]
             if tag == "rect" and node.attrib.get("class") == "paper":
                 continue
+            if tag != "use":
+                close_text()
             if tag == "use":
+                line = node.attrib["data-draw"].split()[1]
+                if line != text["line"]:
+                    close_text()
+                    text["line"] = line
                 ink = node.attrib.get("data-ink")
-                text_overprints |= node.attrib.get("fill") is None or (ink or "").endswith(" black")
+                fill = node.attrib.get("fill")
+                overprint = fill is None or (ink or "").endswith(" black")
+                if overprint != text["overprinting"]:
+                    expected += ["q", "/ov", "gs"] if overprint else ["Q"]
+                    text["overprinting"] = overprint
+                expected += (
+                    ["q"]
+                    + (ink_ops(ink, fill[1:], False, spots) if fill else [])
+                    + paint_tokens(node.attrib["transform"][7:-1])
+                    + ["cm", "/" + node.attrib["href"][1:], "Do", "Q"]
+                )
             elif tag == "svg" and "data-image" in node.attrib:
                 image = node.find("{http://www.w3.org/2000/svg}image")
                 box = [Fraction(node.attrib[k]) for k in ["x", "y", "width", "height"]]
@@ -543,6 +478,7 @@ def compare_paint(content, paper, graphic_index, spots):
                 raise AssertionError(("unexpected native paint element", tag))
 
     walk(paper)
+    close_text()
     expected += ["Q"]
     actual = paint_tokens(painted_only(content))
     for i, (got, want) in enumerate(zip(actual, expected)):
@@ -555,7 +491,7 @@ def compare_paint(content, paper, graphic_index, spots):
         else:
             assert got == want, ("paint order/op", i, got, want)
     assert len(actual) == len(expected), ("paint instruction count", len(actual), len(expected))
-    return graphic_index, "/ov" in expected or text_overprints
+    return graphic_index, "/ov" in expected
 
 
 # The rounded rectangles each scene draws (LANGUAGE §5), as its source writes them: a box in
@@ -971,14 +907,12 @@ CANONICAL = re.compile(rb"-?(?:0|[1-9][0-9]*(?:\.[0-9]*[1-9])?|\.[0-9]*[1-9])")
 
 def numbers_shortest(entries):
     """Every number in every object's dictionary and every text stream, read back: written
-    shortest. Image samples, ICC profiles and font programs are bytes, not text."""
+    shortest. Image samples and ICC profiles are bytes, not text."""
     count = 0
     for record in entries.values():
         header = record.split(b"\nstream\n", 1)[0]
         texts = [header]
-        if b"\nstream\n" in record and not re.search(
-            rb"/Subtype /Image |/N [134] |/Length1 |/CIDFontType0C", header
-        ):
+        if b"\nstream\n" in record and not re.search(rb"/Subtype /Image |/N [134] ", header):
             texts.append(stream(record))
         for text in texts:
             text = re.sub(rb"<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\)", b" ", text)
@@ -998,10 +932,17 @@ def verify(prefix, label):
     outline_ids = list(definitions)
     resources = entries[3].decode("ascii")
     spots = ink_spaces(resources)
-    # Glyphs are shown in fonts, never drawn as forms.
-    assert not re.search(r"/g[0-9]+ [0-9]+ 0 R", resources)
-    fonts = shown_fonts(entries, resources)
-    assert len(fonts) > 0
+    forms = dict(re.findall(r"/g([0-9]+) ([0-9]+) 0 R", resources))
+    assert len(forms) == len(definitions) and len(forms) > 0
+    curve_count = 0
+    for name, object_id in forms.items():
+        actual = paths(stream(entries[int(object_id)]).decode("ascii"), False)
+        expected = paths(definitions[outline_ids[int(name)]], True)
+        assert len(actual) == len(expected)
+        for (op, coordinates), (wanted, values) in zip(actual, expected):
+            assert op == wanted and len(coordinates) == len(values)
+            assert all(abs(a - b) <= Fraction(1, 1000000000) for a, b in zip(coordinates, values))
+            curve_count += op == "C"
     pages = [record for record in entries.values() if record.startswith(b"<< /Type /Page ")]
     sections = root.findall("section")
     assert len(pages) == len(sections) == (2 if label == "text" else 1)
@@ -1049,20 +990,15 @@ def verify(prefix, label):
             use.attrib["href"] = ordinal[use.attrib["href"]]
         graphic_index, overprinted = compare_paint(content, paper, graphic_index, spots)
         overprints = overprints or overprinted
-        # Every glyph the SVG uses, where the PDF shows one, to a millionth of an inch: compared in
-        # place order, as reading order may show a line's glyphs in another.
-        uses = [
-            tuple(Fraction(v) for v in re.findall(NUMBER, use.attrib["transform"]))
-            for use in paper.iter("{http://www.w3.org/2000/svg}use")
-        ]
-        shown = text_matrices(content, fonts)
-        assert len(shown) == len(uses), (len(shown), len(uses))
-
-        def place(m):
-            return (round(m[5], 5), round(m[4], 5), round(m[0], 5))
-
-        for got, want in zip(sorted(shown, key=place), sorted(uses, key=place)):
-            assert all(abs(a - b) <= Fraction(1, 1000000) for a, b in zip(got, want)), (got, want)
+        uses = list(paper.iter("{http://www.w3.org/2000/svg}use"))
+        draws = re.findall(
+            r"q (?:[^\n]* (?:rg|g|k|scn)\n)?((?:" + NUMBER + r" ){6})cm /g([0-9]+) Do Q", content
+        )
+        assert len(draws) == len(uses)
+        for (matrix, name), use in zip(draws, uses):
+            assert use.attrib["href"] == "#g" + name
+            expected = re.findall(NUMBER, use.attrib["transform"])
+            assert tuple(map(Decimal, matrix.split())) == tuple(map(Decimal, expected))
             glyph_count += 1
         assert content.startswith("q 72 0 0 -72 0 "), "one page coordinate conversion"
     image_objects = [record for record in entries.values() if b"/Subtype /Image " in record]
@@ -1101,7 +1037,7 @@ def verify(prefix, label):
         assert samples(record) == expected, (
             "native pixels: exact orientation/channels/straight alpha"
         )
-    assert glyph_count
+    assert glyph_count and curve_count
     # One overprinting state, with overprint mode 1, exactly when some paint overprints; the
     # print colour spaces it names are the ones defined.
     assert (
@@ -1125,7 +1061,7 @@ def verify(prefix, label):
         "objects": len(entries),
         "pages": len(pages),
         "glyphs": glyph_count,
-        "fonts": len(fonts),
+        "outlineCurves": curve_count,
         "images": len(image_objects) // 2,
         "roundedOutlines": rounded,
         "edgeRuns": edges,

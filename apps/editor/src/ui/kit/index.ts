@@ -21,7 +21,6 @@ export * from './segmented';
 export * from './select_field';
 export * from './tooltip';
 export * from './scrub_number';
-export * from './slider_number';
 export * from './status_item';
 export * from './switch';
 export * from './tabs';
