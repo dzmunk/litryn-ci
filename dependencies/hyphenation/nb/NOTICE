@@ -1,0 +1,9 @@
+Hyphenation patterns for Norwegian, bokmål (nb), version 2007-02-10.
+Copyright (C) 2004–2005 Rune Kleveland, Ole Michael Selberg, 2007 Karl Ove Hufthammer
+Authors: Rune Kleveland, Ole Michael Selberg, Karl Ove HuftHammer.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-nb.tex is the original source, and upstream/hyph-nb.pat.txt and upstream/hyph-nb.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/nb.hyph is generated from hyph-nb.pat.txt and hyph-nb.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: LicenseRef-hyph-nb; see LICENSE.

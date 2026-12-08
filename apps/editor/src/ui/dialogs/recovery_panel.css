@@ -1,0 +1,24 @@
+.recovery-panel {
+    flex: none;
+    max-height: 35vh;
+    overflow: auto;
+    padding: var(--s-3) var(--s-5);
+    border-top: var(--line-width) solid var(--c-line);
+    background: var(--c-panel);
+    font-size: var(--fs-sm);
+}
+.recovery-panel > summary {
+    cursor: pointer;
+    padding: var(--s-2);
+}
+.recovery-panel__record {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    margin: var(--s-4) 0;
+}
+.recovery-panel__label {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
