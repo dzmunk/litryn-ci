@@ -99,6 +99,8 @@ litryn_result litryn_semantic_index_init(litryn_semantic_index *x, litryn_alloca
                            _Alignof(litryn_semantic_style)));
     TRY(litryn_vector_init(&x->figure_kinds, allocator, sizeof(figure_counter),
                            _Alignof(figure_counter)));
+    TRY(litryn_vector_init(&x->empty_bodies, allocator, sizeof(litryn_authored_origin),
+                           _Alignof(litryn_authored_origin)));
     return litryn_vector_init(&x->references, allocator, sizeof(litryn_semantic_reference),
                               _Alignof(litryn_semantic_reference));
 }
@@ -115,6 +117,7 @@ void litryn_semantic_index_destroy(litryn_semantic_index *x)
         litryn_vector_destroy(&x->stories);
         litryn_vector_destroy(&x->styles);
         litryn_vector_destroy(&x->figure_kinds);
+        litryn_vector_destroy(&x->empty_bodies);
         litryn_vector_destroy(&x->references);
         litryn_held_text_destroy(&x->text);
     }
@@ -374,8 +377,10 @@ static litryn_result integer_option(const walker *w, litryn_authored_handle node
 }
 
 /* `numbering:` as written: a name, `none`, or a format string. Typography refuses anything else
- * at its place, so here it is simply unset. */
-static litryn_result numbering_option(const walker *w, litryn_authored_handle node,
+ * at its place, so here it is simply unset. A format holding a placeholder its element does not
+ * take (`takes`, a list's or another's), or a brace opening or closing none, is a problem located
+ * at those bytes, and the default label stands in (LANGUAGE §8). */
+static litryn_result numbering_option(const walker *w, litryn_authored_handle node, unsigned takes,
                                       litryn_semantic_numbering *out)
 {
     *out = (litryn_semantic_numbering){0};
@@ -411,15 +416,62 @@ static litryn_result numbering_option(const walker *w, litryn_authored_handle no
     size_t read = 0;
     litryn_result r = litryn_authored_decode_string(w->source, w->source_id, w->authored, value,
                                                     NULL, &text, &read, &valid);
+    size_t fault = 0;
+    const size_t at = r == LITRYN_OK && valid
+                          ? litryn_counter_format_fault(text.data, text.length, takes, &fault)
+                          : text.length;
+    if (at < text.length || (r == LITRYN_OK && valid && !text.length))
+    {
+        litryn_semantic_issue item = {.kind = LITRYN_SEMANTIC_LABEL_OPTION,
+                                      .code = takes & LITRYN_COUNTER_TAKES_PARENT
+                                                  ? LITRYN_SEMANTIC_LIST_FORMAT_CODE
+                                                  : LITRYN_SEMANTIC_FORMAT_CODE};
+        r = litryn_authored_string_span(w->authored, value, at, fault, &item.origin);
+        r = r == LITRYN_OK ? litryn_held_text_copy(&w->index->text, NULL, &item.label) : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&w->index->issues, &item, 1) : r;
+    }
     /* A format is held whole in the index's text, however long. */
-    if (r == LITRYN_OK && valid &&
-        litryn_semantic_numbering_read(text.data, text.length, true, out))
+    else if (r == LITRYN_OK && valid &&
+             litryn_semantic_numbering_read(text.data, text.length, true, out))
     {
         r = litryn_semantic_index_hold(w->index, out->format, out->length, &out->format);
         *out = r == LITRYN_OK ? *out : (litryn_semantic_numbering){0};
     }
     litryn_vector_destroy(&text);
     return r;
+}
+
+/* A caption's own `label-separator:` (LANGUAGE §8): one litryn_counter_separator_valid refuses,
+ * or no String, is a problem at its value, and the default stands in (typography reads it). */
+static litryn_result separator_option(const walker *w, litryn_authored_handle node)
+{
+    litryn_authored_handle value;
+    TRY(option(w, node, "label-separator", &value));
+    if (!litryn_authored_handle_is_valid(value))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info info;
+    TRY(litryn_authored_result_node(w->authored, value, &info));
+    litryn_vector text = {0};
+    TRY(litryn_vector_init(&text, w->index->allocator, 1, 1));
+    bool valid = false;
+    size_t read = 0;
+    litryn_result r = info.kind == LITRYN_AUTHORED_STRING_LITERAL
+                          ? litryn_authored_decode_string(w->source, w->source_id, w->authored,
+                                                          value, NULL, &text, &read, &valid)
+                          : LITRYN_OK;
+    valid = r == LITRYN_OK && valid && litryn_counter_separator_valid(text.data, text.length);
+    litryn_vector_destroy(&text);
+    if (r != LITRYN_OK || valid)
+    {
+        return r;
+    }
+    litryn_semantic_issue item = {.kind = LITRYN_SEMANTIC_LABEL_OPTION,
+                                  .code = LITRYN_SEMANTIC_SEPARATOR_CODE};
+    TRY(whole(w, value, &item.origin));
+    TRY(litryn_held_text_copy(&w->index->text, NULL, &item.label));
+    return litryn_vector_append(&w->index->issues, &item, 1);
 }
 
 litryn_result litryn_semantic_title_append(litryn_vector *title, const char *bytes, size_t count)
@@ -745,15 +797,11 @@ litryn_result litryn_semantic_item_marker(bool ordered, size_t number,
         size_t span[2];
         /* A generated item stands outside the index: no heading's number for it; `{p}` is the
          * enclosing item's label. */
-        bool own = true;
-        for (size_t at = 0; at < n.length; ++at)
-        {
-            char what = 0;
-            unsigned char style = 0;
-            own = own && (n.format[at] != '{' ||
-                          !litryn_counter_placeholder(n.format, n.length, at, &what, &style) ||
-                          what == 'n' || what == 'p');
-        }
+        size_t fault = 0;
+        const bool own =
+            litryn_counter_format_fault(n.format, n.length,
+                                        LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
+                                        &fault) == n.length;
         if (!own || n.style == LITRYN_COUNTER_NONE || number > (unsigned)-1)
         {
             return LITRYN_OK;
@@ -817,7 +865,7 @@ static litryn_result visit_list(walker *w, litryn_authored_handle node,
     unsigned counter;
     TRY(integer_option(w, node, "start", 1, &counter));
     const litryn_semantic_numbering outer = w->list_numbering;
-    TRY(numbering_option(w, node, &w->list_numbering));
+    TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_LIST, &w->list_numbering));
     /* Its items' numbering comes from its own style before any `for: \\list` style. */
     const char *outer_style = w->list_style;
     litryn_authored_origin style_at;
@@ -971,6 +1019,57 @@ static litryn_result artwork_use(const walker *w, const litryn_authored_construc
     return r;
 }
 
+/* Records `node`, an inline format with nothing in it, by its whole bytes. */
+static litryn_result empty_body(walker *w, litryn_authored_handle node)
+{
+    litryn_authored_origin o;
+    TRY(whole(w, node, &o));
+    return o.length ? litryn_vector_append(&w->index->empty_bodies, &o, 1) : LITRYN_OK;
+}
+
+/* Whether the invocation `node` is a `\\link` (`link`), or a `\\format`, `\\color` or `\\nobreak`,
+ * written with an empty body: `{}`, nothing in its braces. Whitespace is not empty. */
+static litryn_result empty_call(walker *w, litryn_authored_handle node,
+                                litryn_authored_node_info info, bool link, bool *out)
+{
+    *out = false;
+    litryn_authored_handle body = litryn_authored_handle_null();
+    for (size_t i = 0; i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(w->authored, node, i, &entry));
+        body = entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT ? entry.target : body;
+    }
+    litryn_authored_node_info content;
+    if (!litryn_authored_handle_is_valid(body) ||
+        litryn_authored_result_node(w->authored, body, &content) != LITRYN_OK ||
+        content.kind != LITRYN_AUTHORED_CONTENT || content.child_count || content.entry_count ||
+        content.issue_count)
+    {
+        return LITRYN_OK;
+    }
+    if (link)
+    {
+        *out = true;
+        return LITRYN_OK;
+    }
+    litryn_authored_name name;
+    size_t count = 0;
+    TRY(litryn_authored_result_name(w->authored, node, &name));
+    TRY(litryn_authored_result_name_segment_count(w->authored, name, &count));
+    litryn_authored_origin spelled;
+    if (count != 1 ||
+        litryn_authored_result_name_segment(w->authored, name, 0, &spelled) != LITRYN_OK ||
+        spelled.length < 5 || spelled.length > 7)
+    {
+        return LITRYN_OK;
+    }
+    char bytes[8] = {0};
+    TRY(litryn_authored_result_copy_origin(w->authored, &spelled, w->source_id, w->source, bytes));
+    *out = !strcmp(bytes, "format") || !strcmp(bytes, "color") || !strcmp(bytes, "nobreak");
+    return LITRYN_OK;
+}
+
 static litryn_result visit(walker *w, litryn_authored_handle node, unsigned depth)
 {
     if (depth > LITRYN_SEMANTIC_MAX_DEPTH)
@@ -987,6 +1086,12 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         {
             return LITRYN_OK;
         }
+        if ((info.kind == LITRYN_AUTHORED_EMPHASIS || info.kind == LITRYN_AUTHORED_STRONG ||
+             info.kind == LITRYN_AUTHORED_STRIKE || info.kind == LITRYN_AUTHORED_UNDERLINE) &&
+            !info.child_count && !info.issue_count)
+        {
+            TRY(empty_body(w, node));
+        }
         for (size_t i = 0; i < info.child_count; ++i)
         {
             litryn_authored_handle child;
@@ -997,6 +1102,14 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
     }
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(w->authored, node, &construct));
+    if ((construct.core_form == LITRYN_AUTHORED_CORE_STYLE ||
+         construct.core_form == LITRYN_AUTHORED_CORE_LINK) &&
+        construct.complete && !info.issue_count)
+    {
+        bool empty = false;
+        TRY(empty_call(w, node, info, construct.core_form == LITRYN_AUTHORED_CORE_LINK, &empty));
+        TRY(empty ? empty_body(w, node) : LITRYN_OK);
+    }
     switch (construct.core_form)
     {
         case LITRYN_AUTHORED_CORE_HEADING:
@@ -1016,7 +1129,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
             litryn_authored_origin style_at;
             TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, &entry.numbering));
+            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
             TRY(integer_option(w, node, "start", 0, &entry.start));
             /* Headings, tables and figures are listed by `\\contents` unless `contents: false`
              * (LANGUAGE §8 "Numbered elements"). */
@@ -1058,7 +1171,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
             litryn_authored_origin style_at;
             TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, &entry.numbering));
+            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
             TRY(integer_option(w, node, "start", 0, &entry.start));
             TRY(add_entry(w, &entry, node));
             return LITRYN_OK;
@@ -1078,7 +1191,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
             litryn_authored_origin style_at;
             TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, &entry.numbering));
+            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
             TRY(integer_option(w, node, "start", 0, &entry.start));
             TRY(add_entry(w, &entry, node));
             /* A body is read where it is entered: an endnote's where \\endnotes collects it, a
@@ -1107,6 +1220,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             break;
         }
         case LITRYN_AUTHORED_CORE_CAPTION:
+            TRY(separator_option(w, node));
             if (w->numbered_figure)
             {
                 litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_CAPTION};
@@ -1451,13 +1565,14 @@ static litryn_result render(const litryn_semantic_numbering *n, const char *fall
     {
         char what = 0;
         unsigned char style = 0;
-        const size_t taken =
-            format[at] == '{' ? litryn_counter_placeholder(format, length, at, &what, &style) : 0;
+        const size_t taken = litryn_counter_placeholder(format, length, at, &what, &style);
         const size_t before = out->length;
-        if (!taken)
+        if (!taken || what == '{' || what == '}' || what == 't')
         {
-            TRY(litryn_vector_append(out, format + at, 1));
-            ++at;
+            /* Text, a literal brace, or `{tab}`'s tab, which the label's text sets at its
+             * element's next tab stop (LANGUAGE §8). */
+            TRY(litryn_vector_append(out, !taken ? format + at : what == 't' ? "\t" : &what, 1));
+            at += taken ? taken : 1;
             continue;
         }
         at += taken;
@@ -1727,13 +1842,8 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
         }
         else if (e->kind == LITRYN_SEMANTIC_CAPTION && numbered_figure)
         {
-            /* "Figure 3." */
-            if (figure_label[0])
-            {
-                TRY(litryn_vector_append(label, figure_label, strlen(figure_label)));
-                TRY(litryn_vector_append(label, ".", 1));
-                TRY(label_hold(x, label, 0, &e->number));
-            }
+            /* "Figure 3", which its separator follows (LANGUAGE §8). */
+            e->number = figure_label;
         }
         else if (e->kind == LITRYN_SEMANTIC_ITEM && e->numbered)
         {
