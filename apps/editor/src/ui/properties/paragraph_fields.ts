@@ -133,9 +133,12 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
 }
 
 /** Shows a field's value, mixed state and provenance; a field being edited keeps its text. */
+const isCheck = (e: HTMLElement) => e instanceof HTMLInputElement && e.type === 'checkbox';
+
 export function showField(bound: Bound, value: string, mixed: boolean) {
     const { field } = bound;
-    if (document.activeElement !== field.control) {
+    // A checkbox holds no typing in progress: it shows the value read even while focused.
+    if (document.activeElement !== field.control || isCheck(field.control)) {
         if (field.value !== undefined) (field as KitTextField).value = value;
         else field.control.value = value;
     }

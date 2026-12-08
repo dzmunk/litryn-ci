@@ -217,8 +217,8 @@ console.log(
 // the authored 808 bytes are written in the current layout.
 // This fixture has no flows.
 const NONE = 18446744073709551615n;
-// A style's written values: a mask, then 63 spans of 16 bytes.
-const STYLE_VALUES = 8 + 63 * 16;
+// A style's written values: a mask, then 64 spans of 16 bytes.
+const STYLE_VALUES = 8 + 64 * 16;
 const withContinuation = (old, placed) => {
     // A frame record holds its bounds' start too, 16 bytes more, and its
     // first-baseline's length, an exact-inch triple, zero. A story's and a style's
@@ -335,7 +335,7 @@ const NAMED_RECORDS = [
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
-    [[56], 1296, [0, 208]],
+    [[56], 1312, [0, 208]],
     [[64], 64, [0]],
     [[72], 120, []],
     [[80], 384, [0, 256]],
@@ -609,15 +609,15 @@ assert.deepEqual(graph.styles, [
     assert.deepEqual(
         spans([
             [0, 2],
-            [8 + 29 * 16 + 16, 1],
-            [8 + 29 * 16 + 24, 1],
+            [8 + 30 * 16 + 16, 1],
+            [8 + 30 * 16 + 24, 1],
         ]),
         { 'font-size': { start: 1, length: 1 } },
     );
     for (const writes of [
         [[8 + 16 + 8, 1]],
-        [[8 + 29 * 16 + 8, 1]],
-        [[8 + 58 * 16 + 8, 1]],
+        [[8 + 30 * 16 + 8, 1]],
+        [[8 + 59 * 16 + 8, 1]],
         [
             [8, 4],
             [16, 1],

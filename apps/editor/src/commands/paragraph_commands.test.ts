@@ -1,94 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { paragraphSpecs } from './paragraph_commands';
 import type { CommandContext } from './registry';
 import { ChangeRefused } from '../core/session_publishing';
-
-const run = (id: string, context: CommandContext, arg?: unknown) =>
-    paragraphSpecs.find((spec) => spec.id === id)!.run!(context, arg);
-
-const settings = {
-    paragraphs: 1,
-    outcome: 0,
-    wordSpacing: { min: '75%', desired: '100%', max: '150%' },
-    glyphScaling: { min: '99%', desired: '100%', max: '101%' },
-    letterSpacing: { min: '-0.4%', desired: '0%', max: '0.8%' },
-};
-
-type Recorded = { change: unknown; document: string; revision: string };
-
-/** A live session at revision 4 of document 1, recording each change it is asked to make. */
-function recording(changes: Recorded[]) {
-    return {
-        current: { document: '1', revision: '4' },
-        pending: [],
-        busy: false,
-        wantedRender: false,
-        disconnected: false,
-        waitSlot: async () => {},
-        sourceBarrier: async () => {},
-        changePublishing: async (change: unknown, document: string, revision: string) => {
-            changes.push({ change, document, revision });
-        },
-    };
-}
-
-/** A context whose page holds a caret in `target`, recording each change. */
-function setup(
-    options: {
-        onPage?: boolean;
-        paragraphs?: number;
-        target?: string[];
-        mapped?: string[];
-        style?: number;
-    } = {},
-) {
-    const changes: Recorded[] = [];
-    const flags = { composing: false, continuation: false };
-    const session = recording(changes);
-    const reading = {
-        ...settings,
-        paragraphs: options.paragraphs ?? 1,
-        style: options.style ?? 0,
-        styleMixed: false,
-    };
-    const context = {
-        services: {
-            session,
-            queries: {
-                paragraph: async () => reading,
-                // Source's caret maps to the page's target the reading names.
-                paragraphPlace: () =>
-                    (options.onPage ?? true) ? (options.target ?? ['t']) : (options.mapped ?? null),
-            },
-            input: {
-                get continuation() {
-                    return { active: flags.continuation };
-                },
-                interrupt() {},
-                selectionCommand: () =>
-                    (options.onPage ?? true)
-                        ? { visual: true, target: options.target ?? ['t'], from: 0, to: 0 }
-                        : { visual: false, target: [], from: 12, to: 12 },
-            },
-            source: {
-                get composing() {
-                    return flags.composing;
-                },
-            },
-            publication: { frame: { contentWindow: null }, upToDate: () => true },
-            onPage: () => options.onPage ?? true,
-        },
-        // The document declares one shared value, `gutter`.
-        state: () => ({
-            model: {
-                publishing: { key: { document: '1' }, graph: { values: [{ id: 'gutter' }] } },
-                paragraph: null,
-            },
-        }),
-    } as unknown as CommandContext;
-    return { context, changes, flags, session };
-}
+import { run, settings, setup } from '../testing/paragraph_commands_fixture';
 
 test('a field is written on the caret’s paragraph at the current revision', async () => {
     const { context, changes } = setup();
@@ -381,6 +295,36 @@ test('a numbered element’s own numbering, start and style are written on it', 
     for (const wrong of ['2nd', 'a, start: 2', 'house.'])
         assert.equal(((await set('counted.style', wrong)) as { kind: string }).kind, 'refused');
     assert.equal(changes.length, 4, 'what is no style’s name writes nothing');
+});
+
+test('a caption’s label separator is written as typed, spaces kept, in its kind’s style', async () => {
+    const { context, changes } = setup();
+    const counted = {
+        element: 'figure',
+        level: 0,
+        kind: '',
+        number: 'Figure 1',
+        own: [],
+        style: null,
+        caption: [],
+    };
+    const withState = Object.assign(context, {
+        state: () => ({ model: { paragraph: { counted } } }),
+    }) as unknown as CommandContext;
+    const set = (value: string) =>
+        run('paragraph.set', withState, { field: 'counted.label-separator', value, document: '1' });
+    await set(': ');
+    await run('paragraph.reset', withState, { field: 'counted.label-separator', document: '1' });
+    assert.deepEqual(
+        changes.map((c) => (c.change as { countedKind: unknown }).countedKind),
+        [
+            { field: 'label-separator', value: ': ' },
+            { field: 'label-separator', value: '' },
+        ],
+    );
+    for (const wrong of ['0123456789abcdef', 'a\tb'])
+        assert.equal(((await set(wrong)) as { kind: string }).kind, 'refused');
+    assert.equal(changes.length, 2, 'too long or a control character writes nothing');
 });
 
 test('Change for All Readers writes the shared value’s definition', async () => {

@@ -151,9 +151,13 @@ typedef struct litryn_typography_shape
     bool field_call_set;
     litryn_authored_origin field_call;
     size_t field_ordinal; /* Its place among its call's fields, from zero. */
-    bool list_item;       /* A list item or \quote: nests block scopes, indented by its own step. */
-    bool container;       /* \block: holds block scopes, which take its text by inheritance. */
-    bool list;            /* \\list: one level deeper; ordered and start count generated items. */
+    /* `indent-after` (LANGUAGE §4): whether it is a heading, \\block, \\quote, \\list, \\figure,
+     * \\table, \\equation, \\verbatim or \\contents, which take it, and with indent_after_set the
+     * value written on it, else its `style:` chain's, else its most specific `for:` style's. */
+    bool takes_indent_after, indent_after_set, indent_after;
+    bool list_item; /* A list item or \quote: nests block scopes, indented by its own step. */
+    bool container; /* \block: holds block scopes, which take its text by inheritance. */
+    bool list;      /* \\list: one level deeper; ordered and start count generated items. */
     bool list_ordered;
     /* A table's scope (LANGUAGE §8): 1 table, 2 row, 3 written cell, zero otherwise; packed
      * here, as every realization frame holds a shape. */

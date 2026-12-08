@@ -5179,11 +5179,15 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
             shared = i != index && !proof.view.paragraphs[i].list_marker && other < count &&
                      contexts[other].paragraph_scope == at;
         }
-        litryn_live_paragraph_scope scope = {.call = c->owner,
-                                             .style = c->paragraph_style,
-                                             .own = !shared,
-                                             .cell =
-                                                 construct.core_form == LITRYN_AUTHORED_CORE_CELL};
+        litryn_live_paragraph_scope scope = {
+            .call = c->owner,
+            .style = c->paragraph_style,
+            .own = !shared,
+            .cell = construct.core_form == LITRYN_AUTHORED_CORE_CELL,
+            .after =
+                (unsigned char)(!litryn_publishing_indent_after_element(construct.core_form) ? 0
+                                : c->unindent_next                                           ? 2
+                                                                                             : 1)};
         if (r == LITRYN_OK)
         {
             r = litryn_vector_append(out, &scope, 1);
@@ -5266,6 +5270,18 @@ litryn_result litryn_live_paragraph_counted(litryn_live_session *s, litryn_live_
                                             litryn_authored_handle *counted)
 {
     return paragraph_owner(s, id, core_counted, source, counted);
+}
+
+static bool core_caption(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_CAPTION;
+}
+
+litryn_result litryn_live_paragraph_caption(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_source_id *source,
+                                            litryn_authored_handle *caption)
+{
+    return paragraph_owner(s, id, core_caption, source, caption);
 }
 
 litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_target id,

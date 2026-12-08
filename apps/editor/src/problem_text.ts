@@ -285,6 +285,10 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3416: "This record lacks a field its option needs, as a tab stop its at:: give it, as the option's section shows",
     3418: "A table in a footnote is not implemented, and its cells are set as plain paragraphs of the note: write the table after the note, or write \\endnote",
     3419: "An object at its column's top or bottom written in a table's cell is not implemented, and it stands at its anchor line: anchor it above, or write it after the table",
+    3600: "A numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these",
+    3601: "A list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these",
+    3602: "A page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these",
+    3603: "Label-separator is a String of at most 15 bytes with no control character, as \": \", the text between a caption's label and its text: write one",
     4001: "This shape has no fill and no stroke, so it paints nothing: give it fill: or stroke:",
     4002: "No text or object uses this style: name it where it applies, or give it for:",
     4003: "This frame reaches past its page's bleed, where output trims it away: move it or make it smaller",
@@ -302,4 +306,5 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     4066: "This text's words could not be found, because its script's word list (Thai, Lao, Khmer or Burmese) could not be had, so it breaks only at its spaces until it can: the list is asked for again when the editor is back online",
     4067: "This Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms",
     4068: "This editor has been updated: save, then reload to continue with the new version",
+    4600: "This formats nothing, since nothing is written in its braces: remove it",
 });

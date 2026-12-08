@@ -55,6 +55,7 @@ const PARAGRAPH_FIELDS = [
     'hyphenate-capitalized',
     'hyphenate-zone',
     'keep-together',
+    'indent-after',
 ];
 const TEXT_PROPERTIES = [
     'font-family',
@@ -479,8 +480,8 @@ export function decodePublishing(bytes, sourceLength) {
         // Its names: its id and its `for:` selector's kind.
         const name = takeName(),
             kind = takeName();
-        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order: 29.
-        const specified = bounded(at + 8, 2 ** 29 - 1);
+        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order: 30.
+        const specified = bounded(at + 8, 2 ** 30 - 1);
         // A relative leading (LANGUAGE §6) is 0/1 with sign word 2: its em is written in Source.
         const lengths = Array.from({ length: 3 }, (_, field) =>
             field === 0 &&
