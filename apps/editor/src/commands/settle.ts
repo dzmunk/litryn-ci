@@ -1,7 +1,7 @@
 // A command acts at the revision typed input lands on: it waits for that input, never refuses
 // because of it (EDITOR_APP "Typing and Undo"). The wait ends when the page shows the current
 // revision, or says why it cannot.
-import { say, shown } from '../messages/say';
+import { say } from '../messages/say';
 import type { CommandServices } from './services';
 
 /** How often the wait looks again, and how long it waits at most, in milliseconds. */
@@ -11,9 +11,8 @@ const LONGEST = 30000;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** What a command waits for: typed input landed (`input`), the session's queue answered too
- * (`queue`), the page showing the revision it all landed on (`page`), and every page of it exact
- * (`whole`), for what reads or goes to any page (PUBLISHING "Pending pages"). */
-type Wait = 'input' | 'queue' | 'page' | 'whole';
+ * (`queue`), and the page showing the revision it all landed on (`page`). */
+type Wait = 'input' | 'queue' | 'page';
 
 /** Whether what `wait` names has landed. */
 function landed({ session, input, source }: CommandServices, wait: Wait) {
@@ -35,15 +34,7 @@ export async function settle(services: CommandServices, wait: Wait): Promise<str
             if (!session.current) return say('editor.no-document');
         }
         if (landed(services, wait)) {
-            if (wait === 'whole' && publication.upToDate()) {
-                try {
-                    await session.completePages();
-                    return null;
-                } catch (error) {
-                    return shown(error);
-                }
-            }
-            if ((wait !== 'page' && wait !== 'whole') || publication.upToDate()) return null;
+            if (wait !== 'page' || publication.upToDate()) return null;
             if (session.current!.preview !== 'current') return say('editor.not-current');
         }
         if (performance.now() > until) return say('editor.still-updating');

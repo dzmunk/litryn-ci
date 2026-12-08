@@ -410,16 +410,6 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
     {
         used = v.draw_count;
     }
-    /* A pending page's paint keeps the retained outlines defined (pending_outlines). */
-    const size_t kept_outlines =
-        paging && paging->retained_definitions && v.exact_pages < v.page_count
-            ? paging->retained_glyphs_length / (2 * sizeof(litryn_u64))
-            : 0;
-    if (kept_outlines > SIZE_MAX - used)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    used += kept_outlines;
     size_t maximum = used < limits.outlines ? used : limits.outlines;
     size_t slots = 2;
     while (slots / 2 < maximum)
@@ -577,7 +567,6 @@ typedef struct publication_paint
 {
     litryn_allocator allocator;
     litryn_text_display_view *parts;
-    size_t exact_pages; /* The parts' fewest (litryn_text_display_view). */
     litryn_glyph_geometry_page *pages;
     litryn_page_box *boxes;
     litryn_text_display_cluster *clusters;
@@ -825,10 +814,6 @@ static litryn_result publication_borrow(publication_paint *p, litryn_text_svg_li
                                       .display_length = p->display_length,
                                       .lines = p->lines,
                                       .line_count = v->line_count,
-                                      .exact_pages = v->exact_pages,
-                                      .exact_lines = v->exact_lines,
-                                      .exact_clusters = v->exact_clusters,
-                                      .exact_draws = v->exact_draws,
                                       .framed = true};
     return LITRYN_OK;
 }
@@ -895,11 +880,9 @@ static litryn_result publication_collect(publication_paint *p,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         line_base[i] = p->line_count;
-        /* A pending page's lines hold no records and are not painted. */
-        TRY(paint_count(v->exact_lines, &records, &p->line_count));
-        TRY(paint_count(v->exact_clusters, &records, &p->cluster_count));
-        TRY(paint_count(v->exact_draws, &records, &p->draw_count));
-        p->exact_pages = i && p->exact_pages < v->exact_pages ? p->exact_pages : v->exact_pages;
+        TRY(paint_count(v->line_count, &records, &p->line_count));
+        TRY(paint_count(v->cluster_count, &records, &p->cluster_count));
+        TRY(paint_count(v->draw_count, &records, &p->draw_count));
         style_base[i] = p->style_count;
         TRY(paint_count(v->draw_style_count, &records, &p->style_count));
         TRY(paint_count(v->gradient_count, &records, &p->gradient_count));
@@ -931,7 +914,7 @@ static litryn_result publication_collect(publication_paint *p,
             continue;
         }
         if (order[i].display >= count || repeated == limits.repeat_count ||
-            order[i].line >= p->parts[order[i].display].exact_lines ||
+            order[i].line >= p->parts[order[i].display].line_count ||
             limits.repeats[repeated].page >= p->parts[order[i].display].page_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1064,7 +1047,7 @@ static litryn_result publication_collect(publication_paint *p,
     for (size_t i = 0; i < line_count; ++i)
     {
         const litryn_text_svg_line ref = order[i];
-        if (ref.display >= count || ref.line >= p->parts[ref.display].exact_lines ||
+        if (ref.display >= count || ref.line >= p->parts[ref.display].line_count ||
             (!ref.repeated && p->seen[line_base[ref.display] + ref.line]))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1255,10 +1238,6 @@ static litryn_result publication_collect(publication_paint *p,
                                       .display_length = p->display_length,
                                       .lines = p->lines,
                                       .line_count = line_count,
-                                      .exact_pages = blank ? p->page_count : p->exact_pages,
-                                      .exact_lines = line_count,
-                                      .exact_clusters = cluster,
-                                      .exact_draws = glyph,
                                       .framed = true};
     return LITRYN_OK;
 }

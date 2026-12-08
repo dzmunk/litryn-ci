@@ -369,8 +369,7 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
 static bool plan_reuse_generations(void)
 {
 #define DOCUMENT_HEAD \
-    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt," \
-    "space-after:0pt)\n\\document(style:" \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:" \
     "basic)\n\n"
     static const char first[] = DOCUMENT_HEAD
         "A first story paragraph with words enough to wrap across a line or two here.\n\n"
@@ -533,8 +532,7 @@ static bool plan_reuse_composition(void)
 static bool plan_reuse_splice(void)
 {
 #define DOCUMENT_HEAD \
-    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt," \
-    "space-after:0pt)\n\\document(style:" \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:" \
     "basic)\n\n"
 #define FIRST "A first paragraph that stays as it is while the middle one is typed into.\n\n"
 #define LAST "A last paragraph that stays as it is too, with words enough for two lines."
@@ -544,35 +542,23 @@ static bool plan_reuse_splice(void)
         const char *text;
         bool local;
         litryn_paragraph_splice splice;
-        size_t count, was; /* The paragraphs from the second that replaced how many. */
     } edits[] = {
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
-         false, LITRYN_PARAGRAPH_SPLICE_NONE, 1, 1},
+         false, LITRYN_PARAGRAPH_SPLICE_NONE},
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a times.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
         {DOCUMENT_HEAD FIRST
          "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
         /* Words enough for more lines than it had. */
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its own.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 1, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT},
         {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
                              "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 1},
-        /* Split in two where a line ends, then joined again: every line stands where it stood.
-         * Split where no line ends, the first part ends a line early. */
-        {DOCUMENT_HEAD FIRST "A middle paragraph that is\n\ntyped into, one letter at a time, and "
-                             "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 2, 1},
-        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
-                             "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_TAKEN, 1, 2},
-        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into,\n\none letter at a time, and "
-                             "then a whole clause more, which needs lines of its owns.\n\n" LAST,
-         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT, 2, 1},
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
     };
 
 #undef LAST
@@ -592,9 +578,8 @@ static bool plan_reuse_splice(void)
     /* Last, a text whose first paragraph differs too, with a store that last followed the
      * fourth's. */
     static const char stale_text[] =
-        "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt,"
-        "space-after:0pt)\n\\document(style:basic)\n\nA first paragraph that changed while the "
-        "middle one was typed into.\n\n"
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document("
+        "style:basic)\n\nA first paragraph that changed while the middle one was typed into.\n\n"
         "A middle paragraph that is typed into, one letter at a time.\n\n"
         "A last paragraph that stays as it is too, with words enough for two lines.";
     for (size_t t = 0; t <= count; ++t)
@@ -614,8 +599,6 @@ static bool plan_reuse_splice(void)
         q.verify_reuse = t % 2;
         q.local_edit = stale || edits[t].local;
         q.local_paragraph = 1;
-        q.local_count = stale ? 1 : edits[t].count;
-        q.local_was = stale ? 1 : edits[t].was;
         litryn_text_layout_report warm = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
         CHECK(warm.splice == (stale ? LITRYN_PARAGRAPH_SPLICE_STORE : edits[t].splice));
@@ -642,7 +625,7 @@ static bool plan_reuse_splice(void)
     litryn_paragraph_reuse_destroy(store);
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
-    printf("PASS paragraph splice: edited paragraphs composed alone equal a cold layout\n");
+    printf("PASS paragraph splice: one edited paragraph composed alone equals a cold layout\n");
     return true;
 }
 #endif

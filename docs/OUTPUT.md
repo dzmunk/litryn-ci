@@ -206,11 +206,7 @@ in order, with the same box, line geometry and counts and its bindings moved ali
 page, its chunks taken with moved bases; a line whose unit the base had is the base line's records
 moved; every other line is flattened and checked as the flat decoder does. A page whose stories
 moved apart is changed; any refusal loads the complete packet. The result equals the complete decode
-field for field (`changed_page_checks`, `tests/editor_publication_reuse.mjs`). The frame finds the base
-line each line's unit came from by its key, first in step with the last line found and then within
-64 lines of it (`litrynReusedLines`, `cli/native_geometry.js`): lines an edit inserted or removed
-move the rest alike, so a typed character's load indexes nothing, and only past 64 lines not found
-so is every base line indexed by key. `#reader-verify=1` on
+field for field (`changed_page_checks`, `tests/editor_publication_reuse.mjs`). `#reader-verify=1` on
 a fresh launch URL imports each changed load completely as another generation and refuses any
 difference.
 

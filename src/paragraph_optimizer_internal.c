@@ -859,7 +859,7 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     }
     for (;;)
     {
-        if (spliced != SIZE_MAX && pi == spliced + b->request->local_count)
+        if (spliced != SIZE_MAX && pi == spliced + 1)
         {
             bool taken = false;
             TRY(litryn_optimizer_splice_finish(b, spliced, &taken));

@@ -2,7 +2,7 @@
 // reconstructed full bytes, not a normalized answer from the new decoder.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
+import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { sections, shell, fullPublication, verifySections } from '../apps/editor/host/sections.mjs';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
@@ -128,113 +128,6 @@ for (const row of rows) {
         const packet = Buffer.from(data.native.packet, 'base64');
         assert(packet.length > 16000000, `packet of ${packet.length} bytes`);
         console.log(JSON.stringify({ case: 'large packet', packetBytes: packet.length }));
-    } finally {
-        w.close();
-    }
-}
-// Completing pages left pending (PUBLISHING "Pending pages"): with the viewport on the first page,
-// a publication of a painted document leaves every later page pending in its page table; op 101
-// `complete` makes it exact through the pages it asks for, the viewport's at least, and through
-// every page when it asks for 0. A completion of another revision, or without its stop, refuses.
-{
-    const row = rows.find((r) => /prose-100$/.test(r.name));
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    const exact = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => table.readUInt32BE(16 + 40 * i + 4) & 1,
-        );
-    };
-    const stop = (n) => {
-        const b = Buffer.alloc(8);
-        b.writeBigUInt64BE(BigInt(n));
-        return b;
-    };
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        const whole = await w.request(19, 1, 0, 1);
-        const pages = exact(whole).length;
-        assert(pages >= 3, `${pages} pages`);
-        assert.deepEqual(exact(whole), Array(pages).fill(1));
-        // An edit on the first page that moves every later line: its publication is exact
-        // through the edit's and the caret's page, the viewport's being the first. (A page the
-        // edit leaves as it stood would be taken whole, and exact.)
-        const at = row.source.indexOf('Typography begins');
-        const added =
-            'Words added here make the paragraph longer by more than two whole lines of its ' +
-            'page, so that every later line moves down and each later page changes with it. ';
-        const edited = await w.request(
-            2,
-            1,
-            2,
-            1,
-            encodeChanges([{ from: at, to: at, text: added }]),
-            1,
-        );
-        assert.equal(edited.status, 0);
-        const revision = Number(edited.revision);
-        w.viewport = 1;
-        const stopped = await w.request(19, 1, 0, revision);
-        const first = exact(stopped).indexOf(0);
-        assert(first >= 1 && first < pages - 1, `exact through ${first} of ${pages}`);
-        assert.deepEqual(exact(stopped), [
-            ...Array(first).fill(1),
-            ...Array(pages - first).fill(0),
-        ]);
-        const batch = await w.request(101, 1, 0, revision, stop(first + 1));
-        assert.equal(batch.renderStatus, 0);
-        assert.deepEqual(exact(batch), [
-            ...Array(first + 1).fill(1),
-            ...Array(pages - first - 1).fill(0),
-        ]);
-        assert.notEqual(batch.publication, stopped.publication);
-        const completed = await w.request(101, 1, 0, revision, stop(0));
-        assert.deepEqual(exact(completed), Array(pages).fill(1));
-        for (const [stale, payload] of [
-            [revision + 1, stop(0)],
-            [revision, Buffer.alloc(0)],
-        ]) {
-            const refused = await w.request(101, 1, 0, stale, payload);
-            assert.notEqual(refused.status, 0);
-            assert.equal(refused.sections, null);
-        }
-        console.log(
-            JSON.stringify({ case: 'completion', pages, stopped: first, completedWhole: true }),
-        );
-    } finally {
-        w.close();
-    }
-}
-// A selected story's sections carry a page table of the pages they hold, each exact.
-{
-    const source = await fs.readFile('examples/publishing-stories.litryn', 'utf8');
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        const story = Buffer.alloc(8 + 'article'.length);
-        story.writeBigUInt64BE(1n);
-        story.write('article', 8, 'ascii');
-        const shown = await w.request(23, 1, 0, 1, story);
-        assert.equal(shown.renderStatus, 0);
-        const parts = sections(shown.sections);
-        const pages = (parts.body.toString().match(/<section data-page=/g) || []).length;
-        assert(pages >= 1);
-        assert.equal(parts.pageTable.readBigUInt64BE(0), BigInt(pages));
-        for (let i = 0; i < pages; i++) assert.equal(parts.pageTable.readUInt32BE(20 + 40 * i), 1);
-        console.log(JSON.stringify({ case: 'selected story', pages, pageTable: true }));
     } finally {
         w.close();
     }

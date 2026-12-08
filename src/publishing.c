@@ -23412,37 +23412,8 @@ static litryn_result column_compute(const litryn_publishing *p, size_t frame, si
     return LITRYN_OK;
 }
 
-static bool rational_same(litryn_quantity_rational a, litryn_quantity_rational b)
-{
-    return a.numerator == b.numerator && a.denominator == b.denominator && a.negative == b.negative;
-}
-
-/* Whether column_compute gives frames a and b the same boxes but for their page: neither shaped,
- * the same columns and the same written lengths, as written. */
-static bool columns_same(const litryn_publishing_frame *a, const litryn_publishing_frame *b)
-{
-    if (a->shaped || b->shaped || a->columns != b->columns)
-    {
-        return false;
-    }
-    static const size_t read[] = {LITRYN_PUBLISHING_X,     LITRYN_PUBLISHING_Y,
-                                  LITRYN_PUBLISHING_WIDTH, LITRYN_PUBLISHING_HEIGHT,
-                                  LITRYN_PUBLISHING_INSET, LITRYN_PUBLISHING_GUTTER};
-    for (size_t i = 0; i < sizeof(read) / sizeof(*read); ++i)
-    {
-        const litryn_quantity_length x = a->lengths[read[i]], y = b->lengths[read[i]];
-        if (!rational_same(x.absolute, y.absolute) || !rational_same(x.em, y.em))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Every frame's columns, in frame order: column_first[frame] is its first. A column that refuses
- * keeps its refusal for its queries; the graph itself does not refuse. The frames of a flow's
- * pages repeat a few boxes (a left and a right page's): a frame whose boxes one of the last few
- * computed frames gives takes them, with its own page. */
+ * keeps its refusal for its queries; the graph itself does not refuse. */
 static litryn_result columns_build(litryn_publishing *p)
 {
     const litryn_publishing_frame *frames = p->frames.data;
@@ -23458,43 +23429,13 @@ static litryn_result columns_build(litryn_publishing *p)
         total += frames[i].columns;
     }
     TRY(litryn_vector_reserve_exact(&p->column_edges, total));
-    const size_t *first = p->column_first.data;
-    size_t computed[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
-    size_t next = 0;
     for (size_t i = 0; i < p->frames.length; ++i)
     {
-        size_t same = SIZE_MAX;
-        for (size_t c = 0; c < 4 && same == SIZE_MAX; ++c)
-        {
-            same = computed[c] != SIZE_MAX && columns_same(&frames[computed[c]], &frames[i])
-                       ? computed[c]
-                       : SIZE_MAX;
-        }
         for (size_t k = 0; k < frames[i].columns; ++k)
         {
             litryn_publishing_column_edges e = {0};
-            if (same != SIZE_MAX)
-            {
-                e = ((const litryn_publishing_column_edges *)p->column_edges.data)[first[same] + k];
-                if (e.status == LITRYN_OK)
-                {
-                    e.page = frames[i].page;
-                    e.side =
-                        frames[i].page < p->pages.length
-                            ? ((const litryn_publishing_page *)p->pages.data)[frames[i].page].side
-                            : 0;
-                }
-            }
-            else
-            {
-                e.status = column_compute(p, i, k, &e);
-            }
+            e.status = column_compute(p, i, k, &e);
             TRY(litryn_vector_append(&p->column_edges, &e, 1));
-        }
-        if (same == SIZE_MAX)
-        {
-            computed[next] = i;
-            next = (next + 1) % 4;
         }
     }
     return LITRYN_OK;

@@ -43,12 +43,6 @@ litryn_result litryn_native_scene_child_check(
     litryn_authored_handle body = litryn_authored_handle_null();
     TRY(litryn_publishing_bind(publishing, source, model->source_id, authored, story, &body));
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &c.display));
-    /* The scene holds a story's exact lines only: a pending page's (PUBLISHING "Pending pages")
-     * are placed but hold no records, regions or cells, and nothing paints them. */
-    c.placed_lines = c.display.line_count;
-    c.display.line_count = c.display.exact_lines;
-    c.display.cluster_count = c.display.exact_clusters;
-    c.display.draw_count = c.display.exact_draws;
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(p->frame), &semantic));
     TRY(litryn_native_inspection_get(p->inspection, &c.inspection, &work));
     TRY(litryn_native_edit_get(p->interaction.geometry, &c.edit));
@@ -507,17 +501,4 @@ litryn_result litryn_native_scene_component(const litryn_native_scene *s,
                                             litryn_native_scene_ref *out)
 {
     return lookup(s, id, global, true, out);
-}
-
-bool litryn_native_scene_stopped(const litryn_native_scene *s)
-{
-    for (size_t i = 0; i < s->children.length; ++i)
-    {
-        const child *c = &((const child *)s->children.data)[i];
-        if (c->display.exact_pages < c->display.page_count)
-        {
-            return true;
-        }
-    }
-    return false;
 }

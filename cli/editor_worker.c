@@ -902,10 +902,6 @@ typedef struct worker
     litryn_editor_receipt open_receipt;
     litryn_u64 request;
     size_t serialization_count;
-    /* The last page in the viewport plus one, as the last request stated it (header word
-     * LITRYN_APP_REQUEST_VIEWPORT); 0 when not stated. The page states where it is looking: it
-     * names no identity and is outside every replay. */
-    litryn_u64 viewport_end;
     /* The release's maths face (LANGUAGE §7), read the first time a document holding maths needs
      * it; NULL without one. Once read it is held for the worker's life. */
     const char *math_font_path;
@@ -919,16 +915,6 @@ typedef struct worker
     litryn_vector licensed;
     bool serialization;
 } worker;
-
-/* Whether two request frames are the same request: every byte but the viewport word, which says
- * where the page looks and is outside replay identity. */
-static bool same_request(const unsigned char *x, const unsigned char *y, size_t x_length,
-                         size_t y_length)
-{
-    const size_t viewport = 8 * LITRYN_APP_REQUEST_VIEWPORT;
-    return x_length == y_length && !memcmp(x, y, viewport) &&
-           !memcmp(x + viewport + 8, y + viewport + 8, x_length - viewport - 8);
-}
 
 /* One request frame, owned by the worker's allocator: the frame becomes the open receipt or is
  * released here. False when the response could not be written. */
@@ -952,20 +938,16 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     {
         ++request;
     }
-    const litryn_u64 version = decode(frame + 8 * LITRYN_APP_REQUEST_VERSION, 8);
-    const litryn_u64 op = decode(frame + 8 * LITRYN_APP_REQUEST_OPERATION, 8);
-    const litryn_u64 id = decode(frame + 8 * LITRYN_APP_REQUEST_DOCUMENT, 8);
-    const litryn_u64 sequence = decode(frame + 8 * LITRYN_APP_REQUEST_SEQUENCE, 8);
-    const litryn_u64 revision = decode(frame + 8 * LITRYN_APP_REQUEST_REVISION, 8);
-    const litryn_u64 count = decode(frame + 8 * LITRYN_APP_REQUEST_COUNT, 8);
-    const litryn_u64 source_format = decode(frame + 8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
-    /* A source or visual edit's typing run, 0 when it is not typed (EDITOR_APP "Typing and
-     * Undo"); zero for every other operation. */
-    const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
-    w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT, 8);
-    /* The request's payload, after its header. */
-    const unsigned char *payload = frame + LITRYN_APP_REQUEST_HEADER;
-    const size_t payload_length = length - LITRYN_APP_REQUEST_HEADER;
+    const litryn_u64 version = decode(frame, 8);
+    const litryn_u64 op = decode(frame + 8, 8);
+    const litryn_u64 id = decode(frame + 16, 8);
+    const litryn_u64 sequence = decode(frame + 24, 8);
+    const litryn_u64 revision = decode(frame + 32, 8);
+    const litryn_u64 count = decode(frame + 40, 8);
+    const litryn_u64 source_format = decode(frame + 48, 8);
+    /* Word 7: a source or visual edit's typing run, 0 when it is not typed (EDITOR_APP "Typing
+     * and Undo"); zero for every other operation. */
+    const litryn_u64 typing = decode(frame + 56, 8);
     const bool can_format = op == LITRYN_APP_OP_FRAME_CREATE || op == LITRYN_APP_OP_FRAME_AUTO ||
                             op == LITRYN_APP_OP_PAGE_CREATE || op == LITRYN_APP_OP_GRAPHIC_EDIT ||
                             op == LITRYN_APP_OP_IMAGE_EDIT || op == LITRYN_APP_OP_STYLE_CREATE ||
@@ -988,9 +970,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     if (version != LITRYN_APP_VERSION || op < LITRYN_APP_OP_OPEN ||
         (op > LITRYN_APP_OP_FRAME_FIT && op < LITRYN_APP_OP_OUTLINE) ||
         (op > LITRYN_APP_OP_PARAGRAPH_FIELDS && op != LITRYN_APP_OP_SOURCE_REPLACEMENTS &&
-         op != LITRYN_APP_OP_COMPLETE && op != LITRYN_APP_OP_EMBEDDING_LICENSED &&
-         op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
-         op != LITRYN_APP_OP_USE_PLACE) ||
+         op != LITRYN_APP_OP_EMBEDDING_LICENSED && op != LITRYN_APP_OP_VALUE_GIVEN &&
+         op != LITRYN_APP_OP_TABLE_JOIN && op != LITRYN_APP_OP_USE_PLACE) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1001,10 +982,10 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         /* The whole list, replacing the last: Count digests of 32 bytes. No source, revision or
          * trust; every document's proofs admit them. */
         litryn_vector next = {0};
-        r = sequence || count > payload_length / 32 || payload_length != 32 * count
+        r = sequence || count > (length - 64) / 32 || length - 64 != 32 * count
                 ? LITRYN_ERROR_INVALID_ARGUMENT
                 : litryn_vector_init(&next, allocator, 1, 1);
-        r = r == LITRYN_OK && count ? litryn_vector_append(&next, payload, payload_length) : r;
+        r = r == LITRYN_OK && count ? litryn_vector_append(&next, frame + 64, length - 64) : r;
         r = r == LITRYN_OK && session
                 ? litryn_editor_session_embedding_licensed(session, next.data, (size_t)count)
                 : r;
@@ -1022,7 +1003,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     {
         /* The candidate is built whole, files included, before the current session records the
          * Open; only a candidate that succeeded replaces it. */
-        if (open_request && same_request(open_request, frame, length, open_length))
+        if (open_request && open_length == length && !memcmp(open_request, frame, length))
         {
             r = open_status;
             receipt = open_receipt;
@@ -1039,14 +1020,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else
         {
             litryn_editor_session *candidate = NULL;
-            const unsigned char *source = payload;
-            size_t source_length = payload_length;
+            const unsigned char *source = frame + 64;
+            size_t source_length = length - 64;
             litryn_live_file *files = NULL;
             size_t file_count = 0;
             size_t refused = SIZE_MAX;
             if (op == LITRYN_APP_OP_OPEN_WITH_FILES)
             {
-                r = open_files(allocator, payload, payload_length, &source, &source_length, &files,
+                r = open_files(allocator, frame + 64, length - 64, &source, &source_length, &files,
                                &file_count);
             }
             if (r == LITRYN_OK)
@@ -1125,13 +1106,13 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     }
     else if (op == LITRYN_APP_OP_PREFLIGHT)
     {
-        if (payload_length != 8 || count || sequence)
+        if (length != 72u || count || sequence)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         else
         {
-            const litryn_u64 publication = decode(payload, 8);
+            const litryn_u64 publication = decode(frame + 64, 8);
             r = litryn_editor_session_preflight(session, revision, publication, &preflight);
             if (r == LITRYN_OK)
             {
@@ -1146,10 +1127,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          * then, last, 1 to write a document with problems as it composes, 0 to
          * refuse it (LANGUAGE "Problems and their stand-ins"). */
         const bool second = op != LITRYN_APP_OP_PROOF_PDF;
-        const litryn_u64 extra = second ? decode(payload + 8, 8) : 0;
-        const litryn_u64 problems =
-            payload_length >= 16 ? decode(payload + payload_length - 8, 8) : 2;
-        if (payload_length != (second ? 24u : 16u) || count || sequence || problems > 1 ||
+        const litryn_u64 extra = second ? decode(frame + 72, 8) : 0;
+        const litryn_u64 problems = length >= 80u ? decode(frame + length - 8, 8) : 2;
+        if (length != (second ? 88u : 80u) || count || sequence || problems > 1 ||
             (op == LITRYN_APP_OP_PROOF_SVG && extra >= LITRYN_PUBLISHING_PAGE_NUMBERS) ||
             (op == LITRYN_APP_OP_PROOF_PDFX && extra > 253402300799u))
         {
@@ -1157,7 +1137,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else
         {
-            const litryn_u64 publication = decode(payload, 8);
+            const litryn_u64 publication = decode(frame + 64, 8);
             r = op == LITRYN_APP_OP_PROOF_PDFX
                     ? litryn_editor_session_proof_pdfx(session, revision, publication,
                                                        (int64_t)extra, SIZE_MAX, problems, &proof)
@@ -1172,13 +1152,13 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     }
     else if (op == LITRYN_APP_OP_LAYOUT_FACTS)
     {
-        if (payload_length != 8 || count || sequence)
+        if (length != 72 || count || sequence)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         else
         {
-            const litryn_u64 publication = decode(payload, 8);
+            const litryn_u64 publication = decode(frame + 64, 8);
             r = litryn_editor_session_facts(session, revision, publication, SIZE_MAX, &facts);
             if (r == LITRYN_OK)
             {
@@ -1189,21 +1169,21 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     else if (op == LITRYN_APP_OP_COMMAND_SCHEMA)
     {
         /* Declared data only: needs no trust and runs nothing. */
-        r = payload_length != 0 || count || sequence
+        r = length != 64 || count || sequence
                 ? LITRYN_ERROR_INVALID_ARGUMENT
                 : litryn_editor_session_command_schema(session, revision, SIZE_MAX, &facts);
     }
     else if (op == LITRYN_APP_OP_LIBRARY_STATE)
     {
-        r = payload_length != 0 || count || sequence
+        r = length != 64 || count || sequence
                 ? LITRYN_ERROR_INVALID_ARGUMENT
                 : litryn_editor_session_library_state(session, revision, SIZE_MAX, &facts);
     }
     else if (op == LITRYN_APP_OP_LIBRARY_GET)
     {
-        r = payload_length != 8 || count || sequence || decode(payload, 8) >= SIZE_MAX
+        r = length != 72 || count || sequence || decode(frame + 64, 8) >= SIZE_MAX
                 ? LITRYN_ERROR_INVALID_ARGUMENT
-                : litryn_editor_session_library_get(session, (size_t)decode(payload, 8), &facts,
+                : litryn_editor_session_library_get(session, (size_t)decode(frame + 64, 8), &facts,
                                                     &resource);
     }
     else if (op == LITRYN_APP_OP_LIBRARY_SUPPLY)
@@ -1211,12 +1191,12 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         /* A file's exact bytes: u64 path length, path, bytes. Replay is idempotent because
          * identical bytes change nothing. Nothing is parsed as trust and no Lua runs. */
         const char *path = NULL;
-        const litryn_u64 path_length = payload_length >= 8 ? decode(payload, 8) : UINT64_MAX;
-        if (count || sequence || path_length > payload_length - 8)
+        const litryn_u64 path_length = length >= 72 ? decode(frame + 64, 8) : UINT64_MAX;
+        if (count || sequence || path_length > length - 72)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        else if ((r = litryn_held_text_hold(&names, payload + 8, (size_t)path_length, &path)) ==
+        else if ((r = litryn_held_text_hold(&names, frame + 72, (size_t)path_length, &path)) ==
                      LITRYN_OK &&
                  strlen(path) != path_length)
         {
@@ -1224,31 +1204,30 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (r == LITRYN_OK)
         {
-            r = litryn_editor_session_library_supply(session, path, payload + 8 + path_length,
-                                                     payload_length - 8 - (size_t)path_length);
+            r = litryn_editor_session_library_supply(session, path, frame + 72 + path_length,
+                                                     length - 72 - (size_t)path_length);
             receipt.refusal_problem =
-                r != LITRYN_OK
-                    ? litryn_live_file_problem(allocator, path, payload + 8 + path_length,
-                                               payload_length - 8 - (size_t)path_length)
-                    : 0;
+                r != LITRYN_OK ? litryn_live_file_problem(allocator, path, frame + 72 + path_length,
+                                                          length - 72 - (size_t)path_length)
+                               : 0;
         }
     }
     else if (op == LITRYN_APP_OP_BOOK_CONTEXT)
     {
         /* This file within its book (LANGUAGE §7): u64 main file path length, that path, this
          * file's path. Once per document; the same paths again change nothing. Runs no Lua. */
-        const litryn_u64 book_length = payload_length >= 8 ? decode(payload, 8) : UINT64_MAX;
-        if (count || sequence || book_length > payload_length - 8)
+        const litryn_u64 book_length = length >= 72 ? decode(frame + 64, 8) : UINT64_MAX;
+        if (count || sequence || book_length > length - 72)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         else
         {
-            const size_t own_length = payload_length - 8 - (size_t)book_length;
+            const size_t own_length = length - 72 - (size_t)book_length;
             const char *book = NULL, *own = NULL;
-            r = litryn_held_text_hold(&names, payload + 8, (size_t)book_length, &book);
+            r = litryn_held_text_hold(&names, frame + 72, (size_t)book_length, &book);
             r = r == LITRYN_OK
-                    ? litryn_held_text_hold(&names, payload + 8 + book_length, own_length, &own)
+                    ? litryn_held_text_hold(&names, frame + 72 + book_length, own_length, &own)
                     : r;
             r = r != LITRYN_OK ? r
                 : strlen(book) != book_length || strlen(own) != own_length
@@ -1259,48 +1238,47 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     else if (op == LITRYN_APP_OP_OUTLINE)
     {
         /* Source-derived index only: needs no trust and runs nothing. */
-        r = payload_length != 0 || count || sequence
+        r = length != 64 || count || sequence
                 ? LITRYN_ERROR_INVALID_ARGUMENT
                 : litryn_editor_session_outline(session, revision, SIZE_MAX, &facts);
     }
     else if (op == LITRYN_APP_OP_EXPLAIN)
     {
         /* Publication, then an optional ten-word native target. */
-        if ((payload_length != 8 && payload_length != 88) || count || sequence)
+        if ((length != 72 && length != 152) || count || sequence)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         else
         {
             litryn_live_edit_target target = {0};
-            if (payload_length == 88)
+            if (length == 152)
             {
                 litryn_u64 words[10];
                 for (size_t i = 0; i < 10; ++i)
                 {
-                    words[i] = decode(payload + 8 + i * 8, 8);
+                    words[i] = decode(frame + 72 + i * 8, 8);
                 }
                 target = (litryn_live_edit_target){
                     words[0], words[1], words[2],         words[3],         words[4],
                     words[5], words[6], (size_t)words[7], (size_t)words[8], (size_t)words[9]};
             }
-            r = litryn_editor_session_explain(session, revision, decode(payload, 8),
-                                              payload_length == 88 ? &target : NULL, SIZE_MAX,
-                                              &facts);
+            r = litryn_editor_session_explain(session, revision, decode(frame + 64, 8),
+                                              length == 152 ? &target : NULL, SIZE_MAX, &facts);
         }
     }
     else if (op == LITRYN_APP_OP_VALUE_GIVEN)
     {
         /* Each field's value start, eight bytes each: the value each gives, as JSON. */
-        r = payload_length == 0 || (payload_length) % 8 || count || sequence
+        r = length <= 64 || (length - 64) % 8 || count || sequence
                 ? LITRYN_ERROR_INVALID_ARGUMENT
-                : litryn_editor_session_value_given(session, revision, payload, payload_length,
+                : litryn_editor_session_value_given(session, revision, frame + 64, length - 64,
                                                     SIZE_MAX, &facts);
     }
     else if (op == LITRYN_APP_OP_STYLE_SETTINGS || op == LITRYN_APP_OP_STORY_SETTINGS)
     {
         const char *style = NULL;
-        payload_reader body = payload_of(payload, payload_length, &names);
+        payload_reader body = payload_of(frame + 64, length - 64, &names);
         if (count || sequence || !payload_name(&body, false, &style) || !payload_done(&body))
         {
             r = payload_refusal(&body);
@@ -1316,12 +1294,12 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             }
         }
     }
-    else if (op == LITRYN_APP_OP_PARAGRAPH_SETTINGS && payload_length == 16)
+    else if (op == LITRYN_APP_OP_PARAGRAPH_SETTINGS && length == 80)
     {
         /* The paragraph at a source caret or range: its UTF-16 from and to, mapped
          * to the page's exact target as Show on Page maps it; the reply names that target. */
-        const litryn_u64 from = decode(payload, 8);
-        const litryn_u64 to = decode(payload + 8, 8);
+        const litryn_u64 from = decode(frame + 64, 8);
+        const litryn_u64 to = decode(frame + 72, 8);
         if (count || sequence || revision != litryn_editor_session_state(session).revision ||
             from > to || to > SIZE_MAX)
         {
@@ -1347,7 +1325,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     }
     else if (op == LITRYN_APP_OP_EXTRACT_TEXT || op == LITRYN_APP_OP_PARAGRAPH_SETTINGS)
     {
-        if (payload_length != 80 || count || sequence ||
+        if (length != 144 || count || sequence ||
             revision != litryn_editor_session_state(session).revision)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1357,7 +1335,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             litryn_u64 values[10];
             for (size_t i = 0; i < 10; ++i)
             {
-                values[i] = decode(payload + i * 8, 8);
+                values[i] = decode(frame + 64 + i * 8, 8);
             }
             if (values[0] != id || values[2] != revision || values[7] > SIZE_MAX ||
                 values[8] > SIZE_MAX || values[9] > SIZE_MAX)
@@ -1401,7 +1379,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     {
         /* From this response on, a response carries its source and projection as replacements of
          * the last one's (EDITOR_APP "Source replacements"); this one is whole. */
-        if (payload_length != 0 || count || sequence || revision)
+        if (length != 64 || count || sequence || revision)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1417,13 +1395,13 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          * Embedded NULs cannot truncate a different submitted intention. */
         litryn_spelling story;
         litryn_spelling_init(&story, allocator);
-        r = payload_length <= 8 || count || sequence || decode(payload, 8) > 1 ||
-                    memchr(payload + 8, 0, payload_length - 8)
+        r = length <= 72 || count || sequence || decode(frame + 64, 8) > 1 ||
+                    memchr(frame + 72, 0, length - 72)
                 ? LITRYN_ERROR_INVALID_ARGUMENT
-                : litryn_spelling_append(&story, payload + 8, payload_length - 8);
+                : litryn_spelling_append(&story, frame + 72, length - 72);
         if (r == LITRYN_OK)
         {
-            w->native.update_sections = decode(payload, 8) != 0;
+            w->native.update_sections = decode(frame + 64, 8) != 0;
             r = litryn_editor_session_prepare_story(session, revision, story.bytes, &report);
             w->native.update_sections = false;
             paint =
@@ -1431,34 +1409,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         litryn_spelling_destroy(&story);
     }
-    else if (op == LITRYN_APP_OP_COMPLETE)
-    {
-        /* A sections publication of the current revision exact through `stop` pages, at least the
-         * viewport's, the edit's and the caret's; 0, every page (PUBLISHING "Pending pages"). The
-         * page asks for one batch at a time while no input waits, the last one whole. */
-        const litryn_u64 stop = payload_length == 8 ? decode(payload, 8) : 0;
-        if (payload_length != 8 || count || sequence || stop > SIZE_MAX ||
-            revision != litryn_editor_session_state(session).revision)
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            const litryn_u64 exact = !stop ? 0 : stop > w->viewport_end ? stop : w->viewport_end;
-            w->native.update_sections = true;
-            w->native.exact_pages = exact <= SIZE_MAX ? (size_t)exact : 0;
-            r = litryn_editor_session_prepare(session, &report);
-            w->native.update_sections = false;
-            w->native.exact_pages = 0;
-            paint =
-                r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
-        }
-    }
     else if (op == LITRYN_APP_OP_PREPARE || op == LITRYN_APP_OP_STATUS ||
              op == LITRYN_APP_OP_COMPOSITION_STATE || op == LITRYN_APP_OP_PREPARE_SECTIONS ||
              op == LITRYN_APP_OP_PUBLISHING_STATE)
     {
-        if (payload_length != 0 || count || sequence ||
+        if (length != 64 || count || sequence ||
             ((op == LITRYN_APP_OP_PREPARE || op == LITRYN_APP_OP_COMPOSITION_STATE ||
               op == LITRYN_APP_OP_PREPARE_SECTIONS || op == LITRYN_APP_OP_PUBLISHING_STATE) &&
              revision != litryn_editor_session_state(session).revision))
@@ -1468,14 +1423,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_PREPARE || op == LITRYN_APP_OP_PREPARE_SECTIONS)
         {
             w->native.update_sections = op == LITRYN_APP_OP_PREPARE_SECTIONS;
-            /* Sections are exact through the viewport's last page, the edit's and the caret's;
-             * every later page is pending (PUBLISHING "Pending pages"). */
-            w->native.exact_pages = w->native.update_sections && w->viewport_end <= SIZE_MAX
-                                        ? (size_t)w->viewport_end
-                                        : 0;
             r = litryn_editor_session_prepare(session, &report);
             w->native.update_sections = false;
-            w->native.exact_pages = 0;
             paint =
                 r == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
         }
@@ -1545,10 +1494,10 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         litryn_publishing_graphic graphic = {0};
         litryn_publishing_image image = {0};
         litryn_publishing_tree_request tree = {0};
-        payload_reader body = payload_of(payload, payload_length, &names);
+        payload_reader body = payload_of(frame + 64, length - 64, &names);
         if (op == LITRYN_APP_OP_SOURCE_EDIT)
         {
-            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes);
+            r = source_changes(allocator, frame + 64, length - 64, (size_t)count, &changes);
             command.changes = changes.data;
             command.count = changes.length;
         }
@@ -1575,9 +1524,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_TABLE_JOIN)
         {
             /* The UTF-16 source range whose first and last characters' cells are joined. */
-            const litryn_u64 from = payload_length == 16 ? decode(payload, 8) : 0;
-            const litryn_u64 to = payload_length == 16 ? decode(payload + 8, 8) : 0;
-            if (count || payload_length != 16 || from > to || to > SIZE_MAX)
+            const litryn_u64 from = length == 80 ? decode(frame + 64, 8) : 0;
+            const litryn_u64 to = length == 80 ? decode(frame + 72, 8) : 0;
+            if (count || length != 80 || from > to || to > SIZE_MAX)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1748,7 +1697,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_PARAGRAPH_COMPOSITION)
         {
-            if (count || payload_length != 104)
+            if (count || length != 168)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1757,14 +1706,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 litryn_u64 target[10];
                 for (size_t i = 0; i < 10; ++i)
                 {
-                    target[i] = decode(payload + 8 * i, 8);
+                    target[i] = decode(frame + 64 + 8 * i, 8);
                 }
-                const litryn_u64 field = decode(payload + 80, 8);
-                const litryn_u64 inherit = decode(payload + 88, 8);
+                const litryn_u64 field = decode(frame + 144, 8);
+                const litryn_u64 inherit = decode(frame + 152, 8);
                 long value = 0;
                 if (target[7] > SIZE_MAX || target[8] > SIZE_MAX || target[9] > SIZE_MAX ||
                     field >= LITRYN_COMPOSITION_FIELD_COUNT || inherit > 1 ||
-                    !composition_word(decode(payload + 96, 8), &value) || (inherit && value))
+                    !composition_word(decode(frame + 160, 8), &value) || (inherit && value))
                 {
                     r = LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -2198,31 +2147,31 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* The field (4 the CMYK profile, 5 and 6 the baseline grid, 7 the paper's colour, 8
              * the slug, 9 a language's hyphenation exceptions: its tag, NUL, then its words),
              * then the value's UTF-8 bytes, of any length. */
-            if (count || payload_length < 8 || decode(payload, 8) > 9)
+            if (count || length < 72 || decode(frame + 64, 8) > 9)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
-                command.furniture_field = (unsigned)decode(payload, 8);
-                command.text = payload + 8;
-                command.length = payload_length - 8;
+                command.furniture_field = (unsigned)decode(frame + 64, 8);
+                command.text = frame + 72;
+                command.length = length - 72;
             }
         }
         else if (op == LITRYN_APP_OP_FIGURE_SET)
         {
             /* Figure ordinal, field, then the value bytes, however many. */
-            if (count || payload_length < 16 || decode(payload, 8) >= SIZE_MAX ||
-                decode(payload + 8, 8) > LITRYN_SEMANTIC_FIGURE_SPAN)
+            if (count || length < 80 || decode(frame + 64, 8) >= SIZE_MAX ||
+                decode(frame + 72, 8) > LITRYN_SEMANTIC_FIGURE_SPAN)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
-                command.frame_columns = (unsigned)decode(payload, 8);
-                command.furniture_field = (unsigned)decode(payload + 8, 8);
-                command.text = payload + 16;
-                command.length = payload_length - 16;
+                command.frame_columns = (unsigned)decode(frame + 64, 8);
+                command.furniture_field = (unsigned)decode(frame + 72, 8);
+                command.text = frame + 80;
+                command.length = length - 80;
             }
         }
         else if (op == LITRYN_APP_OP_USE_INPUT)
@@ -2268,27 +2217,26 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_FONT_ADD)
         {
             /* Each held font file's project path, NUL after each. */
-            if (count || payload_length == 0 || payload[payload_length - 1] != 0)
+            if (count || length <= 64 || frame[length - 1] != 0)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
-                command.text = payload;
-                command.length = payload_length;
+                command.text = frame + 64;
+                command.length = length - 64;
             }
         }
         else if (op == LITRYN_APP_OP_VALUE_FIX)
         {
-            if (count || payload_length == 0 || (payload_length) % 8 ||
-                payload_length > (size_t)16 * 8)
+            if (count || length <= 64 || (length - 64) % 8 || length - 64 > (size_t)16 * 8)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
-                command.text = payload;
-                command.length = payload_length;
+                command.text = frame + 64;
+                command.length = length - 64;
             }
         }
         else if (op == LITRYN_APP_OP_LABEL_RENAME)
@@ -2337,13 +2285,13 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_NON_PRINTING)
         {
             /* Count document layers by index, a word each, however many. */
-            r = count > payload_length / 8 || payload_length != 8 * count
+            r = count > (length - 64) / 8 || length - 64 != 8 * count
                     ? LITRYN_ERROR_INVALID_ARGUMENT
                     : litryn_vector_init(&changes, allocator, sizeof(size_t), _Alignof(size_t));
             r = r == LITRYN_OK ? litryn_vector_reserve_exact(&changes, (size_t)count) : r;
             for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
             {
-                const litryn_u64 layer = decode(payload + 8 * k, 8);
+                const litryn_u64 layer = decode(frame + 64 + 8 * k, 8);
                 const size_t index = (size_t)layer;
                 r = layer > SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT
                                      : litryn_vector_append(&changes, &index, 1);
@@ -2353,23 +2301,23 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_SET_LANGUAGE)
         {
-            const bool visual = payload_length >= 8 && decode(payload, 8) == 1;
-            const size_t language_prefix = visual ? 88 : 8;
-            if (count || payload_length <= language_prefix || decode(payload, 8) > 1)
+            const bool visual = length >= 72 && decode(frame + 64, 8) == 1;
+            const size_t language_prefix = visual ? 152 : 72;
+            if (count || length <= language_prefix || decode(frame + 64, 8) > 1)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
-                command.text = payload + language_prefix;
-                command.length = payload_length - language_prefix;
+                command.text = frame + language_prefix;
+                command.length = length - language_prefix;
                 command.format_visual = visual;
                 if (visual)
                 {
                     litryn_u64 target[10];
                     for (size_t i = 0; i < 10; ++i)
                     {
-                        target[i] = decode(payload + 8 + 8 * i, 8);
+                        target[i] = decode(frame + 72 + 8 * i, 8);
                     }
                     if (target[7] > SIZE_MAX || target[8] > SIZE_MAX || target[9] > SIZE_MAX)
                     {
@@ -2391,14 +2339,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * then (field, value) pairs. Either may end with the visual target it formats. */
             long amount = 0;
             const bool record = op == LITRYN_APP_OP_COMPOSITION_RECORD;
-            const litryn_u64 fields = record ? decode(payload, 8) : 0;
+            const litryn_u64 fields = record ? decode(frame + 64, 8) : 0;
             const size_t base =
-                record && fields <= LITRYN_COMPOSITION_FIELD_COUNT ? 8 + (size_t)fields * 16 : 16;
-            if (count || (payload_length != base && payload_length != base + 80) ||
+                record && fields <= LITRYN_COMPOSITION_FIELD_COUNT ? 72 + (size_t)fields * 16 : 80;
+            if (count || (length != base && length != base + 80) ||
                 (record ? fields > LITRYN_COMPOSITION_FIELD_COUNT ||
-                              !composition_fields(payload + 8, fields, &wire)
-                        : decode(payload, 8) >= LITRYN_COMPOSITION_FIELD_COUNT ||
-                              !composition_word(decode(payload + 8, 8), &amount)))
+                              !composition_fields(frame + 72, fields, &wire)
+                        : decode(frame + 64, 8) >= LITRYN_COMPOSITION_FIELD_COUNT ||
+                              !composition_word(decode(frame + 72, 8), &amount)))
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -2412,16 +2360,16 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 }
                 else
                 {
-                    command.composition_field = (litryn_composition_field)decode(payload, 8);
+                    command.composition_field = (litryn_composition_field)decode(frame + 64, 8);
                     command.composition_amount = amount;
                 }
-                if (payload_length == base + 80)
+                if (length == base + 80)
                 {
                     command.format_visual = true;
                     litryn_u64 target[10];
                     for (size_t i = 0; i < 10; ++i)
                     {
-                        target[i] = decode(payload + base + i * 8, 8);
+                        target[i] = decode(frame + base + i * 8, 8);
                     }
                     if (target[7] > SIZE_MAX || target[8] > SIZE_MAX || target[9] > SIZE_MAX)
                     {
@@ -2437,36 +2385,35 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 }
             }
         }
-        else if (op == LITRYN_APP_OP_MARK_SNAPSHOT && !count && payload_length == 16 &&
-                 decode(payload + 8, 8) <= 1)
+        else if (op == LITRYN_APP_OP_MARK_SNAPSHOT && !count && length == 80 &&
+                 decode(frame + 72, 8) <= 1)
         {
-            command.snapshot = decode(payload, 8);
-            command.saved = decode(payload + 8, 8) != 0;
+            command.snapshot = decode(frame + 64, 8);
+            command.saved = decode(frame + 72, 8) != 0;
         }
         else if ((op == LITRYN_APP_OP_FORMAT_STATE || op == LITRYN_APP_OP_SET_FORMAT ||
                   op == LITRYN_APP_OP_REVEAL_SOURCE || op == LITRYN_APP_OP_REVEAL_COMPONENT) &&
                  !count && (op == LITRYN_APP_OP_SET_FORMAT || !sequence))
         {
-            r = format(payload, payload_length, &command);
+            r = format(frame + 64, length - 64, &command);
         }
-        else if (count || (op != LITRYN_APP_OP_VISUAL_EDIT && payload_length != 0))
+        else if (count || (op != LITRYN_APP_OP_VISUAL_EDIT && length != 64))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
         else if (op == LITRYN_APP_OP_VISUAL_EDIT)
         {
-            r = visual(payload, payload_length, &command);
+            r = visual(frame + 64, length - 64, &command);
         }
         if (r == LITRYN_OK)
         {
-            const litryn_u64 command_start = litryn_native_cpu_now();
+            const clock_t command_start = clock();
             r = (op == LITRYN_APP_OP_REVEAL_SOURCE || op == LITRYN_APP_OP_REVEAL_COMPONENT)
                     ? litryn_editor_session_reveal(session, &command, &receipt)
                 : op == LITRYN_APP_OP_FORMAT_STATE
                     ? litryn_editor_session_format_query(session, &command, &receipt)
                     : litryn_editor_session_execute(session, &command, &receipt);
-            report.command_cpu_us =
-                litryn_native_cpu_elapsed(command_start, litryn_native_cpu_now());
+            report.command_cpu_us = litryn_native_cpu_elapsed(command_start, clock());
             if (r == LITRYN_OK)
             {
                 r = receipt.status;

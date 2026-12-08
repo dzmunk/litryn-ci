@@ -366,10 +366,6 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
                                  litryn_text_svg_paging *paging, const int64_t *pdfx_time)
 {
     REQUIRE(s && out && work && litryn_allocator_is_valid(allocator));
-    if ((pdf || page != SIZE_MAX) && litryn_native_scene_stopped(s))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if ((pdf || page != SIZE_MAX) && s->bleed_status != LITRYN_OK)
     {
         return s->bleed_status;
@@ -963,25 +959,6 @@ litryn_result litryn_native_scene_svg_paged(const litryn_native_scene *s, litryn
 {
     REQUIRE(paging);
     return scene_paint(s, a, limits, out, work, false, SIZE_MAX, paging, NULL);
-}
-
-litryn_raster_image *litryn_native_scene_image(const litryn_native_scene *s,
-                                               const unsigned char digest[32])
-{
-#if LITRYN_NATIVE_RASTER
-    litryn_raster_image *const *images = s->images.data;
-    for (size_t i = 0; i < s->images.length; ++i)
-    {
-        if (!memcmp(litryn_raster_image_view(images[i]).digest, digest, 32))
-        {
-            return images[i];
-        }
-    }
-#else
-    (void)s;
-    (void)digest;
-#endif
-    return NULL;
 }
 
 litryn_result litryn_native_scene_pdf(const litryn_native_scene *s, litryn_allocator a,

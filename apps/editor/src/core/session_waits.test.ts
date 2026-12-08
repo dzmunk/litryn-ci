@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import { inSlot, sourceBarrier } from './session_queue';
 import { type Session, disconnect } from './session_state';
 
-// The session's timers (completion of pending pages) are the page's window's.
-Object.assign(globalThis, { window: globalThis });
-
 // A connected, idle session whose shell is never drawn again: as in a hidden tab, or while typing
 // on the page defers every drawing to a frame that keeps being put off.
 function session(): Session {
@@ -22,13 +19,11 @@ function session(): Session {
         trustWaiting: 0,
         busyYields: false,
         barrierWaiters: [],
-        renderSchedule: { pending: false },
-        completion: { timer: 0, looks: 0, failed: null, held: () => false },
     };
     const deps = {
         source: { composing: false },
-        input: { active: false, holding: false, refreshFormats: async () => {} },
-        publication: { retire: () => {}, pendingPages: () => null, upToDate: () => true },
+        input: { active: false, refreshFormats: async () => {} },
+        publication: { retire: () => {} },
         message: () => {},
         status: () => {},
     };
