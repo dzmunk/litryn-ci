@@ -1,0 +1,4 @@
+/* Ten targets show at once; more scroll inside the list. */
+.reference-picker__targets {
+    height: calc(var(--h-row) * 10);
+}

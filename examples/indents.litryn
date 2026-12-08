@@ -1,0 +1,41 @@
+-- Indents: start-indent narrows a paragraph at its start edge, end-indent at its end edge, and
+-- first-indent moves its first line alone, from the start indent: positive for a book's
+-- indented paragraphs, negative for a hanging indent. A first line never starts before the
+-- start edge, so a first indent is never more negative than the start indent it hangs into.
+-- The first line takes its own measure: justified and centred lines fill what is left. Right
+-- to left, start and end are the right and left edges. A paragraph with a drop cap takes no
+-- first indent. Every indent is an absolute length.
+\document(font-size: 11pt, leading: 14pt, align: justify, size: a5,
+  margin: 20mm)
+\style(book, first-indent: 6mm)
+\style(glossary, start-indent: 12mm, first-indent: -12mm, space-after: 4pt, align: start)
+\style(pull, start-indent: 15mm, end-indent: 15mm, font-size: 13pt, leading: 17pt,
+       italic: true, align: center, space-before: 10pt, space-after: 10pt)
+
+\paginate(story){
+\heading{The harbour book}
+
+The first paragraph after a heading starts flush with the column, as books set it; the ones
+after it indent their first lines, so that each paragraph begins where the eye expects
+it.
+
+\block(book){Boats leave on the first of the ebb and come back on the flood, and the whole
+life of the harbour turns on those two hours. The harbour master keeps the tide tables on the
+wall of the office by the slipway, and nobody sails without reading them.
+
+In winter the fleet is small: a few crabbers, the pilot boat and the ferry to the island. In
+summer the moorings fill with visitors who anchor where the chart says there is water and
+find out at low tide that the chart was drawn a long time ago.}
+
+\block(pull){The tide does not wait for anyone, and the harbour was built around that fact.}
+
+\heading(level: 2){Glossary}
+
+\block(glossary){Ebb. The tide going out, from high water to low water; the time to leave.
+
+Flood. The tide coming in, from low water to high water; the time to come home and the time
+the channel is deepest over the bar.
+
+Slack. The short still water at the turn of the tide, when the harbour master opens the
+lock gates.}
+}
