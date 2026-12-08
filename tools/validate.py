@@ -2243,11 +2243,6 @@ def module_check() -> None:
         # graph, the typography store, a presentation and a text display each hold one.
         "stop_table.h": {"gradient.h", "litryn/vector.h", "quantity.h"},
         "stop_table.c": {"stop_table.h"},
-        # Content-addressed `protrusion-amounts` tables (LANGUAGE §6), a leaf on the caller's
-        # allocator: a composition spec names its table by digest, typography and a document
-        # result each hold those they resolved.
-        "protrusion_table.h": {"litryn/types.h", "litryn/vector.h"},
-        "protrusion_table.c": {"protrusion_table.h"},
         # Names and other text held whole in blocks that never move, a leaf on the caller's
         # allocator: the semantic index, the graph, typography and their copies each hold one.
         "held_text.h": {"litryn/allocator.h", "litryn/result.h"},
@@ -2267,13 +2262,12 @@ def module_check() -> None:
         # A parsed formula as MathML, a leaf: a tagged PDF's Formula carries it as its file.
         "math_mathml.h": {"litryn/vector.h", "math_parse.h"},
         "math_mathml.c": {"math_mathml.h"},
-        "document_config.h": {"protrusion_table.h", "quantity.h", "publishing.h"},
+        "document_config.h": {"quantity.h", "publishing.h"},
         "document_config.c": {
             "document_config.h",
             "library.h",
             "authored_value.h",
             "presentation_value.h",
-            "utf8.h",
             "value_matrix.h",
         },
         # A table's cells joined as one source edit, its option lists written by options_plan.

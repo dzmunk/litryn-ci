@@ -126,6 +126,19 @@ const litrynCaretKey = (event) =>
             : /^(Arrow|Home|End|Page)/.test(event.key)
               ? 'move'
               : null;
+// A press on a pending page (PUBLISHING "Update transport"), in that page's own
+// coordinates: it waits for a publication in which the page is exact, which takes it as it is
+// adopted, unless another press or a key comes first.
+let litrynHeldPress = null;
+// The caret shown, by its stops, each stop's place and the document and revision it stands in. A
+// later publication of that same revision (pages left pending completed, PUBLISHING "Pending
+// pages") takes it where it stands, its stops being the same, rather than the edit's relocation.
+let litrynShownCaret = null;
+const litrynHoldPress = (press) => {
+    litrynHeldPress = press;
+    if (press) document.documentElement.dataset.pressWaiting = '';
+    else delete document.documentElement.dataset.pressWaiting;
+};
 const litrynBuildPreview = async (
     root,
     artifactUrl,
@@ -643,11 +656,22 @@ const litrynBuildPreview = async (
         if (editorHost) editorHost.report?.(window, why);
         else line('Edit refused', why);
     };
+    // A stop's place: its owner, page, line, cluster, logical position and side.
+    const stopPlace = (id) => {
+        const s = geometry.stop(id);
+        return [s.target, s.page, s.line, s.cluster, s.logical, s.after].join();
+    };
     const setRange = (a, f, vertical = false, activate = true) => {
         const x = geometry.stop(f).x;
         const next = geometry.editRange(a, f);
         inputTransport?.selectionChanged();
         nativeSelection = next;
+        litrynShownCaret = {
+            document: location.pathname.split('/')[3],
+            revision: data.revision,
+            stops: [a, f],
+            places: [stopPlace(a), stopPlace(f)],
+        };
         touchSelection?.update();
         if (!vertical) preferredX = x;
         if (activate) {
@@ -914,6 +938,14 @@ const litrynBuildPreview = async (
         let restTimer = 0;
         inputSink.addEventListener('keydown', (event) => {
             if (!associated()) return;
+            // A key acts at the caret shown: a press still waiting for its page is not taken.
+            if (event.isTrusted && litrynHeldPress) {
+                litrynHoldPress(null);
+                editorHost?.report?.(
+                    window,
+                    'The press on a page still being laid out was not taken: the key acts at the caret.',
+                );
+            }
             const caretKey = litrynCaretKey(event);
             if (caretKey && editorHost) editorHost.typed(window, caretKey);
             else if (caretKey) {
@@ -1159,6 +1191,12 @@ const litrynBuildPreview = async (
             line('Inspection refused', error.message);
             return;
         }
+        if (result?.pending !== undefined) {
+            // The caret stays where it is shown: a key pressed while the press waits acts there.
+            clearInspection();
+            line('Page updating', 'This page is still being laid out; a press on it waits for it.');
+            return result;
+        }
         const ids = result?.ids;
         if (ids?.length === 1 && !result.ordinary) {
             select({ publication: pageToken, component: ids[0] }, !result.caret);
@@ -1273,9 +1311,10 @@ const litrynBuildPreview = async (
                   (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
                 ? SENTENCE
                 : null;
+    let takeHeldPress = null;
     if (editable) {
         // A press at a point: the caret there, the unit `count` presses select, or Shift's
-        // extension; `drag` lets a held button go on extending it.
+        // extension; `drag` lets a held button go on extending it. On a pending page it waits.
         const pressAt = (event, count, drag = true) => {
             inputTransport?.moved();
             const previous = nativeSelection;
@@ -1284,6 +1323,10 @@ const litrynBuildPreview = async (
                 result = event.shiftKey && previous ? geometry.point(event) : inspectPointer(event);
             } catch (error) {
                 line('Edit refused', error.message);
+                return;
+            }
+            if (result?.pending !== undefined) {
+                holdPress(event, result.pending, count, drag);
                 return;
             }
             if (!result?.caret) {
@@ -1318,6 +1361,58 @@ const litrynBuildPreview = async (
             } catch (error) {
                 line('Edit refused', error.message);
             }
+        };
+        const documentId = () => location.pathname.split('/')[3];
+        const pressKeys = (event) => ({
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+        });
+        const holdPress = (event, page, count, drag) => {
+            const matrix = litrynCurrentPaint?.pages[page]?.svg.getScreenCTM?.();
+            if (!matrix) return;
+            const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+                new DOMMatrix([
+                    matrix.a,
+                    matrix.b,
+                    matrix.c,
+                    matrix.d,
+                    matrix.e,
+                    matrix.f,
+                ]).inverse(),
+            );
+            if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
+            litrynHoldPress({
+                document: documentId(),
+                page,
+                x: at.x,
+                y: at.y,
+                count,
+                down: drag,
+                keys: pressKeys(event),
+            });
+        };
+        // The held press, taken where its page now stands once that page is exact.
+        takeHeldPress = () => {
+            const held = litrynHeldPress;
+            if (!held || geometry.pagePending(held.page)) return;
+            litrynHoldPress(null);
+            const svg = held.document === documentId() && litrynCurrentPaint?.pages[held.page]?.svg,
+                matrix = svg?.isConnected && svg.getScreenCTM();
+            if (!matrix) {
+                editorHost?.report?.(
+                    window,
+                    'The press waited for a page this document no longer has.',
+                );
+                return;
+            }
+            const at = new DOMPoint(held.x, held.y).matrixTransform(matrix);
+            pressAt(
+                { clientX: at.x, clientY: at.y, target: svg, ...held.keys },
+                held.count,
+                held.down,
+            );
         };
         const touch = window.litrynTouchSelection({
             document,
@@ -1372,6 +1467,8 @@ const litrynBuildPreview = async (
             if (!active || editController || event.button !== 0) return;
             // No compatible mouse press follows: the field keeps focus and the keyboard.
             event.preventDefault();
+            // A newer press replaces one still waiting.
+            litrynHoldPress(null);
             if (event.pointerType === 'touch') {
                 touch.down(event);
                 return;
@@ -1409,6 +1506,7 @@ const litrynBuildPreview = async (
             'pointerup',
             () => {
                 dragging = false;
+                if (litrynHeldPress) litrynHeldPress.down = false;
             },
             { signal: litrynPreviewLifetime.listeners.signal },
         );
@@ -1458,6 +1556,12 @@ const litrynBuildPreview = async (
             pageExtent: data.native.pageExtent || '0',
         }),
         isActive: () => active && (!editorHost || associated()),
+        // Its pages left pending (PUBLISHING "Pending pages"): the exact ones before the first
+        // pending page, of how many; null when every page is exact.
+        pendingPages: () => {
+            const pending = litrynPreviewLifetime.pendingPages;
+            return pending ? { exact: pending.indexOf(true), pages: pending.length } : null;
+        },
         cancelInput: (token) => {
             if (token !== pageToken || !active || (editorHost && !associated())) return false;
             inputTransport?.selectionChanged();
@@ -1641,7 +1745,21 @@ const litrynBuildPreview = async (
         },
         adopted: (token, activate = true, restore = true) => {
             if (token !== pageToken || !active || (editorHost && !associated())) return false;
-            if (restore && editable && data.native.relocation) {
+            const shown = litrynShownCaret;
+            let kept = false;
+            if (
+                restore &&
+                editable &&
+                shown?.document === location.pathname.split('/')[3] &&
+                shown.revision === data.revision
+            )
+                try {
+                    if (shown.stops.every((stop, i) => stopPlace(stop) === shown.places[i])) {
+                        setRange(shown.stops[0], shown.stops[1], false, activate);
+                        kept = true;
+                    }
+                } catch {}
+            if (!kept && restore && editable && data.native.relocation) {
                 const [target, stop] = data.native.relocation;
                 try {
                     if (geometry.stop(stop).target !== target)
@@ -1668,6 +1786,7 @@ const litrynBuildPreview = async (
                     line('Relocation refused', error.message);
                 }
             }
+            takeHeldPress?.();
             pane.dataset.inputFocused = String(
                 document.hasFocus() && document.activeElement === inputSink,
             );
@@ -1858,6 +1977,36 @@ window.litrynPreviewReady.catch((error) => {
     if (inspector)
         inspector.textContent = 'Native preview unavailable: ' + String(error).slice(0, 512);
 });
+
+// Where the page looks (EDITOR_APP "Protocol"): the last page in the viewport plus one, 0
+// before a page is shown. The editor states it with each request, so the worker composes those
+// pages exactly first. Measured once a frame after a scroll, a resize, a change of scale or an
+// installation, never while a request is made.
+let litrynViewportEndValue = 0,
+    litrynViewportMeasuring = 0;
+const litrynViewportMeasure = () => {
+    litrynViewportMeasuring = 0;
+    const pages = document.querySelectorAll('svg.page'),
+        bottom = window.innerHeight;
+    // Pages stand in order down the document: the first whose top is below the viewport.
+    let low = 0,
+        high = pages.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (pages[middle].getBoundingClientRect().top < bottom) low = middle + 1;
+        else high = middle;
+    }
+    litrynViewportEndValue = low;
+};
+const litrynViewportChanged = () => {
+    if (!litrynViewportMeasuring)
+        litrynViewportMeasuring = requestAnimationFrame(litrynViewportMeasure);
+};
+window.addEventListener('scroll', litrynViewportChanged, { capture: true, passive: true });
+window.addEventListener('resize', litrynViewportChanged);
+window.addEventListener('litryn-view', litrynViewportChanged);
+window.addEventListener('load', litrynViewportChanged);
+window.litrynViewportEnd = () => litrynViewportEndValue;
 
 // One immutable current paint key and at most one candidate. The app still owns
 // URL/revision adoption and source queues; this shell owns only presentation.
@@ -2159,37 +2308,61 @@ window.litrynPreviewInstallation = Object.freeze({
         }
         const resourceIdentity = snapshotData.native?.resources;
         const sameResources = !!previous && resourceIdentity === previous.resourceIdentity;
+        // Each page's state, from the page table (PUBLISHING "Update transport"); a
+        // publication read whole has none, and every page of it is exact. A pending page shows
+        // the shown publication's page as it stands (its section, svg, paint and the tag it was
+        // given), marked; one the shown publication lacks, drew under other outlines or was
+        // loaded whole with (no page installed in place to keep), shows what this publication
+        // carries for it, marked alike.
+        const states = typeof html === 'string' ? null : html.pages?.states;
+        if (states && states.length !== parts.pages.length)
+            throw Error('Native page table mismatch');
+        const pending = parts.pages.map((_, i) => !!states && !(states[i] & 1));
+        const records = [],
+            tags = [];
+        const shownPending = pending.map((wait, i) => {
+            if (!wait || !sameResources || !previous.pages[i]) return false;
+            const tag = previous.pages[i].tag ?? litrynSectionTag(previous.pages[i].before) ?? null;
+            records[i] = tag && previous.geometry?.pageRecord(i);
+            if (!records[i]) return false;
+            tags[i] = new Map(tag).set('data-pending', '');
+            return true;
+        });
         // A page whose paint unit is the installed page's, under the same outlines, is that page's
         // prepared paint as it stands: nothing of it is read again.
         const preparedPaint = parts.pages.map((page, i) =>
-            sameResources &&
-            sameDefinitions &&
-            page.key &&
-            page.key === previous.pages[i]?.key &&
-            page.before.slice(page.before.indexOf('<s' + 'vg class="page" ')) ===
-                previous.pages[i].prepared.visual.viewport
+            shownPending[i]
                 ? previous.pages[i].prepared
-                : window.litrynPrepareVisualPaint(
-                      page,
-                      nativeResources,
-                      sameResources ? previous.pages[i]?.prepared : null,
-                  ),
+                : sameResources &&
+                    sameDefinitions &&
+                    page.key &&
+                    page.key === previous.pages[i]?.key &&
+                    page.before.slice(page.before.indexOf('<s' + 'vg class="page" ')) ===
+                        previous.pages[i].prepared.visual.viewport
+                  ? previous.pages[i].prepared
+                  : window.litrynPrepareVisualPaint(
+                        page,
+                        nativeResources,
+                        sameResources ? previous.pages[i]?.prepared : null,
+                    ),
         );
         const visual = preparedPaint.map((page) => page.visual);
         // Whole pages kept as they are; and kept pages whose glyph runs changed, whose layers
         // repaint only what changed. A kept page keeps its section, svg and overlays as they
         // stand (its record in the shown reader), its section tag's attributes read from its
         // text, so nothing of it is parsed or built again. Anything else is parsed and drawn again.
-        const records = [],
-            tags = [];
         const kept = parts.pages.map(
             (page, i) =>
-                sameResources &&
-                page.after === previous.pages[i]?.after &&
-                visual[i].skeleton === previous.pages[i].visual.skeleton &&
-                visual[i].viewport === previous.pages[i].visual.viewport &&
-                !!(records[i] = previous.geometry?.pageRecord(i)) &&
-                !!(tags[i] = litrynSectionTag(page.before)),
+                shownPending[i] ||
+                (sameResources &&
+                    page.after === previous.pages[i]?.after &&
+                    visual[i].skeleton === previous.pages[i].visual.skeleton &&
+                    visual[i].viewport === previous.pages[i].visual.viewport &&
+                    !!(records[i] = previous.geometry?.pageRecord(i)) &&
+                    !!(tags[i] =
+                        page.before === previous.pages[i].before && previous.pages[i].tag
+                            ? previous.pages[i].tag
+                            : litrynSectionTag(page.before))),
         );
         // A page whose prepared paint is the previous one's (the same paint bytes, and every
         // outline it draws the same path) is equal as it stands: only the others are compared.
@@ -2215,6 +2388,14 @@ window.litrynPreviewInstallation = Object.freeze({
         const parsed = new DOMParser().parseFromString(head + paint + tail, 'text/html');
         const root = document.createElement('div');
         root.append(...parsed.body.childNodes);
+        // A pending page drawn from what this publication carries is marked as a retained one is.
+        if (pending.some((wait, i) => wait && !kept[i])) {
+            const sections = [...root.querySelectorAll('#document section[data-page]')];
+            pending.forEach((wait, i) => {
+                const section = kept[i] ? null : sections.shift();
+                if (wait && section) section.setAttribute('data-pending', '');
+            });
+        }
         const snapshot = document.createElement('script');
         snapshot.type = 'application/json';
         snapshot.id = 'snapshot';
@@ -2237,6 +2418,7 @@ window.litrynPreviewInstallation = Object.freeze({
             retained: kept.some(Boolean)
                 ? kept.map((keep, i) => (keep ? { record: records[i], attributes: tags[i] } : null))
                 : null,
+            pendingPages: pending.some(Boolean) ? pending : null,
         };
         let preview = null,
             committed = false;
@@ -2320,6 +2502,7 @@ window.litrynPreviewInstallation = Object.freeze({
                 reusedKeys: preparedPaint.filter((page, i) => page === previous?.pages[i]?.prepared)
                     .length,
                 pages: parts.pages.length,
+                pendingPages: pending.filter(Boolean).length,
                 reusedPages: reuse.filter(Boolean).length,
                 parsedPages: reuse.filter((x) => !x).length,
                 retainedRoots: kept.filter(Boolean).length,
@@ -2418,6 +2601,7 @@ window.litrynPreviewInstallation = Object.freeze({
                             if (node.parentNode !== litrynPictures) litrynPictures.append(node);
                     }
                     history.replaceState(null, '', url.href);
+                    litrynViewportChanged();
                     litrynCurrentPaint = {
                         publication: preview.publication,
                         resources: nativeResources,
@@ -2425,17 +2609,24 @@ window.litrynPreviewInstallation = Object.freeze({
                         resourceIdentity,
                         definitionsKey: parts.definitionsKey ?? null,
                         geometry: lifetime.geometry,
-                        pages: parts.pages.map((page, i) => ({
-                            key: page.key ?? null,
-                            prepared: preparedPaint[i],
-                            before: page.before,
-                            after: page.after,
-                            draws: visual[i].draws,
-                            group: groups[i],
-                            layers: layers[i],
-                            svg: svgs[i] || previous.pages[i].svg,
-                            visual: visual[i],
-                        })),
+                        pages: parts.pages.map((carried, i) => {
+                            // A pending page shown as it stood is the shown page still; its tag,
+                            // marked, is read again from `before` once it is exact.
+                            const page = shownPending[i] ? previous.pages[i] : carried;
+                            return {
+                                key: page.key ?? null,
+                                prepared: preparedPaint[i],
+                                before: page.before,
+                                // The tag's attributes as read from `before`, for a kept page.
+                                tag: shownPending[i] ? null : (tags[i] ?? null),
+                                after: page.after,
+                                draws: visual[i].draws,
+                                group: groups[i],
+                                layers: layers[i],
+                                svg: svgs[i] || previous.pages[i].svg,
+                                visual: visual[i],
+                            };
+                        }),
                     };
                     window.litrynPreview = preview;
                     window.litrynPreviewLifecycle = litrynPublicationLifetime(lifetime, preview);

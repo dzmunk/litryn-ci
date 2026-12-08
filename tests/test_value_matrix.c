@@ -1930,10 +1930,8 @@ static bool lower(const char *text, test_allocator_state *memory, lowered *out)
         q.document.story = 0;
         litryn_document_report r;
         CHECK(litryn_document_evaluate(allocator, &q, &r) == LITRYN_OK);
-        /* An option of a declaration in error is left out, listed as a problem the text has. */
-        out->admitted = r.outcome == LITRYN_DOCUMENT_EVALUATED &&
-                        litryn_document_problem_count(r.result) == 0 &&
-                        litryn_document_left_out(r.result) == 0;
+        out->admitted =
+            r.outcome == LITRYN_DOCUMENT_EVALUATED && litryn_document_problem_count(r.result) == 0;
         if (out->admitted)
         {
             digest_story(&out->digest, r.result);

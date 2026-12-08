@@ -41,9 +41,6 @@ struct litryn_typography_store
     /* The dash lists its lines name (litryn_typography_line.dash), its graph's copied the same
      * way, and those its paragraphs read. */
     litryn_stop_table stop_lists;
-    /* The `protrusion-amounts` tables its contexts' compositions name by digest, each held as
-     * its composition is resolved (litryn_composition_amounts_intern). */
-    litryn_protrusion_tables protrusion;
     /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
      * artwork), each once, held again from the graph that named them: the store outlives it. */
     litryn_held_names names;

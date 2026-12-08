@@ -112,38 +112,11 @@ typedef struct litryn_optical_fitting_request
     size_t line_in_paragraph; /* The line's number in its paragraph, its first 0. */
 } litryn_optical_fitting_request;
 
-/* Which edges of a line that is not justified hang past its measure: the edge it is aligned to,
- * or both of a centred one (TEXT_COMPOSITION "Optical margin alignment"). */
-typedef enum litryn_optical_fitting_edge
-{
-    LITRYN_OPTICAL_FITTING_START,
-    LITRYN_OPTICAL_FITTING_CENTER,
-    LITRYN_OPTICAL_FITTING_END
-} litryn_optical_fitting_edge;
-
 typedef struct litryn_optical_fitting_allowance
 {
     litryn_layout_unit left, right;
-    bool justify; /* Both edges on soft lines; otherwise those of `placement`. */
-    litryn_optical_fitting_edge placement;
+    bool justify; /* Both edges on soft lines; otherwise only logical start. */
 } litryn_optical_fitting_allowance;
-
-/* What a line not optically justified adds to its target: its aligned edge's allowance (logical
- * start or end, by its paragraph's direction), or both of a centred line's. */
-static inline litryn_layout_unit
-litryn_optical_fitting_unjustified(const litryn_optical_fitting_allowance *a, bool right_to_left)
-{
-    switch (a->placement)
-    {
-        case LITRYN_OPTICAL_FITTING_CENTER:
-            return a->left + a->right;
-        case LITRYN_OPTICAL_FITTING_END:
-            return right_to_left ? a->left : a->right;
-        case LITRYN_OPTICAL_FITTING_START:
-        default:
-            return right_to_left ? a->right : a->left;
-    }
-}
 
 /* Synchronous immutable policy. Both allowances must be nonnegative. Ordinary
  * replay must return identical facts for an identical composed line/suppression.
