@@ -716,6 +716,9 @@ DISPLAY_CONSUMERS = {
     "font_opentype_internal.h",
     "text_svg.c",
     "text_svg.h",
+    "text_svg_internal.h",
+    "text_svg_pdf.c",
+    "text_svg_publication.c",
     "compile_command.c",
     "publication_compile.c",
     "publication_compile.h",
@@ -727,6 +730,13 @@ DISPLAY_CONSUMERS = {
     "native_presentation.h",
     "native_scene.c",
     "native_scene.h",
+    "native_scene_internal.h",
+    "native_scene_drawing.c",
+    "native_scene_tree.c",
+    "native_scene_effects.c",
+    "native_scene_build.c",
+    "native_scene_output.c",
+    "native_scene_facts.c",
     "native_publication.c",
     "native_publication.h",
     "native_policy.c",
@@ -1235,7 +1245,15 @@ def module_check() -> None:
                 or re.fullmatch(r"SB[A-Z]\w*\.h", name)
             ):
                 permitted = (
-                    {"typesetting_harfbuzz.c", "font_opentype.c", "font_outline.c", "text_svg.c"}
+                    {
+                        "typesetting_harfbuzz.c",
+                        "font_opentype.c",
+                        "font_outline.c",
+                        "text_svg.c",
+                        "text_svg_internal.h",
+                        "text_svg_pdf.c",
+                        "text_svg_publication.c",
+                    }
                     if name.startswith("hb")
                     else {"typesetting.c", "lineflow_internal.c"}
                 )
@@ -2335,6 +2353,15 @@ def module_check() -> None:
             "path_geometry.h",
             "text_display.h",
         },
+        # A glyph's outline for a shadow's raster through the raster's one float-to-integer
+        # conversion; a turned table cell's text by the one turn arithmetic.
+        "text_svg.c": {
+            "text_svg.h",
+            "text_svg_internal.h",
+            "font_opentype_internal.h",
+            "effect_raster.h",
+            "turn_map.h",
+        },
         # A placed PDF page's objects, read again for output (the PDF writer only); a glyph's
         # outline for a shadow's raster through the raster's one float-to-integer conversion.
         # A turned table cell's link box turns with its text by the one turn arithmetic.
@@ -2342,8 +2369,8 @@ def module_check() -> None:
         # opaque file passes through to PDF as its own zlib stream. A TIFF's samples, decoded
         # again a band at a time for PDF's Flate streams. PDF/X-4's sRGB profile, and the digest
         # its file identifier is.
-        "text_svg.c": {
-            "text_svg.h",
+        "text_svg_pdf.c": {
+            "text_svg_internal.h",
             "deflate.h",
             "font_opentype_internal.h",
             "icc.h",
@@ -2356,6 +2383,10 @@ def module_check() -> None:
             "effect_raster.h",
             "turn_map.h",
         },
+        # A publication's fonts, and the PDF objects its pages hold.
+        "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
+        # The writer the text files share: its PDF objects, Flate streams and font tables.
+        "text_svg_internal.h": {"text_svg.h", "deflate.h", "font_opentype_internal.h", "pdf.h"},
         "glyph_geometry.h": {"pagination.h"},
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
@@ -2551,6 +2582,9 @@ def module_check() -> None:
             "font_outline.c",
             "font_opentype_internal.h",
             "text_svg.c",
+            "text_svg_internal.h",
+            "text_svg_pdf.c",
+            "text_svg_publication.c",
         } and re.search(r"\bhb_\w+\s*\(", path.read_text()):
             raise SystemExit(f"HarfBuzz calls outside adapter: {path}")
     # Only approved test adapters may access backend headers; generic test inputs

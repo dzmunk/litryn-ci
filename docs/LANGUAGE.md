@@ -1261,9 +1261,7 @@ the last line fill the measure; one the ranges cannot fill takes what they allow
 start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines)). `direction` is
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
-`protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
-into the margin by microtype's amounts, as InDesign's optical margin alignment does
-([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
+`protrusion` hangs punctuation into the margin, as InDesign's optical margin alignment does.
 
 ##### Hyphenation
 

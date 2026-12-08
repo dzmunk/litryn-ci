@@ -819,8 +819,7 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
    `glyph-scaling: (min: 99%, max: 100.4%)`, and the justified lines compose again.
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
-3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin.
+3. **Optical margin alignment** writes `protrusion:`, hanging punctuation past the margin.
 
 Rules: [Justification](LANGUAGE.md#justification).
 

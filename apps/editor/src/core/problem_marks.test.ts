@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Problem } from '../protocol';
-import { markBoxes, utf8Offsets } from './problem_marks';
+import { markBoxes, utf16Offset, utf8Offsets } from './problem_marks';
 
 // The reference: each offset's UTF-8 offset by encoding the text up to it, as the browser does.
 const encoder = new TextEncoder();
@@ -77,4 +77,11 @@ test('many boxes over a long source take one pass over it', () => {
         'a sample agrees with the encoded offsets',
     );
     assert(elapsed < 1500, `${elapsed.toFixed(0)} ms for ${problems.length} boxes`);
+});
+
+test('the UTF-8 byte offsets of a page range map to UTF-16', () => {
+    const text = 'é😀\\x';
+    assert.equal(utf16Offset(text, 2), 1);
+    assert.equal(utf16Offset(text, 6), 3);
+    assert.equal(utf16Offset(text, 99), text.length);
 });

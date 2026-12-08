@@ -191,9 +191,8 @@ document's defaults.
 Selection minimizes positive overflow, then demerits, then automatic and all discretionaries, lines
 and predecessor order
 ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#overflow-first-selection)). `line-penalty` (10)
-is squared with badness; `auto-hyphen-penalty` (50 in justified text, 5 otherwise: where no supplier
-writes it, it follows the alignment the paragraph resolves, whichever supplier wrote that) is squared
-at a selected automatic or authored (`\-`) discretionary; each is a whole number from 0 to 1,000,000 in
+is squared with badness; `auto-hyphen-penalty` (50 in justified text, 5 otherwise) is squared at a
+selected automatic or authored (`\-`) discretionary; each is a whole number from 0 to 1,000,000 in
 the plan key. A line ending in a hyphen (a discretionary, or a word's own `-`, U+2010 or en dash)
 right after another such line adds four times the hyphen penalty squared, and a hyphen ending the
 second-last line twice it, TeX's ratio of `\doublehyphendemerits` and `\finalhyphendemerits` to
@@ -644,55 +643,28 @@ with a displayed cluster, final lines included, from the outermost nonempty unsu
 policy (`litryn_margin_protrusion_policy_fn`, `litryn_margin_protrusion_geometry`) returns at most
 the expanded cluster bound floor(natural × n/d), both sides within the line
 (`LITRYN_MARGIN_PROTRUSION_INVALID_POLICY`). `optical_advance` is a fitting descriptor, never an
-advance. With `protrusion: true` the document supplies microtype's default protrusion, the amounts
-LuaLaTeX and pdfLaTeX hang by: its `default` and `T1-default` lists, which a Unicode font takes, in
-thousandths of the edge cluster's unexpanded advance, rounded down:
+advance. With `protrusion: true` the document supplies this Latin table (of the unexpanded edge
+advance, rounded down):
 
 | Display scalar | Left | Right |
 | --- | --- | --- |
-| A, T, V, W, X, Y, v, w, x | 50 | 50 |
-| F, K, L, k, r, y | 0 | 50 |
-| J | 50 | 0 |
-| 1, 4, 7 | 50 | 50 |
-| U+2018, U+2019 (‘ ’) | 300 | 400 |
-| U+201C, U+201D (“ ”) | 300 | 300 |
-| U+201A, U+201E (‚ „) | 400 | 400 |
-| U+2039, U+203A (‹ ›) | 400, 300 | 300, 400 |
-| U+00AB, U+00BB (« ») | 200 | 200 |
-| `.` | 0 | 700 |
-| `,` `:` | 0 | 500 |
-| `;` | 0 | 300 |
-| `!` `?` | 0 | 100 |
-| `(` | 100 | 0 |
-| `)` | 0 | 200 |
-| `-`, U+00AD, U+2010 | 500 | 500 |
-| U+2013 (–) | 200 | 200 |
-| U+2014 (—) | 150 | 150 |
-| `/` | 100 | 200 |
-| `{` `}` | 400, 200 | 200, 400 |
-| `<` `>` | 200, 100 | 100, 200 |
-| `*` | 200 | 200 |
-| `+` | 250 | 250 |
-| `~` | 200 | 250 |
-| `@` `%` | 50 | 50 |
-| `_` | 100 | 100 |
-| `\` | 100 | 200 |
-| ¡ ¿ | 100 | 0 |
-| Æ | 50 | 0 |
+| U+0022, U+0027 | 1/4 | 1/4 |
+| U+0028, U+005B, U+007B, U+2018, U+201C | 1/4 | 0 |
+| U+0029, U+005D, U+007D, U+2019, U+201D | 0 | 1/4 |
+| U+002C, U+002E | 0 | 1/2 |
+| U+003A, U+003B, U+0021, U+003F | 0 | 1/4 |
+| U+002D, U+00AD, U+2010 | 0 | 1/2 |
+| U+2013 | 1/5 | 1/5 |
+| U+2014 | 1/7 | 1/7 |
 
-An accented letter takes its base letter's amounts, as microtype's character inheritance gives them
-(À to Å, Ă, Ą as A; Ý, Ÿ as Y; Ĺ, Ľ, Ł as L; Ţ, Ť as T; ý, ÿ as y; ŕ, ř as r); U+2010 and a hyphen
-added at a discretionary break hang as a written hyphen does. Other letters, straight quotes and
-brackets do not protrude. On the [showcase](PARAGRAPH_OPTIMIZATION.md#expansion-aware-fit-and-replay),
-of the 43 lines Litryn and LuaLaTeX 1.24 with microtype break alike, 25 agree at both edges within
-0.05pt (14 with punctuation alone); the rest differ only by TeX's point, 1/72.27in, in an indent or a
-ragged end, and in the bold heading, which microtype's default set leaves unprotruded. A line that opens a paragraph with a nonzero
+The hyphens and dashes are microtype's values for its default font set; a hyphen added at a
+discretionary break protrudes as a written one does. A line that opens a paragraph with a nonzero
 first-line indent does not protrude at its start: the indent already sets that edge in, and its
-opening quote aligns at the indent as pdfTeX's does. A drop cap does not protrude.
+opening quote aligns at the indent as pdfTeX's does. Letters do not protrude.
 
-Eligibility needs a cluster of one scalar the table holds, proved nonjoining Latin or Common, a
-supplied face, physical order after bidi and suppression, positive advance and no backtracking;
-glyph IDs never identify a character. A soft justified line of measure W fits to T = W + P_l + P_r for scoring
+Eligibility needs one-scalar punctuation clusters, proved nonjoining Latin or Common, a supplied
+face, physical order after bidi and suppression, positive advance and no backtracking; glyph IDs
+never identify punctuation. A soft justified line of measure W fits to T = W + P_l + P_r for scoring
 and replay alike, with origin −P_l; a ragged line aligns only its start (LTR −P_l, RTL W − L + P_r).
 On paper the body's edge is added to the origin once. With W = 100, P_l = 2 and P_r = 3
 (`optical_origins` in `test_glyph_geometry.c`):

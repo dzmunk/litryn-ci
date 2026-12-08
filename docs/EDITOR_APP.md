@@ -960,11 +960,13 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
 module runs; on the browser-engine route the app loads while the engine starts. A part a first view
 does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
-Dependencies, Properties' sections for an unseen scope); its styles come with `style.css`, and the
-build refuses a chunk whose stylesheet `style.css` lacks. `tests/editor_load_browser.mjs` measures
-fresh and repeat loads against `apps/editor/load-budget.json`, whose `--write` only lowers ceilings;
-`--throttled` uses the [slow link](EDITOR_PERFORMANCE.md#load-on-a-slow-link)
-([measurements](EDITOR_PERFORMANCE.md#load)).
+Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes and notes, with
+the name tables and the value matrix's Expected texts they read, fetched once a source first has a
+problem: until then its Problems row and marks say the problem alone); its styles come with
+`style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks.
+`tests/editor_load_browser.mjs` measures fresh and repeat loads against
+`apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
+link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)).
 
 ### Testing
 

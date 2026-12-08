@@ -3840,7 +3840,6 @@ static bool frame_composition_pipeline(void)
           threaded.display && threaded.placed_lines == 2 && threaded.overset);
     CHECK(story_frame_inspection(&f, graph.result, reading.result, threaded.display, 2, true));
     policy.justify = false;
-    litryn_composition_settle(&policy);
     for (unsigned composer = 0; composer < 2; ++composer)
     {
         const bool line = composer != 0;
@@ -3855,7 +3854,6 @@ static bool frame_composition_pipeline(void)
     frames.line_oriented = NULL;
     frames.composer_count = 0;
     policy.justify = true;
-    litryn_composition_settle(&policy);
 
 #ifdef LITRYN_TEST_EDITOR
     CHECK(story_presentation(&f, graph.result, document.result, fonts, 0, true));
@@ -4653,7 +4651,6 @@ static bool profiles_pipeline(bool automatic)
     q.measure = LITRYN_LAYOUT_ONE_INCH * 5 / 2;
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.justify = policy.optimized = true;
-    litryn_composition_settle(&policy);
     policy.hyphenation = automatic;
     q.composition = &policy;
     litryn_typesetting_report shape;
@@ -4719,7 +4716,6 @@ static bool profiles_pipeline(bool automatic)
         policy.justify = mask < 16;
         policy.placement =
             last ? LITRYN_COMPOSITION_PLACE_JUSTIFIED : LITRYN_COMPOSITION_PLACE_START;
-        litryn_composition_settle(&policy);
         /* Glyph scaling 99% to 101%; letter spacing -0.4% to 0.8% of Tinos's quarter-em space,
          * exactly 0.001em and 0.002em. */
         policy.glyph_scaling[LITRYN_RANGE_MAX] = (mask & 1) ? 1010000 : 1000000;
@@ -4750,12 +4746,15 @@ static bool profiles_pipeline(bool automatic)
             .fitting_user = &policy,
             /* The document policy's scoring, as text_layout.c reads it. */
             .scoring = {.line_penalty = policy.scoring[0],
-                        .authored_discretionary_penalty = policy.scoring[1],
-                        .automatic_hyphenation_penalty = policy.scoring[1],
+                        .authored_discretionary_penalty =
+                            litryn_composition_hyphen_penalty(&policy),
+                        .automatic_hyphenation_penalty = litryn_composition_hyphen_penalty(&policy),
                         .double_discretionary_demerits =
-                            4 * (litryn_u64)policy.scoring[1] * policy.scoring[1],
+                            4 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
+                            litryn_composition_hyphen_penalty(&policy),
                         .final_discretionary_demerits =
-                            2 * (litryn_u64)policy.scoring[1] * policy.scoring[1],
+                            2 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
+                            litryn_composition_hyphen_penalty(&policy),
                         .unhyphenated_first = policy.justify}};
         const litryn_paragraph_interactive_options options = {
             .discretionary_intrinsic = automatic ? litryn_prose_hyphen_intrinsic : NULL,
@@ -4921,7 +4920,6 @@ static bool profiles_pipeline(bool automatic)
         litryn_text_display_destroy(ranged.display);
     }
     policy.justify = policy.protrusion = true;
-    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     policy.letter_spacing[LITRYN_RANGE_MAX] = 80;

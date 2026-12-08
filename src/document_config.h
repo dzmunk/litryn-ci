@@ -158,15 +158,13 @@ typedef enum litryn_composition_placement
 typedef struct litryn_composition_spec
 {
     bool present, optimized, justify, hyphenation, protrusion;
-    /* Whether a supplier wrote the automatic hyphen penalty (scoring[1]), as a resolution's
-     * `specified` records each field; where none did, scoring[1] is its default by alignment
-     * (litryn_composition_settle). */
-    bool hyphen_penalty_written;
     litryn_composition_placement placement; /* Where an unjustified line sits in its measure. */
     litryn_composition_direction direction;
     litryn_composer composer;
     /* Line penalty and automatic hyphen penalty, nonnegative exact integers, each at most
-     * 1,000,000. The formula's other terms follow from them (TEXT_COMPOSITION "Scoring"). */
+     * 1,000,000; the hyphen penalty LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET where no supplier
+     * writes it, which litryn_composition_hyphen_penalty reads by alignment. The formula's other
+     * terms follow from them (TEXT_COMPOSITION "Scoring"). */
     unsigned scoring[2];
     /* Each range's absolute min, desired and max (LITRYN_RANGE_MIN, _DESIRED, _MAX): word spacing
      * in whole percents of a space's natural advance (50% to 200%), glyph scaling in parts per
@@ -307,9 +305,10 @@ litryn_document_config_outcome litryn_composition_apply(litryn_composition_spec 
                                                         const unsigned char *symbol, size_t length,
                                                         const litryn_quantity *quantity);
 litryn_composition_spec litryn_composition_defaults(void);
-/* Gives a hyphen penalty no supplier wrote its default by the spec's alignment: 50 justified, 5
- * otherwise. Whatever sets the alignment settles the spec; a written penalty is kept. */
-void litryn_composition_settle(litryn_composition_spec *);
+/* The hyphen penalty no supplier writes: 50 for a justified paragraph, 5 otherwise. */
+#define LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET 0xffffffffu
+/* A paragraph's automatic hyphen penalty, its engine default where none is written. */
+unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *);
 litryn_document_config_outcome litryn_composition_validate(const litryn_composition_spec *);
 litryn_result litryn_composition_resolve(litryn_allocator, const litryn_source *, litryn_source_id,
                                          const litryn_authored_result *, litryn_flow_budget *,

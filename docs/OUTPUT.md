@@ -451,7 +451,7 @@ that form, and a rule ends a glyph run, so a changed rule repaints its page.
 
 [Skipping ink](TEXT_COMPOSITION.md#underlines-and-overlines-skip-ink) is one function shared by SVG,
 PDF and the effect raster (`rule_keep` in `src/text_svg.c`), glyph outlines with SVG decorations'
-intercepts (`litryn_text_svg_band_reach`, shared with `cli/native_scene.c`); each part is its own
+intercepts (`litryn_text_svg_band_reach`, shared with `cli/native_scene_drawing.c`); each part is its own
 element and `re`, and the raster's outline (`litryn_text_svg_rule_outline`) holds a box a part. A
 rule is whole under `LITRYN_TEXT_RULE_WHOLE`, written for `skip: false`
 (`LITRYN_TYPOGRAPHY_LINE_WHOLE`) and the scripts that keep it whole.
