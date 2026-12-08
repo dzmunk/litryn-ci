@@ -103,7 +103,11 @@ export const MESSAGES = Object.freeze({
     "edits.fraction": "A fraction needs a denominator above zero.",
     "edits.frame-flat": "This frame is flattened to a line or a point on the page, so it has no room for a caret: use Show in Source to edit its text.",
     "edits.hanging-zero": "A hanging indent is more than zero.",
+    "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
+    "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
+    "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
     "edits.heading-plain": "Select one line of plain text to make it a heading.",
+    "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
@@ -243,6 +247,7 @@ export const MESSAGES = Object.freeze({
     "layers.use-scope-inputs": "Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body, and its inputs are below.",
     "outline.empty": "No headings or figures.",
     "outline.figure-refused": "A size is one length such as 3in or 72pt: a bare image or an artwork placed directly takes a width or a height, not both. A figure in a margin takes no align, span or caption; a span is all columns or 2 or more of them, and a span already written is removed in Source.",
+    "outline.generated-reference": "A generated entry has no source of its own to refer to.",
     "outline.not-on-page": "This entry has no place on the page.",
     "outline.numbering-refused": "A numbering format writes the number as {n}, or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, the heading numbers as {1} to {6}, and no other braces.",
     "outline.reference-caret": "Put the caret where the reference belongs, with nothing selected.",
@@ -585,7 +590,11 @@ export interface MessageValues {
     "edits.fraction": {};
     "edits.frame-flat": {};
     "edits.hanging-zero": {};
+    "edits.heading-bottom": {};
+    "edits.heading-caret": {};
+    "edits.heading-level": {};
     "edits.heading-plain": {};
+    "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};
@@ -725,6 +734,7 @@ export interface MessageValues {
     "layers.use-scope-inputs": { "artwork": string | number };
     "outline.empty": {};
     "outline.figure-refused": {};
+    "outline.generated-reference": {};
     "outline.not-on-page": {};
     "outline.numbering-refused": { "n": string | number };
     "outline.reference-caret": {};

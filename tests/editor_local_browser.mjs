@@ -358,7 +358,7 @@ try {
             await ready();
             assert.equal((await state()).source, starter.source);
             mark('local-checkpoint');
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click(hook('recovery.enabled'));
             const recoveryFile = path.join(scratch, 'Recovery.litryn');
             const recoveryBytes = Buffer.from(
@@ -391,7 +391,7 @@ try {
             try {
                 await b.wait(() =>
                     b.evaluate(
-                        `!!window.recoveryOther?.document.querySelector(".cm-content") && !recoveryOther.document.querySelector(${jsHook('recovery.panel')}).hidden`,
+                        `!!window.recoveryOther?.document.querySelector(".cm-content") && !!recoveryOther.document.querySelector(${jsHook('recovery.item')})`,
                     ),
                 );
                 await b.evaluate(
@@ -415,7 +415,7 @@ try {
             await landed(oldUrl);
             await ready();
             await b.evaluate('window.confirm=()=>true');
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await b.wait(() =>
                 b.evaluate(`!!document.querySelector('[data-recovery-id="${recordId}"]')`),
             );
@@ -427,7 +427,7 @@ try {
             assert.equal(restored.steps, 0);
             assert(!restored.saved);
             assert(!restored.exported);
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             // A document with nothing to execute composes without an authorization grant.
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
@@ -457,9 +457,9 @@ try {
             // Checkpointing keeps exact source with a problem in it: a call at the file root,
             // which stands in left out (LANGUAGE "Problems and their stand-ins"), so the page stays
             // current with the problem listed. Source repair is ordinary Undo.
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click(hook('recovery.enabled'));
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click('.cm-content');
             await b.key('End', ['Control']);
             await b.type('\\notRegistered{}');
@@ -521,9 +521,9 @@ try {
             await ready();
             const house = await state();
             if (!(await recoveryOn())) {
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
             }
             const dependency = (label) =>
                 `[...document.querySelectorAll(${jsHook('dependencies.list', ' button')})].find(e=>e.textContent===${JSON.stringify(label)})`;
@@ -554,7 +554,7 @@ try {
             await persisted();
             const houseRow =
                 'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("House report.litryn — checkpoint with files"))';
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click(hook('recovery.refresh'));
             // The list is drawn again as checkpoints land: the id is read where the row is found.
             let houseId = '';
@@ -567,13 +567,13 @@ try {
             await landed(houseUrl);
             await ready();
             await b.evaluate('window.confirm=()=>true');
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await b.wait(() =>
                 b.evaluate(`!!document.querySelector('[data-recovery-id="${houseId}"] button')`),
             );
             await click(`[data-recovery-id="${houseId}"] button`);
             await b.wait(async () => (await state()).source === house.source);
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
             await ready();
@@ -596,9 +596,9 @@ try {
             assert.match(await ownSource(), /font-size: 16pt/);
             // Recovery is off again after the reload above: on, as at the stage's start.
             if (!(await recoveryOn())) {
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
             }
             await b.evaluate(`document.querySelector(${jsHook('recovery.status')}).textContent=''`);
             await b.evaluate(
@@ -609,7 +609,7 @@ try {
             await persisted();
             const libraryRow =
                 'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("house.litryn — checkpoint with files"))';
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click(hook('recovery.refresh'));
             // The list is drawn again as checkpoints land: the id is read where the row is found.
             let libraryId = '';
@@ -623,13 +623,13 @@ try {
             await landed(libraryUrl);
             await ready();
             await b.evaluate('window.confirm=()=>true');
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await b.wait(() =>
                 b.evaluate(`!!document.querySelector('[data-recovery-id="${libraryId}"] button')`),
             );
             await click(`[data-recovery-id="${libraryId}"] button`);
             await b.wait(async () => (await ownSource()).includes('font-size: 18pt'));
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             assert.deepEqual((await state()).book, libraryContext);
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
