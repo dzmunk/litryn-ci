@@ -125,6 +125,16 @@ use the same reducer with owner-domain and occurrence tags; `SOURCE_TRIVIA` mark
 whitespace. `\blankline` is a PERSISTENT_EMPTY paragraph: no bytes or glyphs, one strut-only line,
 block spacing, no paint.
 
+Each paragraph record says whether it is `unindented`: the first of its text or of a footnote, or the
+first after an element whose `indent-after` resolves false (a heading's default), walking back over
+the paragraphs before it and passing figures, notes and anchored objects
+([LANGUAGE](LANGUAGE.md#indents)). Typography resolves `indent-after` once per element context, from
+its own option, its style chain and its `for:` styles; it is never inherited. A paragraph whose
+scope writes its own first indent is never unindented, and presentation drops only a positive first
+indent. The flag is part of the paragraph's first-line measure, so its plan key holds what precedes
+it: changing a heading's `indent-after` or deleting the heading composes the paragraph after it
+again and no other.
+
 ## Settings and defaults
 
 A style, `\document` or `\block` writes composition properties flat among its options:
@@ -340,7 +350,9 @@ ties away from zero) before every width consumer, and glyph geometry multiplies 
 scale; tracking is not scaled. Vertical scale and slant are paint: the draw's `lean` holds
 (−tan(slant) × vertical scale, vertical scale) in Q31.32, the tangent exact
 (`litryn_affine_tangent`). The baseline shift adds to a prose script's raise (`litryn_layout_raise`).
-No transform changes ascent, descent, leading or caret stops.
+No transform changes ascent, descent, leading or caret stops. PDF keeps each contribution apart: a
+glyph's horizontal scale is its `Tz`, spacing and tracking the moves that place it, and the lean
+its text matrix ([OUTPUT](OUTPUT.md#pdf-fonts)).
 
 ### Inline objects
 
@@ -708,35 +720,12 @@ beside it after its first hang nothing toward it: they start at its edge, which 
 would cross (`line_in_paragraph` in the fitting and protrusion requests; the index's fitting
 certificate is withheld there, so those lines are fitted one by one).
 
-**The face's own margin data.** A face that carries the OpenType `lfbd` (left bounds) and `rtbd`
-(right bounds) features sets its own amounts, as microtype's font-specific settings do. The provider
-reads each face's two features once, the first time composition asks
-(`litryn_typesetting_face_margins_fn`, `litryn_font_opentype_face_margins`), summing what each
-feature's single adjustments move a glyph by into a sorted per-glyph list of hangs in design units,
-held in the provider's allocator with the face; a glyph a feature moves inward is listed with no
-hang. Composition only looks the edge glyph up: no layout table is read at a line's edge. An edge
-whose outermost glyph (a cluster's first glyph in visual order at the left, its last at the right)
-the face lists for that side hangs by the face's amount as a share of the cluster's design advance,
-floor(natural × hang / design), in any script; a side the face does not list, or a face without the
-features, takes microtype's table above, under its Latin and Common rule. `lfbd` and `rtbd` are the
-visual left and right in either direction: in a right-to-left line `rtbd` hangs its start and `lfbd`
-its end. Any hang keeps 2% of its cluster (what the narrowest glyph scaling leaves), and a line's only
-cluster hangs at most its advance in all, its right edge taking what its left leaves. Each glyph
-geometry line records which amounts set each edge (`left_source`, `right_source`:
-`LITRYN_MARGIN_PROTRUSION_FONT`, `_DEFAULT` or none), and layout facts add the two to a line whose
-face's data set one, so facts of faces without the features are unchanged
-(`litryn.protrusion_font_margins` sets the fixture `tests/fonts/margin-bounds`, made by its
-`make_font.py`). No property chooses the face's data: `protrusion: true` uses it where the face has it.
-
 Eligibility needs a cluster of one scalar the table holds, proved nonjoining Latin or Common, a
 supplied face, physical order after bidi and suppression, positive advance and no backtracking;
 glyph IDs never identify a character. A soft justified line of measure W fits to T = W + P_l + P_r for scoring
 and replay alike, with origin −P_l; a ragged line aligns only its start (LTR −P_l, RTL W − L + P_r).
-A line placed at its end or centre hangs at its aligned edges, as microtype's margin kerns place it
-in LuaLaTeX's `flushright` and `center`: with S = W − L + P_l + P_r, an end-aligned line stands at
-S − P_l left to right (its end hanging P_r past the measure) and at −P_l right to left, and a
-centred line at floor(S / 2) − P_l, its optical width centred; each fits to W plus the allowances
-of the edges it hangs at (P_r, P_l or both), and one with S below zero stays at its start.
+Not implemented: a line set to the end (`align: end`) hangs nothing at its aligned end, where
+microtype hangs its punctuation and letters there.
 On paper the body's edge is added to the origin once. With W = 100, P_l = 2 and P_r = 3
 (`optical_origins` in `test_glyph_geometry.c`):
 
@@ -883,7 +872,8 @@ paragraph's direction is embedded a level above
 
 - `start` and `end` are logical; `center` is symmetric; `justify` fills either way; an empty
   paragraph without `direction` is left to right.
-- Caret, selection and hit regions use native edit geometry; PDF text runs left to right.
+- Caret, selection and hit regions use native edit geometry; PDF text runs left to right
+  ([OUTPUT](OUTPUT.md#pdf-text-order)).
 - Split lanes, spanning paragraphs (`span: 2`), a length `box-width`, tabs (`at: end` is the left in
   RTL) and leader grids measure from the column's start edge; a decimal stop puts the edge of its
   first full stop facing the tab at the stop; within one tab's segment runs take UAX #9 L2 order, the

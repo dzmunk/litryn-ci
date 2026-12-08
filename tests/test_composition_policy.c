@@ -225,97 +225,6 @@ static bool optical_table(void)
     return true;
 }
 
-/* A face's own margin data (TEXT_COMPOSITION "Optical margin alignment") sets each edge it lists,
- * as its share of the cluster's design advance, in any script; an edge it does not list takes
- * microtype's amount; a listed edge of no hang hangs nothing. Each hang keeps 2% of its cluster,
- * and a line's only cluster hangs at most its advance in all. */
-static bool font_amounts(void)
-{
-    static const litryn_typesetting_margin_glyph glyphs[] = {
-        {.glyph = 5, .left = 0, .listed = LITRYN_TYPESETTING_MARGIN_LEFT},
-        {.glyph = 7,
-         .left = 300,
-         .right = 450,
-         .listed = LITRYN_TYPESETTING_MARGIN_LEFT | LITRYN_TYPESETTING_MARGIN_RIGHT},
-        {.glyph = 9, .right = 5000, .listed = LITRYN_TYPESETTING_MARGIN_RIGHT}};
-    const litryn_prose_face_margins faces[] = {{.face = {2}, .glyphs = glyphs, .count = 3}};
-    const litryn_composition_spec spec = {0};
-    const litryn_prose_margins m = {.spec = &spec, .faces = faces, .face_count = 1};
-
-    static const struct
-    {
-        const char *text;
-        litryn_u32 face, glyph;
-        const char *script;
-        litryn_margin_protrusion_side side;
-        litryn_layout_unit amount;
-        litryn_margin_protrusion_source source;
-    } rows[] = {
-        /* 300 and 450 of 1000 design units of a 2000-unit cluster. */
-        {"A", 2, 7, "Latn", LITRYN_MARGIN_PROTRUSION_LEFT, 600, LITRYN_MARGIN_PROTRUSION_FONT},
-        {"A", 2, 7, "Hebr", LITRYN_MARGIN_PROTRUSION_RIGHT, 900, LITRYN_MARGIN_PROTRUSION_FONT},
-        /* J's left is listed at no hang; its right is not, nor in microtype's table. */
-        {"J", 2, 5, "Latn", LITRYN_MARGIN_PROTRUSION_LEFT, 0, LITRYN_MARGIN_PROTRUSION_FONT},
-        {"T", 2, 5, "Latn", LITRYN_MARGIN_PROTRUSION_RIGHT, 100, LITRYN_MARGIN_PROTRUSION_DEFAULT},
-        {"a", 2, 5, "Latn", LITRYN_MARGIN_PROTRUSION_RIGHT, 0, LITRYN_MARGIN_PROTRUSION_NO_SOURCE},
-        /* Unlisted glyphs, other faces and microtype's script rule. */
-        {".", 2, 6, "Latn", LITRYN_MARGIN_PROTRUSION_RIGHT, 1400, LITRYN_MARGIN_PROTRUSION_DEFAULT},
-        {".", 3, 7, "Latn", LITRYN_MARGIN_PROTRUSION_RIGHT, 1400, LITRYN_MARGIN_PROTRUSION_DEFAULT},
-        {".", 3, 7, "Arab", LITRYN_MARGIN_PROTRUSION_RIGHT, 0, LITRYN_MARGIN_PROTRUSION_NO_SOURCE},
-        /* A hang past the cluster keeps 2% of it. */
-        {",", 2, 9, "Latn", LITRYN_MARGIN_PROTRUSION_RIGHT, 1960, LITRYN_MARGIN_PROTRUSION_FONT}};
-
-    for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); ++i)
-    {
-        litryn_margin_protrusion_policy_request q = {.display_utf8 =
-                                                         (const unsigned char *)rows[i].text,
-                                                     .display_length = strlen(rows[i].text),
-                                                     .geometry = {.face = {rows[i].face},
-                                                                  .left_glyph = rows[i].glyph,
-                                                                  .right_glyph = rows[i].glyph,
-                                                                  .design_advance = 1000,
-                                                                  .natural_advance = 2000,
-                                                                  .side = rows[i].side}};
-        memcpy(q.geometry.script.tag, rows[i].script, 4);
-        litryn_margin_protrusion_limit limit;
-        CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK &&
-              limit.amount == rows[i].amount && limit.enabled == (rows[i].amount != 0) &&
-              limit.source == rows[i].source);
-    }
-    /* A cluster's two glyphs: its left edge is its first glyph's, its right its last's. */
-    litryn_margin_protrusion_policy_request q = {
-        .display_utf8 = (const unsigned char *)"a",
-        .display_length = 1,
-        .geometry = {.script = {{'L', 'a', 't', 'n'}},
-                     .face = {2},
-                     .left_glyph = 9,
-                     .right_glyph = 7,
-                     .design_advance = 1000,
-                     .natural_advance = 2000,
-                     .side = LITRYN_MARGIN_PROTRUSION_RIGHT}};
-    litryn_margin_protrusion_limit limit;
-    CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK && limit.amount == 900);
-    q.geometry.side = LITRYN_MARGIN_PROTRUSION_LEFT;
-    CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK && !limit.enabled &&
-          limit.source == LITRYN_MARGIN_PROTRUSION_NO_SOURCE);
-    /* A line's only cluster: 300 at the left leaves its right 1000 of 2000 design units' worth,
-     * not 1960. */
-    q.geometry.left_glyph = 7;
-    q.geometry.right_glyph = 9;
-    q.geometry.side = LITRYN_MARGIN_PROTRUSION_RIGHT;
-    q.alone = true;
-    CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK && limit.amount == 1400 &&
-          limit.source == LITRYN_MARGIN_PROTRUSION_FONT);
-    q.alone = false;
-    CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK && limit.amount == 1960);
-    /* No design advance gives no share. */
-    q.geometry.design_advance = 0;
-    CHECK(litryn_prose_protrusion((void *)&m, &q, &limit) == LITRYN_OK && !limit.enabled &&
-          limit.source == LITRYN_MARGIN_PROTRUSION_FONT);
-    puts("PASS font margin data before microtype's amounts");
-    return true;
-}
-
 /* Desired spacing (LANGUAGE §6): each run's word spacing less 100% and its letter spacing,
  * rounded once from the face's rounded space; capacities are measured from the desired value. */
 static bool desired_amounts(void)
@@ -394,8 +303,5 @@ static bool desired_amounts(void)
 
 int main(void)
 {
-    return capacities() && latin_profiles() && optical_table() && font_amounts() &&
-                   desired_amounts()
-               ? 0
-               : 1;
+    return capacities() && latin_profiles() && optical_table() && desired_amounts() ? 0 : 1;
 }

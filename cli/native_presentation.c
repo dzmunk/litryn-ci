@@ -5008,6 +5008,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 s = paragraph_length(&iv, i, f, &first);
                 first =
                     (f.absolute.numerator ? f.absolute.negative : f.em.negative) ? -first : first;
+                /* The first paragraph of a text, or one directly after a heading or an element
+                 * whose `indent-after` is false, takes no positive first indent its scope
+                 * inherits; a hang stays (LANGUAGE §4). */
+                first = iv.paragraphs[i].unindented && first > 0 ? 0 : first;
             }
             if (s == LITRYN_OK && !hanging &&
                 (local->specified & (1u << LITRYN_PUBLISHING_END_INDENT)))
@@ -5589,8 +5593,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             .metrics_user = policy->fonts,
             .face_metrics = litryn_font_opentype_face_metrics,
             .face_metrics_user = policy->fonts,
-            .face_margins = litryn_font_opentype_face_margins,
-            .face_margins_user = policy->fonts,
             .script_glyphs = litryn_font_opentype_script_glyphs,
             .script_glyphs_user = policy->fonts,
             .math_face = litryn_font_opentype_math_face,

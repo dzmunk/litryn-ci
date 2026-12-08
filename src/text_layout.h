@@ -259,11 +259,6 @@ typedef struct litryn_text_layout_request
      * elsewhere they are refused where they stand. */
     litryn_typesetting_face_metrics_fn face_metrics;
     void *face_metrics_user;
-    /* Optional: each face's own optical margin data (OpenType `lfbd` and `rtbd`), which a
-     * protruded paragraph's edge glyphs hang by before microtype's amounts (TEXT_COMPOSITION
-     * "Optical margin alignment"); asked only where some paragraph protrudes. */
-    litryn_typesetting_face_margins_fn face_margins;
-    void *face_margins_user;
     litryn_typesetting_script_glyphs_fn script_glyphs; /* Optional: prose scripts' glyphs. */
     void *script_glyphs_user;
     /* Optional: maths' face (litryn_typesetting_request.math_face and math_family). */
