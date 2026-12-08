@@ -637,13 +637,17 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
                                &name_origin);
         exact = quote;
     }
-    /* A windowed projection (deletion, typing over a range) plans text in `\color` too: its
-     * colour, as a \format's properties other than font-weight and italic, sets no mark. */
+    /* A windowed projection (deletion, Enter, typing over a range) plans text in `\color` and
+     * `\nobreak{…}` too: a colour, or text kept on one line, as a \format's properties other
+     * than font-weight and italic, sets no mark. */
     bool short_form = false;
-    if (status == LITRYN_OK && projection->windowed && !block && !exact && !qualified)
+    static const char *const short_forms[] = {"color", "nobreak"};
+    for (size_t i = 0; i < sizeof(short_forms) / sizeof(short_forms[0]) && status == LITRYN_OK &&
+                       projection->windowed && !block && !exact && !qualified;
+         ++i)
     {
-        status = name_relation(projection, request, construct, "color", &short_form, &qualified,
-                               &name_origin);
+        status = name_relation(projection, request, construct, short_forms[i], &short_form,
+                               &qualified, &name_origin);
         exact = short_form;
     }
     /* A windowed projection plans a link's text in place too: its one target, positional, and

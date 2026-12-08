@@ -102,7 +102,7 @@ invent targets from glyph coordinates.
   writes `\rectangle(x:, y:, width:, height:)` (an image's clip is its group's),
   with a null value removing the field. A transform, clip, mask or opacity on a frame, drawn shape
   or image refuses: those are a group's (LANGUAGE §5). `materialize` takes one
-  declared boolean outline's name and writes its rings as its value, a `\path`. `non-printing` takes `{layers}`, the indices in the graph's `documentLayers` of the layers that do not print, each once, however many: it writes
+  declared boolean outline's name and writes its rings as its value, a `\path`. `non-printing` takes `{value}`, bit k for layer k of the graph's `documentLayers`: it writes
   `\document(non-printing: [...])`, or removes it for none, as one checked edit and one Undo step,
   and refuses for a document without layers. Every `proof` leaves content on a non-printing layer
   out; `graph()` marks it with `nonPrinting` on its nodes.

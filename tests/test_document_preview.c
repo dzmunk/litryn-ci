@@ -26,8 +26,7 @@ static bool check_preview(const char *text, unsigned mode, const char *const *ex
           report.outcome == LITRYN_EVALUATED_PROJECTED);
     const litryn_document_work work = document.work;
     litryn_document_destroy(document.result);
-    litryn_document_report_release(&document);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     litryn_evaluated_snapshot v;
     CHECK(litryn_evaluated_get(report.view, &v) == LITRYN_OK && v.paragraph_count == paragraphs &&
@@ -174,7 +173,6 @@ static bool failures(void)
     litryn_evaluated_destroy(good.view);
     CHECK(state.live_count == 0 && !state.metadata_error);
     litryn_document_destroy(document.result);
-    litryn_document_report_release(&document);
     destroy(&f);
     puts("PASS document preview allocation failures and semantic retries");
     return true;
@@ -280,7 +278,6 @@ static bool work_axes(void)
             previous_callbacks = document.work.callbacks;
             litryn_evaluated_destroy(preview.view);
             litryn_document_destroy(document.result);
-            litryn_document_report_release(&document);
             destroy(&f);
         }
     }
@@ -376,7 +373,6 @@ static bool forwarding(void)
         }
         litryn_forward_targets_destroy(&targets);
         litryn_document_destroy(d.result);
-        litryn_document_report_release(&d);
         destroy(&f);
         litryn_evaluated_snapshot v;
         CHECK(litryn_evaluated_get(p.view, &v) == LITRYN_OK);
@@ -415,7 +411,6 @@ static bool forwarding(void)
         litryn_document_report d;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &r, &d) == LITRYN_OK &&
               d.outcome != LITRYN_DOCUMENT_EVALUATED && d.result == NULL);
-        litryn_document_report_release(&d);
         destroy(&f);
     }
     return true;

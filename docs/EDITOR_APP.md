@@ -135,11 +135,10 @@ reads them.
 
 ### Response payloads
 
-A response holds the source, its projection, paint, diagnostics (a call's message whole, within
-the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
-language name is the document's tag, of any length, and line diagnostics at most 16; a problem
-record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
-in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
+A response holds the source, its projection, paint, diagnostics and the sections its operation
+returns. The language name has at most 255 bytes and line diagnostics at most 16; a problem record
+is a listed problem's code, UTF-16 range and, where the page marks it with no text standing in, its
+page, frame and box. Other sections are bounded only by the frame's length, checked without
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
@@ -177,16 +176,16 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Document | |
 | --- | --- |
-| 82 `document_identity` | Into `\document`: title, author, description, keywords, `cmyk-profile` (a project `.icc` or `.icm`), `baseline-grid`, `baseline-grid-start`, `paper` or `slug`, of any length; or one language's `hyphenate-exceptions:` (any length; empty removes it; a list the graph refuses is 3260). |
+| 82 `document_identity` | Into `\document`: title, author, description, keywords, `cmyk-profile` (a project `.icc` or `.icm`), `baseline-grid`, `baseline-grid-start`, `paper` or `slug`, at most 1024 bytes; or one language's `hyphenate-exceptions:` (any length; empty removes it; a list the graph refuses is 3260). |
 | 83 `page_numbering`; 84 `counter_style` | `numbering:` or `start:` on a page or paginate; `numbering:`, `reset-at:`, `label-style:` or a note's `mark-style:` in an element kind's `for:` style. |
-| 87 `non_printing`; 81 `font_add` | `non-printing: [...]` from layer indices, a word each, bottom first from 0, each once, however many ([layers](PUBLISHING.md#layers)); one `\font` per face of held font files, in one edit, from what each file says: its typographic family (name ID 16, else 1), `font-weight:` its `usWeightClass` unless 400 or covered by a `wght` axis, `font-width:` its `usWidthClass` unless 100% or covered by a `wdth` axis, and `italic: true` when its `fsSelection` marks it italic or oblique (with no OS/2 table, its `macStyle` italic); a collection's file copied once and each face declared with its `index:`. |
-| 79 `value_set`; 80 `value_fix`; 112 `value_given` | A `\let` value for every reader; up to 16 expressions replaced by their values ([relationships](PUBLISHING.md#relationships)); for any number of value starts, each expression's fixed value and range, or null (route `value-given`). |
+| 87 `non_printing`; 81 `font_add` | `non-printing: [...]` ([layers](PUBLISHING.md#layers)); one `\font` per face of held font files, in one edit, from what each file says: its typographic family (name ID 16, else 1), `font-weight:` its `usWeightClass` unless 400 or covered by a `wght` axis, `font-width:` its `usWidthClass` unless 100% or covered by a `wdth` axis, and `italic: true` when its `fsSelection` marks it italic or oblique (with no OS/2 table, its `macStyle` italic); a collection's file copied once and each face declared with its `index:`. |
+| 79 `value_set`; 80 `value_fix`; 112 `value_given` | A `\let` value for every reader; up to 16 expressions replaced by their values ([relationships](PUBLISHING.md#relationships)); for up to 256 value starts, each expression's fixed value and range, or null (route `value-given`). |
 | 108 `embedding_licensed` | Replaces the SHA-256 list of font files whose restricted faces the person may embed: the person's decision through the host, as trust is, never the document's ([LANGUAGE](LANGUAGE.md#fonts)), kept in this browser apart from source, projects and recovery (`apps/editor/src/state/embedding_licences.ts`) and sent at every connection (route `embedding-licensed`); the export refusal's **I have a licence that allows embedding FILE…** states what the person asserts and adds the file after confirmation, and Dependencies, which shows each font file's permission, lists it as "Restricted — embedding licensed on this computer" with **Withdraw**. |
 
 #### Lifecycle and project files
 
 **86 `open_with_files`** opens a source with the project's library, image (PNG, JPEG, TIFF, PDF,
-SVG) and font files as one lifecycle transaction under Open's rules, each path of 1 byte or more
+SVG) and font files as one lifecycle transaction under Open's rules, each path of 1 to 255 bytes
 named once with exact bytes. Framing, paths and the storage quota are checked before allocation,
 each file is supplied as by 74, and only a session admitting every file replaces the current one. A
 refusal (a path named twice, an image path holding no image (3064), the quota, memory) consumes only
@@ -283,7 +282,7 @@ one takes its own comma.
 | 31 `story_style`; 32 `text_style` | A story's style reference, empty resetting to the document defaults; a style on one current native selection (offsets, generated text, collapsed selections, a stale publication and an unsupported range refuse). |
 | 33 `paragraph_style` | One proved, clean authored Paragraph takes a style: a scope round its bytes, or a style symbol in a scope owning exactly it; inside a scope holding other paragraphs a new scope goes round it. Generated or unproved ranges, hidden siblings and a composition change in a shared scope refuse. |
 | 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
-| 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text of any length, tags validated); a style holding exactly the values carried, an existing name refusing. |
+| 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text at most 255 bytes, tags validated); a style holding exactly the values carried, an existing name refusing. |
 
 #### Publishing graph
 
@@ -297,7 +296,7 @@ style is the last style, `#document`, which no source spells and style operation
 `\document`; images and graphics are keyed by node `#N`, nodes in source pre-order, layers in paint
 order; an artwork input's default or a use's value over 127 bytes, or a use's value written in
 another file, has empty text. The decoder checks lengths, names, canonical values, IDs, bounds,
-duplicates, complete acyclic same-story threads and acyclic style inheritance of any length.
+duplicates, complete acyclic same-story threads and style inheritance of at most 16 levels.
 
 #### Pages, frames and objects
 
@@ -306,11 +305,11 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 
 | Operation | |
 | --- | --- |
-| 26 `frame_geometry`; 27 `frame_thread`; 50 `frame_properties` | A frame's x, y, width, height, inset and gutter, checked together; its story's frames by a complete permutation; columns (1 or more) and `column-balance`. |
+| 26 `frame_geometry`; 27 `frame_thread`; 50 `frame_properties` | A frame's x, y, width, height, inset and gutter, checked together; its story's frames by a complete permutation; columns (1 to 16) and `column-balance`. |
 | 28 `frame_create`; 48 `frame_auto`; 61 `frame_fit` | A frame after a given one (or at the head); one with a generated ID, optionally a new story; Fit frame to text or Extend to fit, `fit_result` holding its `litryn_frame_fit_outcome`. Deleting is the page tree's. |
 | 49 `page_create`; 37 `page_order` | A `\page` with a reference page's settings; pages moved by a complete permutation of the current page IDs as exact-byte units. |
 | 55 `flow_set` | One `\paginate` page-geometry field everywhere it occurs: a length, columns (1 or more), `column-balance`, an edge of its own `bleed:` (one an inside or outside entry decides refuses), or `size:` replacing a written `width:` and `height:` (a comment inside them is 3326). |
-| 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (any number of artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
+| 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (at most 64 artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
 | 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
@@ -423,12 +422,11 @@ textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 Preedit is transient and never mutates source; neither the field's text nor a composition end grants
 commitment. Composition captures one publication-bound selection or, begun while an edit lands or
 spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
-unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
-in its frame: the composition goes on, unless the map refuses that frame. Source composition while
-an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
-Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
-IME behaviour: desktop IME tests need fresh operator consent, and no ordinary test or launch tool
-changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
+unsupported sequences refuse. Source composition while an acknowledgement is awaited is deferred
+visibly; preedit cannot attach to a superseded projection. Platform input is positioned by native
+caret geometry. Simulated composition is not proof of desktop IME behaviour: desktop IME tests need
+fresh operator consent, and no ordinary test or launch tool changes keyboard or IBus state
+([VALIDATION](VALIDATION.md)).
 
 ### Selection by unit
 
@@ -862,7 +860,10 @@ refuses a stale identity. An outcome stays until its owner's next attempt; queri
 `feedback` writer. A field's commit is a command owned by the field. A disabled control's key still
 runs the command, which refuses with the reason. Undo and Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) wait
 as [the host's state](#the-hosts-state) says (`apps/editor/src/commands/settle.ts`); the adopted
-`postSelection` is revealed in Source (a `focus-source` event).
+`postSelection` is selected and revealed in Source and the publication's relocation places the
+page's caret, and the keyboard stays where the press was: a press on the page while it holds a
+caret leaves it on the page; a press in Source, or on a page holding no caret, puts it in Source (a
+`focus-source` event) ([EDITING](EDITING.md#undo-and-redo)).
 
 ### Commands at the caret
 

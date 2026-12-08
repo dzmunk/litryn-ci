@@ -390,16 +390,10 @@ jobs:
         run: |
           # The editor profile again with Unix Makefiles: every other lane configures with Ninja.
           cmake -G "Unix Makefiles" -S . -B "$B/editor-make" -DCMAKE_BUILD_TYPE=Release \
-            -DLITRYN_PROFILE=editor -DLITRYN_BUILD_BENCHMARKS=ON -DLITRYN_BUILD_UNICODE_PROBE=ON \
-            > "$LOGS/configure.log" 2>&1 ||
+            -DLITRYN_PROFILE=editor -DLITRYN_BUILD_BENCHMARKS=ON > "$LOGS/configure.log" 2>&1 ||
             { tail -40 "$LOGS/configure.log"; exit 1; }
           cmake --build "$B/editor-make" -j4 > "$LOGS/build.log" 2>&1 ||
             { grep -E 'error|Error' "$LOGS/build.log" | head -40; exit 1; }
-          # The Unicode reference smoke reads Makefiles link.txt, so only this tree registers it
-          # (with the Unicode probe, as the local native gate's gcc-release tree has it).
-          ctest --test-dir "$B/editor-make" -R '^litryn\.unicode_reference_smoke$' \
-            --no-tests=error --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
-            { tail -60 "$LOGS/ctest.log"; exit 1; }
       - if: always()
         run: >-
           python3 -B tools/ci_lanes.py result --lane "editor-makefiles" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"

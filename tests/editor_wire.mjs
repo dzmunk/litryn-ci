@@ -64,12 +64,6 @@ for (const [word, value] of [
     b.writeBigUInt64BE(BigInt(value), word * 8);
     assert.throws(() => decode(b), /boolean|flag/);
 }
-// Word 189: the stories no frame places, any number a count holds exactly.
-{
-    const many = fixture();
-    many.writeBigUInt64BE(5000n, 189 * 8);
-    assert.equal(decode(many).flow.unplaced, 5000);
-}
 const badUtf8 = fixture();
 badUtf8[2011] = 255;
 assert.throws(() => decode(badUtf8), /UTF-8/);
@@ -178,7 +172,7 @@ for (const [value, name] of [
 }
 for (const [word, value] of [
     [186, 3],
-    [189, BigInt(Number.MAX_SAFE_INTEGER) + 1n],
+    [189, 4097],
     [190, 14],
     [190, 1n << 24n],
 ]) {
@@ -305,7 +299,7 @@ const graphFixture = () => {
     return b;
 };
 // A graph ends with the document's identity and CMYK profile, five zero lengths for none, then its
-// layers: a zero count for none; then its baseline grid, increment and
+// layers: a zero count and zero non-printing bits for none; then its baseline grid, increment and
 // start each a numerator and a denominator (zero over one: none).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
 // counts of artworks' inputs and of the values uses give them, zero, and their records.
@@ -316,7 +310,7 @@ const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
     const graph = old.length
-        ? Buffer.concat([withContinuation(old, placed), Buffer.alloc(48 + 8), grid])
+        ? Buffer.concat([withContinuation(old, placed), Buffer.alloc(48 + 16), grid])
         : old;
     const b = Buffer.alloc(2008 + graph.length);
     b.writeBigUInt64BE(35n, 0);
@@ -350,7 +344,7 @@ const NAMED_RECORDS = [
     [[120], 1168, [0, 384, 448, 624]],
     [[128], 64, []],
     [[136], 64, [0]],
-    [[160], 136, [[0, 128]]],
+    [[160], 136, []],
     [[144], 280, [0]],
     [[152], 184, [0]],
 ];
@@ -393,7 +387,7 @@ const namedGraph = (graph) => {
         }
         if (graph.readBigUInt64BE(8) !== 0n) return true;
         // The identity's, the CMYK profile's and the hyphenation exceptions' six lengths and
-        // padded values, the document layers' count and each one's word and name, the baseline grid, the
+        // padded values, the document layers' count, bits and names, the baseline grid, the
         // paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
         // name at 8) and each value a use gives.
         if (at + 48 > graph.length) return false;
@@ -402,10 +396,10 @@ const namedGraph = (graph) => {
             const n = Number(graph.readBigUInt64BE(at + 8 * k));
             identity += Math.ceil(n / 8) * 8;
         }
-        if (!take(identity, []) || at + 8 > graph.length) return false;
+        if (!take(identity, []) || at + 16 > graph.length) return false;
         const layers = Number(graph.readBigUInt64BE(at));
-        if (!take(8, [])) return false;
-        for (let k = 0; k < layers; ++k) if (!take(72, [0])) return false;
+        if (!take(16, [])) return false;
+        for (let k = 0; k < layers; ++k) if (!take(64, [0])) return false;
         if (!take(32, []) || !take(80, [16]) || at + 16 > graph.length) return false;
         const inputs = Number(graph.readBigUInt64BE(at)),
             uses = Number(graph.readBigUInt64BE(at + 8));
@@ -437,7 +431,7 @@ assert.equal(graph.pages[0].id, 'page');
     // The document's identity, its CMYK profile and its hyphenation exceptions end the graph: six
     // lengths, then each value padded to eight bytes; the exceptions each language's tag, then
     // its words, each ended by NUL, the list by an empty one.
-    const identity = Buffer.alloc(48 + 8 + 8 + 16 + 8);
+    const identity = Buffer.alloc(48 + 8 + 8 + 16 + 16);
     identity.writeBigUInt64BE(1n, 0);
     identity.writeBigUInt64BE(5n, 32);
     identity.writeBigUInt64BE(12n, 40);
@@ -469,15 +463,12 @@ assert.equal(graph.pages[0].id, 'page');
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
 }
 {
-    // Then the document's layers, bottom first: a count, then each one's name and its word, 1 when
-    // it is non-printing (the fixture's name field first, then the word).
-    const layers = (count, flags, names) => {
-        const tail = Buffer.alloc(48 + 8 + names.length * 72);
+    // Then the document's layers, bottom first: a count, the non-printing ones' bits, each name.
+    const layers = (count, bits, names) => {
+        const tail = Buffer.alloc(48 + 16 + names.length * 64);
         tail.writeBigUInt64BE(BigInt(count), 48);
-        names.forEach((name, k) => {
-            tail.write(name, 56 + k * 72);
-            tail.writeBigUInt64BE(BigInt(flags[k] ?? 0), 120 + k * 72);
-        });
+        tail.writeBigUInt64BE(BigInt(bits), 56);
+        names.forEach((name, k) => tail.write(name, 64 + k * 64));
         const whole = Buffer.concat([withContinuation(graphFixture(), false), tail, gridTail()]);
         const b = Buffer.alloc(2008 + whole.length);
         b.writeBigUInt64BE(35n, 0);
@@ -486,26 +477,17 @@ assert.equal(graph.pages[0].id, 'page');
         whole.copy(b, 2008);
         return b;
     };
-    assert.deepEqual(graphDecode(layers(2, [0, 1], ['art', 'notes'])).publishing.documentLayers, [
+    assert.deepEqual(graphDecode(layers(2, 2, ['art', 'notes'])).publishing.documentLayers, [
         { name: 'art', nonPrinting: false },
         { name: 'notes', nonPrinting: true },
     ]);
     assert.deepEqual(graphDecode(graphResponse(graphFixture())).publishing.documentLayers, []);
-    // Forty layers, the last two non-printing: as many as the graph holds.
-    const forty = Array.from({ length: 40 }, (_, k) => `L${k}`);
-    assert.deepEqual(
-        graphDecode(
-            layers(40, [...Array(38).fill(0), 1, 1], forty),
-        ).publishing.documentLayers.flatMap((l, k) => (l.nonPrinting ? [l.name] : [])),
-        ['L38', 'L39'],
-    );
-    // A word other than 0 or 1, a count past the layers written, a missing name and a bad one all
-    // refuse.
+    // Bits past the layers, more than sixteen, a missing name and a bad one all refuse.
     for (const bad of [
-        layers(2, [2, 0], ['art', 'notes']),
-        layers(3, [], ['art', 'notes']),
-        layers(2, [], ['art', '']),
-        layers(1, [], ['1bad']),
+        layers(2, 4, ['art', 'notes']),
+        layers(17, 0, []),
+        layers(2, 0, ['art']),
+        layers(1, 0, ['1bad']),
     ])
         assert.throws(() => graphDecode(bad), /Invalid native publishing graph/);
     // The baseline grid, exact; a zero denominator, a zero over two and a missing tail refuse.
@@ -610,7 +592,7 @@ assert.deepEqual(graph.styles, [
     const spans = (writes) => {
         const b = Buffer.concat([
             withContinuation(graphFixture(), false),
-            Buffer.alloc(48 + 8),
+            Buffer.alloc(48 + 16),
             gridTail(),
         ]);
         for (const [word, value] of writes) b.writeBigUInt64BE(BigInt(value), 1056 + 280 + word);
@@ -1506,7 +1488,7 @@ const groupResponse = (bytes, inputs = Buffer.alloc(16)) => {
     const whole = Buffer.concat([
         widened,
         bytes.subarray(808),
-        Buffer.alloc(48 + 8),
+        Buffer.alloc(48 + 16),
         gridTail(undefined, undefined, inputs),
     ]);
     whole.writeBigUInt64BE(1n, 112);

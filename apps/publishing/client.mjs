@@ -101,7 +101,7 @@ const commandFields = {
     'story-style': ['story', 'style'],
     // Shapes are checked natively.
     'graphic-edit': ['operation', 'graphicId', 'pageId', 'shape', 'lengths', 'rgb'],
-    'non-printing': ['layers'],
+    'non-printing': ['value'],
     // Create and update place the image; fit-once, crop and fit edit the group holding it.
     'image-edit': (value) =>
         value.operation === 'fit-once'
@@ -157,12 +157,10 @@ function command(value) {
         ].includes(value.operation)
     )
         fail();
-    // Document layers by index, bottom first from 0, however many (LANGUAGE §7); native admission
-    // checks each exists and is named once.
+    // Bit k names document layer k (LANGUAGE §7); native admission checks the layers exist.
     if (
         value.kind === 'non-printing' &&
-        (!Array.isArray(value.layers) ||
-            !value.layers.every((k) => Number.isSafeInteger(k) && k >= 0))
+        (!Number.isInteger(value.value) || value.value < 0 || value.value >= 1 << 16)
     )
         fail();
     // A drawn shape or an image has no id: a new one has no key, an existing one is `#N`.
@@ -257,6 +255,7 @@ function command(value) {
         value.kind === 'owner-decorations' &&
         (!objectId(value.owner) ||
             !Array.isArray(value.decorations) ||
+            value.decorations.length > 64 ||
             value.decorations.some((id) => !objectId(id)))
     )
         fail();
@@ -556,8 +555,9 @@ export async function connectPublishing(adapter) {
                 !(
                     record(form, ['format', 'page']) &&
                     form.format === 'svg' &&
-                    Number.isSafeInteger(form.page) &&
-                    form.page >= 0
+                    Number.isInteger(form.page) &&
+                    form.page >= 0 &&
+                    form.page < 32
                 )
             )
                 throw Error('Expected PDF or zero-based SVG page options');

@@ -976,7 +976,7 @@ static bool current_image(litryn_live_session *s, litryn_publishing_image *out)
     snprintf(page, sizeof(page), "%s", view.images[0].page_id);
     out->id = id;
     out->page_id = page;
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return true;
 }
 
@@ -1132,7 +1132,7 @@ static bool image_acquisition(void)
           listed[0].kind == LITRYN_PUBLISHING_DEPENDENCY_MISSING);
     litryn_live_discard(fresh);
     /* The source says where the bytes are; supplying that file is the repair. */
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char located[LITRYN_PUBLISHING_PATH_BYTES];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PNG, located,
                                     sizeof(located));
     CHECK(litryn_live_library_supply(fresh, located, test_png_bytes, sizeof(test_png_bytes)) ==
@@ -1225,7 +1225,7 @@ static bool image_jpeg_acquisition(void)
     CHECK(length < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, text) == LITRYN_OK);
     text[length] = 0;
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char located[LITRYN_PUBLISHING_PATH_BYTES];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_JPEG, located,
                                     sizeof(located));
     CHECK(strstr(located, ".jpg") && strstr(text, located) &&
@@ -1308,7 +1308,7 @@ static bool image_pdf_acquisition(void)
     CHECK(length < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, text) == LITRYN_OK);
     text[length] = 0;
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char located[LITRYN_PUBLISHING_PATH_BYTES];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PDF, located,
                                     sizeof(located));
     CHECK(strstr(located, ".pdf") && strstr(text, located) &&
@@ -1411,7 +1411,7 @@ static bool image_svg_acquisition(void)
     CHECK(length < sizeof(source) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, source) == LITRYN_OK);
     source[length] = 0;
-    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+    char located[LITRYN_PUBLISHING_PATH_BYTES];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_SVG, located,
                                     sizeof(located));
     CHECK(strstr(located, ".svg") && strstr(source, located) &&

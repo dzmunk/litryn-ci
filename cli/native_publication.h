@@ -207,9 +207,6 @@ typedef struct litryn_native_flow_report
     litryn_publishing_anchor_wrap *anchor_wraps;
     size_t anchor_wrap_count;
     size_t passes; /* Continuing stories composed on capacity graphs. */
-    /* Capacity graphs built: one a pass, and one to count a graph's pages only when a flow's
-     * first capacity could meet the page numbers' end. */
-    size_t graphs;
     /* What those passes searched. The final composition replays the plans they searched, so
      * its own counters show no search for them; a sized compilation reports both. */
     litryn_native_search_work search;
@@ -297,8 +294,6 @@ litryn_result litryn_native_publication_create(litryn_allocator,
                                                litryn_native_publication **out,
                                                litryn_native_publication_report *);
 void litryn_native_publication_destroy(litryn_native_publication *);
-/* Gives back what a publication report holds past its publication: its story's diagnostic. */
-void litryn_native_publication_report_release(litryn_native_publication_report *);
 const litryn_native_scene *litryn_native_publication_scene(const litryn_native_publication *);
 /* The evaluated index this publication composed with; NULL when only the graph's applies. */
 const litryn_semantic_index *litryn_native_publication_semantics(const litryn_native_publication *);

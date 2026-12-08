@@ -503,9 +503,7 @@ result = compile(
 );
 assert.equal(result.status, 5, result.stderr);
 assert.match(result.stderr, /missing font: the catalogue family EB Garamond/);
-// A carried face of another release is named, its version whole however long (here 96 bytes),
-// and this release's catalogue is read instead.
-const carriedVersion = `1.002 ${'revision '.repeat(10)}`;
+// A carried face of another release is named, and this release's catalogue is read instead.
 const otherEntries = new Map(releaseDecoded.entries);
 const otherManifest = JSON.parse(otherEntries.get('project.json'));
 const carriedFace = otherManifest.catalogue.find((face) => face.family === 'EB Garamond');
@@ -520,7 +518,7 @@ const otherRelease = await writeProjectEntries({
         {
             path: carriedFace.source,
             family: 'EB Garamond',
-            version: carriedVersion,
+            version: '1.002',
             bytes: Buffer.concat([releaseDecoded.entries.get(carriedFace.path), Buffer.from([0])]),
         },
     ],
@@ -529,11 +527,9 @@ const otherPath = path.join(directory, 'other.litryn-project');
 await fs.writeFile(otherPath, await encodeProject(otherRelease));
 result = compile(otherPath, '--check');
 assert.equal(result.status, 0, result.stderr);
-assert(
-    result.stderr.includes(
-        `warning: the project carries EB Garamond ${carriedVersion}, which this release does not have: this release's EB Garamond 1.003 is used`,
-    ),
+assert.match(
     result.stderr,
+    /warning: the project carries EB Garamond 1\.002, which this release does not have: this release's EB Garamond 1\.003 is used/,
 );
 result = compile(otherPath, '--check', '--font-catalogue', absent);
 assert.equal(result.status, 5, result.stderr);

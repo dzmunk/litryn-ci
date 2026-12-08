@@ -593,7 +593,6 @@ static bool settings_case_at(const char *before, const char *after, litryn_compo
                                                   strlen(before), NULL, 0, NULL, &s) == LITRYN_OK);
     litryn_editor_composition_state state;
     CHECK(litryn_editor_session_composition(s, 1, &state) == LITRYN_OK);
-    litryn_editor_composition_state_destroy(&state);
     CHECK(litryn_editor_session_state(s).revision == 1 && !litryn_editor_session_history(s).steps);
     /* FIELD_COUNT: value names a composition shortcut; otherwise one field's signed value. */
     litryn_editor_command command =
@@ -632,7 +631,6 @@ static bool settings_case_at(const char *before, const char *after, litryn_compo
               receipt.status == LITRYN_OK);
         CHECK(bytes_are(s, after));
         CHECK(litryn_editor_session_composition(s, 4, &state) == LITRYN_OK);
-        litryn_editor_composition_state_destroy(&state);
         if (field == LITRYN_COMPOSITION_FIELD_COUNT)
             CHECK(state.spec.present == (value != 0));
         else
@@ -675,10 +673,6 @@ static bool settings_unchanged(const char *before, litryn_composition_field fiel
     CHECK(!memory.live_count && !memory.metadata_error);
     return true;
 }
-
-/* A private-use tag of 438 bytes, every subtag within eight letters. */
-#define TAG_EIGHT "abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-"
-#define LONG_TAG "da-x-" TAG_EIGHT TAG_EIGHT TAG_EIGHT TAG_EIGHT TAG_EIGHT TAG_EIGHT "z"
 
 static bool language_settings(void)
 {
@@ -725,19 +719,6 @@ static bool language_settings(void)
          "\\document(language: \"en-gb\")\n"
          "\\paginate(s){Body}",
          "en-gb", true},
-        /* A tag of any length: 438 bytes. */
-        {"\\document\n"
-         "\\paginate(s){Body}",
-         "\\document(language: \"" LONG_TAG "\")\n"
-         "\\paginate(s){Body}",
-         LONG_TAG, true},
-        {"\\style(basic, font-size: 11pt)\n"
-         "\\document(style: basic)\n"
-         "\\paginate(s){Body}",
-         "\\style(basic, font-size: 11pt)\n"
-         "\\document(language: \"" LONG_TAG "\", style: basic)\n"
-         "\\paginate(s){Body}",
-         LONG_TAG, true},
         {"\\document(language:\"en-us\",language:\"en-us\")\n"
          "\\paginate(s){Body}",
          NULL, "da", false},
@@ -794,16 +775,6 @@ static bool language_settings(void)
             litryn_editor_composition_state state;
             CHECK(litryn_editor_session_composition(s, 2, &state) == LITRYN_OK &&
                   state.language.present && !state.language.outcome && state.language_revealable);
-            /* The state holds the tag whole, however long, normalized to lower case. */
-            const char *tag = cases[i].language;
-            bool same = state.language.length == strlen(tag);
-            for (size_t k = 0; same && k < state.language.length; ++k)
-            {
-                const char c = tag[k] >= 'A' && tag[k] <= 'Z' ? (char)(tag[k] + 32) : tag[k];
-                same = state.language.text[k] == (unsigned char)c;
-            }
-            CHECK(same);
-            litryn_editor_composition_state_destroy(&state);
             command =
                 (litryn_editor_command){.sequence = 3, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
             CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
@@ -901,15 +872,6 @@ static bool settings_allocations(void)
         "\\document(language:\"da\")\n"
         "\\paginate(s){Hello.}",
         (litryn_editor_command){.kind = LITRYN_EDITOR_SET_LANGUAGE, .text = "da", .length = 2}));
-    /* A long tag replacing a long tag: both held, each failure leaving the source as it was. */
-    CHECK(settings_allocation_case(
-        "\\document(language:\"" LONG_TAG "\")\n"
-        "\\paginate(s){Hello.}",
-        "\\document(language:\"en-" TAG_EIGHT TAG_EIGHT TAG_EIGHT TAG_EIGHT "z\")\n"
-        "\\paginate(s){Hello.}",
-        (litryn_editor_command){.kind = LITRYN_EDITOR_SET_LANGUAGE,
-                                .text = "en-" TAG_EIGHT TAG_EIGHT TAG_EIGHT TAG_EIGHT "z",
-                                .length = 3 + 4 * 72 + 1}));
     CHECK(settings_allocation_case(
         "\\paginate(s){Hello.}",
         "\\document(language: \"da\")\n"
@@ -1574,7 +1536,7 @@ static bool frame_geometry(void)
     litryn_publishing_report graph = {0};
     CHECK(litryn_editor_session_publishing(s, 1, &graph) == LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(!litryn_editor_session_trusted(s));
     litryn_editor_command c = frame_command();
     litryn_editor_receipt r = {0};
@@ -1685,7 +1647,7 @@ static bool frame_column_balance(void)
         CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK &&
               v.frames[0].column_balance == cases[k].balance &&
               v.frames[0].columns == cases[k].columns);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.replayed);
         c.frame_balance = !c.frame_balance;
         CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_ERROR_REVISION_MISMATCH);
@@ -1917,7 +1879,7 @@ static bool image_node(litryn_editor_session *s, char key[KEY])
             snprintf(key, KEY, "#%zu", i);
         }
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return key[0] != 0;
 }
 
@@ -2691,7 +2653,7 @@ static bool frame_record_journal(bool create)
         CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.story_count == 1);
         CHECK(view.frame_count == (create ? 2u : 0u) &&
               view.stories[0].first_frame == (create ? 0u : SIZE_MAX));
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         c = (litryn_editor_command){.sequence = 5, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
         CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.status == LITRYN_OK &&
               r.update.committed && bytes_are(s, frame_document));
@@ -3162,7 +3124,7 @@ static bool long_ids_held_whole(void)
             found[3] |= !strcmp(v.nodes[i].id, frame);
         }
         CHECK(found[0] && found[1] && found[2] && found[3]);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         /* Typing in the story composes as cold. */
         const size_t at = (size_t)(strstr(source, "Title") - source) + 5;
         const litryn_editor_source_change change = {at, at, "s", 1};
@@ -3249,7 +3211,7 @@ static bool long_numbering_formats_held_whole(void)
         CHECK(!strcmp(v.pages[0].label, expected) && v.pages[0].label_prefix == n &&
               v.sequences[0].numbering.prefix_length == n &&
               !memcmp(v.sequences[0].numbering.prefix, prefix, n));
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         /* Typing in the heading composes as cold. */
         const size_t at = (size_t)(strstr(source, "Title") - source) + 5;
         const litryn_editor_source_change change = {at, at, "s", 1};

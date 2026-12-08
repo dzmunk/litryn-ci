@@ -8,16 +8,16 @@ import type { CommandContext, CommandSpec } from './registry';
 /** A document layer, by name, and whether it is left out of output, for the document shown. */
 type LayerPrinting = { layer: string; nonPrinting: boolean; document: string };
 
-/** The non-printing layers, by index bottom first, with one layer added or taken away; null when
- * no layer has that name. */
-export function printingLayers(
+/** The non-printing mask with one layer set or cleared: bit k for layer k, bottom first. */
+export function printingMask(
     layers: readonly { name: string; nonPrinting: boolean }[],
     layer: string,
     nonPrinting: boolean,
-): number[] | null {
+): number | null {
     const at = layers.findIndex((l) => l.name === layer);
     if (at < 0) return null;
-    return layers.flatMap((l, k) => ((k === at ? nonPrinting : l.nonPrinting) ? [k] : []));
+    const mask = layers.reduce((bits, l, k) => bits | (l.nonPrinting ? 1 << k : 0), 0);
+    return nonPrinting ? mask | (1 << at) : mask & ~(1 << at);
 }
 
 function setLayerPrinting(context: CommandContext, arg: unknown): Promise<Outcome> | Outcome {
@@ -30,10 +30,11 @@ function setLayerPrinting(context: CommandContext, arg: unknown): Promise<Outcom
             if (live?.document !== document) throw refusal('editor.other-document');
             const read = context.state().model.publishing;
             const layers = read?.key.revision === live.revision ? read.graph.documentLayers : null;
-            const listed = layers && printingLayers(layers, layer, nonPrinting);
-            if (!listed) throw refusal('commands.no-layer', { layer });
+            const value = layers && printingMask(layers, layer, nonPrinting);
+            if (value === null || value === undefined)
+                throw refusal('commands.no-layer', { layer });
             await session.changePublishing(
-                { kind: 'non-printing', layers: listed },
+                { kind: 'non-printing', value },
                 live.document,
                 live.revision,
             );

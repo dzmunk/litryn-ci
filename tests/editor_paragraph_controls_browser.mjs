@@ -336,7 +336,7 @@ try {
         assert.equal((await state()).projection, source);
         // The first line's style, chosen among the named styles: one the line cannot take (Body,
         // which sets the paragraph's box) is refused, Lead is written on the paragraph.
-        // Undo leaves no caret on the page: it is placed in the paragraph again.
+        // Undo left the caret where its last change was: it is placed in this paragraph.
         await first();
         const plain = await state();
         await b.reveal(own('first-line-style', 'select'));
@@ -375,7 +375,7 @@ try {
         // Edit Style sets a shared style's composition, the style chosen first.
         await openEditStyle(b, 'Body');
         const prior = await state();
-        await setStyleField(b, 'scoring.auto-hyphen-penalty', '40');
+        await setStyleField(b, 'scoring.auto-hyphen-penalty', '50');
         await b.wait(async () => (await state()).revision !== prior.revision);
         try {
             await ready();
@@ -386,7 +386,7 @@ try {
             });
             throw e;
         }
-        assert((await state()).projection.includes('auto-hyphen-penalty:40'));
+        assert((await state()).projection.includes('auto-hyphen-penalty:50'));
         stage = 'preset';
         // Type › New Style from Preset… declares the style, then Edit Style shows it.
         await closeEditStyle(b);
@@ -441,8 +441,8 @@ try {
             await b.click(p.x, p.y);
             await b.wait(async () => b.evaluate(shown));
         };
-        // Undo restores the source and its selection, not the preview caret: the controls wait
-        // for the next click.
+        // A change made in the controls shows its paragraph again once it lands (`caret`); after
+        // Undo the controls show wherever the restored caret stands, so the check waits for none.
         const changed = async (from, expected, caret = true) => {
             await b.wait(async () => (await state()).revision !== from.revision);
             await ready();

@@ -1334,8 +1334,7 @@ static bool scoped_hard_break_boundaries(void)
 }
 
 /* A named wrapper uses the same acquired source range and literal boundaries;
- * the semantic caller separately proves the named declaration is current. A name has no length
- * limit: one of 200 bytes is spelled whole. */
+ * the semantic caller separately proves the named declaration is current. */
 static bool named_style_range(void)
 {
     const char *const sources[] = {"\\identity{Alpha βeta.}",
@@ -1344,10 +1343,10 @@ static bool named_style_range(void)
     for (size_t row = 0; row < sizeof(sources) / sizeof(*sources); ++row)
     {
         const char *source = sources[row];
-        char long_name[201];
-        memset(long_name, 'x', 200);
-        long_name[200] = 0;
-        const char *name = row == 1 ? long_name : "accent";
+        char longest[64];
+        memset(longest, 'x', 63);
+        longest[63] = 0;
+        const char *name = row == 1 ? longest : "accent";
         fixture f = {0};
         litryn_command_report bound;
         litryn_content_binding body;
@@ -1396,8 +1395,11 @@ static bool named_style_range(void)
                                                          &work) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(unchanged == plan && !refused.live_count && !refused.metadata_error);
         }
-        const char *bad[] = {"",     "none", "true", "false", "bad--name", "bad){\\lua{evil}}",
-                             "a.b.c"};
+        const char *bad[] = {
+            "",          "none",
+            "true",      "false",
+            "bad--name", "bad){\\lua{evil}}",
+            "a.b.c",     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"};
         for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
         {
             litryn_authored_text_edit_plan *unchanged = plan;
@@ -1410,7 +1412,7 @@ static bool named_style_range(void)
         bool changed;
         CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK &&
               changed);
-        char actual[512], expected[512];
+        char actual[256], expected[256];
         size_t length = litryn_source_length(f.source);
         CHECK(length < sizeof(actual) &&
               litryn_source_copy(f.source, 2, 0, length, actual) == LITRYN_OK);
@@ -1570,17 +1572,14 @@ static bool paragraph_style_reference(void)
     {
         const char *body;
         bool admitted;
-        bool long_name; /* Its style written with a name of 150 bytes for `caption`. */
-    } cases[] = {
-        {"\\block(caption){|Alpha βeta.|}", true, false},
-        {"\\block(caption){|Alpha βeta.|}", true, true},
-        {"\\block(\n-- [header]\n caption, italic:true){\\strong{|Alpha} βeta.|}", true, false},
-        {"\\block(caption){|Alpha\n\nβeta.|}", false, false},
-        {"\\block(caption){|Alpha βeta.|\n\n -- [empty sibling]\n}", false, false},
-        {"\\format(caption){|Alpha βeta.|}", false, false},
-        {"\\block(\"caption\"){|Alpha βeta.|}", false, false},
-        {"\\block(caption){|Alpha\\empty βeta.|}", false, false},
-        {"\\block(caption){Al|pha βe|ta.}", false, false}};
+    } cases[] = {{"\\block(caption){|Alpha βeta.|}", true},
+                 {"\\block(\n-- [header]\n caption, italic:true){\\strong{|Alpha} βeta.|}", true},
+                 {"\\block(caption){|Alpha\n\nβeta.|}", false},
+                 {"\\block(caption){|Alpha βeta.|\n\n -- [empty sibling]\n}", false},
+                 {"\\format(caption){|Alpha βeta.|}", false},
+                 {"\\block(\"caption\"){|Alpha βeta.|}", false},
+                 {"\\block(caption){|Alpha\\empty βeta.|}", false},
+                 {"\\block(caption){Al|pha βe|ta.}", false}};
 
     for (size_t row = 0; row < sizeof(cases) / sizeof(*cases); ++row)
         for (unsigned mode = 0; mode < 3; ++mode)
@@ -1598,16 +1597,7 @@ static bool paragraph_style_reference(void)
                     body[n++] = cases[row].body[i];
             CHECK(k == 2);
             body[n] = 0;
-            char written[151] = "caption";
-            if (cases[row].long_name)
-            {
-                memset(written, 'c', 150);
-                written[150] = 0;
-            }
-            const char *named = strstr(body, "caption");
-            CHECK(named);
-            snprintf(source, sizeof(source), "%s%.*s%s%s}\r\n", prefix, (int)(named - body), body,
-                     written, named + 7);
+            snprintf(source, sizeof(source), "%s%s}\r\n", prefix, body);
             fixture f = {0};
             litryn_command_report bound;
             litryn_content_binding binding;
@@ -1615,11 +1605,10 @@ static bool paragraph_style_reference(void)
             CHECK(bind_body(&f, source, mode, &bound, &binding, &first));
             CHECK(find_kind(f.authored, binding.reference.content,
                             LITRYN_AUTHORED_CONSTRUCT_INVOCATION, &style));
-            const size_t grown = strlen(written) - 7; /* The written name past `caption`'s. */
-            CHECK(text_at(f.authored, binding.reference.content,
-                          strlen(prefix) + grown + positions[0], &first));
-            CHECK(text_at(f.authored, binding.reference.content,
-                          strlen(prefix) + grown + positions[1], &last));
+            CHECK(text_at(f.authored, binding.reference.content, strlen(prefix) + positions[0],
+                          &first));
+            CHECK(text_at(f.authored, binding.reference.content, strlen(prefix) + positions[1],
+                          &last));
             const litryn_authored_text_edit_request request = {
                 .source = f.source,
                 .syntax = f.syntax,
@@ -1629,7 +1618,7 @@ static bool paragraph_style_reference(void)
                 .expected_length = strlen(source),
                 .target_kind = LITRYN_AUTHORED_EDIT_TEXT,
                 .target = first,
-                .selection = {strlen(prefix) + grown + positions[0], positions[1] - positions[0],
+                .selection = {strlen(prefix) + positions[0], positions[1] - positions[0],
                               LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                               LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS}};
             const litryn_authored_content_scope scope = {
@@ -1690,8 +1679,8 @@ static bool paragraph_style_reference(void)
                 CHECK(rejected == plan && disposition == LITRYN_AUTHORED_EDIT_PREPARED);
                 litryn_authored_text_edit_plan *same = NULL;
                 CHECK(litryn_authored_paragraph_style_range_plan(
-                          litryn_allocator_system(), range, (const unsigned char *)written,
-                          strlen(written), &same, &disposition, &cap, &work) == LITRYN_OK &&
+                          litryn_allocator_system(), range, (const unsigned char *)"caption", 7,
+                          &same, &disposition, &cap, &work) == LITRYN_OK &&
                       same && disposition == LITRYN_AUTHORED_EDIT_NOOP);
                 CHECK(litryn_authored_text_edit_plan_edit_count(same) == 0);
                 litryn_authored_text_edit_plan_destroy(same);
@@ -1721,10 +1710,10 @@ static bool paragraph_style_reference(void)
                 CHECK(litryn_source_copy(f.source, litryn_source_revision(f.source), 0, length,
                                          actual) == LITRYN_OK);
                 actual[length] = 0;
-                const char *old = strstr(source, written);
+                const char *old = strstr(source, "caption");
                 CHECK(old);
                 snprintf(expected, sizeof(expected), "%.*sbody%s", (int)(old - source), source,
-                         old + strlen(written));
+                         old + 7);
                 CHECK(!strcmp(actual, expected));
                 litryn_authored_text_edit_plan *unchanged = plan;
                 CHECK(litryn_authored_paragraph_style_range_plan(

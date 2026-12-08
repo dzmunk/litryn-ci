@@ -448,7 +448,12 @@ static bool immutable_resource(void)
                        "ade26d473c75b874b4db5ffbf620097659fce1ceae14797efe22dc2e3729e829"));
     CHECK(view.encoded_bytes == s.size && view.encoded != s.bytes);
     CHECK(memcmp(view.encoded, s.bytes, s.size) == 0);
-    CHECK(view.retained_bytes == test_allocator_live_bytes(&state));
+    size_t live_bytes = 0;
+    for (size_t i = 0; i < state.live_count; ++i)
+    {
+        live_bytes += state.live[i].size;
+    }
+    CHECK(view.retained_bytes == live_bytes);
     const size_t attempts = state.attempts;
     memset(s.bytes, 0x79, sizeof(s.bytes));
     CHECK(litryn_raster_image_retain(image) == LITRYN_OK);

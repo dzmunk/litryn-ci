@@ -108,9 +108,8 @@ typedef struct litryn_live_report
     bool native_has_origin;
     size_t native_origin_start, native_origin_length;
     /* A problem in an included file (LANGUAGE §7): the origin above is its \\include, and
-     * this is the file's project path, whole and the session's until it prepares again, and the
-     * problem's one-based line and column in it; "" or NULL for none. */
-    const char *included;
+     * this is the file's project path and the problem's one-based line and column in it; "". */
+    char included[LITRYN_PUBLISHING_PATH_BYTES];
     size_t included_line, included_column;
     litryn_publishing_hint publishing_hint; /* The problem a graph refusal names. */
     /* Automatic continuation: 0 ready, 1 unplaceable content, 2 page-number width;
@@ -303,6 +302,10 @@ const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *,
 litryn_result litryn_live_apply(litryn_live_session *session, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
                                 litryn_live_update *out);
+/* The caret an Undo or Redo just committed as `revision` leaves at the end of the restored bytes
+ * [start, end), for its publication to place (EDITING "Undo and Redo"). */
+void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revision, size_t start,
+                                size_t end);
 
 /* Another file of the book a transaction edits: a file the bank holds, whose bytes must have
  * `digest` (SHA-256), and its ascending edits against those bytes. */

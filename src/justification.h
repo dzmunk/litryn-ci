@@ -158,12 +158,6 @@ typedef struct litryn_justification_request
     bool justify_last;
     const bool *paragraph_justify_last;
     const litryn_justification_reuse *reuse; /* Optional. */
-    /* Optional, by composed line: the part of a justified line's adjustment that glyph scaling
-     * takes before word spacing (TEXT_COMPOSITION "Justification ranges"), signed as the
-     * adjustment; word spacing takes what remains, within its capacity, and leaves the rest as
-     * the line's residual. Lines past the count, and every line without one, take none. */
-    const litryn_layout_unit *scaled_first;
-    size_t scaled_first_count;
     /* The result may be kept by a store: its records go to a shared chunk sized exactly. */
     bool keep;
 } litryn_justification_request;

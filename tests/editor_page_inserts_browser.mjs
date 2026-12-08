@@ -99,9 +99,11 @@ try {
         await until((s) => s.projection.includes('First paragraph') && s.preview === 'current');
         const original = last.projection;
         await openSourcePane(b);
+        // The page holds the keyboard with its caret. A caret alone may be the one an Undo left
+        // there while the keyboard is in Source.
         const pageCaret = () =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState().nativeSelection`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return document.activeElement===f&&!!f.contentWindow.litrynPreview?.selectionState().nativeSelection&&f.contentDocument.activeElement?.getAttribute('aria-label')==='Committed native text input';})()`,
             );
         const notice = () =>
             b.evaluate(

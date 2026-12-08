@@ -4,7 +4,6 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    downloadCheck,
     check,
     clickExample,
     commitChoice,
@@ -446,14 +445,17 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
-        const whole = downloadCheck(
-            b.downloadDir,
-            new Set(),
-            '.litryn',
-            Buffer.from(original, 'base64').length,
-        );
         let file;
-        await b.wait(async () => !!(file = await whole()));
+        await b.wait(async () => {
+            file = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.litryn'));
+            return (
+                !!file &&
+                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, file))).size ===
+                    Buffer.from(original, 'base64').length
+            );
+        });
+        file = path.join(b.downloadDir, file);
         check(
             (await fs.readFile(file)).toString('base64') === original,
             'Exact source export excludes generated marks',

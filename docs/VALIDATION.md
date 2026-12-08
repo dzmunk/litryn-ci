@@ -551,7 +551,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
 | push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
-| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
+| `workflow_dispatch` with `lanes` | only those, space-separated (`tools/ci_lanes.py` `LANES`) |
 
 | Lane | What it runs |
 | --- | --- |
@@ -635,25 +635,6 @@ For runtime sanitizer builds use `-DLITRYN_PROFILE=editor
 instrumented while generated assembler is not. The runtime error/retry, unwind
 and deliberate sanitizer-detection controls must remain effective. Do not suppress
 runtime failures by disabling instrumentation.
-
-### Sanitizer sizes
-
-A sanitizer tree's CTest sets `LITRYN_TEST_SIZE=reduced` for every test; other trees leave it unset
-and run every test at full size. The capacity and stress tests that read it run fewer repetitions
-and a smaller corpus there, chosen to reach every line and branch of `src/` and `cli/` that their
-full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
-overflow case keeps its full magnitude, and allocation-failure sweeps still fail every attempt. A
-change to such a test, or to what its corpus reaches, repeats that comparison. They are
-`flow_capacity` (the evaluations it names, the long article three times over), `wrap_capacity` (it
-leaves out the compiles it names), `session_text_edits` (the cases of the sources it lists, and so
-every relation it checks), `session_text_edits_large` (the cases it lists),
-`session_text_edit_histories` (the third history stops at 130 steps), the paragraph optimizer's
-capacity shards over unequal measures (one round and one kind of the second) and under a hyphenate
-zone (the cases it lists), `incremental` (the randomized trials it lists; block reuse over 256 KiB
-in place of 2 MiB) and `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
-1001).
-SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
-compiled optimized in a sanitizer tree and stays instrumented.
 
 ## Results and reproducibility
 

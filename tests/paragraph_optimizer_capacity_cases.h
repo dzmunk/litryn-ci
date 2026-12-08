@@ -488,7 +488,7 @@ static bool capacity_join_bound(void)
           !v.paragraphs[0].overflow);
     litryn_paragraph_optimizer_destroy(r.result);
     CHECK(capacity_join_case("a a a a a bbbbbbbbbb cc", 60, 15, 1, &v, &r));
-    CHECK(v.line_count == 3 && v.lines[0].selected.consumed_boundary == 6 &&
+    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 21 &&
           v.paragraphs[0].pass == 1 && capacity_join_unreached);
     litryn_paragraph_optimizer_destroy(r.result);
     return true;
@@ -1280,21 +1280,6 @@ static bool scaled_window(void)
     return true;
 }
 
-/* The cases of the hyphenate zone's corpus (kind * 9 + style * 3 + measures) that run at the
- * sanitizer size: with the plain corpus's round in its shard they reach every line and branch of
- * src/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively and
- * warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
-static bool sanitizer_zone_case(unsigned index)
-{
-    static const unsigned cases[] = {6, 9, 10, 11, 15, 17, 36};
-    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
-    {
-        if (cases[k] == index)
-            return true;
-    }
-    return false;
-}
-
 static bool capacity_suite(shard_selection *selection)
 {
     const litryn_u32 first = 20261031u;
@@ -1387,8 +1372,7 @@ static bool capacity_suite(shard_selection *selection)
      * and bars edges, and width retirement still holds (every midpoint is a base break, which
      * ends a run). Then under a hyphenate zone of 25 units: a hyphen's edge is barred where the
      * line to its word's start leaves that or less empty, and retirement still holds (a midpoint
-     * edge's zone bars the retired group's too). At the sanitizer size the zone takes the cases
-     * listed above. */
+     * edge's zone bars the retired group's too). */
     for (litryn_u32 unit = 1; unit <= 3; ++unit)
     {
         if (!shard_selected(selection))
@@ -1407,9 +1391,6 @@ static bool capacity_suite(shard_selection *selection)
                 for (unsigned measures = 0; measures < 3; ++measures)
                 {
                     seed = seed * 1664525u + 1013904223u;
-                    if (unit == 3 && test_size_reduced() &&
-                        !sanitizer_zone_case(kind * 9 + style * 3 + measures))
-                        continue;
                     const bool ok =
                         capacity_case(seed, kind, true, style == 2, measures,
                                       kind % 3 == 1 ? CAPACITY_ALL : CAPACITY_PLAIN, &limited);
@@ -1432,10 +1413,7 @@ static bool capacity_suite(shard_selection *selection)
         CHECK(limited.retired && limited.exhaustive && limited.reused &&
               (unit < 3 || limited.zoned));
     }
-    /* Longer paragraphs across regions of unequal measures, fit-first, justified and set start.
-     * Its reference search makes it the corpus's slowest: at the sanitizer size each half runs its
-     * first round and, of its second, the fourth kind set start, which with the first round reach
-     * every line and branch the whole second round does (docs/VALIDATION.md "Sanitizer sizes"). */
+    /* Longer paragraphs across regions of unequal measures, fit-first, justified and set start. */
     for (unsigned half = 0; half < 2; ++half)
     {
         if (!shard_selected(selection))
@@ -1444,7 +1422,6 @@ static bool capacity_suite(shard_selection *selection)
         capacity_totals crossing = {0};
         litryn_u32 seed = capacity_seed_after(first + 4, half * 2 * 6 * 2 * 2);
         capacity_extra_words = 18;
-        const bool reduced = test_size_reduced();
         for (unsigned round = 2 * half; round < 2 * half + 2; ++round)
         {
             for (unsigned kind = 0; kind < 6; ++kind)
@@ -1454,8 +1431,6 @@ static bool capacity_suite(shard_selection *selection)
                     for (unsigned style = 0; style < 3; style += 2)
                     {
                         seed = seed * 1664525u + 1013904223u;
-                        if (reduced && round % 2 && (kind != 3 || style != 2))
-                            continue;
                         if (!capacity_case(seed, kind, hyphens, style == 2, 2, CAPACITY_PLAIN,
                                            &crossing))
                         {

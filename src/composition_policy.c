@@ -344,14 +344,6 @@ static litryn_layout_unit optical_allowance(const unsigned char *display, size_t
                  {",", 1, 0, 2},
                  {".", 1, 0, 2},
                  {":", 1, 0, 4},
-                 /* Hyphens hang half, as full stops and commas do, so a hyphenated line ends
-                  * where they end; an en dash a fifth and an em dash a seventh, at either end
-                  * (microtype's values). */
-                 {"-", 1, 0, 2},
-                 {"\xc2\xad", 2, 0, 2},
-                 {"\xe2\x80\x90", 3, 0, 2},
-                 {"\xe2\x80\x93", 3, 5, 5},
-                 {"\xe2\x80\x94", 3, 7, 7},
                  {";", 1, 0, 4},
                  {"!", 1, 0, 4},
                  {"?", 1, 0, 4}};

@@ -2,7 +2,6 @@
 #define LITRYN_DOCUMENT_EVALUATE_H
 #include "content_assembly.h"
 #include "document_config.h"
-#include "held_text.h"
 #include "lua_runtime.h"
 #include "semantic_index.h"
 
@@ -156,17 +155,9 @@ typedef struct litryn_document_report
     litryn_assembly_report assembly;
     litryn_content_realize_report realization; /* result always NULL here. */
     litryn_content_splice_outcome local;       /* How a stated edit was taken. */
-    litryn_luajit_view runtime; /* Scalar metadata only; all pointer fields cleared. */
-    /* The diagnostic, runtime.diagnostic_length bytes whole and then NUL; NULL for none. Static
-     * text, or held in `text`, which the report owns until litryn_document_report_release. A copy
-     * of the report shares its text: one owner releases it, and a holder that outlives that owner
-     * holds it again. */
-    const unsigned char *diagnostic;
-    litryn_held_text text;
+    litryn_luajit_view runtime;    /* Scalar metadata only; all pointer fields cleared. */
+    unsigned char diagnostic[256]; /* Bounded owned prefix; runtime length reflects it. */
 } litryn_document_report;
-
-/* Gives back the text a report holds; idempotent, and a zeroed report holds none. */
-void litryn_document_report_release(litryn_document_report *);
 
 /* Borrowed inputs stay immutable until return. Operational errors preserve *out.
  * Semantic refusal owns only copied report metadata, never a partial document.

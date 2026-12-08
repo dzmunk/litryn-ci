@@ -493,17 +493,8 @@ static bool scoring_values(void)
               r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED);
         for (size_t j = 0; j < 2; ++j)
         {
-            CHECK(r.spec.scoring[j] == (i == j   ? 12345u
-                                        : j == 0 ? 10u
-                                                 : LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET));
+            CHECK(r.spec.scoring[j] == (i == j ? 12345u : j == 0 ? 10u : 5u));
         }
-        /* Unwritten, a hyphen costs 5 in ragged text and 50 in justified (TEXT_COMPOSITION
-         * "Scoring"). */
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 5u) &&
-              litryn_composition_value(&r.spec, LITRYN_COMPOSITION_AUTOMATIC_PENALTY) ==
-                  (i == 1 ? 12345 : 5));
-        r.spec.justify = true;
-        CHECK(litryn_composition_hyphen_penalty(&r.spec) == (i == 1 ? 12345u : 50u));
         const size_t field = LITRYN_COMPOSITION_LINE_PENALTY + i;
         CHECK((r.specified & (1u << field)) && r.origins[field].length == 5 &&
               !memcmp(text + r.origins[field].start, "12345", 5));
@@ -700,52 +691,9 @@ static bool named_composition(void)
                                                &unchanged) != LITRYN_OK &&
               !memcmp(&unchanged, &r, sizeof(r)));
         CHECK(!memory.live_count && !memory.metadata_error);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
-    return true;
-}
-
-/* A style's `base:` chain of any length (DEVELOPMENT "No artificial limits"), here 40 styles: the
- * leaf's composition takes what the root sets, as the graph and the cascade walk it. */
-static bool long_style_chain(void)
-{
-    char text[4096];
-    int used = snprintf(text, sizeof(text),
-                        "\\page(p,width:6in,height:8in,bleed:0in)\n"
-                        "\\style(s0,hyphenate:false)\n");
-    for (int i = 1; i < 40 && used > 0 && (size_t)used < sizeof(text); ++i)
-    {
-        used +=
-            snprintf(text + used, sizeof(text) - (size_t)used, "\\style(s%d,base:s%d)\n", i, i - 1);
-    }
-    CHECK(used > 0 && (size_t)used < sizeof(text));
-    used += snprintf(text + used, sizeof(text) - (size_t)used,
-                     "\\story(s,through:[]){\\block(s39){Text}}\n");
-    CHECK(used > 0 && (size_t)used < sizeof(text));
-    fixture f = {0};
-    litryn_allocator a = litryn_allocator_system();
-    const litryn_source_id id = {91};
-    CHECK(litryn_source_create(a, text, (size_t)used, &f.source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
-    litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, f.source, id, f.authored, NULL, NULL, &graph) ==
-              LITRYN_OK &&
-          graph.result);
-    test_allocator_state memory = {0};
-    litryn_composition_resolution r;
-    CHECK(litryn_composition_resolve_scope(test_allocator_make(&memory), f.source, id, f.authored,
-                                           NULL, graph.result, 0, "s39",
-                                           litryn_authored_handle_null(), &r) == LITRYN_OK &&
-          r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && !r.spec.hyphenation);
-    CHECK(!memory.live_count && !memory.metadata_error);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    puts("PASS a 40-style base chain: the leaf takes what its root sets");
     return true;
 }
 
@@ -899,7 +847,7 @@ static bool composition_declaration_changes(void)
             {
                 CHECK(bytes[i] == 0x5a);
             }
-            litryn_publishing_report_destroy(&graph);
+            litryn_publishing_destroy(graph.result);
             destroy(&f);
             continue;
         }
@@ -975,7 +923,7 @@ static bool composition_declaration_changes(void)
             fprintf(stderr, "composition declaration row %zu: %.*s\n", row, wanted, result);
         }
         CHECK(!memcmp(result, expected, (size_t)wanted));
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         litryn_authored_result_destroy(f.authored);
         f.authored = NULL;
         const litryn_u64 revision = litryn_source_revision(f.source);
@@ -989,7 +937,7 @@ static bool composition_declaration_changes(void)
         CHECK(litryn_composition_resolve_publishing(a, f.source, id, f.authored, NULL, graph.result,
                                                     0, &resolution) == LITRYN_OK);
         CHECK(resolution.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     return true;
@@ -1046,7 +994,7 @@ static bool composer_levels(void)
     CHECK(litryn_composition_style_writes(f.source, id, f.authored, &budget, graph.result, "Plain",
                                           &writes) == LITRYN_OK &&
           !writes);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* The field's values, generated and from a script, as source spells them. */
     litryn_composition_spec spec = litryn_composition_defaults();
@@ -1106,7 +1054,7 @@ static bool composition_scopes(void)
     CHECK(r.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED && r.spec.hyphenation &&
           LITRYN_RANGE_STRETCH(r.spec.word_spacing) == 20 &&
           LITRYN_RANGE_SHRINK(r.spec.word_spacing) == 20 && r.spec.scoring[0] == 10 &&
-          litryn_composition_hyphen_penalty(&r.spec) == 50);
+          r.spec.scoring[1] == 5);
     CHECK(r.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_DOCUMENT_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_WORD_SPACING_MIN] == LITRYN_COMPOSITION_ENGINE_SCOPE);
     CHECK(r.scopes[LITRYN_COMPOSITION_AUTOMATIC_PENALTY] == LITRYN_COMPOSITION_ENGINE_SCOPE);
@@ -1132,7 +1080,7 @@ static bool composition_scopes(void)
     CHECK(!r.spec.hyphenation &&
           r.scopes[LITRYN_COMPOSITION_HYPHENATION] == LITRYN_COMPOSITION_PARAGRAPH_SCOPE &&
           r.scopes[LITRYN_COMPOSITION_LINE_PENALTY] == LITRYN_COMPOSITION_ENGINE_SCOPE);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS native composition cascade and exact supplying scopes: "
          "document/base/paragraph/local, explicit equal value, reset and allocation refusal");
@@ -1386,8 +1334,8 @@ static bool exceptions(void)
 int main(void)
 {
     return composition() && justification_ranges() && scoring_values() && named_composition() &&
-                   long_style_chain() && composition_declaration_changes() &&
-                   composition_scopes() && composer_levels() && own_options() && exceptions()
+                   composition_declaration_changes() && composition_scopes() && composer_levels() &&
+                   own_options() && exceptions()
                ? 0
                : 1;
 }

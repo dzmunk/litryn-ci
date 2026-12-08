@@ -141,7 +141,6 @@ async function geometryCase(kind) {
         events = [],
         seen = [];
     let retired = 0,
-        valueReads = 0,
         mallocs = 0,
         loads = 0,
         oldHeap;
@@ -151,11 +150,6 @@ async function geometryCase(kind) {
         HEAPU8: new Uint8Array(memory.buffer),
         _litryn_edit_pointer: () => 0,
         _litryn_edit_frame_pointer: () => 0,
-        _litryn_edit_range: () => 0,
-        _litryn_edit_cell_field: () => 0n,
-        _litryn_inspection_visits: () => 0,
-        _litryn_inspection_count: () => 250000,
-        _litryn_inspection_value: (i) => (++valueReads, i),
         _litryn_inspection_abi_version: () => inspectionAbi() - (kind === 'abi' ? 1 : 0),
         _litryn_inspection_generation: () => 1,
         _malloc(size) {
@@ -289,9 +283,6 @@ async function geometryCase(kind) {
             [0.5, 1],
         ])
             assert.equal(owner.firstEditable(...args), null);
-        // A query's output is read whole, however many values: 250,000 cells of one range.
-        assert.throws(() => owner.findRanges([[0, 1]]));
-        assert.equal(valueReads, 250000);
         owner.retire();
         assert.equal(owner.firstEditable(3, 1), null);
         owner.retire();

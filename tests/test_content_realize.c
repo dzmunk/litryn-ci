@@ -1400,7 +1400,7 @@ static bool paragraph_scopes(void)
         CHECK(litryn_content_realize(litryn_allocator_system(), &q, &report) == LITRYN_OK &&
               !report.result && report.outcome == LITRYN_CONTENT_REALIZE_INLINE_ONLY);
         litryn_content_destroy(value);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS standalone paragraph scope, generated sibling restoration and inline-only refusal");

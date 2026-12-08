@@ -55,8 +55,8 @@ static bool litryn_optimizer_first_barred(const builder *b, const candidate *c, 
 bool litryn_optimizer_hyphen_barred(const builder *b, const candidate *c, const state *previous)
 {
     const litryn_u32 limit = b->request->scoring.hyphenate_limit;
-    return !c->mandatory && c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
-           ((limit && previous->hyphens >= limit) || b->pass == LITRYN_OPTIMIZER_PASS_UNHYPHENATED);
+    return limit && !c->mandatory && c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
+           previous->hyphens >= limit;
 }
 
 size_t litryn_optimizer_zone_start(const builder *b, size_t ci, size_t line_start)
@@ -2151,8 +2151,7 @@ litryn_result litryn_optimizer_exact_segment(builder *b, size_t first, size_t la
             status = exact_search(b, first, last, start, summary, paragraph, true, false,
                                   &unreached, &escaped);
         }
-        if (status == LITRYN_OK && !escaped && retire && unreached &&
-            b->pass < LITRYN_OPTIMIZER_PASS_ANY)
+        if (status == LITRYN_OK && !escaped && retire && unreached && b->pass < 3)
         {
             /* Retirement stops only lines that overflow, which these passes refuse. */
             status = litryn_optimizer_finish_segment(b, last, summary);

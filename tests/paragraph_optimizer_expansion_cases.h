@@ -376,8 +376,7 @@ static bool expansion_choice(void)
     CHECK(hyphenate(&s, &lp, &h));
     spacing p = {.stretch = 5, .shrink = 5};
     expansion_policy e = {.stretch = 200000, .shrink = 100000};
-    /* Glyph scaling's capacity counts in the fit: the same lines cost less with it, and its
-     * demerits charge the scaling each line takes first (every line within tolerance). */
+    /* Expansion moves the first break (every line within tolerance); its demerits move it back. */
     for (int64_t measure = 100; measure <= 100; ++measure)
     {
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, measure);
@@ -392,8 +391,9 @@ static bool expansion_choice(void)
             CHECK(optimize(&q, &r, &v));
             CHECK(exhaustive(&s, &q, &v));
             CHECK(v.line_count == 2 && v.paragraphs[0].pass == 1 &&
-                  !v.paragraphs[0].beyond_tolerance && v.lines[0].selected.consumed_boundary == 12);
-            CHECK(v.paragraphs[0].demerits == (mode == 0 ? 12200 : mode == 1 ? 500 : 75000500));
+                  !v.paragraphs[0].beyond_tolerance &&
+                  v.lines[0].selected.consumed_boundary == (mode == 1 ? 9u : 12u));
+            CHECK(v.paragraphs[0].demerits == (mode == 1 ? 9316 : 12200));
             litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
                                                       .spacing_intrinsic_user = &p,
                                                       .expansion_intrinsic = expand_intrinsic,
@@ -416,8 +416,7 @@ static bool expansion_arithmetic(void)
     {
         int64_t required, space, expansion, used, residual;
         unsigned bad, fitness, expansion_bad;
-    } cases[] = {/* Glyph scaling takes the adjustment first, and the fit counts every capacity. */
-                 {10, 20, 100, 10, 0, 0, 1, 0},
+    } cases[] = {{10, 20, 100, 0, 0, 12, 1, 0},
                  {10, 5, 5, 5, 0, 100, 2, 100},
                  {10, 3, 2, 2, 5, 800, 3, 100},
                  {10, 0, 10, 10, 0, 100, 2, 100},
@@ -425,9 +424,9 @@ static bool expansion_arithmetic(void)
                  /* Saturated with no capacity: 10000 and 90000 per target its demand leaves,
                   * 10 of 50. */
                  {10, 0, 0, 0, 10, 28000, 3, 0},
-                 {10, INT64_MAX, INT64_MAX, 10, 0, 0, 1, 0},
+                 {10, INT64_MAX, INT64_MAX, 0, 0, 0, 1, 0},
                  /* Combined fit capacity exceeds INT64_MAX but fits u64. */
-                 {10, 1, INT64_MAX, 10, 0, 0, 1, 0}};
+                 {10, 1, INT64_MAX, 9, 0, 0, 1, 0}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         for (unsigned shrink = 0; shrink < 2; ++shrink)
@@ -463,8 +462,7 @@ static bool expansion_arithmetic(void)
                       LITRYN_ERROR_LIMIT);
             }
         }
-    puts("expansion arithmetic: scaling first, stretch/shrink, exhaustion, zero, near-limit, "
-         "demerit "
+    puts("expansion arithmetic: sequential stretch/shrink, exhaustion, zero, near-limit, demerit "
          "overflow");
     return true;
 }

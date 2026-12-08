@@ -176,6 +176,7 @@ export const openFilesPayload = (source, files) => {
             Array.isArray(file) ||
             typeof file.path !== 'string' ||
             !file.path.length ||
+            Buffer.byteLength(file.path) > 255 ||
             typeof file.bytes !== 'string' ||
             !base64Text(file.bytes)
         )
@@ -639,7 +640,11 @@ const propertyChange = (body) => {
     )
         throw Error('Invalid style property intention');
     const text = Buffer.from(body.text ?? '', 'utf8');
-    if ((!body.inherit && textual && !text.length) || text.toString('utf8') !== (body.text ?? ''))
+    if (
+        text.length > 255 ||
+        (!body.inherit && textual && !text.length) ||
+        text.toString('utf8') !== (body.text ?? '')
+    )
         throw Error('Invalid style property text');
     const length = frameLengths({
         x: body.value ?? { numerator: '0', denominator: '1' },
@@ -1471,8 +1476,9 @@ export async function createEditorHost({
                     ].forEach((v, i) => head.writeBigUInt64BE(v, 72 + i * 8));
                     const language = Buffer.from(values.language ?? '', 'utf8');
                     if (
-                        values.language !== undefined &&
-                        (typeof values.language !== 'string' || !language.length)
+                        (values.language !== undefined &&
+                            (typeof values.language !== 'string' || !language.length)) ||
+                        language.length > 255
                     )
                         throw Error('Invalid new style language');
                     const fields = compositionPairs(body.composition ?? []);
@@ -1585,7 +1591,8 @@ export async function createEditorHost({
                     payload = graphicPayload(body);
                 } else if (body.kind === 'owner-decorations' && route === 'command') {
                     // A declared page or a flow, then its artworks in paint order.
-                    if (!Array.isArray(body.decorations)) throw Error('Invalid decorations');
+                    if (!Array.isArray(body.decorations) || body.decorations.length > 64)
+                        throw Error('Invalid decorations');
                     op = OP.owner_decorations;
                     count = body.decorations.length;
                     payload = Buffer.concat([
@@ -1737,7 +1744,8 @@ export async function createEditorHost({
                         (body.box !== undefined &&
                             (option < 0 ||
                                 typeof body.box.value !== 'string' ||
-                                body.box.value.includes('\0'))) ||
+                                body.box.value.includes('\0') ||
+                                Buffer.byteLength(body.box.value) > 255)) ||
                         (owned !== undefined &&
                             (option < 0 ||
                                 typeof owned.value !== 'string' ||
@@ -1856,17 +1864,13 @@ export async function createEditorHost({
                         Buffer.from(`${body.language}\0${body.words}`, 'utf8'),
                     ]);
                 } else if (body.kind === 'non-printing' && route === 'command') {
-                    // Which document layers do not print, written into \document: each by its
-                    // index, bottom first from 0, however many.
-                    if (
-                        !Array.isArray(body.layers) ||
-                        !body.layers.every((k) => Number.isSafeInteger(k) && k >= 0)
-                    )
+                    // Which document layers do not print, written into \document: bit k for
+                    // layer k.
+                    if (!Number.isInteger(body.value) || body.value < 0 || body.value >= 1 << 16)
                         throw Error('Invalid non-printing layers');
                     op = OP.non_printing;
-                    count = body.layers.length;
-                    payload = Buffer.alloc(8 * count);
-                    body.layers.forEach((k, i) => payload.writeBigUInt64BE(BigInt(k), 8 * i));
+                    payload = Buffer.alloc(8);
+                    payload.writeBigUInt64BE(BigInt(body.value));
                 } else if (body.kind === 'use-input' && route === 'command') {
                     // One input of a use (LANGUAGE §3): its value's expression, empty for the
                     // artwork's default.
@@ -2140,7 +2144,8 @@ export async function createEditorHost({
                 } else if (body.kind === 'language' && route === 'command') {
                     if (typeof body.value !== 'string') throw Error('Invalid language intention');
                     const tag = Buffer.from(body.value, 'utf8');
-                    if (!tag.length) throw Error('Invalid language intention');
+                    if (!tag.length || tag.length > 255)
+                        throw Error('Language setting exceeds limit');
                     if (
                         body.target !== undefined &&
                         (!Array.isArray(body.target) || body.target.length !== 10)
@@ -2442,6 +2447,7 @@ export async function createEditorHost({
                 if (
                     !Array.isArray(starts) ||
                     !starts.length ||
+                    starts.length > 256 ||
                     starts.some((n) => !Number.isSafeInteger(n) || n < 0)
                 )
                     throw Error('Invalid value starts');
@@ -2506,7 +2512,7 @@ export async function createEditorHost({
                     body.story !== null &&
                     (typeof body.story !== 'string' ||
                         // A frame's own text is the story `@` and the frame's id.
-                        !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
+                        !/^@?[A-Za-z_][A-Za-z_0-9-]{0,61}$|^[A-Za-z_][A-Za-z_0-9-]{62}$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
                             body.story,
                         ) ||
                         body.story.includes('--') ||
