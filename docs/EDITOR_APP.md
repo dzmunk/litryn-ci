@@ -69,7 +69,7 @@ supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, 
 mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
 C; the packet carries no source positions, plans or handles
 ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
-selected story, 5 for a complete publication and 3 its flat same-build control; other versions are
+selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
 rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
 `owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
 the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
@@ -88,7 +88,7 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (170), operation
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
 IDs, word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
@@ -96,12 +96,8 @@ the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
-bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
-looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
-a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
-request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
-follow), and it is outside every replay identity. Every request names a closed operation and a document
+Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
+bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
 capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
@@ -171,7 +167,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | --- | --- |
 | 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
-| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
@@ -274,8 +270,8 @@ typography shortcuts write through 18 and 59.
 | 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
 | 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
 | 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
-| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options. Mixed selections are read-only. |
-| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style. Mixed selections are read-only. |
+| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
 
@@ -557,7 +553,8 @@ History decides typed text's Undo steps from the typed characters alone, however
 insertions of one typing run, each where the last ended, are one step until a word ends: spaces and
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
-restores the word typed over.
+restores the word typed over. Text typed at once after a deletion took formatting away is written in
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -789,8 +786,7 @@ be imported by edits, core, commands and ui. A top-level module other than the w
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
-`publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
 `apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;

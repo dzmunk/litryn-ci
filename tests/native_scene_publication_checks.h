@@ -878,7 +878,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
     CHECK(snprintf(relocation, sizeof(relocation), "\"relocation\":[%zu,%zu]", target, selected) >
           0);
     CHECK(scene_occurrences(&copy, relocation) == 1 &&
-          scene_occurrences(&copy, "\"version\":5") == 1);
+          scene_occurrences(&copy, "\"version\":4") == 1);
     litryn_native_publication_one_buffer(publication, true);
     CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, &report, NULL) ==
           LITRYN_OK);
@@ -922,7 +922,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
     CHECK(litryn_native_publication_serialize(publication, true, 16000000, &post, &report, NULL) ==
           LITRYN_OK);
     CHECK(litryn_native_publication_html(publication, &html, &length) == LITRYN_OK && length > 48 &&
-          !memcmp(html, "LITRYNU3", 8));
+          !memcmp(html, "LITRYNU2", 8));
     const litryn_vector borrowed = {.data = (void *)html, .length = length};
     CHECK(scene_occurrences(&borrowed, "\"relocation\":null") == 1);
     printf("publication output: fresh global relocation, stale refusal, exact full/sections, %zu "
@@ -1551,7 +1551,7 @@ static bool scene_html_checks(const fixture *f, const litryn_publishing *graph,
         }
     }
     CHECK(body.length < html.length);
-    CHECK(scene_occurrences(&html, "{\"version\":5,") == 1 &&
+    CHECK(scene_occurrences(&html, "{\"version\":4,") == 1 &&
           scene_occurrences(&html, "\"id\":\"61\"") == 1 &&
           scene_occurrences(&html, "\"id\":\"64\"") == 1 &&
           scene_occurrences(&body, "<section data-page=") == 2);
@@ -1593,7 +1593,7 @@ static bool scene_html_checks(const fixture *f, const litryn_publishing *graph,
     CHECK(litryn_evaluated_publication_html(test_allocator_make(&memory), identity, stories, 4,
                                             source.data, source.length, &parts, 16000000,
                                             &sections) == LITRYN_OK &&
-          sections.length > 48 && !memcmp(sections.data, "LITRYNU3", 8));
+          sections.length > 48 && !memcmp(sections.data, "LITRYNU2", 8));
     size_t lengths[5] = {0};
     for (size_t i = 0; i < 5; ++i)
     {
@@ -1602,10 +1602,8 @@ static bool scene_html_checks(const fixture *f, const litryn_publishing *graph,
             lengths[i] = lengths[i] * 256 + ((const unsigned char *)sections.data)[8 + i * 8 + k];
         }
     }
-    /* The page table stands between the packet and the directory: its head and 40 bytes a page. */
-    const size_t table = sections.length - 48 - lengths[0] - lengths[1] - lengths[2] - lengths[4];
-    CHECK(lengths[0] + lengths[1] + lengths[2] + lengths[4] < sections.length - 48 && table >= 16 &&
-          (table - 16) % 40 == 0 && lengths[3] == html.length);
+    CHECK(lengths[0] + lengths[1] + lengths[2] + lengths[4] == sections.length - 48 &&
+          lengths[3] == html.length);
     if (path)
     {
         FILE *file = fopen(path, "wb");

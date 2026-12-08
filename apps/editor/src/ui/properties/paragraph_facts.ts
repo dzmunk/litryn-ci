@@ -50,6 +50,9 @@ export interface ParagraphFacts {
     /** Each field written as an expression, by name: the expression as written, where it
      * starts, and the value it gives, which Replace with Fixed Value writes. */
     computed: Readonly<Record<string, Computed>>;
+    /** Its own scope's `indent-after` (LANGUAGE §4) as the publication resolved it; null where it
+     * takes none (it is no heading or block). */
+    indentAfter: boolean | null;
     /** Why the fields cannot be written now, or ''. */
     blocked: string;
     /** The paragraph's settings break a rule; a field written or reset may repair them. */
@@ -103,6 +106,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
             : (SUPPLIERS[field.supplier] ?? SUPPLIERS[0]!)(style ?? '');
     }
     const written = writtenFields(state, reading.scopes, style);
+    const after = reading.scopes[0]?.own ? (reading.scopes[0].after ?? null) : null;
     const list = listFacts(reading.list);
     const counted = countedFacts(reading.counted);
     const texts = { ...written.written, ...list?.written, ...counted?.written };
@@ -122,6 +126,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         values: {
             ...values,
             ...written.values,
+            ...(after === null ? {} : { 'indent-after': String(after) }),
             ...list?.values,
             ...counted?.values,
             ...Object.fromEntries(Object.entries(computed).map(([n, c]) => [n, c.value])),
@@ -131,6 +136,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         own: reading.scopes[0]?.own ? reading.scopes[0].fields : [],
         list,
         counted,
+        indentAfter: after,
         links: linksOf(state, texts),
         computed,
         blocked: s.paragraphs === 1 ? '' : say('paragraph.select-one'),

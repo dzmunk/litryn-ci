@@ -6,7 +6,15 @@ import { type KitField, type KitTextField } from '../kit/field';
 import { numberField } from '../kit/number_field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { selectField } from '../kit/select_field';
-import { ALIGNMENTS, OFF_ON, PARTS, part, rangeRow } from './composition_properties';
+import { sliderNumber } from '../kit/slider_number';
+import {
+    ALIGNMENTS,
+    HYPHEN_PENALTY_ENDS,
+    OFF_ON,
+    PARTS,
+    part,
+    rangeRow,
+} from './composition_properties';
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
 
@@ -116,9 +124,17 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
         }),
     );
     protrusion.element.dataset.testKey = 'protrusion';
-    const penalty = (name: ParagraphField, label: string) => {
+    const penalty = (name: ParagraphField, label: string, slider = false) => {
         const field = add(name, label, (onCommit) =>
-            numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
+            slider
+                ? sliderNumber({
+                      label,
+                      step: 10,
+                      test: 'paragraph.value',
+                      ...HYPHEN_PENALTY_ENDS,
+                      onCommit,
+                  })
+                : numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
         );
         field.element.dataset.testKey = name;
         return field.element;
@@ -128,14 +144,17 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
         ...rows,
         protrusion.element,
         penalty('scoring.line-penalty', 'Line penalty'),
-        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty'),
+        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty', true),
     ];
 }
 
 /** Shows a field's value, mixed state and provenance; a field being edited keeps its text. */
+const isCheck = (e: HTMLElement) => e instanceof HTMLInputElement && e.type === 'checkbox';
+
 export function showField(bound: Bound, value: string, mixed: boolean) {
     const { field } = bound;
-    if (document.activeElement !== field.control) {
+    // A checkbox holds no typing in progress: it shows the value read even while focused.
+    if (document.activeElement !== field.control || isCheck(field.control)) {
         if (field.value !== undefined) (field as KitTextField).value = value;
         else field.control.value = value;
     }

@@ -142,10 +142,6 @@ litryn_result litryn_native_scene_svg(const litryn_native_scene *, litryn_alloca
 litryn_result litryn_native_scene_svg_paged(const litryn_native_scene *, litryn_allocator,
                                             litryn_text_svg_limits, litryn_vector *,
                                             litryn_text_svg_work *, litryn_text_svg_paging *);
-/* The owner of the file picture with this digest that the scene paints, borrowed for the
- * scene's life; NULL when it paints none. */
-litryn_raster_image *litryn_native_scene_image(const litryn_native_scene *,
-                                               const unsigned char digest[32]);
 /* One standalone SVG page, including authored bleed, unchanged paper origin and
  * self-contained native outline/image resources. Same raw/preflight boundary. */
 litryn_result litryn_native_scene_svg_page(const litryn_native_scene *, litryn_allocator,

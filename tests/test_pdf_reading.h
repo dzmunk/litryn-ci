@@ -1549,8 +1549,8 @@ static bool text_scope_evidence(void)
     CHECK(output_of(WORD_FRAME("(rotation:-90deg,origin:(x:1in,y:1in))"), "scope-turned", ".pdf",
                     "", &pdf));
     bytes_free(&pdf);
-    /* Under opacity the outlines are in a transparency form, and the text stays on the page, inside
-     * the clip of its scope, so no form has to be opened to find it. */
+    /* Under opacity the glyphs are text in the transparency form, marked there, which the
+     * page draws inside the clip of its scope. */
     CHECK(output_of(WORD_FRAME("(opacity:50%,clip:\\rectangle(x:1in,y:1in,width:1in,"
                                "height:1in))"),
                     "scope-clipped", ".pdf", "", &pdf));
@@ -1558,12 +1558,10 @@ static bool text_scope_evidence(void)
     size_t page_length, form_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length));
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(!find_in(form, form_length, "BT\n"));
-    const unsigned char *text = find_in(page, page_length, "BT\n");
-    CHECK(text);
-    /* Two clips: the one before the form that paints, and the one the text replays. */
-    CHECK(count_in(page, (size_t)(text - page), "W n\n") == 2);
-    CHECK(count_in(page, page_length, "/T0 1 Tf") == 1);
+    CHECK(find_in(form, form_length, "/P << /MCID 0 >> BDC\nq\n/ov gs\nBT\n/F0 "));
+    CHECK(!find_in(page, page_length, "BT\n"));
+    const unsigned char *drawn = find_in(page, page_length, "/f0 Do");
+    CHECK(drawn && count_in(page, (size_t)(drawn - page), "W n\n") == 1);
     bytes_free(&pdf);
     /* Fully transparent: nothing shows, and nothing is offered. */
     CHECK(output_of(WORD_FRAME("(opacity:0%)"), "scope-clear", ".pdf", "", &pdf));
@@ -2830,12 +2828,13 @@ static bool tagged_edge_evidence(void)
     "width:4in,height:5in)}}\n"
     bytes pdf = {0};
     CHECK(output_of(FADED_FIGURE("A faded square"), "tag-faded", ".pdf", "", &pdf));
-    /* The image paints inside the form, so its reader needs the form as well as the page. */
+    /* The image and the text paint inside the form, so their reader needs the form as well as
+     * the page: the paragraph before, the figure, its caption and the paragraph after. */
     const unsigned char *form;
     size_t form_length;
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(find_in(form, form_length, "/Figure << /MCID 0 >> BDC"));
-    CHECK(count(&pdf, "/Stm ") == 1);
+    CHECK(find_in(form, form_length, "/Figure << /MCID 1 >> BDC"));
+    CHECK(count(&pdf, "/Stm ") == 4);
     CHECK(count(&pdf, "/StructParents 1 ") == 1); /* One page, so the form holds key one. */
     bytes_free(&pdf);
     /* Written as empty, the description says the figure is decoration; its caption is not. */
@@ -3995,6 +3994,29 @@ static bool objects_in_any_text(void)
     return true;
 }
 
+/* How many glyphs a PDF's pages show: the two-byte codes of their TJ arrays' strings. */
+static size_t shown_codes(const bytes *pdf)
+{
+    size_t n = 0;
+    for (size_t p = 0; p < count(pdf, "/Type /Page "); ++p)
+    {
+        const unsigned char *page;
+        size_t page_length;
+        if (!pdf_page_stream(pdf, p, &page, &page_length))
+        {
+            return 0;
+        }
+        bool array = false, string = false;
+        for (size_t k = 0; k < page_length; ++k)
+        {
+            array = page[k] == '[' ? true : page[k] == ']' ? false : array;
+            string = page[k] == '<' ? array : page[k] == '>' ? false : string;
+            n += string && page[k] != '<';
+        }
+    }
+    return n / 4;
+}
+
 /* An object in its line with alternative text (LANGUAGE §5) is a Figure read among its
  * paragraph's text, with its own /Alt and a Layout /BBox where it paints, its picture and its
  * U+FFFC its marked content: a group, a bare image, an artwork's use, one in a link (the Link's
@@ -4023,7 +4045,7 @@ static bool objects_in_text_tagged(void)
     CHECK(output_of(named, "in-text-tagged", ".pdf", "--evaluate", &pdf));
     CHECK(output_of(unnamed, "in-text-untagged", ".pdf", "--evaluate", &plain));
     CHECK(count(&pdf, "/S /Figure") == 7 && count(&plain, "/S /Figure") == 0);
-    /* Each its picture's paint and its U+FFFC in the text layer, on the second page too. */
+    /* Each its picture's paint and its U+FFFC in the text, on the second page too. */
     CHECK(count(&pdf, "/Figure << /MCID") == 14 && count(&plain, "/Figure << /MCID") == 0);
     CHECK(count(&pdf, "/O /Layout /BBox") == 7 && count(&pdf, "/Type /Page ") == 2);
     static const char *const alts[] = {"M", "Can", "Grad", "Linked", "Margin", "Made", "Later"};
@@ -4053,9 +4075,9 @@ static bool objects_in_text_tagged(void)
         const unsigned char *s_at = find_in(owner, pdf.length - (size_t)(owner - pdf.data), "/S /");
         CHECK(s_at && !memcmp(s_at, role, strlen(role)));
     }
-    /* The same words in the text layer, the same paint. */
+    /* The same words in the text, the same paint. */
     CHECK(count(&pdf, "/S /P ") == count(&plain, "/S /P ") &&
-          count(&pdf, " Tj\n") == count(&plain, " Tj\n"));
+          shown_codes(&pdf) == shown_codes(&plain));
     bytes_free(&pdf);
     bytes_free(&plain);
     puts(
@@ -7995,9 +8017,8 @@ static size_t svg_glyphs(const bytes *svg, unsigned long long *line, long long *
     }
 }
 
-/* Each glyph's six-number matrix, in paint order: from the SVG's `<use … transform="matrix(…)"`
- * or the PDF page stream's `q … cm /gN Do Q`. */
-static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg, double (*m)[6],
+/* Each glyph's six-number matrix, in paint order, from the SVG's `<use … transform="matrix(…)"`. */
+static size_t glyph_matrices(const unsigned char *data, size_t length, double (*m)[6],
                              size_t capacity)
 {
     size_t n = 0;
@@ -8005,33 +8026,15 @@ static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg,
     for (;;)
     {
         const size_t left = length - (size_t)(at - data);
-        const unsigned char *hit = find_in(at, left, svg ? "<use href=" : " cm /g");
+        const unsigned char *hit = find_in(at, left, "<use href=");
         if (!hit || n == capacity)
         {
             return n;
         }
-        const char *numbers;
-        if (svg)
-        {
-            const unsigned char *matrix =
-                find_in(hit, length - (size_t)(hit - data), "transform=\"matrix(");
-            if (!matrix)
-            {
-                return 0;
-            }
-            numbers = (const char *)matrix + 18;
-        }
-        else
-        {
-            const unsigned char *q = hit;
-            while (q > data && !(q[0] == 'q' && q[1] == ' '))
-            {
-                --q;
-            }
-            numbers = (const char *)q + 2;
-        }
-        if (sscanf(numbers, "%lf %lf %lf %lf %lf %lf", &m[n][0], &m[n][1], &m[n][2], &m[n][3],
-                   &m[n][4], &m[n][5]) != 6)
+        const unsigned char *matrix =
+            find_in(hit, length - (size_t)(hit - data), "transform=\"matrix(");
+        if (!matrix || sscanf((const char *)matrix + 18, "%lf %lf %lf %lf %lf %lf", &m[n][0],
+                              &m[n][1], &m[n][2], &m[n][3], &m[n][4], &m[n][5]) != 6)
         {
             return 0;
         }
@@ -8040,13 +8043,254 @@ static size_t glyph_matrices(const unsigned char *data, size_t length, bool svg,
     }
 }
 
+/* A shown font as a reader takes it (OUTPUT "PDF fonts"): its resource number, its program's
+ * units per em (a TrueType program's head; a CFF one's 1000) and its descendant's /W widths. */
+enum
+{
+    SHOWN_FONTS = 64,
+    SHOWN_CODES = 2048
+};
+
+typedef struct shown_font
+{
+    unsigned long resource;
+    double upem, width[SHOWN_CODES];
+} shown_font;
+
+static bool shown_object(const bytes *pdf, unsigned long id, const char *key, unsigned long *out)
+{
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, id, &object, &length));
+    const unsigned char *at = find_in(object, length, key);
+    CHECK(at);
+    *out = strtoul((const char *)at + strlen(key), NULL, 10);
+    return true;
+}
+
+static bool shown_font_read(const bytes *pdf, unsigned long resource, unsigned long id,
+                            shown_font *f)
+{
+    f->resource = resource;
+    for (size_t k = 0; k < SHOWN_CODES; ++k)
+    {
+        f->width[k] = -1;
+    }
+    unsigned long descendant = 0, descriptor = 0, program = 0;
+    CHECK(shown_object(pdf, id, "/DescendantFonts [", &descendant));
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, descendant, &object, &length));
+    /* /W [c [w1 w2 …] …]: consecutive codes from c. */
+    const unsigned char *w = find_in(object, length, "/W [");
+    CHECK(w);
+    const char *at = (const char *)w + 4;
+    while (*at != ']')
+    {
+        char *end = NULL;
+        unsigned long code = strtoul(at, &end, 10);
+        CHECK(end != at && end[0] == ' ' && end[1] == '[');
+        at = end + 2;
+        while (*at != ']')
+        {
+            const double width = strtod(at, &end);
+            CHECK(end != at && code < SHOWN_CODES);
+            f->width[code++] = width;
+            at = end + (*end == ' ');
+        }
+        ++at;
+    }
+    CHECK(shown_object(pdf, descendant, "/FontDescriptor ", &descriptor));
+    const bool cff = find_in(object, length, "/CIDFontType0 ") != NULL;
+    CHECK(shown_object(pdf, descriptor, cff ? "/FontFile3 " : "/FontFile2 ", &program));
+    f->upem = 1000;
+    if (!cff)
+    {
+        const unsigned char *dictionary, *data;
+        size_t dictionary_length, data_length;
+        CHECK(pdf_object(pdf, program, &dictionary, &dictionary_length));
+        CHECK(pdf_stream_after(pdf, dictionary, &data, &data_length));
+        CHECK(data_length >= 12);
+        const size_t tables = (size_t)data[4] << 8 | data[5];
+        CHECK(data_length >= 12 + 16 * tables);
+        f->upem = 0;
+        for (size_t k = 0; k < tables; ++k)
+        {
+            const unsigned char *entry = data + 12 + 16 * k;
+            const size_t offset = (size_t)entry[8] << 24 | (size_t)entry[9] << 16 |
+                                  (size_t)entry[10] << 8 | entry[11];
+            if (!memcmp(entry, "head", 4))
+            {
+                CHECK(offset + 20 <= data_length);
+                f->upem = (double)((unsigned)data[offset + 18] << 8 | data[offset + 19]);
+            }
+        }
+        CHECK(f->upem > 0);
+    }
+    return true;
+}
+
+/* Each glyph's matrix as a reader shows it, from design units to the page, in the stream's
+ * order: the text matrix and its operators (Tf, Tz, Tm, Ts, TJ) interpreted with the shown fonts'
+ * widths (ISO 32000-1 9.4.4), in the form the SVG writes, matrix(s·h·a, s·h·b, s·c, s·d, x, y). */
+static size_t pdf_glyph_matrices(const bytes *pdf, const unsigned char *data, size_t length,
+                                 double (*m)[6], size_t capacity)
+{
+    static shown_font fonts[SHOWN_FONTS];
+    size_t font_count = 0;
+    const unsigned char *resources = find_in(pdf->data, pdf->length, "/Font << ");
+    if (resources)
+    {
+        const char *at = (const char *)resources + strlen("/Font << ");
+        while (*at == '/' && font_count < SHOWN_FONTS)
+        {
+            char *end = NULL;
+            const unsigned long resource = strtoul(at + 2, &end, 10);
+            const unsigned long id = strtoul(end + 1, &end, 10);
+            if (!shown_font_read(pdf, resource, id, &fonts[font_count++]))
+            {
+                return 0;
+            }
+            at = end + strlen(" 0 R ");
+        }
+    }
+    const shown_font *font = NULL;
+    unsigned long named = ULONG_MAX; /* The last name: a font resource's, for Tf. */
+    double size = 0, scale = 100, rise = 0, x = 0, tm[6] = {1, 0, 0, 1, 0, 0}, operand[6];
+    size_t operands = 0, n = 0;
+    bool array = false;
+    const char *at = (const char *)data, *end = (const char *)data + length;
+    while (at < end)
+    {
+        if (*at == ' ' || *at == '\n')
+        {
+            ++at;
+        }
+        else if (*at == '(')
+        {
+            for (int depth = 0; at < end; ++at)
+            {
+                at += *at == '\\';
+                depth += *at == '(' ? 1 : *at == ')' ? -1 : 0;
+                if (!depth)
+                {
+                    break;
+                }
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<' && !array)
+        {
+            while (at < end && *at != '>')
+            {
+                ++at;
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<')
+        {
+            /* Two-byte codes: each a glyph at the pen, which its width then moves. */
+            for (++at; at + 4 <= end && *at != '>'; at += 4)
+            {
+                const unsigned code =
+                    (unsigned)strtoul((char[5]){at[0], at[1], at[2], at[3], 0}, NULL, 16);
+                if (!font || code >= SHOWN_CODES || font->width[code] < 0 || n == capacity)
+                {
+                    return n == capacity ? n : 0;
+                }
+                const double s = size / font->upem, h = scale / 100;
+                m[n][0] = s * h * tm[0];
+                m[n][1] = s * h * tm[1];
+                m[n][2] = s * tm[2];
+                m[n][3] = s * tm[3];
+                m[n][4] = tm[4] + x * tm[0] + rise * tm[2];
+                m[n][5] = tm[5] + x * tm[1] + rise * tm[3];
+                ++n;
+                x += font->width[code] / 1000 * size * h;
+            }
+            ++at;
+        }
+        else if (*at == '[' || *at == ']')
+        {
+            array = *at == '[';
+            ++at;
+        }
+        else if ((*at >= '0' && *at <= '9') || *at == '-' || *at == '.')
+        {
+            char *after = NULL;
+            const double value = strtod(at, &after);
+            if (array)
+            {
+                x -= value / 1000 * size * scale / 100;
+            }
+            else if (operands < 6)
+            {
+                operand[operands++] = value;
+            }
+            at = after;
+        }
+        else
+        {
+            const char *word = at;
+            while (at < end && *at != ' ' && *at != '\n')
+            {
+                ++at;
+            }
+            const size_t word_length = (size_t)(at - word);
+            if (*word == '/')
+            {
+                named = word[1] == 'F' && word[2] >= '0' && word[2] <= '9'
+                            ? strtoul(word + 2, NULL, 10)
+                            : ULONG_MAX;
+                continue;
+            }
+            if (word_length == 2 && !memcmp(word, "Tf", 2) && operands)
+            {
+                size = operand[operands - 1];
+                font = NULL;
+                for (size_t k = 0; k < font_count; ++k)
+                {
+                    font = fonts[k].resource == named ? &fonts[k] : font;
+                }
+            }
+            else if (word_length == 2 && !memcmp(word, "Tz", 2) && operands)
+            {
+                scale = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Ts", 2) && operands)
+            {
+                rise = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Tm", 2) && operands == 6)
+            {
+                memcpy(tm, operand, sizeof(tm));
+                x = 0;
+                rise = 0;
+            }
+            else if (word_length == 2 && !memcmp(word, "BT", 2))
+            {
+                memcpy(tm, (double[6]){1, 0, 0, 1, 0, 0}, sizeof(tm));
+                x = 0;
+            }
+            else if (word_length == 1 && *word == 'Q')
+            {
+                scale = 100; /* What the page set: the writer's text is inside q … Q. */
+                rise = 0;
+            }
+            operands = 0;
+        }
+    }
+    return n;
+}
+
 /* The character transforms (LANGUAGE §6) paint the same in the PDF and the SVG preview: a
  * slant shears a glyph about its baseline by tan(slant), a vertical scale stretches it up, a
  * horizontal scale narrows its outline and its advance alike, and a baseline shift raises it; only
  * the horizontal scale moves the glyphs after it. */
 /* Variable fonts (LANGUAGE §6, "Fonts"): one declaration provides every weight (and width) its
- * axes cover; each instance draws its own outlines and advances, the PDF's glyph matrices equal the
- * SVG's, and output is byte-reproducible. Weights and widths outside the axes refuse precisely. */
+ * axes cover; each instance draws its own outlines and advances, the PDF's glyph matrices as a
+ * reader shows them equal the SVG's (to a millionth of an inch), and output is byte-reproducible.
+ * Weights and widths outside the axes refuse precisely. */
 static bool variable_font_evidence(void)
 {
 #define VARIABLE_PAGE \
@@ -8059,7 +8303,7 @@ static bool variable_font_evidence(void)
     double m[2][8][6];
     bytes svg = {0}, pdf = {0}, again = {0};
     CHECK(output_of(weights, "variable", ".svg", "", &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 8);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 8);
     /* Three instances, three outlines of O: 250, 850 and 400 (written or not, the same face). */
     CHECK(count(&svg, "<path id=\"g") == 3);
     CHECK(output_of(weights, "variable", ".pdf", "", &pdf));
@@ -8068,12 +8312,12 @@ static bool variable_font_evidence(void)
     const unsigned char *stream;
     size_t stream_length;
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[1], 8) == 8);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 8);
     for (size_t g = 0; g < 8; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            CHECK(m[0][g][k] == m[1][g][k]);
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
         }
     }
     /* Each weight's advance is its own: heavier is wider, and the regular O's advance is the same
@@ -8094,7 +8338,7 @@ static bool variable_font_evidence(void)
         "\\document(style:b)\n\\story(s,through:[f]){HH\\format(font-width:75%){HH}"
         "\\format(font-width:87.5%,font-weight:300){HH}}\n" VARIABLE_PAGE;
     CHECK(output_of(widths, "variable-width", ".svg", extra, &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 6);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
     CHECK(count(&svg, "<path id=\"g") == 3);
     const double normal = m[0][1][4] - m[0][0][4], condensed = m[0][3][4] - m[0][2][4],
                  between = m[0][5][4] - m[0][4][4];
@@ -8108,17 +8352,17 @@ static bool variable_font_evidence(void)
         "\\document(style:b)\n\\story(s,through:[f]){\\format(font-weight:250){OO}"
         "\\format(font-weight:850){OO}OO}\n" VARIABLE_PAGE;
     CHECK(output_of(cff2, "variable-cff2", ".svg", extra, &svg));
-    CHECK(glyph_matrices(svg.data, svg.length, true, m[0], 8) == 6);
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
     CHECK(count(&svg, "<path id=\"g") == 3);
     bytes_free(&svg);
     CHECK(output_of(cff2, "variable-cff2", ".pdf", extra, &pdf));
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[1], 8) == 6);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 6);
     for (size_t g = 0; g < 6; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            CHECK(m[0][g][k] == m[1][g][k]);
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
         }
     }
     bytes_free(&pdf);
@@ -8180,7 +8424,7 @@ static bool variable_font_evidence(void)
                            "font-weight:600)\n"
                          : "") > 0);
         CHECK(output_of(source, "variable-exact", ".svg", "", &svg));
-        CHECK(glyph_matrices(svg.data, svg.length, true, exact[i], 4) == 4);
+        CHECK(glyph_matrices(svg.data, svg.length, exact[i], 4) == 4);
         bytes_free(&svg);
     }
     /* To the rounding of a run's start in its line. */
@@ -8246,7 +8490,7 @@ static bool transform_evidence(void)
     {
         bytes svg = {0};
         CHECK(output_of(i ? transformed : plain, "transforms", ".svg", "", &svg));
-        CHECK(glyph_matrices(svg.data, svg.length, true, m[i], 8) == 7);
+        CHECK(glyph_matrices(svg.data, svg.length, m[i], 8) == 7);
         bytes_free(&svg);
     }
     bytes pdf = {0};
@@ -8254,13 +8498,13 @@ static bool transform_evidence(void)
     const unsigned char *stream;
     size_t stream_length;
     CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
-    CHECK(glyph_matrices(stream, stream_length, false, m[2], 8) == 7);
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[2], 8) == 7);
     bytes_free(&pdf);
     for (size_t g = 0; g < 7; ++g)
     {
         for (size_t k = 0; k < 6; ++k)
         {
-            if (m[1][g][k] != m[2][g][k])
+            if (magnitude(m[1][g][k] - m[2][g][k]) > 1e-6)
             {
                 fprintf(stderr, "transform glyph %zu: SVG %.9f, PDF %.9f\n", g, m[1][g][k],
                         m[2][g][k]);
@@ -8301,7 +8545,7 @@ static bool transform_evidence(void)
                        i ? "}" : "") > 0);
         bytes svg = {0};
         CHECK(output_of(source, "transforms-path", ".svg", "", &svg));
-        counts[i] = glyph_matrices(svg.data, svg.length, true, turned[i], 64);
+        counts[i] = glyph_matrices(svg.data, svg.length, turned[i], 64);
         bytes_free(&svg);
         if (i)
         {
@@ -8309,12 +8553,12 @@ static bool transform_evidence(void)
             CHECK(output_of(source, "transforms-path", ".pdf", "", &path_pdf));
             CHECK(pdf_page_stream(&path_pdf, 0, &stream, &stream_length));
             static double painted[64][6];
-            CHECK(glyph_matrices(stream, stream_length, false, painted, 64) == counts[1]);
+            CHECK(pdf_glyph_matrices(&path_pdf, stream, stream_length, painted, 64) == counts[1]);
             for (size_t g = 0; g < counts[1]; ++g)
             {
                 for (size_t k = 0; k < 6; ++k)
                 {
-                    CHECK(painted[g][k] == turned[1][g][k]);
+                    CHECK(magnitude(painted[g][k] - turned[1][g][k]) < 1e-6);
                 }
             }
             bytes_free(&path_pdf);

@@ -45,7 +45,8 @@ litryn_result litryn_source_history_prepare_attached(
  * fall): its insertion cut at `cuts` (byte offsets inside it, ascending, each strictly between 0
  * and its length) into steps of their own, the first carrying its deletion. With `join` the first
  * step joins the newest step instead of opening one: that step must be the current one (no redo
- * tail), one edit with no attachment, ending where `edit` starts, and `edit` deletes nothing.
+ * tail), one edit with no attachment, whose insertion `edit` starts in or at the end of (typing
+ * goes on inside the formatting a step wrote around its text), and `edit` deletes nothing.
  * Every step is built before commit, so accept still allocates nothing; INVALID_ARGUMENT (a join
  * or a cut that does not fit) and LIMIT (past the steps or bytes) change nothing. NULL entry
  * means a byte-identical no-op, as prepare. */

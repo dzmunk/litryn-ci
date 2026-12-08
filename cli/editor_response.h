@@ -18,19 +18,19 @@ typedef bool (*litryn_editor_write_fn)(void *user, const void *bytes, size_t len
 /* What the host last received: that sections' directory and its sections generation. A unit the
  * publication marks as equal to the previous one's of its kind (litryn_live_snapshot.unit_reuse:
  * the outline definitions, a page's paint, a packet or a snapshot unit) is sent as a reference
- * by kind and ordinal; a plain (kind 0) unit or the page table equal to the held one at its ordinal
- * from the start or the end is sent as a reference to it. `verify` also keeps the whole sections
- * and compares every reference byte for byte, counting mismatches; a mismatch sends the response
- * whole. The wire (its header and directory; literal units are written from the sections
- * themselves) lives only while its response is written. */
+ * by kind and ordinal; a plain (kind 0) unit equal to the held one at its ordinal from the start
+ * or the end is sent as a reference to it. `verify` also keeps the whole sections and compares
+ * every reference byte for byte, counting mismatches; a mismatch sends the response whole. The wire
+ * (its header and directory; literal units are written from the sections themselves) lives only
+ * while its response is written. */
 typedef struct litryn_editor_section_transport
 {
     litryn_allocator allocator;
     unsigned char *directory, *last, *wire;
     size_t directory_length, last_length, wire_capacity, wire_length;
-    /* The held sections' kind 0 units (header, section tags and other plain parts), in order,
-     * then their page table (kind 4): a unit of the next sections equal to one of its kind at its
-     * ordinal, from the start or the end, is sent as a reference to it. */
+    /* The held sections' kind 0 units (header, section tags and other plain parts), in order: a
+     * unit of the next sections equal to one at its ordinal, from the start or the end, is sent as
+     * a reference to it. */
     unsigned char *plain;
     size_t plain_length;
     size_t *matches, match_count; /* The wire's references, by the sections' directory entry. */
