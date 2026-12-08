@@ -17,7 +17,10 @@ export interface FilesDeps {
     readonly session: {
         current(): Snapshot | null;
         busy(): boolean;
+        querying(): boolean;
         setBusy(busy: boolean): void;
+        /** Resolves once no request is in flight: a query, a render or completion, a command. */
+        turn(): Promise<void>;
         pending(): readonly Intent[];
         composing(): boolean;
         /** Drops queued source input that a replaced document makes meaningless. */
@@ -77,9 +80,11 @@ function openRefusal(next: Snapshot) {
 }
 
 /** Whether the current document may be replaced: nothing pending, and loss confirmed. */
+/** Whether the document may be replaced: none is shown, source input waits or the person keeps
+ * unsaved work refuse. A request in flight does not: the replacement waits for it. */
 function mayReplace({ deps }: Files, current: Snapshot | null): current is Snapshot {
     const { session, continuation } = deps;
-    if (!current || session.busy() || session.pending().length || session.composing()) {
+    if (!current || session.pending().length || session.composing()) {
         deps.message(
             say(
                 !current
@@ -106,8 +111,21 @@ export async function replaceDocument(
 ): Promise<Snapshot | null> {
     const { deps } = f;
     const { session } = deps;
+    const asked = session.current();
+    if (!mayReplace(f, asked)) return null;
+    // A query, render or completion in flight is waited out: the replacement is served after it
+    // (EDITOR_APP "Protocol"), and takes the session in the same turn as its last check.
+    while (session.querying() || session.busy()) await session.turn();
     const current = session.current();
-    if (!mayReplace(f, current)) return null;
+    if (
+        !current ||
+        current.document !== asked.document ||
+        session.pending().length ||
+        session.composing()
+    ) {
+        deps.message(say(session.composing() ? 'editor.composing' : 'editor.changed-meanwhile'));
+        return null;
+    }
     session.setBusy(true);
     deps.status();
     try {
