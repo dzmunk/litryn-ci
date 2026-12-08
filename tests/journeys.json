@@ -96,6 +96,7 @@
         {"name": "editor_multilingual_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 34},
         {"name": "editor_thai_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 27},
         {"name": "editor_release_gone_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 40},
+        {"name": "editor_release_update_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 60},
         {"name": "publishing_sdk_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{browser_app}", "{browser}", "{app}"], "seconds": 60},
         {"name": "publishing_typography_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{app}", "{browser_app}", "{browser}"], "seconds": 60},
         {"name": "publishing_paragraph_typography_browser", "lane": "browser-engine", "routes": ["wasm"], "args": ["{worker}", "{app}", "{browser_app}", "{browser}"], "seconds": 60},
