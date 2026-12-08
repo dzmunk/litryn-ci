@@ -35,7 +35,7 @@ const dynamicHooks = [
     // menu item's hook as { menuTest: '…' }.
     ...[
         ...app.matchAll(
-            /\b(?:test|closeTest|rowTest|resetTest|menuTest|detailTest|enabledTest):\s*(['"])([a-z][a-z0-9-]*\.[a-z0-9.-]+)\1/g,
+            /\b(?:test|closeTest|rowTest|resetTest|menuTest|detailTest):\s*(['"])([a-z][a-z0-9-]*\.[a-z0-9.-]+)\1/g,
         ),
     ].map((m) => m[2]),
 ];

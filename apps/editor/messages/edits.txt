@@ -43,6 +43,7 @@ edits.list-numbering-bulleted A bulleted list has no numbers: write kind: number
 edits.list-marker-numbered A numbered list shows its numbers, not a marker: write kind: bulleted on it first, then its marker.
 edits.numbering-format A numbering format holds {n}, as "({n})" or "{p}{n:a}".
 edits.numbering-choice Numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format holding {n}, as ({n}).
+edits.label-separator A label separator is at most 15 bytes of text, as ": ", between a caption's label and its text.
 edits.marker-length A marker is at most 15 bytes, a few characters.
 edits.outline-marker-gap Enter a marker gap of zero or more, in points or em: 6 or 0.5em.
 edits.marker-gap Enter a marker gap as a length, such as 6pt or 2mm, zero or more.

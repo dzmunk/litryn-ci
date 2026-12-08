@@ -21,7 +21,7 @@ typedef enum litryn_semantic_kind
     LITRYN_SEMANTIC_HEADING,
     LITRYN_SEMANTIC_FIGURE,
     LITRYN_SEMANTIC_ITEM,
-    LITRYN_SEMANTIC_CAPTION, /* number holds the generated "Figure N." or "Table N." prefix. */
+    LITRYN_SEMANTIC_CAPTION, /* number holds its figure's or table's label, "Figure N". */
     LITRYN_SEMANTIC_TABLE,   /* A table (LANGUAGE §8), counted apart: "Table {n}". */
     /* A \\footnote or \\endnote: its reference mark's label, from its own counter. */
     LITRYN_SEMANTIC_NOTE,
@@ -112,8 +112,19 @@ typedef enum litryn_semantic_issue_kind
     /* A call in text with an option or value in error that evaluation finds: the whole call
      * stands as its bytes (LANGUAGE "Problems and their stand-ins"). Its `code` names the
      * problem; this kind's own is the one for a cause no code names. */
-    LITRYN_SEMANTIC_CALL_IN_ERROR
+    LITRYN_SEMANTIC_CALL_IN_ERROR,
+    /* A label's option in error, its default standing in (LANGUAGE §8), its code naming which: a
+     * numbering format holding a placeholder its element does not take, or a brace opening or
+     * closing none, at those bytes (an element's or a list's), or a caption's own
+     * `label-separator:` that is no String of at most 15 bytes free of control characters. */
+    LITRYN_SEMANTIC_LABEL_OPTION
 } litryn_semantic_issue_kind;
+
+/* The problems a label's option is listed with (protocol/problems.txt): a format's fault in an
+ * element's label, and in a list's, which also takes `{p}`; a caption's separator. */
+#define LITRYN_SEMANTIC_FORMAT_CODE 3600u
+#define LITRYN_SEMANTIC_LIST_FORMAT_CODE 3601u
+#define LITRYN_SEMANTIC_SEPARATOR_CODE 3603u
 
 typedef struct litryn_semantic_issue
 {
@@ -159,6 +170,10 @@ typedef struct litryn_semantic_index
     litryn_vector stories;      /* litryn_semantic_story, logical order; empty when evaluated. */
     litryn_vector styles;       /* litryn_semantic_style: styles' counter options. */
     litryn_vector figure_kinds; /* Each figure kind's counter, while numbering. */
+    /* litryn_authored_origin: each inline format written with nothing in it, `\\emph{}`,
+     * `\\nobreak{}`, `\\link(…){}` (LANGUAGE "Inline and paragraph scope"), whole, in source
+     * order of the stories read; the graph warns of each. */
+    litryn_vector empty_bodies;
     /* Its records' titles, labels and names, held whole where they never move. */
     litryn_held_text text;
     bool calls; /* Some story may generate entries or targets. */

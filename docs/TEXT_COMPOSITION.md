@@ -125,6 +125,16 @@ use the same reducer with owner-domain and occurrence tags; `SOURCE_TRIVIA` mark
 whitespace. `\blankline` is a PERSISTENT_EMPTY paragraph: no bytes or glyphs, one strut-only line,
 block spacing, no paint.
 
+Each paragraph record says whether it is `unindented`: the first of its text or of a footnote, or the
+first after an element whose `indent-after` resolves false (a heading's default), walking back over
+the paragraphs before it and passing figures, notes and anchored objects
+([LANGUAGE](LANGUAGE.md#indents)). Typography resolves `indent-after` once per element context, from
+its own option, its style chain and its `for:` styles; it is never inherited. A paragraph whose
+scope writes its own first indent is never unindented, and presentation drops only a positive first
+indent. The flag is part of the paragraph's first-line measure, so its plan key holds what precedes
+it: changing a heading's `indent-after` or deleting the heading composes the paragraph after it
+again and no other.
+
 ## Settings and defaults
 
 A style, `\document` or `\block` writes composition properties flat among its options:
