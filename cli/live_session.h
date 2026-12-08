@@ -1,0 +1,693 @@
+#ifndef LITRYN_LIVE_SESSION_H
+#define LITRYN_LIVE_SESSION_H
+#include "authored_edit.h"
+#include "composition_diagnostics.h"
+#include "document_preview.h"
+#include "litryn/source.h"
+#include "litryn/vector.h"
+#include "native_inspection.h"
+#include "native_proof.h"
+#include "publishing.h"
+
+/* Optional native coordinator, no OS or EditorView dependency. Caller allocator
+ * and baseline strings remain alive until destroy. Single-threaded; callbacks
+ * cannot reenter/mutate this session. IDs are local to a nonreused host epoch. */
+typedef struct litryn_live_session litryn_live_session;
+typedef struct litryn_native_edit litryn_native_edit;
+typedef struct litryn_live_native_policy litryn_live_native_policy;
+
+/* One other file of a book that a transaction changes with the Source (litryn_live_apply_book):
+ * its current bytes in the bank, their SHA-256 and that of its staged new bytes, and its edits. */
+typedef struct litryn_live_file_change
+{
+    const char *path;
+    const litryn_source *source;
+    const unsigned char *before;
+    const unsigned char *after;
+    const litryn_source_edit *edits;
+    size_t count;
+} litryn_live_file_change;
+
+/* Optional application commit participant. prepare owns all prospective journal
+ * and source-acknowledgement storage before Source changes, the other files a book
+ * transaction changes with it included (none for any other commit). finish is infallible,
+ * allocation-free publication/discard. No callback may reenter the session.
+ * A source-only operation may leave the participant empty. */
+typedef struct litryn_live_commit_participant
+{
+    void *user;
+    litryn_result (*prepare)(void *, const litryn_source *, const litryn_source_edit *, size_t,
+                             const litryn_live_file_change *, size_t, void **);
+    void (*finish)(void *, void *, bool committed);
+} litryn_live_commit_participant;
+
+typedef struct litryn_live_policy
+{
+    size_t source_bytes, edits, edit_bytes, storage_bytes, html_bytes;
+    litryn_document_request document; /* association fields supplied by session */
+    litryn_evaluated_limits projection;
+    litryn_authored_edit_line_ending line_ending; /* Immutable; default LF. */
+    bool editable; /* Explicit in-memory native reference mode, never saved-file mode. */
+    /* Cache-off control: every build runs its Lua-valued calls again instead of reading the
+     * values kept from earlier builds of the same Lua. */
+    bool lua_results_uncached;
+    const litryn_live_native_policy
+        *native; /* Required native policy; immutable through session lifetime. */
+    litryn_live_commit_participant commit;
+} litryn_live_policy;
+
+typedef enum litryn_live_phase
+{
+    LITRYN_LIVE_READY,
+    LITRYN_LIVE_FRONTEND,
+    LITRYN_LIVE_EVALUATION,
+    LITRYN_LIVE_PROJECTION,
+    LITRYN_LIVE_SERIALIZATION,
+    LITRYN_LIVE_NATIVE_LAYOUT,
+    LITRYN_LIVE_NATIVE_OUTLINES,
+    LITRYN_LIVE_NATIVE_INSPECTION
+} litryn_live_phase;
+
+typedef struct litryn_live_update
+{
+    bool committed, canonical;
+    litryn_u64 revision;
+    litryn_result derived_status;
+} litryn_live_update;
+
+typedef struct litryn_live_report
+{
+    litryn_live_phase phase;
+    litryn_result status;
+    litryn_u64 epoch, generation, revision, attempt, publication;
+    litryn_document_report document; /* detached copied diagnostic; result NULL */
+    litryn_evaluated_work projection;
+    size_t layout_phase, logical_start, logical_length, shaper_calls, outline_calls;
+    size_t regions, query_bytes, packet_bytes, svg_bytes;
+    size_t selected_lines, adjusted_spaces;
+    /* Stories evaluated and captured for this publication, and stories that reused a retained
+     * result instead. */
+    size_t stories_evaluated, stories_retained;
+    litryn_u64 cpu_us[10], command_cpu_us;
+    size_t line_usage_count, provider_calls, total_shaper_calls;
+    litryn_composition_line_usage line_usage[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
+    size_t expanded_fragments, tracked_pairs, optical_edges, overfull_lines;
+    size_t automatic_candidates, automatic_breaks, unavailable_language_spans;
+    size_t optimizer_states, optimizer_edges, optimizer_certified, optimizer_exact;
+    size_t search_details[22];
+    litryn_u64 total_overflow;
+    bool optimized;
+    bool composition_configured, composition_unavailable;
+    /* Stage-2 issues of the composed graph: visible in output, blocking for proof. Their labels
+     * are held by the session until its next composition. */
+    litryn_semantic_issue semantic_issues[8];
+    size_t semantic_issue_count;
+    /* The composed graph's warnings (LANGUAGE §12): never blocking, shown with the problems. */
+    litryn_publishing_warning warnings[16];
+    size_t warning_count;
+    bool native_has_origin;
+    size_t native_origin_start, native_origin_length;
+    /* A problem in an included file (LANGUAGE §7): the origin above is its \\include, and
+     * this is the file's project path, whole and the session's until it prepares again, and the
+     * problem's one-based line and column in it; "" or NULL for none. */
+    const char *included;
+    size_t included_line, included_column;
+    litryn_publishing_hint publishing_hint; /* The problem a graph refusal names. */
+    /* Automatic continuation: 0 ready, 1 unplaceable content, 2 page-number width;
+     * flow index of the first failure (SIZE_MAX none), capacity passes. */
+    unsigned flow_outcome;
+    size_t flow_failed, flow_passes, flow_unplaced;
+    /* litryn_publication_speculation: whether last counts skipped or wasted a composition. */
+    unsigned flow_speculation;
+    /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
+    unsigned page_passes;
+    /* Compositions until the places of objects in text with a wrap held (LANGUAGE "Text wrap"),
+     * in the last of those: 1 when there are none. */
+    unsigned wrap_passes;
+} litryn_live_report;
+
+/* Bytes of a publication's output held outside its html buffer: `length` bytes at `bytes` stand
+ * at logical offset `at` (litryn_section_piece, as the session hands it on); where base64 is
+ * nonzero they are the base64 of that many bytes at `bytes`, encoded only as they are written. */
+typedef struct litryn_live_piece
+{
+    size_t at, length;
+    const unsigned char *bytes;
+    size_t base64;
+} litryn_live_piece;
+
+typedef struct litryn_live_snapshot
+{
+    litryn_u64 epoch, generation, revision, attempt, publication;
+    /* The selected story's evaluated view; NULL for a complete publication, whose
+     * stories are read through the scene: there is no fabricated joined view. */
+    const litryn_evaluated_view *view;
+    const unsigned char *source, *html;
+    size_t source_length, html_length;
+    /* Bytes standing between html's (litryn_section_piece: retained units in sections; the svg,
+     * the packet and the writer's filled buffers in a complete publication), and the whole
+     * output's length counting them. Without pieces, html is the whole. */
+    const litryn_live_piece *pieces;
+    size_t piece_count, sections_length;
+    const litryn_native_edit *interaction;
+    const litryn_native_inspection *inspection; /* The scene's, or the one story's. */
+    /* Sections of a complete publication: per directory entry, 1 + the ordinal of the previous
+     * sections publication's unit of its kind it equals (litryn_native_publication_unit_reuse),
+     * relative to sections generation reuse_base; this one is sections_generation. Else empty. */
+    const size_t *unit_reuse;
+    size_t unit_reuse_count;
+    litryn_u64 reuse_base, sections_generation;
+} litryn_live_snapshot;
+
+typedef struct litryn_live_state
+{
+    litryn_u64 epoch, revision, attempts, publications, edit_operations;
+    size_t source_length, live_bytes, peak_bytes, canonical;
+    /* Authored updates by the work they actually did: a spliced region, or lowering everything
+     * inside the update route. Neither counts the canonical rebuild above. */
+    size_t authored_spliced, authored_full_lowerings;
+    /* Lua-valued calls its builds ran: a kept value is not run again. */
+    litryn_u64 lua_runs;
+    bool derived;
+} litryn_live_state;
+
+litryn_live_policy litryn_live_default_policy(void);
+litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
+                                 const litryn_live_policy *policy, const void *bytes, size_t length,
+                                 litryn_live_session **out);
+
+/* Exact project resources, independent of source validity and execution trust.
+ * Input bytes are borrowed for creation only; successful sessions own copies.
+ * Output bytes are immutable and borrowed until session destruction. They grant
+ * no source/publication authority. Only the bounded PNG profile is admitted. */
+typedef struct litryn_live_resource
+{
+    const unsigned char *bytes;
+    size_t length;
+    unsigned char digest[32];
+} litryn_live_resource;
+
+/* One project file for a new session: the path a \\use, \\image or \\font names, and its exact
+ * bytes. Both are borrowed for the call; the path is not NUL-terminated. */
+typedef struct litryn_live_file
+{
+    const char *path;
+    size_t path_length;
+    const void *bytes;
+    size_t length;
+} litryn_live_file;
+
+/* What a new session with these files would refuse before holding anything: a path that is no
+ * library, PNG or font path (or holds NUL), a path named twice, a PNG in a build without raster
+ * decoding, or source plus every PNG's and font's bytes past the policy's storage. *refused
+ * (optional) is the index of the file refused, else SIZE_MAX. Allocates nothing. */
+litryn_result litryn_live_files_admit(const litryn_live_policy *, size_t source_length,
+                                      const litryn_live_file *files, size_t count, size_t *refused);
+/* A new session holding the source and every file, supplied in order exactly as
+ * litryn_live_library_supply supplies one. Atomic and detached: litryn_live_files_admit runs
+ * first, and a file the session refuses (bytes that are no PNG, the storage quota) destroys the
+ * candidate, so failure leaves *out unchanged and touches no other session. *refused (optional)
+ * names the file a refusal belongs to, else SIZE_MAX. No Lua runs and nothing is composed. */
+litryn_result litryn_live_create_with_files(litryn_allocator, litryn_u64 epoch,
+                                            const litryn_live_policy *, const void *bytes,
+                                            size_t length, const litryn_live_file *files,
+                                            size_t count, size_t *refused,
+                                            litryn_live_session **out);
+/* The problem (LITRYN_PUBLISHING_HINT_PROBLEM_BASE + hint) a file at `path` (NULL: the image
+ * tool's file, at no path yet) is refused with: an image's when its bytes are decoded
+ * (litryn_publication_image_hint), a font's when it is opened (litryn_publication_font_hint); or 0:
+ * a path that is neither, bytes that decode, or a refusal with no such problem (a PDF's or SVG's
+ * own). Reads the bytes again; for naming why an Open, a supply or an image tool's file was
+ * refused. */
+unsigned litryn_live_file_problem(litryn_allocator, const char *path, const void *bytes,
+                                  size_t length);
+/* How often the last good publication places the PNG or JPEG whose bytes have `digest`
+ * (litryn_native_scene_image_uses), and its lowest effective resolution on a printing page
+ * (UINT32_MAX when no placement prints). INVALID_ARGUMENT, outputs unchanged, when no publication
+ * was composed from `revision` (none yet, or a newer source not composed). */
+litryn_result litryn_live_image_placed(const litryn_live_session *, litryn_u64 revision,
+                                       const unsigned char digest[32], size_t *count,
+                                       uint32_t *least);
+/* The face values the last good publication's text is drawn in, each once, ascending
+ * (litryn_native_scene_face_uses): which instances of a variable face are in use. Replaces *out (a
+ * vector of litryn_u64 in the session's allocator, or zero-filled) on success; INVALID_ARGUMENT,
+ * *out unchanged, when no publication was composed from `revision`. */
+litryn_result litryn_live_face_uses(const litryn_live_session *, litryn_u64 revision,
+                                    litryn_vector *out);
+/* The files the last composition from `revision` found missing or differing from their pins,
+ * once Lua in text had run, a picture's that only Lua makes among them (LANGUAGE §9): their count,
+ * *out the session's, valid until it composes again; 0 when it found none or the files changed. */
+size_t litryn_live_composed_missing(const litryn_live_session *, litryn_u64 revision,
+                                    const litryn_publishing_dependency **out);
+/* Whether the last composition from `revision` read the file at `path`, a picture's that only
+ * Lua in text names among them. */
+bool litryn_live_composed_reads(const litryn_live_session *, litryn_u64 revision, const char *path);
+/* Decoded PNGs, staged as the image tool acquires them or a file is supplied. */
+size_t litryn_live_resource_count(const litryn_live_session *);
+void litryn_live_destroy(litryn_live_session *session);
+litryn_live_state litryn_live_get(const litryn_live_session *session);
+/* The caller trusts the document's Lua (LANGUAGE §9 "Trust"): its graphs run the Lua-valued
+ * calls in options; until then such a call is refused as needing trust. The grant is bound to the
+ * digest of the Lua reached now (litryn_live_lua_digest): while the Lua reached has another
+ * digest it is not trusted (asks again), and Lua edited back to the granted bytes is trusted
+ * again. Never kept past the session. */
+litryn_result litryn_live_trust(litryn_live_session *);
+bool litryn_live_trusted(litryn_live_session *);
+/* SHA-256 over every Lua byte a document reaches: each `\lua` and `\command` Lua body of its own
+ * bytes, then of each file of its bank in bank order, framed by the file's name, its count of
+ * bodies and each body's length; prose, options and offsets do not enter it. A bank file with no
+ * authored result counts whole. `declared` (optional) is the same over each body's whole
+ * declaration, its signature included. */
+litryn_result litryn_live_lua_digest(litryn_allocator, const litryn_source *,
+                                     const litryn_authored_result *, const litryn_library_bank *,
+                                     unsigned char out[32], unsigned char declared[32]);
+/* Whether a grant covers Lua of this digest (a proposed revision's, say). */
+bool litryn_live_trusts(const litryn_live_session *, const unsigned char lua[32]);
+/* Parse/lower the current source only; never execute document Lua. */
+litryn_result litryn_live_frontend_prepare(litryn_live_session *);
+/* The current graph with the occurrences of the last complete publication of this
+ * revision (minimum occurrences otherwise). Requires a prepared frontend. */
+litryn_result litryn_live_publishing(litryn_live_session *, litryn_source_id,
+                                     litryn_publishing_report *);
+size_t litryn_live_syntax_problem_count(const litryn_live_session *);
+/* What the current revision's publication left out of its graph to compose the rest, each a
+ * problem standing in (LANGUAGE "Problems and their stand-ins"); none before it publishes. */
+size_t litryn_live_graph_problem_count(const litryn_live_session *);
+/* Those, then what its composition stood in (litryn_native_publication_stand_ins): every problem
+ * the publication stands in outside text, each litryn_live_composed_problem. */
+size_t litryn_live_composed_problem_count(const litryn_live_session *);
+/* The current revision's composed issues in text (litryn_live_report semantic_issues), for
+ * asking without its report; none when it has not composed. */
+const litryn_semantic_issue *litryn_live_composed_issues(const litryn_live_session *,
+                                                         size_t *count);
+const litryn_publishing_problem *litryn_live_composed_problem(const litryn_live_session *, size_t);
+litryn_result litryn_live_syntax_problem(const litryn_live_session *, size_t,
+                                         litryn_syntax_diagnostic *);
+const litryn_source *litryn_live_source(const litryn_live_session *session);
+/* Borrowed current frontend after frontend_prepare; invalidated by any mutation. */
+const litryn_authored_result *litryn_live_authored(const litryn_live_session *);
+/* The files the current revision includes (LANGUAGE §7), composed or refused; NULL for a
+ * document that includes none. The book's files stay valid until the next edit or supply. */
+const litryn_library_book *litryn_live_book(const litryn_live_session *);
+/* The book an included file's session composes within (litryn_live_book_context): the main file's
+ * and this file's project paths; both NULL when the session's file is a main file. */
+void litryn_live_book_paths(const litryn_live_session *, const char **book, const char **own);
+/* Why the current revision's book did not compose, located at its \\include; NULL when it did. */
+const litryn_publishing_report *litryn_live_book_refusal(const litryn_live_session *);
+/* The evaluated index of the last publication composed from exactly this revision, else NULL. */
+const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *,
+                                                   litryn_u64 revision);
+/* Precommit failure preserves source and *out. Once committed returns OK and
+ * reports any later derived failure separately; never rolls source back. A no-op
+ * does not rebuild unavailable derived state: query state.derived or explicitly prepare. */
+litryn_result litryn_live_apply(litryn_live_session *session, litryn_u64 epoch, litryn_u64 revision,
+                                const litryn_source_edit *edits, size_t count,
+                                litryn_live_update *out);
+
+/* Another file of the book a transaction edits: a file the bank holds, whose bytes must have
+ * `digest` (SHA-256), and its ascending edits against those bytes. */
+typedef struct litryn_live_file_edit
+{
+    const char *path;
+    const unsigned char *digest;
+    const litryn_source_edit *edits;
+    size_t count;
+} litryn_live_file_edit;
+
+/* One transaction over several files of a book (LANGUAGE §7): the Source's structural edits,
+ * which must change it, and each other file's, at most one entry per file. Every file's new
+ * bytes are staged first (its edits ordered and in range, no retained -- moved to or from a line
+ * prefix, its new module made) and the participant prepared with them; then the Source commits
+ * and the bank installs every staged file before the book recomposes once. Any refusal or
+ * failure before commitment leaves the Source, the bank and *out unchanged. A file whose bytes
+ * no longer have its digest refuses with REVISION_MISMATCH. `replay`: an Undo or Redo of such a
+ * transaction, which restores bytes that were there, so no file is checked for a -- moved. */
+litryn_result litryn_live_apply_book(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                     const litryn_source_edit *edits, size_t count,
+                                     const litryn_live_file_edit *files, size_t file_count,
+                                     bool replay, litryn_live_update *out);
+
+/* A planned commitment (a command's own edits, never Source typing, import or Undo): the same
+ * commitment after refusing, as LITRYN_ERROR_INVALID_ARGUMENT with source and *out unchanged,
+ * edits whose bytes would hold a syntax diagnostic or lowering issue more than the current
+ * revision's, checked on a detached parse before anything commits. */
+litryn_result litryn_live_apply_planned(litryn_live_session *session, litryn_u64 epoch,
+                                        litryn_u64 revision, const litryn_source_edit *edits,
+                                        size_t count, litryn_live_update *out);
+
+/* Structural declaration/object edits: the planned commitment after refusing edits
+ * that would move a retained -- to or from a line prefix (FRONTEND). */
+litryn_result litryn_live_apply_structural(litryn_live_session *session, litryn_u64 epoch,
+                                           litryn_u64 revision, const litryn_source_edit *edits,
+                                           size_t count, litryn_live_update *out);
+/* Checked source image mutation, CREATE or UPDATE, plus optional immutable PNG acquisition. All
+ * resource decoding, placement validation and source/journal reservation precede commitment.
+ * Encoded bytes must match request.digest. No implicit file/URL access or evaluation. Acquired
+ * bytes are a project file at the path the image names. An acquisition that changes no source is
+ * no journal edit. Failed actions leave source, bank and *out unchanged. Used and unreferenced
+ * resources remain available for Undo until session destroy, under the same session memory cap
+ * and a bounded 512-resource inventory. Fit once, crop and fit are tree actions. */
+litryn_result litryn_live_image_apply(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                      litryn_publishing_image_operation,
+                                      const litryn_publishing_image *, const void *png,
+                                      size_t length, litryn_live_update *, bool compact_source);
+
+typedef struct litryn_live_measurement
+{
+    bool found;   /* The story exists in the composed graph. */
+    bool overset; /* That story has unplaced text. */
+    size_t pages; /* Resolved pages of the composed proposal. */
+} litryn_live_measurement;
+
+/* Compose proposed source bytes in memory through the canonical compile route with
+ * this session's policy, fonts and resources, cold: no plan store, publication, source
+ * or history is touched. The caller establishes authorization first. Failure to
+ * compose is the returned result; *out is written on success only. */
+litryn_result litryn_live_measure(litryn_live_session *, const void *bytes, size_t length,
+                                  const char *story, litryn_live_measurement *out);
+/* Explicit retry may rebuild unavailable frontend. No mutation of source.
+ * Every attempt consumes fresh IDs. Success stages a detached complete artifact;
+ * requires an empty candidate slot. Refusal/error preserves last-good and publishes
+ * a detached report. Discard/adopt a staged candidate before another attempt. */
+litryn_result litryn_live_prepare(litryn_live_session *session, litryn_u64 epoch,
+                                  litryn_u64 revision, litryn_u64 generation,
+                                  litryn_live_report *out);
+/* Explicit selected-story view. Resolve stable ID against this current Source,
+ * derive its graph, evaluate with the same caller trust and compose its authored
+ * frame policy. No source/history mutation, second journal or persistent graph.
+ * Preparation/adoption/failure ownership is identical to ordinary prepare. */
+litryn_result litryn_live_prepare_story(litryn_live_session *, litryn_u64 epoch,
+                                        litryn_u64 revision, litryn_u64 generation,
+                                        const char *story_id, litryn_live_report *);
+/* Borrowed immutable slot: valid until that slot is replaced/discarded or the
+ * session dies. Source apply/compaction and failed prepare do not alter last-good.
+ * Publication ordinals/inspection targets must retain their session epoch. */
+litryn_result litryn_live_snapshot_get(const litryn_live_session *session, bool candidate,
+                                       litryn_live_snapshot *out);
+/* Frees the current publication's serialized paint after its response is written: only the
+ * preparation that produced it sends it, and the next preparation serializes again. Later
+ * snapshots carry no paint. */
+void litryn_live_release_paint(litryn_live_session *session);
+/* Read-only canonical facts from the CURRENT adopted complete publication.
+ * No implicit evaluation, preparation or adoption. Selected-story and stale
+ * paint refuse. Failure preserves *out. Destroy the detached vector before the
+ * session: its allocation is charged to the existing session memory allowance. */
+litryn_result litryn_live_facts(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                litryn_u64 publication, size_t cap, litryn_vector *out);
+/* Same current adopted complete-publication association as facts. Preflight is
+ * a read query; proof refuses any blocking story rather than omitting content.
+ * pdf=true exports every page and requires page=SIZE_MAX; otherwise page is the
+ * zero-based standalone SVG page. problems writes a document with problems as it composes, each
+ * standing in (LANGUAGE "Problems and their stand-ins"); without it their stories block it as
+ * preflight reports. No preparation, policy switch or history edit.
+ * Detached proof uses the session allocator and must die before the session. */
+litryn_result litryn_live_preflight(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                    litryn_u64 publication, litryn_native_preflight *);
+
+/* What a proof is (NULL for plain PDF or SVG), and where its refusal's reasons and its warnings go:
+ * PDF/X-4 made at `time` (seconds since 1970 UTC) where x4. Where the output is refused (a drawn
+ * face whose licence keeps it out of output, 3360, and for X-4 what it cannot take,
+ * litryn_native_scene_pdfx), the proof is INVALID_ARGUMENT with `count` reasons, the first
+ * `reasons` in hints[] and origins[]. X-4's warnings, which never refuse, are `warning_count`, the
+ * first `warning_room` in warnings[] and their ICC profiles' versions in versions[]. */
+typedef struct litryn_live_output
+{
+    bool x4;
+    int64_t time;
+    /* Restricted faces whose embedding the person holds a licence for, by their files' SHA-256s
+     * (litryn_publication_output). */
+    const unsigned char *licensed;
+    size_t licensed_count;
+    litryn_publishing_hint *hints;
+    litryn_authored_origin *origins;
+    size_t reasons, count;
+    litryn_publishing_warning *warnings;
+    uint32_t *versions;
+    size_t warning_room, warning_count;
+} litryn_live_output;
+
+litryn_result litryn_live_proof_output(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                       litryn_u64 publication, bool pdf, size_t page, size_t cap,
+                                       litryn_live_output *form, bool problems, litryn_vector *);
+/* Exact candidate and CURRENT source association required. Atomic owner swap. */
+litryn_result litryn_live_adopt(litryn_live_session *session, litryn_u64 epoch, litryn_u64 revision,
+                                litryn_u64 generation, litryn_u64 publication);
+void litryn_live_discard(litryn_live_session *session);
+
+typedef struct litryn_live_edit_target
+{
+    litryn_u64 epoch, generation, revision, attempt, publication, evaluation, resources;
+    size_t target, anchor, focus;
+} litryn_live_edit_target;
+
+/* A settings planner's proved metadata edits, one or two of one transaction in ascending order.
+ * An optional current visual target is bookmarked natively across their footprint; overlap
+ * refuses. This is not exposed by reference HTTP/worker protocols. */
+litryn_result litryn_live_config_apply_edits(litryn_live_session *, litryn_u64 revision,
+                                             const litryn_source_edit *edits, size_t count,
+                                             const litryn_live_edit_target *target,
+                                             litryn_live_update *);
+
+/* A key's action takes no text. Backspace and Delete take the caret (anchor == focus) or the range
+ * from it (anchor) to the adjacent stop the host stepped to (focus), which the session widens to
+ * whole graphemes. */
+typedef enum litryn_live_edit_action
+{
+    LITRYN_LIVE_EDIT_REPLACE_RANGE,
+    LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+    LITRYN_LIVE_EDIT_DELETE_BACKWARD,
+    LITRYN_LIVE_EDIT_DELETE_FORWARD
+} litryn_live_edit_action;
+
+litryn_result litryn_live_edit(litryn_live_session *, litryn_live_edit_target,
+                               litryn_live_edit_action, const void *, size_t, litryn_live_update *,
+                               litryn_authored_edit_measurement *);
+
+/* Why the last litryn_live_edit refused, when that is named (LANGUAGE §8): a range across a
+ * table cell's edge, located at the range's source bytes. Cleared by every visual edit. */
+typedef enum litryn_live_edit_refusal
+{
+    LITRYN_LIVE_EDIT_REFUSAL_NONE = 0,
+    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY
+} litryn_live_edit_refusal;
+
+litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
+                                                  size_t *length);
+
+/* App semantic selection: source bytes are accepted only after the app's native
+ * source projection has mapped its UTF-16 range. Visual callers use opaque stops. */
+typedef struct litryn_live_format_selection
+{
+    bool visual;
+    litryn_live_edit_target target;
+    litryn_authored_edit_selection source;
+} litryn_live_format_selection;
+
+/* Read-only exact mapping for the application source pane. No nearest stop,
+ * source mutation, evaluation, or new visual permission. */
+litryn_result litryn_live_reveal(litryn_live_session *, litryn_live_format_selection,
+                                 litryn_authored_edit_selection *, litryn_live_edit_target *);
+/* Inspect a current component's exact generating invocation, not its output
+ * text union and not an editable range. target is explicitly a component here. */
+litryn_result litryn_live_reveal_component(litryn_live_session *, litryn_live_edit_target,
+                                           litryn_authored_edit_selection *);
+
+/* Extract plain UTF-8 from one currently admitted native selection. Paragraph
+ * boundaries become LF; hard breaks retain LF. No script, source mutation or
+ * allocation occurs. NULL/zero measures; insufficient capacity and all other
+ * failures leave destination and length untouched. Maximum output is 64 KiB. */
+typedef struct litryn_live_composition_state
+{
+    litryn_composition_resolution resolution;
+    size_t paragraphs, style; /* style index + 1, zero means no named paragraph style. */
+    unsigned mixed, scope_mixed;
+    bool style_mixed;
+} litryn_live_composition_state;
+
+/* Current publication-bound observation only; never grants mutation authority. */
+litryn_result litryn_live_paragraph_settings(litryn_live_session *, litryn_live_edit_target,
+                                             litryn_live_composition_state *);
+
+/* The supplier chain of one selected paragraph: every record setting each field, plus
+ * its named style and semantic role, as explicit-query observation only. `named` is the
+ * session's publication's, "" for none, until the session's next edit. */
+typedef struct litryn_live_paragraph_chain
+{
+    litryn_composition_resolution resolution;
+    litryn_composition_chain chain;
+    const char *named;
+    unsigned heading_level;
+    size_t story;
+} litryn_live_paragraph_chain;
+
+litryn_result litryn_live_paragraph_suppliers(litryn_live_session *, litryn_live_edit_target,
+                                              litryn_live_paragraph_chain *);
+
+/* A paragraph scope round one paragraph (LANGUAGE §6): its call, the style it names ("" for none,
+ * the session's publication's until its next edit), whether it is the paragraph's own (it holds
+ * no other paragraph) and whether it is a \\cell. */
+typedef struct litryn_live_paragraph_scope
+{
+    litryn_authored_handle call;
+    const char *style;
+    bool own, cell;
+} litryn_live_paragraph_scope;
+
+/* The written scopes round the one paragraph the target selects, nearest first, appended to *out
+ * (of litryn_live_paragraph_scope), and the source they are written in; none when it selects more
+ * than one paragraph. A scope a script made is none. Source-only; grants no edit authority. */
+litryn_result litryn_live_paragraph_scopes(litryn_live_session *, litryn_live_edit_target,
+                                           litryn_source_id *, litryn_vector *out);
+
+/* The \\list nearest round the one paragraph the target selects (LANGUAGE §6 "Lists"), and the
+ * source it is written in; an invalid handle when the paragraph stands in no list, the target
+ * selects more than one paragraph, or a script made the list. Source-only; grants no edit
+ * authority. */
+litryn_result litryn_live_paragraph_list(litryn_live_session *, litryn_live_edit_target,
+                                         litryn_source_id *, litryn_authored_handle *list);
+
+/* The numbered element nearest round the one paragraph the target selects (LANGUAGE §8): a
+ * \\heading, \\figure (a caption's), \\table (a cell's), \\footnote or \\endnote, or
+ * \\equation; an invalid handle as for litryn_live_paragraph_list. Source-only; grants no edit
+ * authority. */
+litryn_result litryn_live_paragraph_counted(litryn_live_session *, litryn_live_edit_target,
+                                            litryn_source_id *, litryn_authored_handle *counted);
+
+/* Current adopted publication's explanation records: same association as facts. */
+litryn_result litryn_live_explain(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                  litryn_u64 publication, litryn_vector *out);
+
+litryn_result litryn_live_extract(litryn_live_session *, litryn_live_edit_target, void *destination,
+                                  size_t capacity, size_t *length);
+
+typedef enum litryn_live_format_state
+{
+    LITRYN_LIVE_FORMAT_UNKNOWN,
+    LITRYN_LIVE_FORMAT_OFF,
+    LITRYN_LIVE_FORMAT_ON,
+    LITRYN_LIVE_FORMAT_MIXED
+} litryn_live_format_state;
+
+typedef struct litryn_live_format_info
+{
+    litryn_live_format_state state;
+    bool set_on;
+    bool set_off;
+    litryn_authored_edit_capability reason;
+} litryn_live_format_info;
+
+/* Same acquisition/certification for query and application. Query never commits,
+ * executes Lua or rebuilds a frame. Operational failure preserves outputs. */
+litryn_result litryn_live_format(litryn_live_session *, litryn_live_format_selection,
+                                 litryn_authored_wrapper_kind, bool apply,
+                                 litryn_authored_edit_wrapper_state, litryn_live_format_info *,
+                                 litryn_live_update *, litryn_authored_edit_post_selection *);
+/* Explicit named text-style application through the same current source/native
+ * range proof. The current source graph must define the name. No toggle/removal
+ * semantics and no guessed authority from displayed glyphs. */
+/* Exact bytes of one project library file. Identical bytes re-parse nothing; different bytes
+ * replace the file's module and take effect at the next prepare. No Lua runs. */
+litryn_result litryn_live_library_supply(litryn_live_session *, const char *path, const void *bytes,
+                                         size_t length);
+const litryn_library_bank *litryn_live_libraries(const litryn_live_session *);
+/* Whether the host supplied the release's maths face (LITRYN_MATH_RELEASE_FAMILY). */
+bool litryn_live_release_maths(const litryn_live_session *);
+
+/* A release fallback family a document's text needs (LANGUAGE "Selection"): its name, how many
+ * characters it sets that a `font-family` list lacks, and the first of them, UTF-8. */
+typedef struct litryn_live_fallback_use
+{
+    const char *family;
+    size_t characters;
+    char sample[40];
+} litryn_live_fallback_use;
+
+/* The release's faces the document uses (LANGUAGE "Font catalogue"), which a portable project
+ * carries: the name of each catalogue family it names in a literal and declares no \\font of
+ * (`graph` its publishing view), and of each release fallback family its text needs (as of the
+ * last composition's faces), in catalogue order, the first `cap` in names[] and their number in
+ * *count; *maths when it holds maths; and each fallback family the text needs, the first
+ * `fallback_cap` in fallback[] and their number in *fallback_count. Neither reads a face. */
+litryn_result litryn_live_release_uses(const litryn_live_session *,
+                                       const litryn_publishing_view *graph, const char **names,
+                                       size_t cap, size_t *count, bool *maths,
+                                       litryn_live_fallback_use *fallback, size_t fallback_cap,
+                                       size_t *fallback_count);
+/* Makes this session's Source the file at project path `own` within the book whose main file
+ * the bank holds at `book` (LANGUAGE §7): from now on it composes the whole book with its
+ * own bytes in place, reading the main file and the other files from the bank, which only a
+ * book transaction of its own records changes (litryn_live_apply_book). Once per session; the same
+ * paths again change nothing. No Source change, no history, no Lua. */
+litryn_result litryn_live_book_context(litryn_live_session *, const char *book, const char *own);
+
+litryn_result litryn_live_named_style(litryn_live_session *, litryn_live_format_selection,
+                                      const char *name, litryn_live_format_info *,
+                                      litryn_live_update *, litryn_authored_edit_post_selection *);
+
+/* Applies only to one fully selected current native paragraph. */
+typedef struct litryn_live_composition_change
+{
+    litryn_composition_field field;
+    long value; /* In the units of litryn_composition_value_text. */
+    bool inherit;
+} litryn_live_composition_change;
+
+litryn_result litryn_live_paragraph_composition(litryn_live_session *, litryn_live_format_selection,
+                                                litryn_live_composition_change,
+                                                litryn_live_format_info *, litryn_live_update *,
+                                                litryn_authored_edit_post_selection *);
+
+litryn_result litryn_live_paragraph_style(litryn_live_session *, litryn_live_format_selection,
+                                          const char *name, litryn_live_format_info *,
+                                          litryn_live_update *,
+                                          litryn_authored_edit_post_selection *);
+
+/* What a paragraph's own fields undergo (LANGUAGE §6): its text, paragraph, composition and box
+ * properties written among its own scope's options. */
+typedef enum litryn_live_paragraph_action
+{
+    LITRYN_LIVE_PARAGRAPH_SET,          /* One field written, or removed. */
+    LITRYN_LIVE_PARAGRAPH_CLEAR,        /* Every own field removed; its style stays. */
+    LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE, /* Every own field moved into its style. */
+    LITRYN_LIVE_PARAGRAPH_NEW_STYLE,    /* Every own field moved into a new style it takes. */
+    LITRYN_LIVE_PARAGRAPH_NO_STYLE      /* The style it takes itself removed; its fields stay. */
+} litryn_live_paragraph_action;
+
+typedef struct litryn_live_paragraph_fields
+{
+    litryn_live_paragraph_action action;
+    /* SET: the option's name and its value as source writes it, none to remove it; or, with
+     * `box`, a part of its box's stroke (litryn_publishing_scope_box_edit's field: 1 its paint, 2
+     * its width, 4 + k edge k's paint, 8 + k its width), `spelling` its value as there: the
+     * stroke the paragraph's own scope or its style writes changes, else one is written. */
+    const char *name;
+    const unsigned char *spelling;
+    size_t length;
+    unsigned box;
+    /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
+    const char *style;
+    bool compact; /* NEW_STYLE: the declaration written without spaces. */
+    /* When given, whether the planned edits, in order and not overlapping, may commit: asked
+     * after they parse and before they apply, so a refusal leaves nothing. */
+    litryn_result (*admits)(void *context, const litryn_source_edit *edits, size_t count,
+                            bool *admitted);
+    void *context;
+} litryn_live_paragraph_fields;
+
+/* Whether an option of a paragraph's own scope is one of its fields (LANGUAGE §6): a text,
+ * paragraph, composition or box property, never its style, an identifying or an element-only
+ * option; a cell's `span` and its paint are the cell's own. */
+bool litryn_live_paragraph_field(const char *name, bool cell);
+
+/* One whole native paragraph's own fields changed, one checked edit and one Undo step: among its
+ * own scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and,
+ * for UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A field is an
+ * option of the text, paragraph, composition or box class that is neither identifying nor
+ * element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of a
+ * library or of another file, a name declared already and a comment in what changes refuse. */
+litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *,
+                                                 litryn_live_format_selection,
+                                                 const litryn_live_paragraph_fields *,
+                                                 litryn_live_format_info *, litryn_live_update *,
+                                                 litryn_authored_edit_post_selection *);
+#endif

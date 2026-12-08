@@ -1,0 +1,199 @@
+#include "document_fixture.h"
+#include "document_preview.h"
+#include "evaluated_html.h"
+#include <stdio.h>
+
+static bool html_publication(void)
+{
+    fixture f;
+    CHECK(create(&f,
+                 "\\command(x){ return doc.text('</script><img src=x>') }\n"
+                 "\n"
+                 "\\x",
+                 0));
+    litryn_document_report document;
+    CHECK(document_success(&f, &document));
+    const char *expected[] = {"</script><img src=x>"};
+    CHECK(document_text(document.result, expected, 1));
+    CHECK(realization_text(litryn_document_realization(document.result), expected[0], NULL));
+    litryn_evaluated_report preview;
+    const litryn_evaluated_limits limits = {1000000, 100000, 100000, 1000, 16000000};
+    CHECK(litryn_document_preview(litryn_allocator_system(), document.result, NULL, UINT64_MAX,
+                                  limits, &preview) == LITRYN_OK &&
+          preview.outcome == LITRYN_EVALUATED_PROJECTED);
+    const size_t source_length = litryn_source_length(f.source);
+    unsigned char source[256];
+    CHECK(source_length < sizeof(source));
+    CHECK(litryn_source_copy(f.source, litryn_source_revision(f.source), 0, source_length,
+                             source) == LITRYN_OK);
+    litryn_document_destroy(document.result);
+    destroy(&f);
+    test_allocator_state state = {0};
+    litryn_vector output;
+    const unsigned char zeros[256] = {0};
+    const litryn_native_html_parts parts = {.packet = zeros,
+                                            .packet_length = sizeof(zeros),
+                                            .resource_namespace = 1,
+                                            .measure = 1,
+                                            .page_extent = 1};
+    const size_t before = state.attempts;
+    CHECK(litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
+                                       source_length, &parts, 1000000, &output) == LITRYN_OK);
+    const size_t native_sites = state.attempts - before;
+    /* The packet as base64 of its bytes: 256 zero bytes are 342 'A' and "==". */
+    char zero_text[345];
+    memset(zero_text, 'A', 342);
+    memcpy(zero_text + 342, "==", 3);
+    char expected_packet[420];
+    const int written = snprintf(
+        expected_packet, sizeof(expected_packet),
+        "\"packetEncoding\":\"base64-v1\",\"packetLength\":256,\"packet\":\"%s\"", zero_text);
+    CHECK(written > 0 && (size_t)written < sizeof(expected_packet));
+    const size_t expected_length = (size_t)written;
+    bool found = false;
+    for (size_t i = 0; i + expected_length <= output.length; ++i)
+        found |= !memcmp((const unsigned char *)output.data + i, expected_packet, expected_length);
+    CHECK(found);
+    const size_t retained = state.live_count;
+    for (size_t i = 1; i <= native_sites; ++i)
+    {
+        state.fail_on_attempt = state.attempts + i;
+        litryn_vector sentinel = output;
+        CHECK(litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
+                                           source_length, &parts, 1000000,
+                                           &sentinel) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(sentinel.data == output.data && sentinel.length == output.length &&
+              state.live_count == retained && !state.metadata_error);
+        state.fail_on_attempt = 0;
+    }
+    for (size_t cap = output.length - 1; cap <= output.length + 1; ++cap)
+    {
+        litryn_vector trial = output;
+        const litryn_result status = litryn_evaluated_native_html(
+            test_allocator_make(&state), preview.view, source, source_length, &parts, cap, &trial);
+        CHECK(status == (cap < output.length ? LITRYN_ERROR_LIMIT : LITRYN_OK));
+        if (cap < output.length)
+            CHECK(trial.data == output.data);
+        else
+        {
+            CHECK(trial.length == output.length && !memcmp(trial.data, output.data, output.length));
+            litryn_vector_destroy(&trial);
+        }
+    }
+    litryn_native_html_parts section_parts = parts;
+    section_parts.sections = true;
+    litryn_vector sections;
+    const size_t section_before = state.attempts;
+    CHECK(litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
+                                       source_length, &section_parts, 1000000,
+                                       &sections) == LITRYN_OK);
+    const size_t section_sites = state.attempts - section_before;
+    CHECK(sections.length > 48 && !memcmp(sections.data, "LITRYNU2", 8));
+    size_t section_lengths[5] = {0};
+    for (size_t i = 0; i < 5; ++i)
+    {
+        for (size_t j = 0; j < 8; ++j)
+        {
+            section_lengths[i] =
+                section_lengths[i] * 256 + ((const unsigned char *)sections.data)[8 + i * 8 + j];
+        }
+    }
+    CHECK(section_lengths[0] + section_lengths[1] + section_lengths[2] + section_lengths[4] ==
+          sections.length - 48);
+    CHECK(section_lengths[3] == output.length);
+    /* Independent complete-output substring oracle. Neither section writer nor
+     * host reconstruction supplies the expected body/snapshot bytes. */
+    const unsigned char *full = output.data;
+    size_t body_at = SIZE_MAX;
+    size_t snapshot_at = SIZE_MAX;
+    const char marker[] = "<script type=\"application/json\" id=\"snapshot\">";
+    for (size_t i = 0; i + sizeof(marker) - 1 <= output.length; ++i)
+    {
+        if (body_at == SIZE_MAX && !memcmp(full + i, "<header>", 8))
+        {
+            body_at = i;
+        }
+        if (!memcmp(full + i, marker, sizeof(marker) - 1))
+        {
+            snapshot_at = i + sizeof(marker) - 1;
+            break;
+        }
+    }
+    CHECK(body_at != SIZE_MAX && snapshot_at != SIZE_MAX);
+    CHECK(snapshot_at - sizeof(marker) + 1 - body_at == section_lengths[0]);
+    CHECK(!memcmp(full + body_at, (const unsigned char *)sections.data + 48, section_lengths[0]));
+    const unsigned char *json = (const unsigned char *)sections.data + 48 + section_lengths[0];
+    size_t packet_at = SIZE_MAX;
+    for (size_t i = 0; i + 13 <= section_lengths[1]; ++i)
+    {
+        if (!memcmp(json + i, "\"packet\":null", 13))
+        {
+            packet_at = i + 9;
+            break;
+        }
+    }
+    CHECK(packet_at != SIZE_MAX);
+    CHECK(!memcmp(full + snapshot_at, json, packet_at));
+    CHECK(full[snapshot_at + packet_at] == '"' &&
+          !memcmp(full + snapshot_at + packet_at + 1, zero_text, 344) &&
+          full[snapshot_at + packet_at + 345] == '"');
+    CHECK(!memcmp(full + snapshot_at + packet_at + 346, json + packet_at + 4,
+                  section_lengths[1] - packet_at - 4));
+    /* Sections carry the packet's bytes themselves. */
+    CHECK(section_lengths[2] == 256 && !memcmp(json + section_lengths[1], zeros, 256));
+    for (size_t i = 1; i <= section_sites; ++i)
+    {
+        test_allocator_state failure = {.fail_on_attempt = i};
+        litryn_vector trial = output;
+        CHECK(litryn_evaluated_native_html(test_allocator_make(&failure), preview.view, source,
+                                           source_length, &section_parts, 1000000,
+                                           &trial) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(trial.data == output.data && !failure.live_count && !failure.metadata_error);
+    }
+    for (size_t cap = output.length + 39; cap <= output.length + 41; ++cap)
+    {
+        litryn_vector trial = output;
+        const litryn_result status =
+            litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
+                                         source_length, &section_parts, cap, &trial);
+        CHECK(status == (cap < output.length + 48 ? LITRYN_ERROR_LIMIT : LITRYN_OK));
+        if (status == LITRYN_OK)
+        {
+            CHECK(trial.length == sections.length &&
+                  !memcmp(trial.data, sections.data, sections.length));
+            litryn_vector_destroy(&trial);
+        }
+        else
+        {
+            CHECK(trial.data == output.data);
+        }
+    }
+    litryn_vector_destroy(&sections);
+    /* No fixed packet ceiling (DEVELOPMENT "No artificial limits"): only the caller's own output
+     * allowance refuses. */
+    static unsigned char filled[1000001];
+    memset(filled, 0xab, sizeof(filled));
+    litryn_native_html_parts oversized = parts;
+    oversized.packet = filled;
+    oversized.packet_length = sizeof(filled);
+    oversized.packet_ends = NULL;
+    oversized.packet_end_count = 0;
+    litryn_vector sentinel = output;
+    CHECK(litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
+                                       source_length, &oversized, 1000000,
+                                       &sentinel) == LITRYN_ERROR_LIMIT);
+    CHECK(sentinel.data == output.data && state.live_count == retained);
+    const size_t output_length = output.length;
+    litryn_vector_destroy(&output);
+    litryn_evaluated_destroy(preview.view);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    printf("PASS evaluated HTML: inert transport, detached serialization, %zu allocation retries, "
+           "exact %zu-byte output boundary\n",
+           native_sites, output_length);
+    return true;
+}
+
+int main(void)
+{
+    return html_publication() ? 0 : 1;
+}

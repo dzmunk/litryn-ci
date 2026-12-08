@@ -1,0 +1,1816 @@
+# Paragraph optimization
+
+`litryn::paragraph_optimizer` is an optional private C17 service above hyphenation
+and tracking. `LITRYN_BUILD_PARAGRAPH_OPTIMIZER` defaults OFF and requires both
+HYPHENATION and TRACKING (which requires FONT_EXPANSION and JUSTIFICATION). Generic use needs no font files, HarfBuzz, dictionary
+pack or new Unicode engine.
+
+The request supplies a positive default Q31.32-inch measure, immutable linebreak and
+hyphenation results from the same chain, the existing font/shaper/discretionary/
+spacing callbacks, and explicit nonnegative scoring parameters. The result owns
+selected line/score records and ordinary `litryn_line_compose_result` and
+`litryn_justification_result` children, plus an ordinary `litryn_font_expansion_result`
+when either expansion or tracking is enabled, and an ordinary `litryn_tracking_result`
+when tracking is enabled. Tracking is destroyed before expansion, then justification.
+With tracking alone the expansion child has NULL policy and identity geometry; with
+neither policy there is no expansion/tracking child or corresponding search index. It borrows hyphenation and linebreak through
+its lifetime. Source/CST may already have been destroyed. Destroying the optimizer
+also destroys its children; their ordinary getters remain the downstream API.
+
+An optional immutable `line_measures` prefix supplies positive measures by physical
+line ordinal across the complete result, including forced/display-only continuation
+lines. Beyond that prefix the default measure applies. Zero count preserves uniform
+search. These are search inputs, not clipping widths applied after composition.
+Variable-measure search retains distinct cumulative line counts at otherwise equal
+states: they can face different future measures. It searches across mandatory
+boundaries while forbidding edges that cross them, resetting adjacency/prefix state
+there but retaining alternatives with different line counts. Uniform search keeps
+its independent mandatory-segment traversal. The interactive path uses exact
+traversal for a width prefix; it does not apply uniform-width index bounds. This
+service does not choose frame membership or derive measures from line heights.
+
+An optional `flow` request instead supplies finite positive-width/height regions,
+a deterministic vertical-measure callback over each actually composed line, and
+optional per-paragraph before/after spacing. It is mutually exclusive with a width
+prefix. The exact search state retains both region and used
+height, as well as line count and the existing fitness/prefix state. A candidate is
+recomposed at each attempted region's real width before its height can establish
+fit. Forced/display-only continuations consume their own region width and height.
+All ordinary typography policies still run; see
+[certified vertical metrics](#certified-vertical-metrics) for the interactive route that
+composes no line per edge.
+
+The first paragraph starts at the first region. Exact non-collapsing spacing consumes
+capacity across regions; later paragraphs begin at the preceding selected flow end.
+After the finite thread ends, the result retains a virtual overset suffix at the
+last region's width, or the explicit default for an empty thread. It never discards
+source or pretends an overflowing line was painted. The objective remains
+paragraph-local, not a global minimization of story overset. Final ordinary replay
+checks vertical metrics against selected facts. These are private composition
+primitives; the editor uses this route for every story placed in frames.
+
+Private finite-flow keep inputs may supply minimum physical line counts before
+and after a paragraph split (0/1 unrestricted, maximum 8) and a keep-with-next chain.
+The composer first uses its ordinary selected policy at the current start floor.
+If the complete chain violates a painted finite-region constraint, the whole chain
+advances monotonically and recomposes at the real new widths. A starting explicit
+frame/page transition also restricts subsequent trial starts to matching boundaries.
+Whole paragraphs inside one region are exempt; virtual overset is never painted.
+This bounded policy does not redistribute an already selected line plan or promise
+a global optimum over alternate paragraph placements. A constrained group that
+cannot fit may become overset rather than weakening its declared constraints.
+
+A table's rows (`litryn_paragraph_flow.cells`, LANGUAGE §8) are keep groups of their own and
+move as chains do; a row that opens its group and whose lines all went on past its region is placed
+again from a floor at the region they reached, so every row's move is a floor. With header and
+footer rows (`row_roles`) a body row continuing the table in another region starts below the
+header rows' extent, and once the table has broken its body rows end the footer rows' extent above
+their regions' ends: that extent is learnt when the table closes, and the table's keep group is
+then placed again holding it back (`table_redo`, at most once more for a given extent). Repeated
+rows that leave such a region no room, or header rows taller than a region at whose top they
+stand, end the search with `LITRYN_PARAGRAPH_OPTIMIZER_TABLE_ROWS` at the table's first row.
+
+Rejected value plans and staged reuse entries are rolled back, while work counters
+remain. Warm runs still reject the same earlier proposals; reuse accelerates matching
+final paragraphs. Floors and actual incoming
+flow are exact dependencies. The final result reports resolved floors for checked
+placement. Native placement independently checks physical split minima and keep-chain boundaries
+after replaying the resolved floors against real frame geometry. The native publisher supplies source-owned paragraph keeps through this interface;
+the declaration controls and admission are documented in [PUBLISHING](PUBLISHING.md#paragraph-flow).
+
+Greedy lineflow, composition and justification remain independently callable
+library services with their existing selection/distribution behavior. They are not
+a source policy: there is no `line-breaking` field, and every authored
+paragraph-wide composition uses this optimizer (see
+[TEXT_COMPOSITION](TEXT_COMPOSITION.md#settings-and-defaults)).
+
+
+## Equal-measure inline reuse during finite flow
+
+The interactive finite-flow search retains its full ordered state traversal. For
+one predecessor/destination pair, a single-line exact inline result can serve
+another predecessor with equal reconstruction prefix and actual measure, even
+when the physical cursor or preceding line count differs. Vertical policy runs
+again at the actual cursor. The pair keeps its result at each of the last four
+measures it was asked at, each holding a reference to its prefix, so beside a wrap,
+where a pair's states stand at a few alternating measures, a line is composed once
+a measure rather than once a state; another measure reevaluates the line, and the
+pair's results go when the search moves to the next pair or a different prefix.
+Two-line display-only continuations retain exact evaluation. The borrowed inline
+view never survives the evaluator's next invocation; no page authority is reused.
+
+The cold reference route materializes independently: the complete traversal keeps
+no result past the state it was composed for. Bounded differential cases
+compare complete breaks, geometry, flow and scores.
+
+## Certified vertical metrics
+
+An optional `flow.vertical_intrinsic` certifies a line's exact vertical extents without
+a composition: the floor of the paragraph (fragment NULL, also an empty line's extents)
+and each fragment's value. Certifying promises the ordinary callback returns their
+componentwise maximum for every line of that paragraph at every measure. The values are
+exact rather than bounds, because they decide which region a line fits.
+
+Interactive search over unequal measures then uses the indexed edge facts at each
+attempted region's measure and composes no line per pair. A paragraph whose runs resolve
+to one value answers in constant time; a mixed paragraph answers from a range-maximum
+table over its runs' certificates, built when the paragraph first searches (about
+n log2 n values for n runs), in two reads, so a line's run count costs nothing beyond its
+edge. Withheld certificates and two-line terminals compose
+exactly, counted in `vertical_exact_edges`. Final replay still compares every selected
+line with the ordinary callback; a false certificate refuses the whole build atomically.
+The native adapter mirrors line geometry: strut and scaled font metrics per fragment,
+all zero for a hanging marker.
+
+An inline object's run (LANGUAGE §5, maths' pieces and gaps among them) has no font's
+extents: the request says so (`object`) and carries its box's (`object_extents`: its
+height above the baseline and maths' depth below it, as composition rounds them into
+`object_ascent` and `object_descent`); the native adapter certifies them as given, zero
+for a hanging marker, as line geometry measures an object's fragment. A length
+composition would refuse is left uncertified, so such a line is composed and refused there.
+
+In a story of unequal measures, with a wrap or without one, a paragraph's search first runs
+in its window (the places where a line has its region's measure and meets no wrap), its states merged there, and proves the result
+holds or searches again in full, bounded by the window's best path. A relaxed search, every
+state merged, runs first and bounds the window's search too: a state worse in overflow, or
+equal in it and worse in score, than that real path is on no better path, since both only
+grow along a path. Lines of many heights (inline objects) otherwise keep a state for each
+place they reach, however many short lines got it there: a paragraph holding a formula of a
+dozen terms beside a 1.2in square kept 22,669 states in its window, 285,446 edges in all;
+bounded, 271 states and 7,686 edges, the same lines as the complete search.
+
+Without a wrap the window is every place of the cursor's region's measure, up to the first
+region of another. A paragraph longer than its window (one crossing the measure change) runs the
+relaxed search, the windowed search and the search in full. Measured (2 December 2026, Tinos 10pt,
+justified, hyphenated, a 4in and a 3in frame side by side): a 250-word paragraph composes in 0.2 s,
+a 750-word one in a 29in frame in 1.0 s, 2000 words in twenty paragraphs in 0.8 s, and a
+2000-word paragraph crossing from a 2in frame into one of the other measure in about 2 s
+(`tests/unequal_capacity.mjs`).
+
+From the region where every later measure, including the virtual suffix's, is equal, a
+state's future no longer depends on its line count or cursor, because the objective is
+paragraph-local. Those states merge by fitness, discretionary bit and RIGHT patch.
+Before that region placement states remain, since lines can reach a different measure; the
+window of lines bounds how many ("Window of lines").
+
+## Authored line-oriented selection
+
+The private `line_oriented` request chooses a separate deterministic composition
+policy. From the current selected prefix it evaluates every legal next candidate
+up to the next mandatory boundary using the same actual shaping, hyphenation,
+spacing, expansion, tracking, optical fitting and native-height flow operations.
+It commits the least-overflow/score candidate under the selected objective, then
+continues from that fixed prefix without revisiting previous lines. Existing
+secondary ties apply; exact ties retain the earlier candidate in source order, except in
+ragged text, where they take the later, fuller line ("Ragged lines").
+A terminal display-only continuation belongs to its indivisible candidate pair.
+Forced boundaries reset adjacency and transform-prefix state, not flow position.
+
+This policy does not search a future suffix. A refused suffix remains an explicit
+no-feasible-sequence result; it does not silently retry paragraph-wide search.
+Work/allocator failures preserve the ordinary atomic-output contract. In a flow each
+candidate line is measured as the paragraph search measures one (`flow_measure`): from the
+index's facts at its place's measure, placed by certified vertical metrics, where both are
+certified, and composed exactly otherwise; a flow holding such a paragraph builds the index's
+vertical certificates even where its measures are uniform. A chosen line keeps its facts'
+records, which final replay checks as it checks the paragraph search's. Outside a flow every
+candidate is composed. The policy has a distinct selected-plan reuse identity. Composing every
+candidate exactly, a 660-paragraph report of 72 candidates and 7 lines a paragraph spent its
+67,418 materializations by its 16,920th candidate, a quarter of the way through its first
+pass; through the index it takes none, and 190,000 edges a pass.
+Finite flow may instead provide one explicit composer choice per input paragraph.
+The vector is immutable and borrowed only during composition; missing or mismatched
+inventories refuse before search. Each paragraph selects its algorithm without
+changing the next paragraph's policy. Exact reuse includes that effective choice
+and the actual incoming region/cursor. The caller's story choice remains the default
+when no vector is supplied.
+
+The independent finite fixture oracle enumerates complete ordinary plans and
+compares their first different next-line decision rather than total paragraph
+score. Those fixtures have feasible suffixes for admitted prefixes; they do not
+claim that local and paragraph-wide policies produce the same result.
+
+## Logical-start composition
+
+The private `start_aligned` request uses the fit-first objective with no spacing,
+expansion or tracking callbacks. Suppression and optical fitting still run; only
+the logical starting edge enlarges the fitted measure (left for LTR, right for RTL).
+No line stretches or shrinks. Overflow is ranked before demerits, as in justified
+fit-first composition. A soft line's nonnegative shortfall uses its fitted measure
+as the badness denominator; forced and paragraph-final underfull lines receive no
+shortfall penalty. Overfull lines retain overflow and capped badness. The existing
+line, discretionary and fitness penalties still apply. Every alignment but the
+justified ones composes this way (start, end and centre alike: `!policy.justify`).
+Both paragraph-wide and line-oriented selection use this rule. Final replay and
+selected-plan reuse include the alignment, actual frame measures and all ordinary
+resource/style inputs. The complete-path oracle scores shortfall independently;
+real-font and logical-start optical fixtures check unchanged final advances.
+
+### Ragged lines
+
+A ragged soft line with shortfall S (0 < S <= M, its fitted measure M) costs
+`(line_penalty + b)²` with `b = 100 (S/M)³` not floored to a whole badness: the
+score keeps whole demerits and 65536ths of one beyond them (`parts`, carried into the
+whole; `litryn_paragraph_ragged_demerits`). `q = ceil(65536 S / M)`, `b` in 65536ths
+is `ceil(100 q³ / 2^32)`, and `(p + b)² = p² + 2pb + b²` with `b²` rounded up to a
+65536th: every step rounds up, so any shortfall costs more than none and a larger
+one never less. A floored integer badness is 0 below about a fifth of the measure,
+so the fuller and the shorter break tied there and the earlier won: a line was left
+a fifth short with the next word fitting, under either composer. Every other line,
+and so every justified paragraph, scores as before with zero parts, so justified
+output is unchanged. The record keeps the floored integer `badness` and its fitness
+class; `line_demerit_parts`, `cumulative_demerit_parts` and the paragraph's
+`demerit_parts` carry the fraction. States compare parts after whole demerits; the
+search's bounds compare both (`bound_parts`), and the window's line count takes a
+nonzero fraction as one more demerit.
+
+The weighting is the justified formula's own, kept to a 65536th, for one scoring
+model at every alignment. Its cube over the measure makes the paragraph composer an
+even-rag composer, as InDesign's paragraph composer is with ragged text: it fills a
+line with the words that fit unless a fuller line costs a worse rag below it (a
+line short by a fifth and one by a tenth cost less than a full one beside one short
+by a third), or more lines. A hyphen weighs what `auto-hyphen-penalty` says, squared, as at
+every alignment (its default is chosen below, "Hyphen frequency"). The line composer fills
+each line with the words that fit, hyphenating where the line it gains outweighs the penalty.
+
+Ties go to the fuller line. In the line composer the candidates share their start,
+so the later end wins. In the paragraph search, states at one break that tie in
+every rank (overflow, demerits and parts, hyphen counts, lines, placement) prefer
+the later start of their last line, the lines before it having set more of the
+text, and then the earlier predecessor state. The exhaustive oracle checks both: the
+line composer's first different decision, and among a paragraph's equal best plans
+the latest start of the last line. `ragged_lines_fill` (`tests/composition_pipeline_checks.h`)
+reads composed widths over 49 frame widths at start, end and centre, hyphenated and
+in a right-to-left paragraph: the line composer leaves no line short where the next
+word fits, and the paragraph composer's layout never costs more, in floating point
+from its widths, than the line composer's, which is why it may leave such a line
+(each counted).
+
+### Hyphen frequency
+
+`auto-hyphen-penalty` defaults to 5 in ragged text and 50 in justified text. A line ending in a
+hyphen after another adds four times the penalty squared, a hyphenated second-last line twice it,
+and justified text is first composed without automatic hyphens ([tolerance
+passes](#tolerance-passes)); there are no fitness demerits. All follow from the one penalty, so
+an author who writes it moves them together.
+
+**Ragged text.** Measured on six paragraphs of English prose and three of Danish, in Tinos and
+Source Serif 4 at 10pt, 2.2in to 5in, under both composers (lines ending in a hyphen, lines left
+more than a fifth short, mean shortfall): at penalty 0 ragged text took a hyphen at about one
+line in six to eight (English Tinos at 2.2in, 16 of 78; at 4in, 10 of 43), mostly where the rag
+gained little; from 20 up it takes none, exactly as `hyphenate: false` (byte for byte), leaving
+up to three lines a fifth short at 2.2in. Between 4 and 6 every case sits on one plateau: English
+Tinos at 2.2in takes 2 hyphens (8.0% mean shortfall, none past a fifth, against 10.1% and three
+without hyphens), Source Serif 1, Danish 2; at 3in 1 to 4; at 4in and 5in 0 or 1. The threshold
+follows `p² ≈ 2000 (S/M)³` for a line left short by S of its measure M: 5 hyphenates where that
+saves a line about 23% short (3 about 17%, 8 about 32%), which is the evenness a ragged column
+keeps without a hyphenation zone. The line composer, which sees no line below, reads the same
+weights. TeX's 50 would turn hyphenation off in ragged text, whose shortfall is measured against
+the whole measure: in the same corpus (paragraph composer, 698 lines) it leaves 33 lines a fifth
+short against 5. The consecutive and final costs at 5 (100 and 50) take consecutive hyphens from
+7 to 1 and hyphens from 55 to 47 for one more line a fifth short (6 of 701) and 0.2 points of
+mean shortfall; TeX's absolute 10,000 and 5,000 take them to 0 and 44 for 8 lines a fifth short.
+
+**Justified text** is where the penalty, the unhyphenated pass and the hyphen costs act together
+with [glyph scaling's fit](#expansion-aware-fit-and-replay). In the same corpus at 12pt, justified
+with protrusion and glyph scaling 98% to 102% (paragraph composer, about 670 lines; mean distance
+of word spacing from its desired value, lines within 5% of it, lines at a range limit, and the
+mean difference between adjacent lines' spacing):
+
+| Composer | Hyphens | Consecutive | Mean | Within 5% | At a limit | Adjacent |
+| --- | --- | --- | --- | --- | --- | --- |
+| Glyph scaling shared after word spacing, penalty 5 | 263 | 92 | 26.1% | 68 | 228 | 30.6% |
+| Glyph scaling first | 255 | 84 | 11.6% | 383 | 55 | 15.7% |
+| and an unhyphenated first pass | 221 | 77 | 12.6% | 358 | 57 | 16.9% |
+| and consecutive, final and fitness demerits 10,000, 5,000, 10,000 | 202 | 55 | 13.3% | 340 | 60 | 17.6% |
+| and penalty 50 | 195 | 54 | 13.6% | 333 | 61 | 18.1% |
+| and no fitness demerits | 189 | 51 | 13.6% | 334 | 60 | 18.6% |
+| and hyphens and dashes protruding (the defaults) | 195 | 53 | 13.8% | 327 | 58 | 18.8% |
+
+Fitness demerits barely lower the contrast between adjacent lines' spacing (18.1% against 18.6%)
+and cost the [showcase](#expansion-aware-fit-and-replay) a third hyphen, `vis-`, which
+TeX does not take; so they are zero. Each later row trades a little spacing for fewer hyphens, as
+TeX's defaults do: against glyph scaling first alone, a quarter fewer hyphens and a third fewer
+consecutive ones for 2.2 points of mean spacing. Where the ranges allow, the unhyphenated pass
+gives up even spacing for no hyphens at all, as TeX's `\pretolerance` does: the editor's
+measured prose (300 three-line paragraphs, Tinos 12pt, glyph scaling 99% to 101%) goes from 600
+hyphens, 300 of them consecutive, at a mean 3.4% from the desired spacing (690 of 900 lines within
+5%, none past 25%) to 100 hyphens, none consecutive, at 10.0% (390 within 5%, 100 past 25%, the
+widest at 129% of a 133% maximum), and composes in 7% less CPU time. The line composer
+(one pass, no unhyphenated pass) goes from 276 hyphens and 100 consecutive to 231 and 65. Without
+glyph scaling, justified text barely depends on any of these: fit-first ranks overflow first and a
+line stretched past its range saturates (10,000 and more, 10⁸ demerits), so with word spacing
+alone hyphens are what keep lines within range (268 hyphens and 95 consecutive before, 266 and 92
+after, in 688 lines), and justified frequency follows the ranges and `hyphenate-limit` (any by
+default: Danish Tinos at 2.2in ends six lines running in a hyphen, and with a limit of 3 takes 8
+hyphens instead of 12). An authored `\-` costs the same as an automatic break (as in TeX).
+
+### Justified last lines
+
+Under `align: full-justify` a paragraph's last line and each line before a `\newline` are
+justified (`justify_last` on the request, per paragraph `paragraph_justify_last`). The search
+scores such a nonempty line as a soft line: it takes word spacing, glyph scaling and letter
+spacing within their ranges, its badness and fitness are a soft line's, and its overflow
+subtracts its shrink capacities. So the breaks are chosen with the last line in view: a
+paragraph whose ragged last line would be short may take other breaks so that it fills (the
+Hyphenation rules example's winter note). A last line the ranges cannot fill (a short final word,
+a short paragraph) is set at the ranges' max at the start; it costs 10,000, one saturated line,
+however short it stops, so the shortness stays on the last line instead of moving to an earlier
+line, where the saturated band would cost more. The justification, glyph scaling and letter
+spacing services read the same flag (`litryn_justification_request.justify_last`, the value 4 in
+`litryn_justification_flags`), and plan reuse compares it.
+
+The interactive route reads a justified last line from the index as it reads a soft line: its
+word spacing's capacities, and glyph scaling's, letter spacing's and optical justification's
+where they apply. Width and flow retirement hold unchanged: a justified last line's overflow
+subtracts its capacities as a soft line's does, so the exchange's parts and the widening a
+longer line brings are a soft destination's. The exhaustive oracle builds the justification
+with the same flag and scores the last line independently; `justified_last_lines`
+(`tests/test_paragraph_optimizer.c`) compares it, the complete traversal and the retirement
+oracle with the search at 21 measures under both objectives, and requires that some measures
+take other breaks than with a ragged last line and that a last line the ranges can fill is set
+exactly to the measure. The retirement-oracle corpus has a `full-justify` pass
+(`tests/paragraph_optimizer_capacity_cases.h`): 216 seeded cases on one measure and on unequal
+ones, with each adjustment resource, select the complete search's lines, the exhaustive
+oracle's where small enough, and every exchange the oracle composes holds; the composition
+profiles check (`tests/composition_pipeline_checks.h`) composes real Tinos under `full-justify`
+with glyph scaling, letter spacing and optical margins, exact, interactive and through text
+layout alike, every last line justified.
+
+## Owned selected-plan reuse
+
+An explicit `request.reuse` optionally retains value-only selected paragraph plans.
+Generic NULL callers and exact/reference search are unchanged. The store is not an
+optimizer result: it owns key bytes, selected scalar records, expansion/tracking
+line facts and logical admission costs. It retains no linebreak, shaping, itemization,
+source, font token, prefix, prepared patch, composition or geometry pointer. The
+cache allocator outlives the store; staged and retained vectors use that allocator.
+
+This is only valid when the caller certifies deterministic callbacks across builds
+with complete `reuse_identity` bytes. Mutable/effectful callbacks leave reuse NULL.
+The native product adapter uses pinned immutable fonts/backend/resources and the
+versioned pure prose policy. Current evaluation, itemization, shaping, linebreak,
+Liang discovery and intrinsic indexing run before lookup. Provider/shaper failures
+in those stages still propagate. No Lua result or source evaluation is memoized.
+
+The exact key records the callback-environment bytes, default measure, variable-width
+mode and remaining width suffix at this paragraph, selection/scoring,
+paragraph text/kind/base direction, item kinds/suppression and contribution ranges
+with resolved styles (family, language, size, weight, style, decoration), the composition, and
+the automatic word/boundary candidates. The fonts' identity is in the environment bytes. Shaping,
+bidi and script analysis, glyphs, clusters and legal opportunities are not keyed: they follow
+from the paragraph's text and styles, the fonts and the policy (a paragraph is its runs' whole
+shaping context), and the candidates record what discovery produced. Keying them as well cost
+about 52 bytes per glyph.
+Integer fields are appended separately, in a fixed order, as self-delimiting unsigned
+LEB128 values, so equal key bytes mean equal values; C padding and pool offsets are
+not keys.
+`tests/editor_reuse_oracle.mjs` (`litryn.editor_reuse_oracle`) is the oracle for any change to
+the key: the same open and edits with plan reuse off and on must give byte-identical body and
+packet sections, and one edit replaces a letter without moving any break, which only a key that
+holds the paragraph's text tells apart.
+Positions and array references are paragraph/run relative. Hash equality only
+selects a comparison: complete key bytes must also match. No paragraph ordinal,
+source handle, source offset, occurrence permission or publication is cached as
+identity. Those values are deliberately reacquired by ordinary current-owner replay.
+
+In uniform flow (every region and the virtual suffix one measure, the interactive fast
+index, a paragraph composed paragraph-wide), the uniform search selects breaks without the
+cursor, so the key names the one measure, the paragraph's transition, start floor, spacing
+and environment words, but not the incoming cursor or the regions' heights. Each entry also
+keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the region
+count and the remaining regions' widths, heights and starts. Equal ones restore the
+outgoing cursor and every line's placement as before. A paragraph whose kept placement stayed
+inside its start region, with no break before it, no start floor that moves it, both starts
+region tops or neither (a top drops the before-space), and its whole extent (spacing included)
+ending strictly inside a region of the same width and height from the current cursor too, is
+restored moved: each line by the difference of the two starts, the
+outgoing cursor likewise (`shifts` in `paragraph_reuse.c`). Every placement decision compares a
+used height with its region's (spacing cut at a region's end, a full region skipped, a line
+that does not fit), so from both starts each decision is to stay, and the breaks' vertical metrics do not
+depend on the cursor. Otherwise the stored breaks become the forced path (candidate indices and
+selected lines) that the exact flow placement reproduces exactly as after the uniform search,
+which is skipped; the existing check that the placed plan equals the
+forced plan holds by construction. So a paragraph that gains a line leaves every later
+paragraph's plan reusable: moved, and placed again only where a region boundary falls inside it
+(at 50 pages 37 of 218 later paragraphs, composition on such an edit 18-21 to 7-15 ms; the
+opening's final pass places 132 fewer).
+Elsewhere finite-flow keys include the incoming region/used-height cursor, region count and
+exact remaining widths/heights (including the virtual suffix's width), paragraph spacing,
+and optional exact per-paragraph environment words, and a changed earlier paragraph
+invalidates successors until both their inputs and incoming flow state converge exactly.
+The native frame producer supplies resolved strut above/below values; the global
+identity still certifies font/metric and policy behavior.
+The callback receives the current composition on ordinary replay, which verifies
+selected vertical facts. No owner pointer or page editing permission is retained.
+
+Within that pure contract the exact same ordered candidate graph, legal transforms,
+metrics, capacities, objective and deterministic ties have the same selected path.
+All mandatory segments are retained in that path. An unchanged input's previously
+successful losing candidates cannot acquire new operational policy failures under
+this contract; arbitrary callbacks cannot claim it merely by returning equal text.
+A stored line's `source_index` is a paragraph-candidate ordinal, translated to the
+current native opportunity/candidate on lookup. Selected logical boundaries and
+word positions are restored against the current paragraph. No old source range or
+page coordinate enters that conversion.
+
+Ordinary plan composition reconstructs LEFT/RIGHT from current owners and runs the
+normal spacing, expansion, tracking and fitting callbacks. Selected natural/effective/
+final advances, suppression, capacities, residuals, allowances, origins and overflow
+are checked by the existing optimizer replay. Cached lines do not masquerade as
+fresh intrinsic certificates. Geometry, pagination, mapping capture and every native
+edit target/stop are rebuilt, including later pages moved by an earlier edit. Width
+changes miss. Uniform pagination can reuse inline plans after height changes;
+finite-flow search also keys height and incoming vertical state because these can
+change the available line widths and selected breaks.
+Font-owner replacement drops the session store; policy/capacity/language/style/face
+changes are exact-key misses. New/Open destroys the live session and its store.
+A source error publishes no geometry; recovery still evaluates current input before
+any lookup. Supplier changes never reuse permission, even when inline values match.
+
+A live session keeps one store per story and per pass. Continuing-flow sizing
+composes against the capacity graph and the final pass against the resolved graph.
+A paragraph that is not position-free keys its region inventory, which differs
+between the two, so one shared store would let each pass replace the other's
+generation. The two stores are partners (`litryn_paragraph_reuse_partner`): a miss
+in a pass's own last generation probes the other's, read-only, and saves only to its
+own. A position-free paragraph's key has no region inventory, so the opening's final
+pass replays every plan the sizing pass searched instead of searching the document a
+second time. A plan found in the partner keeps its identity (the two stores have
+disjoint identity ranges). The search counters a sized composition reports (optimizer states,
+edges, certified and exact edges, and the fitting and prepared-boundary details the Typography
+usage shows) add the sizing passes' work to the final pass's, so an opening reports the search
+its replayed plans came from rather than a replay that searched nothing; a paragraph that is not
+position-free is searched in both passes and counted in each (`opening_reports_its_search`). An
+edit that composes once at the last page counts reports its own search. Both stores of a story share its lifecycle (story
+removal, font-owner replacement, reuse off, New/Open). `tests/editor_flow_plan_reuse.mjs`
+requires all 86 of the 14-page report's paragraphs to hit on the opening's final pass,
+85 after a one-letter edit, an added line or their Undo, and packet, SVG, layout facts and search
+admission equal to reuse off.
+
+A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
+index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other
+paragraphs keep the uniform route. Its lane's measure is one wherever it stands (its identity
+holds its lanes, gutter and lane width), so its plan is position-free: found elsewhere, its lines
+are its forced path at that measure and its lanes are placed afresh from the cursor
+(`litryn_optimizer_place_lanes`); kept in place or moved within one region as any other plan. A
+keystroke that adds a line before the split paragraphs of `split-paragraphs.litryn` reuses 8 of
+its 11 plans, against 5 when a split paragraph keyed its cursor.
+
+With footnotes (LANGUAGE §8) the breaks are still the measure's, so a footnoted paragraph in a
+uniform flow is position-free: its key holds its content and measure, a body's the notes' measure,
+and its placement key adds what places its notes, the area and carry it starts with, the carried
+lines' heights, and its own notes' mark offsets and line heights. A plan placed elsewhere replays
+there through the exact placement, notes and all; one is kept in place only when that whole
+placement is equal, and never shifted. Under span bands a band closes at the notes placed in its
+columns, which the cursor does not hold, so a footnoted paragraph there keys its cursor. The bodies,
+first composed alone, take and give plans through a scratch store whose entries start at their
+first paragraph, each body from the virtual suffix's top, keyed as when they are composed again
+in order: an edit outside the notes composes no body, one inside a note composes that body twice
+(alone and in order). A note added or deleted numbers the later marks again, and their paragraphs
+compose again. `footnote_areas` (optimizer: warm plans, the misses of an edit outside and inside a
+note, every allocation failure through a warm store) and `footnoted_pages_follow_edits` (session)
+hold this to cold.
+
+One previous successful search and one replacement generation are kept. The default store has no
+entry, line or key-byte bound (DEVELOPMENT "No artificial limits"): a fixed bound saturated, and every later paragraph then
+searched again on each keystroke (a 440-page story's 15,800 lines exceeded the former 16,384-entry
+and 32 MiB bounds). A store may still carry explicit bounds
+(`litryn_paragraph_reuse_create_bounded`), and its replacement generation inherits them. Vector capacity and growth overlap
+are charged to the caller allocator inside its existing quota. Key saturation stops
+further key generation; unsupported oversized stores use uncached search. Exact
+comparison has no byte cap of its own (DEVELOPMENT "No artificial limits"). Sealing a store indexes its ready entries by
+key hash (open addressing, at least twice as many slots as entries), and lookup probes that index
+(equal keys are equal inputs, so the order cannot change what is reused): constant expected work
+per paragraph, with no probe ceiling after which later paragraphs would stop reusing.
+There is no historical document or VM per entry and no process-global cache. Search
+failure destroys staging and preserves the prior valid store. Downstream failure
+may retain a valid value-only search result but never interaction authority.
+
+On a hit, collection is still performed. Physical counters retain their meaning;
+separate reuse counters expose hits, misses, probes and key/comparison bytes. The ordinary final replay runs on every hit unless the store retains a composition
+holding the same plan: each store keeps the composition of its last successful search (one per
+story, shared with its partner), with each paragraph's plan identity, and a paragraph whose plan
+identity it holds takes that paragraph's runs, clusters, glyphs, mappings, visual order and bytes
+by reference, as a piece read through the composition's accessors with its indexes and offsets
+moved, and copies its lines and bidi runs with their numbers moved (`litryn_line_compose_reuse`);
+its lines must match the plan's in count, extent, end and measure, or the build refuses. The
+reuse identity's promise that the callbacks are deterministic is what makes the copy the replay's
+result; composing without the store still meets every callback. Allocation failure propagates
+without partial output; no silent greedy fallback.
+
+The product's diagnostic `planReuse` tuple is additive HTML metadata, version 2:
+`[version, hits, misses, keyBytes, comparisonBytes, probes]`. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
+uncached worker pipeline for correctness/performance controls; only `on`/`off` are
+admitted. The editor manifest names `selected-plan-v1` and diagnostics remain bound
+to the activated publication.
+
+## Reshaped patches
+
+A patch is reshaped from a line's boundary to the first boundary its shaping
+marks safe to concatenate (`line_discretionary.c` `side`, `line_reconstruct.c`), and a
+line must hold the whole patch it starts with. HarfBuzz 14.5 marks a glyph unsafe to
+concatenate over every range a lookup examined, a failed match and a zero-valued
+kerning pair included (`PairSet.hh`: "Even a zero-valued pair record is a concat
+hazard"), and marks the range's first glyph as well. Source Serif 4 (the variable
+TrueType in `examples/resources`) kerns by class pairs covering every glyph, the space
+too, so with `kerning: metrics` every boundary was marked: a hyphenated line's next
+part was reshaped to its paragraph's end and its next line had to hold the rest of the
+paragraph, and a LEFT patch reached back to its line's start, so no prepared boundary
+served another line start. Without kerning its `ccmp` contextual lookup still marks
+about two thirds of its glyphs, some boundaries in every few words left clear; Tinos
+marks some boundaries with kerning on.
+
+Kerning is local where every lookup of every `kern` feature (feature variations included)
+is pair positioning with an empty second value format, single positioning, or a contextual
+rule of format 3 (chained or not) whose input is one glyph and whose nested lookups are
+local pair or single positioning applied to that glyph, each lookup skipping at most marks,
+and the face has no `kern`, `kerx`, `morx` or `mort` table (`local_kerning` in
+`typesetting_harfbuzz.c`). Such kerning changes no glyph and moves no lookup's position in
+the buffer past the glyph it adjusts, so the glyph adjustments of the rest of shaping are
+those of the same text shaped without `kern`, and a glyph's kerning depends on its own
+glyph, on the next glyph a pair reads, and, for a contextual rule, on the glyphs within the
+rule's reach (its backtrack, its lookahead plus one where it applies a pair; counted over
+glyphs other than marks where it or its nested lookup skips them). The HarfBuzz adapter
+then reports a boundary unsafe to concatenate where (a) the shaping without `kern` marks it,
+or (b) it lies within the reach of a glyph a contextual rule's input covers, either way in
+buffer order; in a right-to-left run, which HarfBuzz may reverse before positioning, (c) the
+kerned shaping marks it unsafe to break. Splicing at a boundary neither marks is exact: by (a) both sides' glyphs and their other
+adjustments are those of the whole text; a pair across the boundary moves its first glyph
+alone, from the two glyphs, and that glyph is shaped beside the same second glyph (before a
+LEFT patch, in the paragraph's shaping; a RIGHT patch is shaped through the cluster after
+its end, `line_discretionary.c` `side`); and by (b) no contextual rule's context crosses it,
+so each side's contextual kerning reads only glyphs equal to the whole text's. HarfBuzz's
+own mark that a kerned pair is unsafe to break is therefore not needed: it guards a line
+ending between the pair, which reshapes the glyph before the break, not a splice that keeps
+both (in a left-to-right run, where the first glyph is the logically earlier one).
+
+A run's edge is a shaping edge, except where a margin note in its line joins the text either
+side (`litryn_typesetting_run.joins_next`, LANGUAGE "Anchored objects"): there text, note and
+text were shaped as one buffer, the note as U+2060, and a probe reaching the edge reads on across
+the note (`line_reconstruct.c` and `line_discretionary.c`, both sides), the note as U+2060
+again; a probe that would end on the note is shaped through the grapheme after it, the glyph a
+pair across the note meets, and a part it sets beyond its own run is kept only where it equals
+the original shaping. A left side's probe starts no nearer than its run's first concat-safe
+cluster, the run's start included only where the shaper certifies it; before that it reads
+back across the note, and a part before its run that differs from the original shaping is
+refused (`LITRYN_LINE_DISCRETIONARY_SPLICE_UNSUPPORTED`) unless a probe from further back
+agrees. Tinos and Source Serif 4 leave the glyph after a note in their kerned pairs safe to
+concatenate, so their outputs take the run's own start (`kern_across_notes`). Typesetting joins a note only where no line can break at either of
+its edges, so no patch starts or ends at one.
+
+A right-to-left run keeps (c). Its pair would move its logically first glyph too where the
+script runs right to left natively (Hebrew, Arabic: HarfBuzz reverses only a script set
+against its native direction), but no bundled face kerns a right-to-left script: every pair of
+Hebrew letters in Tinos shapes alike with `kern` on and off and carries no mark, and Source
+Serif has no Hebrew. The right-to-left whole-line oracle (`--patch-extents`' Hebrew paragraph
+in Tinos, its word starts marked unsafe to break and to concatenate so its lines reshape, each
+line compared with its text shaped right to left as one buffer, in logical order) therefore
+sees no kerned pair, and dropping the marks would change no bundled output while no oracle
+could check it. Where kerning is not local
+HarfBuzz's marks stand, those unsafe to break included.
+The local route is taken where the `kerning` property leaves `kern` on; a `features` list
+that turns it off as well only repeats the same shaping, and one that turns it on under
+`kerning: none` keeps HarfBuzz's marks. `kerning: optical` shapes with `kern` off, so its runs
+take HarfBuzz's marks of that shaping, those unsafe to break included, and optical kerning
+(`optical_kerning`, left to right only) then marks the second glyph of each pair it moves
+unsafe to break and to concatenate: a pair's move depends on its two glyphs alone, and a
+range's last glyph, which shaping pairs with nothing after it, is unmoved exactly where the
+paragraph's pair across that boundary is (else the boundary is marked).
+Comparing a reshaped window with the original and stopping
+where they first agree is not exact by itself: a rule reading back over a glyph that differs
+can adjust the next one. Tinos and the variable Source Serif kern by pairs alone; the static
+Source Serif 4 faces add one chained rule (one glyph back and ahead of one input glyph,
+skipping marks), and all qualify. The whole-line oracle (`paragraph_optimizer_whole_lines`)
+composes hyphenated paragraphs in the four faces and requires every line's glyphs, clusters,
+advances and offsets to equal its text (the hyphen and the whitespace it consumes included)
+shaped as one buffer, and the lines to equal the complete search's; it also runs the fast
+route with each adjustment resource, each line it takes composed exactly beside it. Its
+reference shapes as the text asks: with a `features` list (`case` and `zero`) it passes the
+list to HarfBuzz, and with `kerning: optical` it shapes with `kern` off and moves each pair
+by the independent slow reference's adjustment (`optical_kerning_oracle.h`), the line's last
+glyph pairing with nothing. A text of parentheses, hyphen-minus and zeros with the list
+(which changes 37 to 41 of its lines in the Source Serif faces; Tinos has neither feature),
+and the seeded paragraph and kerned capitals with optical kerning, equal it in each face, the
+optical pairs marked unsafe at their boundary reshaping where a line splits them. It runs
+as nineteen shards of its 92 units (a face's text at a measure, with one resource), each
+requiring its own witnesses (fast lines from the index, prepared boundaries, reconstructed
+spaces and original prefixes; lines ending in a reconstructed space alone and lines after a
+prefix ending in a space wherever its face has them), and a check that the shards take every
+unit once; `paragraph_optimizer_patch_extents` likewise runs one shard per face or text, the
+capacity corpus (`--capacity`) one per round of its plain corpus, adjustment resource, widened
+patches and its bounds, and the retirement oracle (`--retirement-oracle`) a round of a pass per
+unit, so each shard fits a sanitized Debug run and each unit requires its own witnesses.
+
+### Measurement groups
+
+A line's natural width is the sum of its measurement groups, each rounded once to layout
+units: the glyphs of one original typesetting run on that line, however they were shaped.
+A reshaped patch's run joins the original text beside it, and the patch run beside that,
+where it is ordinary text set as that original run is (the same key, face, level,
+direction, script, units per em and capabilities); a tab, an inline object or a drop cap
+stands alone (`group_assign`, `joinable` in `line_compose_internal.c`; the runs of a group
+share a `measurement_fragment`). So where a patch ends never moves a line: a glyph's
+advances are the same in the patch and in the paragraph's shaping, and the run's slice is
+measured from their sum. `paragraph_optimizer_patch_extents` composes paragraphs in the
+three qualifying faces with patches forced to reach one, two and more boundaries further
+(the paragraph's own shaping marked unsafe to concatenate at chosen boundaries), sets them
+through glyph scaling, line geometry, pagination and glyph positions, and requires every
+glyph to be placed at the same layout unit whatever its patch's reach; the whole-line
+oracle requires each line's width to be its glyphs' advances summed and rounded once.
+
+The flow index measures the original text alone, so a group that a patch joins is
+measured with the patch's glyphs (`litryn_flow_join`: the original run, its design sum
+and the width the patch counts for it; `litryn_flow_measure_joined`): the run's slice is
+the rounded sum of its own and the patch's design advances less the patch's part.
+Greedy selection after a RIGHT patch measures its first slice so, reading the prefix index
+about the start less the patch's design (`fitting`; `line_compose`'s `joined_selection`
+compares every choice with each candidate measured joined).
+The fast route measures the RIGHT prefix's and the LEFT patch's edge groups the same way,
+the LEFT patch's suppressed line-end spaces taken from the group they end
+(`left_head_retained`), and its glyph-scaling opportunities are the groups, a joined one
+asking the policy rather than its run's intrinsic certificate.
+
+Where a patch still reaches far (a face that does not qualify), it is work and memory
+in proportion to its length. `tests/reshaping_memory.mjs` runs single paragraphs of Source
+Serif under a 1 GiB address-space limit.
+
+## Selected plans and exact candidate lines
+
+`line_plan.h` is a private value-only plan: Paragraph, physical logical start,
+visible end, consumed boundary, end reason and exact break source/index. Base
+records refer to the original linebreak array. Automatic records refer to the
+borrowed hyphenation array and retain whole-word range facts. Required terminal
+empty/display-only lines have an explicit continuation record sharing the terminal
+base opportunity. Each record may carry a positive physical measure; zero uses the
+replay request default and negative values refuse. Continuations have their own
+measure. Plans contain no glyph pointers or font tokens.
+
+`litryn_line_compose_build_plan` replays a complete authorized plan into the normal
+composition representation. It verifies logical continuity, exact base indices,
+end reasons, terminal continuation records and mandatory barriers. Automatic
+records are authorized by the optimizer against its supplied hyphenation result;
+they are not fabricated UAX opportunities.
+
+The composition-owned private evaluator uses the same fragment copying, patch
+chaining, Q31.32 measurement and logical per-line bidi machinery as final replay.
+One candidate line may reuse shaping, reconstruct an unsafe edge, or apply a
+caller discretionary transform. No estimated hyphen width or separate glyph model
+exists. Incoming RIGHT patches override original shaping and remain atomic through
+their certified suffix. New LEFT transforms respect that splice floor without
+turning the floor into BOT. Patch-to-patch joins require the existing two-sided
+concat proof. Forced separator bytes stay outside visible display text.
+
+Discretionary policy requests distinguish authored SOFT_HYPHEN (a real nonempty
+trigger range which LEFT must consume) and AUTOMATIC_HYPHENATION (a zero-length
+anchor with validated whole-word context). Automatic transforms can insert a mark,
+change spelling on either side, or emit no mark. The generic service chooses no
+hyphen character and inserts no logical SHY. Its automatic mechanism is private to
+the composition engine; the standalone SHY entry remains tied to a real handoff.
+
+Shared justification analysis accepts a transient composition view. Space
+classification, complete measurement-fragment suffix suppression, capacities and
+rounding are identical to ordinary final justification. A spacing-policy request
+carries linebreak authority, logical Paragraph/line range and a line-local cluster
+index, rather than a persistent composition pointer or provisional global index.
+It also carries the existing complete mapping/run/font/metric facts.
+
+During one operation all callbacks must return equivalent values for equivalent
+requests. Interchangeable font tokens may differ; face identities, glyph values,
+transforms and spacing capacities must not. Candidate scratch views expire at the
+next evaluation. Callback arrays/tokens are copied or consumed synchronously.
+
+## Expansion-aware fit and replay
+
+`expansion_policy` / `expansion_user` enable the same intrinsic geometry policy as
+standalone fixed-line expansion. No policy means no expansion index, records or child
+allocation; the pre-expansion value projection and search counters remain unchanged.
+Only nonempty soft lines have expansion fragments. Final/forced lines retain their
+existing ragged scoring, including shrink-based overfull badness, with zero expansion.
+
+For required adjustment magnitude R, matching word-space capacity S and expansion
+capacity E:
+
+```text
+expansion_applied = min(R, E)
+space_applied = min(R - expansion_applied, S)
+post_residual = R - expansion_applied - space_applied
+fit_capacity = S + E
+badness = existing_cubic(R, fit_capacity)
+fitness = existing_thresholds(R, fit_capacity)
+expansion_badness = existing_cubic(expansion_applied, E)  # zero if unused
+expansion_demerits = expansion_badness * font_expansion_badness_demerits
+```
+
+Signed applied/residual values follow stretch/contraction. The checked expansion
+component is added to line demerits; all prior penalties and tie ordering are unchanged.
+Capacity remains a hard applied limit. Glyph scaling's capacity counts in every soft
+line's fit, as a font's stretch counts in TeX's, so a loose line that scaling helps fill
+scores better than without it; and scaling takes each adjustment first, so a small one
+leaves the spaces at their desired width. Final replay passes each line's scored
+`expansion_applied` to justification (`scaled_first`), which spaces only the rest, and the
+expansion child then takes exactly that share as its residual.
+
+The rule was chosen by measurement against LuaLaTeX 1.24 with microtype, on a showcase (a
+heading and five paragraphs of English prose over two 6 × 9in pages: Tinos 12/14.4pt, 4.5in,
+justified, hyphenated, word spacing 67/100/150%, glyph scaling 98–102%, protrusion, widows and
+orphans 2) and on the corpus of [hyphen frequency](#hyphen-frequency) (six English and three
+Danish paragraphs in Tinos and Source Serif 4 at 10pt, 2.2in to 5in, under both composers, with
+the same ranges). Counting E only once S ran out (before) set the showcase's
+spaces at a mean 17.4% from their natural width, 7 lines within 5%, 9 past 25% and 5 at the
+range's limits, with 10 hyphens; counting it always selected one set of breaks (9 hyphens, none
+consecutive), which the three sharing rules then spaced: spaces first 18.6% (4 within 5%, 12
+past 25%, 3 at the limits), both at one ratio of their capacities 13.4% (8, 3, 0), glyph scaling
+first 6.5% (21, 1, 0; spaces 80–139%). LuaLaTeX with microtype's ±2% expansion, which also
+scales first, sets 12.5% (13 of 33 within 5%). In the corpus, counting E always and scaling first
+took the paragraph composer from 26.1% to 11.6% (68 to 383 of 671 lines within 5%, 228 to 55 at
+the limits, 263 to 255 hyphens) and the line composer from 27.2% to 13.4%. With the hyphen
+choices of [hyphen frequency](#hyphen-frequency) and hyphens and dashes protruding, the showcase
+measures (justified lines; word spacing against its desired width):
+
+| | Before | Now | LuaLaTeX + microtype |
+| --- | --- | --- | --- |
+| Lines | 36 | 33 | 33 |
+| Hyphens | 10 | 2 | 2 |
+| Consecutive hyphens | 2 | 0 | 0 |
+| Word spacing | 66–151% | 68–134% | 72–139% |
+| Mean distance from desired | 17.4% | 11.9% | 12.5% |
+| Within 5% | 7 | 15 | 13 |
+| Past 25% | 9 | 7 | 8 |
+| At a range limit | 5 | 0 | 0 |
+
+Both set the same two hyphens (`Noth-`, `apolo-`); a line's hyphen ends 380pt from the page's
+edge, against TeX's 379.99pt, and an opening quotation mark after the indent stands at it (72pt,
+TeX 71.93pt).
+`font_expansion_internal` owns effective-fragment discovery, policy validity and ppm
+conversion. Exact candidates use its allocation-free visitor over transient composition
+and spacing views. Invalid expansion limits make that edge unusable; alternate complete
+paths continue. Operational policy/overflow errors are fatal, including losing candidates.
+Required policy inspection precedes the existing endpoint score bound.
+
+Interactive lines preserve `[RIGHT] + original middle + [LEFT]` grouping. The flow
+fragment visitor queries signed indexed cluster sums and scales each partial original
+run once, excluding the same suppressed suffix as spacing. Prepared patch runs cache
+signed sums, exact widths and unioned mapping-origin masks once on explicit expansion
+setup; no expansion cache allocation occurs when disabled. Patch fragments remain
+separate even when their font identity matches the original middle. Their ordinary
+expansion policy is called per query; only geometry is cached.
+
+`options.expansion_intrinsic` can certify exact valid adjustable/ppm limits for every
+ORIGINAL slice of one shaping identity, independent of width/design sum. Its request
+contains no slice width or publication index. Setup calls it once per original run.
+Withheld certification uses ordinary per-slice policy inspection, still without a
+candidate line artifact. Successful valid ordinary-policy behavior is part of the
+certificate; errors may never be hidden. Final selected ORIGINAL opportunities compare
+adjustability and both ppm limits individually, even when rounded capacities coincide.
+Patch opportunities never require intrinsic support.
+
+Composition stores `shaping_direction` before per-line L1 subdivision. Every final
+run belonging to one measurement fragment retains the same shaping identity, even
+when final `direction` changes. Expansion policy authority contains no line/fragment/
+cluster publication ordinals, so transient and selected fragment requests agree.
+
+Selected expansion facts are exposed separately as `expansion_lines`: stretch, shrink,
+signed applied amount, post residual, expansion badness and demerits. NULL policy
+publishes NULL/count-zero and no expansion child. Final ordinary composition and spacing
+replay is followed by ordinary fixed-line expansion and equality checks on all scored
+capacities/applied/residual values. Distribution and reduced rational scales belong
+exclusively to that child service. A violated selected certificate or replay mismatch
+returns INVALID_ARGUMENT with report atomicity; it never triggers reoptimization.
+
+The exact optimizer and independent exhaustive path oracle remain permanent. Compact
+search can still visit O(C²) candidate pairs and O(fragments per pair) geometry facts.
+No linear-complexity or approximate path selection claim is made.
+
+## Dynamic program and state equality
+
+Candidates merge base opportunities and automatic candidates in increasing logical
+order. Hyphenation has already suppressed base collisions. Mandatory boundaries
+partition independently optimized segments; no edge crosses a separator. Each
+segment starts with DECENT fitness, no preceding discretionary, and no active
+patch. Scores and selected records accumulate into one coherent Paragraph result.
+
+Each destination considers all earlier surviving states. State includes predecessor,
+fitness, preceding-hyphen bit (its line ends in a hyphen), cumulative score, automatic/discretionary/line
+counts, and the owned future RIGHT patch. Candidate semantic refusal discards that
+edge while alternatives remain available. Operational callback/allocation/overflow
+errors abort the entire operation. If an endpoint has no viable state, the semantic
+outcome is `NO_FEASIBLE_BREAK_SEQUENCE`, with no partial result or greedy fallback.
+
+At one destination, states merge only for equal fitness, discretionary bit and
+exact future RIGHT-patch values. Safe states have no patch and compact to at most
+four fitness states per boundary. Patch equality compares normalized owned values:
+logical extent, display bytes/mappings, run keys/face/levels/capabilities, glyphs,
+clusters, width and splice certificates. No pointer or hash alone proves equality.
+A policy depending on the predecessor line start can produce different states at
+the same boundary; those states are retained.
+
+A paragraph's hyphenate limit (`litryn_paragraph_scoring.hyphenate_limit`, LANGUAGE §6) adds
+to each state the run of lines ending at it in a hyphen (automatic or authored), saturated at the
+limit, and to equality and value order; it is zero, and states merge as without it, where no
+limit is set. Every route refuses an edge to an automatic hyphenation candidate from a state
+whose run has reached the limit, before evaluating it (`litryn_optimizer_hyphen_barred`: the
+exact and flow segments, the line-oriented composer and the interactive traversal), and the
+active frontier folds no group whose states' runs differ. An authored break is never barred.
+The plan-reuse key holds the limit. `tests/test_paragraph_optimizer.c` (`hyphenate_limits`, and
+the oracle matrix under a limit of one) compares the exact build, the interactive route with and
+without retirement and its oracle, complete traversal and the exhaustive objective, which skips
+every path past the limit; the capacity corpus has a unit for each of the limits one and two.
+
+A paragraph's hyphenate zone (`litryn_paragraph_scoring.hyphenate_zone`, LANGUAGE §6, layout
+units) bars an edge to an automatic hyphenation candidate whose line, ended instead at the soft
+base break at its word's start (`litryn_optimizer_zone_start`), leaves the zone or less of its
+measure empty: its measure less its natural width (`litryn_optimizer_zone_bars`). The zone does
+not apply where the word starts the line, no such break precedes it, or the incoming prefix
+reaches past that break. Every route evaluates that shorter line as it evaluates any line, from
+the same state and cursor, before the hyphen's own edge: the exact and flow segments, the
+line-oriented composer and the interactive traversal. A composed evaluation's view lives until the
+next composition, so the exact segment evaluates its kept edge afresh after a zone's line (flow
+evaluation reads a kept edge's view again at another cursor). Width retirement keeps its
+exchange: the split path's line from m to the hyphen ends at the same place, and its shorter line
+to the word's start is part of the joined one's, so it leaves at least as much empty and is
+barred only where the joined edge is; and an edge from the midpoint group that the zone bars needs
+no discharge, since then the word starts past m and the retired group's line to it runs on over
+its overfull m, leaving less than nothing empty, so the zone bars that edge too. The plan-reuse
+key holds the zone. `hyphenate_limits` compares the routes and the exhaustive objective (which
+composes each hyphen's shorter line in its path's plan) under zones too, and the capacity corpus
+has a zone unit.
+
+Equal-score paths prefer fewer automatic breaks, fewer discretionary breaks, fewer
+physical lines, the earlier flow cursor, then the earlier predecessor state. Candidate
+traversal is logical and deterministic. Replacing a dominated destination state happens
+before that destination is used as a predecessor.
+
+Where a route may leave edges uninspected (fit-first without optical fitting, and all flow
+search) a finished destination's states are put in value
+order: fitness, discretionary bit, line count, cursor, then admission. "Earlier
+predecessor" therefore means earlier candidate, then this order, in every route, so
+selection does not depend on which edge first reached a state. Other environments never
+skip edges and keep admission order.
+
+Safe candidate assembly invokes no font, shaping or discretionary callbacks.
+Spacing callbacks remain necessary for exact capacities. Equivalent incoming prefix
+states at one source/destination pair reuse candidate facts.
+
+## Width retirement
+
+Interactive fit-first search with one measure and no optical fitting retires a predecessor
+group once an edge from it to a shape-safe soft base break overflows. Overflow ranks first, adds
+across lines and is independent of adjustment history: a nonempty soft line's (or `full-justify` last line's)
+is what its width exceeds the measure by after word spacing's, glyph scaling's and letter
+spacing's whole shrink, any other line's what its width alone exceeds it by. Call a line's width less the
+capacities its overflow subtracts its compressed width c. Take any later destination d and a
+path using that group's line to d: splitting it at the break m keeps the prefix, suffix and
+future state, replaces one overflow c(i,d)-T by c(i,m)-T plus at most c(m,d)-T, and is strictly
+smaller because the parts' compressed widths sum to at most c(i,d) and T is positive. No path
+through a retired edge can be selected, so capacities need no monotonicity assumption; the
+inequality is what is checked. A test-only oracle (`retirement_oracle`) composes each exchange a discharge relies on, and
+every line the search takes from the index or a compact prefix, exactly, and requires the
+inequality, estimates no larger than the exact quantities (within the one unit by which parts
+measured apart may exceed their whole) and identical facts (`--retirement-oracle`), as does
+the real-face whole-line suite. A LEFT patch's discharge counts the original text between the
+shorter line's end and the patch: the shorter line ends at the midpoint less the spaces it
+suppresses there, only after an ordinary or discarded space, as a line's measurement suppresses
+them; after a hard hyphen it keeps its last cluster. The midpoint's estimate assumes the indexed width of the line from m;
+where a destination's LEFT patch reaches back over m that line is reshaped, so the estimate does
+not bound it, and the patch discharge decides there by composing it. It does assume that a line's width is the sum of its parts', which
+a negative glyph advance breaks (a range's width is the magnitude of its signed sum): a seeded
+corpus of signed advances selects other lines than the complete search, untracked as tracked,
+so the capacity corpus generates positive advances (STATUS, *Pending*).
+
+- At m: the edge is indexed and overfull for every state in the group, and the joined line holds
+  the parts. What the line from i gains by running on past m is m's suppressed suffix at its width
+  less every capacity it brings there (its word spacing's shrink, its glyph scaling's at the
+  largest certified limit of its runs with the rounding of joining two slices, the letter
+  spacing of the pairs it closes), its desired word spacing and the desired pair after it
+  (exactly, from the index), and the fixed tracking the part's last tracked cluster takes again,
+  counted at the least amount any cluster takes; that sum must not be negative. A tracked
+  suppressed cluster is not a midpoint. Negative fixed tracking, letter spacing and desired
+  spacing therefore keep the route wherever a space still outweighs them.
+- At every d: the still-active midpoint's own edge discharges the exchange. An indexed
+  edge must be refused by certificate (the longer line is too) or have compressed width
+  of at least 4 layout units, above the rounding of joining measured ranges (splitting a line
+  at m splits one measurement group, a patch at its start or end joined on both sides, so the
+  parts are within one unit of the whole). A refusal by a
+  patch's glyph scaling does not discharge: the longer line has another prefix. A line
+  starting inside a certified LEFT patch is composed exactly, because that start lacks
+  splice context, yet each retired start precedes the patch and reuses it. Its line must
+  fit and the patch must be strictly wider than the midpoint's tail it replaces, counting
+  against the patch everything that can shrink it in the longer line: its glyph scaling (its
+  fragments' policy), its letter spacing and the pair joining it, an added original piece's
+  glyph scaling and pairs, the desired spacing the longer line has beyond the shorter (exactly),
+  and fixed tracking at its least.
+- Otherwise, as for an uncertified policy, the segment restarts with complete traversal.
+
+A hyphenate limit keeps the route. The midpoint m is a soft base break, which ends every run of
+hyphenated lines, so the split path reaches m with a run of zero; its line from m to d is barred
+by no limit, and it reaches d with a run no longer than the joined path's, so every later edge the
+joined path takes is open to it.
+  A restart keeps its prepared boundaries.
+
+Glyph scaling retires only where every run of the paragraph has a certified limit: a withheld
+run's policy answers each slice, and those answers need not add up along a line.
+
+A first indent (LANGUAGE §4) keeps this route: only the line from the paragraph's start,
+the root group's, has its own measure T1 (the uniform measure less the indent and the signed
+first indent), and every other line has T. The retired group's lines to m and to d start at one
+byte and share a measure, the split's second part takes T > 0, and no extra line moves a later
+line to another measure, so the inequality holds unchanged. Each edge's facts, its fit and its
+discharge target its own group's measure; a paragraph whose first indent leaves either measure
+at the margin or below keeps complete traversal. The paragraph's breaks still depend on its
+measure alone, so its plan stays position-free in a uniform story.
+
+A first-line style (LANGUAGE §4) forces its paragraph's first break instead
+(`litryn_paragraph_flow.first_line_ends`): the edge from the paragraph's start goes to that
+candidate alone, overfull or not, and every later line is searched as usual. Text layout chooses
+the break before the search, in two shapings. The first styles the paragraph's whole first
+segment (to its first hard break), a probe; `litryn_paragraph_optimizer_first_lines` evaluates
+each word end in order with the search's own edge evaluation at the first measure, scored
+fit-first, and takes the last whose line has no overflow (the first when none fits). Fit is not
+monotone in the break: a hyphen wider than a word's rest, a last letter's protrusion and
+negative tracking give width back at a line's end, so the scan goes past every fitting candidate
+until two word ends in a row overflow (an automatic hyphen that overflows is no miss). An
+automatic hyphenation break ends a first line only where the probe's shaping reports that the
+style keeps the face (`first_line_face_kept`: each styled letter resolves the face its plain text
+resolves), asked as `LITRYN_PARAGRAPH_FIRST_LINE_HYPHENATED`: the prose policy hyphenates within
+one face, and the word's rest after the first line takes the plain text's face, which the probe
+does not shape. Its zone bars it as the search's would, its line before the word evaluated at the
+first measure; none fitting, the first line ends at the first word end, never inside the first
+word. An authored discretionary break ends a first line either way. The second shaping styles
+the text to that break and patches the probe; shaping signs what chooses the break (the measure,
+the paragraph's indents, its composition, its hyphenation word rules and zone, and the reuse
+identity), so an unchanged paragraph keeps its break and shaping with
+no probe. Such a paragraph is placed by the exact search through the index, like a drop cap's,
+and is not position-free; the story's other paragraphs keep the uniform route. Where the
+regions' measures differ (columns can differ by a layout unit's rounding), the break is chosen at
+the narrowest, as split's lanes and span's regions are measured, so the line fits wherever the
+paragraph lands.
+`tests/test_paragraph_optimizer.c` (`first_line_breaks`) forces every word end in turn over many
+widths and checks the chosen one is the last without overflow.
+
+Contract change: an operational failure or checked-arithmetic overflow that only an
+uninspected, provably losing edge could raise is no longer observed there. Any input the
+reference route composes selects identical lines, and required policy inspection still
+precedes every inspected edge. Unequal measures keep complete traversal, because an extra
+line can move later lines to a narrower measure.
+
+`tests/paragraph_optimizer_capacity_cases.h` compares this route, the reference build and
+complete traversal over a seeded corpus (widths, unequal measures, indents, hyphenation,
+keeps, justified and start, and each adjustment resource alone and all
+together: glyph scaling, letter spacing, negative fixed tracking, desired word and letter
+spacing), with the exhaustive oracle and warm reuse where applicable. `tests/flow_capacity.mjs` requires equal painted bytes on real fonts.
+
+For safe prose there are O(C) retained states and O(C²) candidate materializations,
+where C is candidate count. Each materialization traverses its actual line material;
+with bounded word lengths aggregate work can be O(C³). This is an exact reference
+optimizer, not a linear-time interactive algorithm. Transformed states can grow
+further when policies produce distinct future patch values; no unsound merging or
+arbitrary truncation hides that cost. Counters expose states, merges, edges,
+materializations, refusals, callbacks and peak retained states. The 1024-word witness
+has 4,083 states and 524,800 materialized edges; it has no shaping/font callbacks.
+
+## Interactive safe-edge engine
+
+`litryn_paragraph_optimizer_build` remains the exact reference algorithm.
+`litryn_paragraph_optimizer_build_interactive` uses the same request/result and adds
+an optional intrinsic spacing callback/context. The two traversals share immutable
+candidate topology, scoring/tie arithmetic, state value equality and final publication;
+the exact traversal and independent exhaustive small oracle remain regression controls.
+The interactive traversal maintains explicit predecessor groups per mandatory segment.
+
+A fast edge must select a shape-safe base opportunity, not SHY, with no incoming
+RIGHT patch and original cluster-aligned endpoints. The initial conservative bidi
+certificate requires one stored scalar per cluster throughout the range. Wider
+clusters use exact evaluation, since a final L1/L2 boundary might cut them. A space
+embedded at another level than its Paragraph's is indexed only as
+[embedded levels](#embedded-levels) allow. A tab's advance
+depends on where its line starts, so a line holding one is composed. These restrictions
+are proofs of eligibility, not changes to candidate topology or admissible paths.
+
+An inline object (LANGUAGE §5) is indexed as its box. Its width is the line index's
+unit for its run (`object_width`, or a maths piece's rounded span), the advance
+composition gives it; it is no word space, so the spacing policy gives it no capacity,
+and it takes no glyph scaling: its run's expansion
+certificate is a certified zero limit, which final replay checks against the ordinary
+analysis, which asks no policy for it. Its height is its run's vertical certificate
+([certified vertical metrics](#certified-vertical-metrics)). A space between two pieces of
+inline maths (`math_gap`) is discarded by a soft break after it, as composition and
+justification discard it: the index takes it as the line's suppressed suffix, apart from
+ordinary spaces. A maths cluster holding stretchable spaces (`litryn_math_glue`) is, in
+a justified paragraph, a capacity of its own at its cluster, TeX's
+(`litryn_math_glue_capacity` at its run's size), as justification makes it an opportunity
+of kind `LITRYN_SPACING_MATH_GLUE`, beside, never among, word spaces; a discarded gap's
+goes with the suffix, as justification suppresses it. Replay checks each selected
+opportunity's capacity, maths' included, against the index's.
+
+The interactive flow owner also retains a directory for original cluster lower-bound
+queries, about one bucket per four clusters (at least 256), so a 1,000-page story
+searches a few clusters per query rather than a 256th of the document. It narrows the
+same binary search to an exact logical start interval; no policy callback, source
+authority or candidate is skipped. Storage is one size_t per bucket in the owner,
+freed with preparation. Setup comparison visits are bounded by cluster count plus the
+bucket count and exposed as
+`boundary_index_visits` in native statistics; generic flow creation leaves the
+optional directory disabled. Independent linear lookup and exact/replay tests cover
+empty/multibyte/bidi input, gaps, EOF and out-of-range queries. This is local immutable
+indexing, not cross-revision paragraph caching or a new application wire field.
+
+The private `litryn_flow_measure_range` query uses the existing indexed signed
+run-fragment design sums and ties-even Q31.32 scaling. It copies no display/glyph data,
+allocates nothing and runs no bidi. A cluster index stores the maximal ordinary
+U+0020 suffix; measuring the retained prefix reproduces complete-fragment suppression,
+including signed/backtracking advances and size/font boundaries. Explicit spaces,
+NBSP and wider clusters never become ordinary suffix spaces by inference.
+
+`litryn_spacing_intrinsic_policy_fn` inspects only fast-indexed ORIGINAL spaces,
+using immutable lower authority and space/logical/font/script/level/direction/metric
+facts. It has no line identity or local ordinal. Its result is an independent pair
+of certificates:
+
+- `unsuppressed_valid`: for every candidate where this original space is internal
+  or otherwise unsuppressed, ordinary policy succeeds and returns the same valid
+  `capacity`, independent of candidate identity. If false, capacity must be all zero.
+- `suppressed_valid`: for every candidate where this ordinary space belongs to the
+  suppressed trailing suffix, ordinary policy succeeds and returns valid data.
+  Numerical suppressed capacity is irrelevant, since it is never applied.
+
+Neither certificate is inferred from the other. A line-dependent ordinary policy
+must withhold the relevant certificate. Prefix counts locate uncertified internal
+spaces and uncertified suppressed suffix spaces without scanning each line; an
+affected edge uses exact evaluation while other eligible edges remain fast. Explicit
+spaces are never suppressed. NULL ordinary policy has no callbacks or policy refusals,
+so zero-capacity fast evaluation needs no intrinsic callback. A non-NULL policy with
+no intrinsic callback uses whole-request exact fallback.
+
+Each eligible original space is indexed once; checked capacity/certificate prefixes
+reset at mandatory/Paragraph barriers. No candidate opportunity array is built. Per-
+Paragraph mode reports FAST, MIXED_FAST_EXACT or EXACT_FALLBACK (the reference entry
+reports EXACT_REFERENCE). Counters distinguish index calls, state certificates,
+uncertified-edge fallbacks, fact queries and full materializations.
+
+Unsafe, active-patch and uncertified edges use the shared exact composer and ordinary
+spacing analyzer. Authored/automatic edges may use the certified preparation path below. The intrinsic callback is never
+required to understand generated INSERTION/REPLACEMENT spaces or changed metrics on
+selected exact fragments. No intrinsic replay callback exists for those fragments.
+Their scoring and final replay already use authoritative ordinary policy.
+
+Final plans always use normal composition/bidi and justification. Replay verifies
+aggregate score facts and each unsuppressed original space on a selected fast line
+against its cached capacity, including adjustability. Equal totals cannot conceal
+swapped individual capacities. Ordinary final justification calls and validates the
+policy for selected suppressed spaces, providing concrete verification of their
+certificate; no numerical equality with intrinsic capacity is required. For unselected
+fast candidates, the explicit certificates authorize omitting those ordinary calls.
+
+Malformed certificates produce INVALID_INTRINSIC_POLICY with no result. Ordinary
+INVALID_POLICY makes an exactly evaluated candidate unusable; alternate paths remain
+available. Operational errors from either callback are fatal and preserve the caller
+report. Claiming certification without satisfying its guarantee violates the callback
+contract; selected fast capacity mismatches return operational INVALID_ARGUMENT rather
+than publishing different scores.
+
+Unequal-measure search retires no predecessor merely because minimum width exceeds the
+measure: overfull edges are still legal and badness is capped, so even positive monotone width
+cannot establish score dominance. Signed advances and suffix suppression add
+further obstacles. [Width retirement](#width-retirement) states the fit-first exception.
+Transformed endpoints retain all relevant predecessors. At a mandatory segment endpoint, the first feasible
+complete path supplies a score bound. A predecessor with strictly greater cumulative
+score can skip further scoring because all additions are nonnegative. Required
+ordinary-policy edge evaluation still happens first: even a losing candidate can
+produce an operational failure. Equal-score states remain, preserving every tie rule.
+Earlier destinations are not pruned, which
+also preserves reference state-creation ordering.
+
+Safe prose retains O(C²) lightweight candidate queries (O(log N) range endpoint
+lookup), O(N) cluster/space indexing and O(C) compact safe states. It eliminates
+O(C²) transient artifacts and their approximately O(C³) material traversal. There
+is no per-safe-query allocation, copying or bidi. Counters distinguish fact queries
+from full materializations, intrinsic calls, bound pruning and final replay.
+Difficult Liang edges still require exact transformed evaluation; there is no
+width approximation, beam search or claim of linear overall optimization.
+
+## Embedded levels
+
+Text against its Paragraph's direction (Latin in a `direction: rtl` Paragraph, Hebrew
+in an `ltr` one) is embedded one level above the Paragraph. Levels are the Paragraph's
+resolution (`litryn_flow_bidi`); the only line-dependent rule, L1, resets whitespace
+ending a line (or before a segment separator) to the Paragraph's level. So:
+
+- an original space at another level stands at its own level inside a line and at the
+  Paragraph's at a line end. The index asks its intrinsic spacing certificate at both
+  and certifies it only when the two are equal; otherwise lines holding it are composed;
+- a prepared patch at one level other than the Paragraph's is indexed as a base-level
+  one: its clusters are ordered by its own level's direction, its scalars are not
+  whitespace at a line end (a LEFT patch holding a space must end inside a word, from
+  automatic hyphenation), and an original-identity RIGHT prefix may hold such a level;
+- tracking, fitting and desired spacing join pieces in the Paragraph's physical order,
+  so their tracking points and patch sides stay valid only at the Paragraph's level: an
+  embedded cluster keeps only its identity, which a patch space matches to borrow its
+  spacing certificate. Lines needing those joins across embedded text are composed.
+  A patch at an odd level (Hebrew set right to left included) holds its clusters in
+  physical order; desired spacing reads its first and last logically, as it reads the
+  original text beside it.
+
+A patch stays within one typesetting run (its floor and ceiling are its run's bounds), and
+typesetting ends a run at every level change, so a patch's scalars share its runs' level;
+the scalar scans beside the run checks are a guard, not reachable. The one-level checks
+themselves keep the certificate's claim (one final level); `capacity_level_patches` reaches
+them and records why relaxing either changes no fact the search reads.
+
+Measured (2 December 2026, Tinos 10pt, 4in, justified or start-aligned, hyphenated):
+2000 words of long-word Latin prose set `rtl` compose in 0.9 s, as `ltr` does; a story of ten 100-word such paragraphs
+in 0.3 s; 2000 words of Hebrew with a Latin word or two-word phrase in every ten in
+0.2 s in either direction. Before, `rtl` Latin refused at about 40 words and the mixed
+text at 1000 (`tests/direction_capacity.mjs`; `embedded_level_spaces` and the prefix
+matrix's right-to-left Latin case in the optimizer tests compare with exact search).
+
+## Certified discretionary preparation
+
+`litryn_paragraph_optimizer_build_interactive(allocator, request, options, report)`
+accepts optional `litryn_paragraph_interactive_options`. Its independent callback/context
+pairs are `spacing_intrinsic` and `discretionary_intrinsic`; NULL options certify nothing.
+The private value-only `discretionary_certificate.h` defines candidate-invariant facts
+and three results: UNCERTIFIED, CERTIFIED_UNAVAILABLE and CERTIFIED_TRANSFORM. It exposes
+Paragraph/boundary/trigger/word identity, immutable logical text, adjacent runs and
+languages, never physical start, floor or incoming prefix. No language-specific mark
+is built into the engine.
+
+A certified transform promises ordinary-policy success, availability and identical
+logical ranges/display bytes for every covered compatible no-prefix request in the
+mandatory segment. Unavailability promises successful `available=false`; its strict
+applicability bound is `line_start < trigger_start`, since there is no shaped LEFT
+splice. Uncertified candidates remain exact. Returned transform bytes are copied
+immediately, before resolver/shaper callbacks. Invalid certificate enum values are
+operational INVALID_ARGUMENT; operational certificate errors are fatal. Malformed
+transform ranges or bytes receive the same semantic validation as ordinary transforms
+and cause exact per-edge fallback after canonical refusal.
+
+A boundary's admission (`admission` in `line_discretionary.c`) reads no opportunity but its
+own and its neighbours: whether a mandatory break stands between the line's start and the
+boundary, and where the next separator after it starts, come from the offsets the line
+breaker keeps on each opportunity (`mandatory_through`, `separator_from`; `test_linebreak.c`
+checks them against a scan). Each candidate's preparation starts at its segment's start, so
+a scan there made a paragraph's preparations grow with the square of its length.
+
+Composition owns each opaque operation-local prepared boundary. At most one canonical
+preparation is attempted per reached certified candidate, using segment start and no
+incoming prefix. It shares all ordinary discretionary transform/EGC/font/shaper/splice
+validation. Canonical semantic refusal does not prove another predecessor unusable:
+those edges use exact evaluation. Only explicit certified unavailability is reused
+as semantic refusal.
+
+Storage follows the search one paragraph at a time. The story's fast index holds the current
+paragraph's space and tracking points and its prepared boundaries, in cluster blocks of 1 MiB
+that each next paragraph reuses; leaving a paragraph keeps only what the story's end checks: the
+prepared boundaries its selected path uses and each adjustable space's capacity
+(`points_release`, `paragraph_optimizer_fast.c`). A rewind into an earlier paragraph builds its
+points again. Every discretionary build of one composition evaluator stages in one working
+storage (`litryn_line_discretionary_scratch`), and each result and each prefix signature is one
+allocation.
+
+A transformed edge uses compact facts only when:
+
+- it is the same authored-SHY or automatic candidate, within its mandatory segment;
+- `line_start < prepared_left_start`; incoming prepared prefixes additionally
+  require the independent bounded-floor certificate and `prefix_end < LEFT_start`;
+- the LEFT prefix splice and RIGHT splices are certified;
+- the LEFT patch has visible clusters and nonempty replacement text, its spaces (if any)
+  proved original (below), and one logical/shaping level throughout (the Paragraph's,
+  or an [embedded](#embedded-levels) one);
+- original middle endpoints, single-scalar cluster/bidi topology and unsuppressed
+  original-space capacity certificates satisfy the existing safe index.
+
+Absent certification, unsafe UAX, equal/later start, canonical refusal, empty
+LEFT/replacement, any LEFT U+0020, uncertain bidi/splice topology or uncertified middle
+spacing all use exact evaluation. No BOT-equal-start variant, generated-space compact
+scoring, direct patch joining or unsafe-prefix cache exists.
+
+The strict start rule preserves BOT and retry/context requests; see
+[discretionary shaping](TEXT_COMPOSITION.md#discretionaries). Floor is
+`max(line_start, adjacent_run_start)` with no incoming prefix, and cannot pass the
+prepared splice. A prepared patch's logical/scalar levels are one level, so L1/L2
+cannot split a patch cluster; candidate bidi remains unnecessary.
+
+Natural width is exactly `measure_range(line_start, LEFT_start) + LEFT_advance`,
+with the existing independent fragment rounding. Effective natural equals natural:
+the visible non-space LEFT patch prevents original-middle suffix suppression, and
+contains no spacing opportunity itself. Only **unsuppressed** original-space
+certificates are needed for middle capacities. There are no per-edge policy calls,
+allocations, glyph/display copies or bidi calculations on this path.
+
+The immutable RIGHT prefix is retained into destination states. Its reference-counted
+owner also keeps the patch pair alive; future equality compares the existing normalized
+value signature, with pointer identity only a fast path. Simple prepared prefixes
+can use the compact incoming path below; exact-produced prefixes remain exact.
+Cache objects and selected
+verification references remain operation-local, not final result children.
+
+Before replay, each selected prepared line reconstructs its ordinary policy request
+through the shared discretionary inspector, calls ordinary policy and compares
+availability, both logical ranges and both byte sequences, using the actual saved
+selected floor and shared applicability helper. A mismatch returns
+INVALID_ARGUMENT atomically. Normal planned composition then calls ordinary policy
+and shaping again; ordinary justification and per-original-space capacity checks
+remain authoritative. Width/capacity/suppression equivalence checks are unchanged.
+No intrinsic spacing request is made for generated spaces on exact lines.
+
+## Compact incoming RIGHT prefixes
+
+Composition caches prefix facts once: explicit origin, range/width, visible/run/cluster
+counts, suffix safety, any U+0020, mapping topology and constant-level bidi
+association (the Paragraph's level, or an [embedded](#embedded-levels) one without spaces). Only **prepared discretionary** origin is eligible. Exact discretionary
+and reconstruction prefixes remain exact; normalized value equality is unchanged.
+Pointer identity never supplies a missing certificate. The per-predecessor edge cache
+checks origin as well as value before sharing a compact result. Already-exact results
+remain reusable across value-equal origins; DP state equivalence remains normalized
+value equality.
+
+A common compact scorer combines optional prefix width, exact original middle range
+and optional prepared LEFT width. For safe base endpoints:
+
+```
+natural = RIGHT_width + measure_range(RIGHT_end, visible_end)
+effective = RIGHT_width + measure_range(RIGHT_end, retained_middle_end)
+```
+
+Only soft wraps suppress an ordinary-space suffix. Original unsuppressed capacity
+and suppressed-policy-validity certificates apply to the appropriate middle ranges.
+HardBreak, Unicode forced and Paragraph-end lines retain existing ragged semantics;
+terminal forced separators also publish their required empty continuation record.
+
+For prepared destinations:
+
+```
+natural = effective = RIGHT_width + measure_range(RIGHT_end, LEFT_start) + LEFT_width
+```
+
+The middle must be strictly nonempty. The non-space-ending LEFT prevents trailing
+suppression, so only unsuppressed middle certificates are needed. A patch's spaces
+(an incoming RIGHT one can end in a space where its run does, as a space between Latin
+and Hebrew text in a left-to-right Paragraph ends the Latin run) each lend their
+original unsuppressed certificate when proved the original request (Original-identity
+patch reuse); a RIGHT patch holding one also needs its line to keep text after it. Incoming storage is borrowed; the next boundary's RIGHT
+is retained normally. Search can therefore consume A.RIGHT into B, then B.RIGHT
+into C without constructing intermediate candidate lines.
+
+`bounded_floor_valid` is independent of no-prefix certification. It promises ordinary
+successful availability and identical transform bytes/ranges for every covered
+admissible floor strictly before LEFT (trigger start for certified unavailable).
+Composition's shared helper uses discretionary admission to validate candidate scope,
+EGC/concat floor, mandatory barriers and BOT equivalence. Run-floor promotion,
+equal/later floor, direct patch joins or missing certification remain exact. Each
+selected prepared line saves its actual explicit floor for ordinary policy comparison
+before normal shaping/justification. Equal-width but different-byte lies fail atomically.
+
+Other exact fallbacks: prefix origin not prepared, no visible prefix, a U+0020 not
+proved original or ending its line, more than one bidi level, unsafe suffix, invalid start/end/cluster topology, empty logical line,
+unsafe destination, uncertified destination, LEFT empty/space/bidi restriction, and
+missing middle cluster/capacity/suppression certificates. Generated spaces never
+reach intrinsic spacing. No candidate bidi, glyph/display copying, per-query allocation
+or callback occurs on an eligible compact edge.
+
+There are still O(C²) candidate fact pairs in ordinary fixtures. Shared admission
+also validates the bounded base-opportunity interval; no linear-time or strict
+constant-time total edge-processing claim is made. No path is dropped heuristically.
+
+Current reproducible real `en-us` work ("full" means transient whole candidate line):
+
+| Fixture | Candidates | Uncertified full | No-floor-certificate full | Bounded full | Preparations | Prefix safe / prepared | Bounded allocations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 64 | 64 | 0 | 0 | 0 | 0 | 0 / 0 | 187 |
+| Ordinary 256 | 256 | 0 | 0 | 0 | 0 | 0 / 0 | 239 |
+| Ordinary 1024 | 1024 | 0 | 0 | 0 | 0 | 0 / 0 | 291 |
+| English prose 64 | 76 | 846 | 66 | 0 | 12 | 360 / 66 | 635 |
+| English prose 256 | 306 | 14,075 | 1,225 | 0 | 50 | 6,350 / 1,225 | 1,902 |
+| Dense English 64 | 192 | 16,448 | 11,912 | 0 | 128 | 4,160 / 8,128 | 4,321 |
+| Dense English 256 | 768 | 262,400 | 195,080 | 0 | 512 | 65,792 / 130,816 | 16,663 |
+
+Dense 256 bounded search makes zero ordinary discretionary-policy calls, 1,024 shaper
+calls and 2,048 resolver calls, all for canonical preparations. Prose 256 uses
+zero / 100 / 200 respectively. Final ordinary replay is separate. Exact reference
+materializations remain 295,296 and 46,971. Ordinary 1024 retains 524,800 safe queries,
+1,023 intrinsic calls, 4,083 states and no incoming queries or candidate artifacts.
+Example GCC Release dense-256 times are 9.97 / 8.90 / 8.73 / 0.25 seconds for exact,
+uncertified, no-floor-certificate and bounded paths; prose-256 times are
+1.12 / 0.33 / 0.06 / 0.04 seconds. Timings are informational only.
+
+## Integer scoring
+
+All lengths/capacities remain Q31.32 inches. For a soft line, demand is measure minus
+effective natural width. Positive demand uses stretch; negative demand uses shrink.
+For a final/forced line, nonnegative unused space has zero badness and DECENT
+fitness. Excess width is still scored against shrink capacity. Final justification
+retains its existing ragged final/forced policy; this scoring capacity does not
+silently apply variable adjustment to those lines.
+
+With nonzero demand magnitude R and matching capacity K, compute
+`q = floor(R * 65536 / K)` using the portable product/divisor helper, then
+`badness = floor(100 * q³ / 2^48)` while that is below 10000.
+Zero demand gives zero. Below five, q is below 327680 and `100*q³` is below 2^64.
+
+**Saturated lines.** The cubic reaches 10000 first at q = 304192
+(`LITRYN_PARAGRAPH_SATURATION_RATIO`, a ratio of about 4.6416). A line at or past it, or with zero capacity, is saturated. Its
+saturation demand is `S = ceil(K * 304192 / 65536)` (zero when K is zero), the least demand at
+which the cubic saturates, and its badness is
+
+    10000 + min(90000, floor((R - S) * 90000 / T))
+
+where T is the line's fitting target (90000 added when T is zero or less), so
+`LITRYN_PARAGRAPH_BADNESS_MAX` is 100000, reached by a line whose demand beyond saturation is
+its whole target. Why this band:
+
+- **Continuous.** At R = S it is 10000, where the cubic ends, and it rises with every unit of
+  demand: no layout jumps in cost as a line crosses saturation, and no two saturated lines that
+  leave different amounts of their measure empty tie (TeX's flat 10000 ties them all, and the
+  search then took the earliest break among equals: "The hyphenated style" alone above a full
+  last line).
+- **Steep.** A line's demerits are `(line penalty + badness)²`, so a line left half empty beyond
+  saturation (badness 55000) costs about thirty lines barely past saturation, and one left all
+  but empty about a hundred. A paragraph that no layout sets within its tolerance therefore
+  spreads its shortfall over several loose lines instead of leaving one line holding a fragment.
+  A narrower band (10000 to 10999, once) let one line of `wa-` in 33mm lanes of 8pt Tinos cost
+  less than two slightly loose lines, and the search, exact under it, chose it; the top is set
+  where three lanes of about 15mm of the same text hold no fragment line either
+  (`tests/composition_pipeline_checks.h` `saturated_lines_spread`).
+- **Bounded.** The badness fits 32 bits and a line's demerits about 10^10, so the sums stay far
+  from 2^64 and are checked.
+
+A break penalty weighs against the band as against any demerits: one that outweighed a line
+barely past saturation need not outweigh a line left mostly empty. No floating point, compiler-wide integer or saturating score arithmetic is used.
+
+Fitness is DECENT through half capacity; larger shrink is TIGHT; stretch through
+capacity is LOOSE and beyond it VERY_LOOSE. Zero matching capacity with nonzero
+demand gives TIGHT or VERY_LOOSE. Caller parameters determine:
+
+- `(line_penalty + badness)²`;
+- squared authored or automatic discretionary penalty (ordinary/unsafe/mandatory
+  endpoints have zero break penalty);
+- adjacent-fitness demerits when fitness differs by more than one;
+- double-discretionary demerits when a line and the one before it both end in a hyphen
+  (an authored or automatic discretionary, or a written `-`, U+2010 or en dash at a soft wrap);
+- final-discretionary demerits when the second-last line ends in such a hyphen.
+
+The state's discretionary bit is that hyphen ending, set by the break alone.
+
+Every addition/square is checked u64 arithmetic; overflow returns LIMIT. Actual
+justification stays within hard capacities. Selected score records expose natural
+and effective widths, stretch/shrink, suppression, residual at capacity, fitness,
+badness and line/cumulative demerits. The residual is a scoring fact; ragged final
+justification remains separately available in the ordinary child result.
+
+## Replay, ownership and proof
+
+After choosing predecessor chains, the optimizer replays the complete plan once,
+then calls ordinary justification. It checks every selected line's natural/effective
+width, stretch/shrink and suppression against candidate facts. A mismatch is an
+operational invariant failure, not a new optimization iteration. Glyphs, clusters,
+display bytes and mappings use the existing composition-owned representation.
+Automatic INSERTION retains a zero-length logical anchor; REPLACEMENT identifies
+real consumed word bytes. Provenance continues through itemization mappings.
+
+All owned state, candidate patches and partial children use the caller allocator.
+Operational failure leaves the complete report untouched. Semantic failure publishes
+no result. Intermediate patches do not become a final lifetime dependency. No lower
+result, glyph metric, logical text or authored source is mutated.
+
+Tests include exhaustive small complete-path enumeration against planned composition,
+greedy differential output, global-vs-greedy selection, penalties, portable badness,
+unsafe width changes, RIGHT insertion spacing, exact prefix equality, terminal
+synthetic lines, malformed plans, semantic refusals, nondeterministic replay,
+allocation failures, detached source/CST, locality and canonical native/Wasm values.
+See [VALIDATION.md](VALIDATION.md).
+
+The optional [compiled Liang provider](TEXT_COMPOSITION.md#liang-patterns) now supplies audited
+US English/Danish candidates through the existing generic provider boundary. Its
+real-data integration uses the same unchanged scoring and discretionary machinery.
+The exact implementation remains the correctness oracle. The editor always uses
+interactive optimization; Liang runs only when the document's `hyphenation` selects it. Real-data
+work counters isolate remaining incoming-prefix, BOT-sensitive, unsafe and spacing-complex
+costs. Further optimization needs separate proofs. Synthetic expansion is independently available above justification and explicitly available to paragraph scoring. Fixed-line tracking and protrusion remain independently available above expansion. Tracking-aware scoring consumes the same fixed-line semantics; Paragraph-local baseline geometry and continuous Paragraph block flow are available downstream; fixed-extent pagination is available downstream.
+
+The standalone [font-expansion layer](TEXT_COMPOSITION.md#glyph-scaling) derives bounded synthetic horizontal
+scales from immutable fixed-line justification. It consumes the residual word
+spacing leaves, groups retained measurement fragments across final bidi runs, excludes
+suppressed clusters and publishes exact rational transforms without glyph mutation.
+The paragraph optimizer can explicitly consume the same capacities and owns an ordinary
+final expansion child when its expansion policy is supplied. Expansion takes each
+adjustment first and counts in every line's fit ("Expansion-aware fit and replay"), with
+an explicit caller-controlled expansion demerit multiplier. NULL policy retains previous selection,
+scoring and compact-search behavior. The optional [margin-protrusion layer](TEXT_COMPOSITION.md#optical-margin-alignment) consumes tracked lines as
+physical-edge optical metadata. Protrusion preserves logical advances; paragraph scoring
+remains unchanged.
+
+`LITRYN_BUILD_TRACKING=ON` requires FONT_EXPANSION and links only
+`litryn::font_expansion`. [Tracking](TEXT_COMPOSITION.md#letter-spacing) consumes post-expansion
+residual through additive physical-neighbor adjustments on soft lines. Suppressed
+clusters break adjacency; unsuppressed spaces remain policy-controlled neighbors.
+Tracking deltas, word-space deltas and expansion scales are separate geometry.
+`LITRYN_BUILD_MARGIN_PROTRUSION=ON` requires TRACKING and links only
+`litryn::tracking`. Its logical advance is the post-tracking width; its glyph bound
+remains expansion-only. Final bidi visual order supplies physical
+LEFT/RIGHT edges; suppressed spaces are excluded, while final/forced lines remain
+eligible. Caller allowances are absolute Q31.32 values bounded by expanded edge
+geometry. Optical advance never replaces logical advance; this service performs no positioning.
+Run `python3 tools/validate.py tracking` and `python3 tools/validate.py margin_protrusion`
+for focused validation. Protrusion never changes paragraph break selection.
+
+## Tracking-aware fit and replay
+
+`tracking_policy` / `tracking_user` use the ordinary fixed-line tracking callback.
+NULL preserves expansion-only and legacy behavior, work and allocation structure;
+no tracking index or selected tracking records are created. The exact optimizer
+remains exhaustive. Its tracking-enabled candidate path builds ordinary expansion
+through a private view builder, including proportional distribution and exact scales,
+then ordinary tracking over the candidate's final visual clusters. Expansion policy
+is called once per fragment, not once for scoring and again for tracking. Tracking
+policy semantic refusal discards the candidate, allowing another complete path.
+Operational callback, allocation and arithmetic errors abort atomically, including
+errors from candidates that would lose on score. Expansion-only evaluation retains
+its allocation-free fragment visitor when tracking is disabled.
+
+For demand magnitude R and matching word-space, expansion and tracking capacities
+S, E and T, consume E, then S, then T. Fit capacity is S+E+T. Checked sums feed the
+existing integer cubic badness and fitness thresholds.
+If tracking applies A, its badness is `badness(abs(A), T)` and its additional cost
+is that value times caller `tracking_badness_demerits`, with checked multiplication.
+Unused tracking costs zero. Existing expansion/discretionary/fitness costs are
+independent. Final/forced lines have no expansion or tracking capacity and retain
+ragged semantics.
+
+`expansion_lines.post_residual` remains the residual before tracking. Parallel
+`tracking_lines` publish capacity, applied amount, post-tracking residual, badness
+and demerits. Final replay owns ordinary composition, justification, expansion and
+tracking children, destroyed in reverse order. Search never duplicates final tracking
+distribution. Replay checks widths, spacing adjustment/residual, expansion capacity/
+applied/residual and tracking capacity/applied/residual. Downstream protrusion can
+consume the owned tracking child directly; optical allowances never enter scoring.
+
+## Certified physical tracking pairs
+
+Interactive options optionally supply `tracking_intrinsic` and its user pointer.
+Without it, a tracking-enabled request uses exact reference traversal. The intrinsic
+pair request includes immutable display/provenance/font/shaping facts and proved
+base-level physical directions, but no expansion scale or expanded width. Certification
+promises ordinary policy success and identical valid capacities for those physical
+identities under **every valid expansion scale**. An uncertified response must have
+zero, nonadjustable capacity; it means exact evaluation, never zero flexibility.
+Malformed certificates are INVALID_INTRINSIC_POLICY; operational errors are fatal.
+
+Original cluster eligibility additionally requires one stored scalar per nonempty
+cluster, scalar/run level equal to Paragraph base and exact cluster boundaries.
+Consequently physical order is increasing logical order for base LTR and decreasing
+for base RTL. Mixed/uncertain bidi falls back; no candidate bidi is used to guess.
+A Paragraph-local adjacent-boundary prefix index certifies original pairs once and
+answers retained-range totals/uncertified counts without pair scans. Portable two-limb
+unsigned prefix sums may exceed one layout unit: only the actual queried line total
+is narrowed with overflow checking. Ragged suffixes and mandatory segments cannot
+create a setup-only capacity overflow. Mandatory
+separators and unsupported clusters are barriers. The existing retained suffix proof
+excludes suppressed clusters; no adjacency bridges across them.
+
+Only tracking-enabled preparations lazily cache neutral cluster descriptors and
+proved physical sequences in composition-owned immutable patch storage. Internal
+LEFT/RIGHT pairs are certified once and aggregate capacities cached. The optimizer
+combines optional RIGHT prefix, original middle and optional LEFT patch in physical
+order (reversed pieces for base RTL), adding at most two cross-pair certificates per
+query. Those calls are counted separately from original-index and internal-patch
+calls. Empty/non-base clusters, any uncertified internal/cross pair and all prior
+compact ineligibility rules fall back exactly. Direct patch joins remain exact.
+There is no candidate glyph/display copying, allocation or bidi on certified queries.
+O(C²) lightweight queries remain; no linear-breaking claim is made.
+
+After ordinary final tracking, every selected compact line is checked pair-by-pair
+in the published physical order. Reconstructed intrinsic requests must certify and
+match adjustable/stretch/shrink individually. Swapping capacities while preserving
+totals still fails with INVALID_ARGUMENT and unchanged caller report. Ordinary
+fixed-line policy remains final authority.
+
+The optional [line baseline geometry](TEXT_COMPOSITION.md#line-geometry) service consumes completed margin
+protrusion. The current geometry order is composition → word-space justification →
+font expansion → tracking → margin protrusion → line baseline geometry. Required
+caller font ascent/descent and Paragraph struts determine typographic boxes in
+Q31.32 inches, positive downward from a separate zero origin for each Paragraph.
+Horizontal logical/optical advances, glyph geometry and paragraph scoring stay
+unchanged. Empty lines retain positive strut boxes; the downstream block-flow service translates
+them onto one continuous axis. Fixed-extent pagination consumes that flow. Enable `LITRYN_BUILD_LINE_GEOMETRY=ON` with
+MARGIN_PROTRUSION and its lower chain; the target links only margin protrusion.
+
+The optional [paragraph block flow](PUBLISHING.md#block-layout) service adds continuous positive-down
+Q31.32-inch placement above Paragraph-local line geometry. Enable
+`LITRYN_BUILD_BLOCK_LAYOUT=ON` with LINE_GEOMETRY and its lower targets. The sole
+direct dependency is `block_layout → line_geometry`; neither optimizer scoring nor
+lower geometry changes. Optional caller before/after spacing defaults to zero,
+retains first/last spacing and adds adjacent spacing without margin collapse.
+Line start/baseline/end coordinates are translated exactly; inline origin remains
+zero and lower inline/optical values remain authoritative. The complete pipeline
+is paragraph selection → composition → word-space justification → font expansion
+→ tracking → margin protrusion → line baseline geometry → Paragraph block flow.
+Fixed-extent pagination consumes this flow.
+
+The optional [fixed-extent pagination service](PUBLISHING.md#fixed-extent-pagination) consumes block layout only.
+`LITRYN_BUILD_PAGINATION=ON` requires BLOCK_LAYOUT; no optimizer or backend dependency
+is introduced. It losslessly partitions the complete flow into positive-down,
+page-local Q31.32-inch logical content frames. Spacing is retained even when it
+creates blank pages. Physical lines remain atomic: cutting nominal boundaries snap
+to the line start, and oversized lines receive one overfull page. Baselines and
+line intervals are translated, never recomputed. No reflow, page margins, keep or
+widow/orphan rules, horizontal scoring changes or glyph positioning occurs.
+
+## Source-owned editor policy
+
+The common text-layout coordinator calls the interactive service for every
+paragraph-wide composition, including documents without a
+composition record (start, no automatic hyphenation), and selects fit-first (overflow first,
+then demerits, in tolerance passes) for every paragraph on every host. Its spacing
+callback and intrinsic certificate share actual natural-advance percentage arithmetic.
+It borrows optimizer-owned composition/justification; no operational failure selects
+greedy output. The exact entry remains
+the independent oracle. See [TEXT_COMPOSITION](TEXT_COMPOSITION.md#scoring) for the current
+scoring constants, overfull limitation, ownership, limits and unfinished mechanisms.
+
+## Document policy integration
+
+An optional per-line fitting callback is shared by exact candidate justification and
+selected replay. Scoring consumes that line's target; selected records retain target,
+left/right allowances and fitting flags, all checked against replay. NULL fitting
+retains the request-wide scoring contract. An optional fitting intrinsic certificate
+admits proved base-level, nonbacktracking physical edge facts after suppression.
+Original ranges and compact prepared LEFT/RIGHT clusters share that index.
+Nonbacktracking means every glyph's x advance is nonnegative, not merely a
+nonnegative cluster sum. Prefix counts include the suppressed suffix because
+ordinary fitting inspects it too; optical edges still exclude suppressed clusters.
+Prepared pieces retain the same glyph-level predicate. Unproved candidates run
+ordinary fitting even when they would lose; selected replay cannot replace this
+operational-error obligation. Unknown
+or withheld cases remain exact; selected replay checks target/allowances/flags.
+The product callback uses the same immutable punctuation table as ordinary fitting. Optimizer-owned
+expansion/tracking children remain the final adjustment authority in the editor route.
+
+The owning source/profile contract and remaining acceptance are in
+[TEXT_COMPOSITION](TEXT_COMPOSITION.md#settings-and-defaults).
+
+## Original-identity patch reuse
+
+The interactive coordinator may retain an operation-local ORIGINAL identity proof
+on a RIGHT prefix. It proves exact bytes, one shaping/measurement fragment,
+cluster/glyph geometry, one native level and unchanged source-independent policy
+requests. It keeps the real prefix and future floor, and separately rounds prefix
+and middle fragments. Prepared LEFT spaces require exact original request identity
+and the original unsuppressed spacing certificate; generated/changed or trailing
+patch spaces stay exact (a RIGHT patch's last space is admitted where its line keeps
+text after it). This proof runs for every prepared patch that carries a space, including spacing-only requests without tracking or optical fitting. Ordinary replay remains authoritative. See
+[TEXT_COMPOSITION](TEXT_COMPOSITION.md#within-preparation-reuse) for the finite proof and
+outgoing reconstruction contract. This is not cross-revision caching.
+
+The separately optional `reconstructed_spacing_intrinsic` entry admits actual
+shaped ORIGINAL-space metrics, including changed suppressed suffixes. A retained
+ordinary reconstruction owns both patches. Reuse reruns admission with the actual
+line start and incoming floor: both must precede its LEFT start, and canonical
+success must have required a concat-safe join above its original run/line floor.
+This preserves retry probes and BOT/EOT flags without normalizing floors. The
+selected request reconstructs again and compares every patch/cluster/glyph field
+before ordinary final replay. Each preparation and verification consumes a
+materialization. NULL preserves the old generic route. The text layout gives it for every
+paragraph, ragged or justified (a ragged paragraph's spaces certified fixed): width retirement
+discharges an exchange at such a break only through its prepared patch and otherwise searches
+again without retirement, evaluating each such break from every earlier start, so a ragged
+paragraph of 200 words whose spaces kern with the next letter (Tinos kerns " W") ran out of
+materializations while only documents holding a justified paragraph prepared them
+(`tests/kerned_space_capacity.mjs`: 200 to 2000 words, 1.5in to 4in, start, centred and
+justified, with and without hyphens). The implementation proof,
+callback guarantees, local fallbacks and independent oracles are in
+[TEXT_COMPOSITION](TEXT_COMPOSITION.md#outgoing-reconstruction-equivalence).
+
+## Overflow-first selection
+
+Selection is fit-first, the one ranking: it compares checked total positive actual inline overflow before the existing demerit, automatic
+break, discretionary break, line-count and deterministic tie ordering. Overflow uses
+ordinary spacing/expansion/tracking and optical targets; unused final/forced shrink
+does not reduce it. Roots, mandatory summaries, state dominance and endpoint bounds
+retain both objective components. The strict endpoint bound runs after required
+candidate policy work, preserving failures on losing candidates. Selected replay
+checks final advance and overflow. No width cutoff, beam search or greedy fallback
+is introduced. `litryn.paragraph_optimizer_quality` uses an independent exhaustive
+path oracle.
+See [TEXT_COMPOSITION](TEXT_COMPOSITION.md#reuse) for the reuse bounds and controls.
+
+## Tolerance passes
+
+A paragraph is never refused for the work its search takes. Feasibility is a tolerance taken
+from settings the document already has (`litryn_paragraph_tolerance`, scored by
+`litryn_optimizer_score_line`):
+
+- A justified soft line (and a `full-justify` last line) is WITHIN when the stretch it needs is
+  at most what its ranges give (word spacing to its maximum, then glyph scaling and letter
+  spacing where set), WIDENED when at most twice that, else BEYOND. Shrinking within the ranges
+  is WITHIN; past them the line overflows.
+- A ragged soft line is WITHIN when it leaves at most its rag zone empty, WIDENED within twice
+  it, else BEYOND. The zone is `hyphenate-zone` where set, else a quarter of the line's measure.
+- A line that overflows is BEYOND. A ragged last or forced line, and an empty line, are WITHIN.
+
+Each mandatory segment (a flow's whole paragraph) is searched by one composer in up to four
+passes (`passes` in `paragraph_optimizer_internal.c`, the same while typing and at export). In
+justified text (`unhyphenated_first` in the scoring) the first admits only edges whose lines are
+WITHIN and that end at no automatic hyphenation break, as TeX's `\pretolerance` pass does; a
+segment with no automatic hyphenation break skips the next pass, which would search the same
+edges. Then one admits only WITHIN edges, the next WIDENED ones too (TeX's emergency stretch as a
+fixed factor), the last every edge. The first pass that reaches the segment's end selects, ranked
+fit-first as above; a pass that does not costs only its own refused edges, few, since tolerance
+leaves few edges from each start. Ragged text starts at the WITHIN pass: its rag zone already
+decides where a hyphen is worth taking ([hyphen frequency](#hyphen-frequency)). A forced path (the uniform flow's placement
+of the breaks it selected) and the line composer take every edge in one pass. The paragraph
+record holds the pass that selected (`pass`, 1 to 3 for the WITHIN, WIDENED and last pass, the
+unhyphenated pass reported as the WITHIN one) and its BEYOND lines (`beyond_tolerance`), those
+only the last pass admits, which are set and reported (warning 4040), never refused; a WIDENED
+line is set without a warning. Width retirement stays exact extra pruning; in every pass
+before the last a search whose retirement left the end unreached is not repeated without it,
+since retirement stops only lines that overflow, which those passes refuse. Those passes refuse
+the overfull line that retires a group too, so the uniform route's midpoint (whose own lines
+discharge the exchange, "Width retirement") may have no state: where no other line
+reaches it, the retirements at it are withdrawn and their groups stay active
+(`width_unreached_midpoints`), as a widening line's width need not rise.
+
+Every pass, the last included, is bounded where width retirement applies, and by the window of
+lines where it does not (next section), so a paragraph's work grows with its length.
+
+## Window of lines
+
+Width retirement keeps each start's lines within one measure. Where it does not apply, a search
+keeps each start within a window of lines instead (`LITRYN_OPTIMIZER_LINE_WINDOW`, 8 lines, in
+`paragraph_optimizer_internal.h`):
+
+- **Starts.** Each break's states are ranked as the selection ranks them, and its best state's
+  line count (`best_lines`) is kept. A start stays open while its best line count is at most 8
+  below that of the latest break reached; past that it is closed and takes no later line
+  (`line_window_closed_starts`). This applies to protrusion, which moves a line's edges by its
+  first and last glyphs and so has no width retirement, in both routes and in the reference
+  build and complete traversal alike, so they select the same lines; to glyph scaling or letter
+  spacing with lines of unequal measures (per-line measures, or a story's frames of other
+  measures, wraps or shaped frames), which flow retirement does not bound, decided from the
+  request alone so every route keeps the same states (`scaled_unequal`); and to a search
+  repeated without retirement: the uniform route's restart where retirement's exchange is not
+  discharged, and a flow's last pass where retirement found overflow unavoidable.
+- **Open starts.** The flow search visits only open starts: one whose every state retired, or
+  that the window closed, leaves the list (`builder.starts`), so retirement's pruning costs no
+  scan of closed starts.
+- **Placements.** A flow of unequal measures keeps a state per placement (line count and
+  cursor) before its last measure change. A break keeps those within 32 lines of its best
+  state's line count (`LITRYN_OPTIMIZER_PLACEMENT_LINES`, `line_window_dropped_states`); states
+  past the last measure change merge anyway.
+  A full search bounded by the windowed search's best path that drops the placements every
+  path as good as that bound needed runs again without the bound. Merging placements that
+  leave some lines of room before their measure changes was tried and refused: their futures
+  part once a path runs past that room, and 2000-word paragraphs crossing measures selected
+  other lines.
+
+Cost: a break takes lines from open starts only, those whose best paths lie within 8 lines of
+the latest break's, about nine lines' worth of breaks, and keeps at most 65 line counts of
+placements, so each break's work is bounded by the window and a paragraph's work grows with its
+length. Completion: the latest break reached is always open, and the last pass admits every
+edge from it, so the last pass always reaches the segment's end; the window can never leave a
+paragraph uncomposed. In the earlier passes a window that leaves the end unreached moves to
+the next pass, as a tolerance does.
+
+Measured (3 December 2026, Tinos 10pt, justified, hyphenated, glyph scaling 98 to 102%,
+protrusion, one 4in measure): a 500-word paragraph composes in 0.30 s (0.70 s without the
+window), 1000 words in 0.76 s (3.99 s), 2000 words in 1.94 s (21.8 s), each byte-identical to
+the search without it. A 2000-word justified paragraph crossing from a 4in frame into a 3in one
+composes in 1.7 s (8.0 s; 9.4 billion instructions instead of 50.5), byte-identical. Over the
+625 documents of the capacity corpus, the bundled examples and the 5000-word paragraphs, every
+PDF is byte-identical to the search without the window.
+The same crossing paragraph with glyph scaling 98 to 102% composes in 5.9 s (144 s before the
+window applied to it), with letter spacing of -1 to 1% in 7.2 s (181 s), both byte-identical.
+
+Wherever the search before these passes selected lines all WITHIN tolerance, the first pass
+selects the same lines: it searches a subset of the paths holding that optimum. Elsewhere a
+path WITHIN tolerance now wins over one with a line past it at lower demerits, and the
+exhaustive oracle (`tests/test_paragraph_optimizer.c` `exhaustive`) ranks a path by the sum of
+its segments' furthest line from tolerance before fit-first.
+
+## Resumed search
+
+A search's states at a candidate follow from the edges ending there, and an edge reads only its
+line's text and shaping, the patches at its two ends, its break's admission and its hyphenated
+word. A paragraph searched again after an edit therefore takes the states of its last search for
+every candidate whose edges read nothing the edit changed, and searches from the first one that
+did (`paragraph_resume.c`, `resume_states` in `paragraph_optimizer_fast.c`):
+
+- **Kept.** After each successful search of a whole paragraph in the interactive index (the
+  uniform route, the paragraph one mandatory segment) the plan store's staged generation keeps,
+  by value, its states (without their prefixes or prepared boundaries, flagged), each candidate's
+  range of them and the frontier before it (open starts, latest line count reached, retirement),
+  and every input the search read: the paragraph's key before its inputs (environment, measure,
+  scoring), the search's own settings (pass, retirement, window, incoming totals, measures,
+  indents, policies present), the paragraph's fields and its items and styled ranges without
+  their places (`litryn_paragraph_resume_key`), and its scalars, graphemes, runs, clusters and
+  glyphs, break opportunities, hyphenation candidates and candidate lines, with how far into the
+  paragraph each candidate's edges read (its line, word, patch and the prefixes its states hold,
+  `litryn_optimizer_fast_reach`), and every edge it scored, in order: its start state, its outcome
+  (the slot among its candidate's states it was admitted to, a refusal by the tolerance pass, or a
+  prune by the bound at the segment's end) and what its lines add to the start's totals. The
+  store takes it when the build succeeds; one search is kept for each tolerance pass, the last
+  one searched in it, since a paragraph that needs the last pass is searched in all of them. Where
+  retirement's exchange does not hold, the last is the search in the window of lines; the one
+  with retirement before it restarts, so it is not kept and is searched from the paragraph's
+  start up to its restart each time.
+- **Compared.** A later search of the same settings compares its inputs with the kept ones
+  record by record: any difference in the context resumes nothing; otherwise the first place
+  where a record differs (a range or run that only changed length, at its shorter end), moved
+  back by 8 scalars, the context a patch's shaping is given, is the first changed input. The
+  search resumes at the first candidate that differs or whose edges read that far. The same
+  comparison from the paragraph's end, every kept place and index moved by the difference of the
+  two paragraphs' lengths and counts, finds where the edit's inputs end (moved on by 8 scalars),
+  and the first candidate from which every candidate, and all its edges read, is the kept one's
+  moved.
+- **Resumed.** Every state before that candidate is taken as it was, with its candidates' ranges
+  and the frontier there; the open starts' states take their prefixes again by composing the edge
+  each ends once more, and a taken state's patch is prepared again only if it is selected
+  (`prepare_selected`). The search goes on from there exactly as from the paragraph's start.
+- **Converged.** From that later candidate the search checks, before each candidate, whether it
+  has met the kept search (`converge`): every open start, and every prefix with the edges it was
+  composed through, lies after the edit, and the open starts are the kept ones moved, state for
+  state alike in all an edge reads of them (fitness, hyphen run, retirement, prefix and, with
+  per-line measures, line count) whatever their totals; where the window of lines closes starts,
+  their best states' line counts differ from the kept ones by one difference. Every later edge is
+  then the kept one's, so the search replays the kept edges instead of composing them: each from
+  its start state here (from an open start whose states share one future, its best), its totals
+  summed as the scoring sums them (a sum out of range ends the replay), and pruned, refused or
+  admitted to its slot in order, as the search would. Where every slot's winner is the kept
+  state's edge, the kept states stay in order and (with the window) their best line counts move
+  by the difference, they are taken with this search's totals and moved places, and so are the
+  kept frontier, open starts and edges for the next search. The totals may differ by another
+  amount on each path (two families of breaks can run side by side to the end of a 2000-word
+  paragraph, one through a hyphen in the edited line and one not), so the replay decides each
+  slot on this search's own totals: every decision is made on the values the search would make
+  it on, which is what makes it exact. Where a slot's winner differs, the states replayed before
+  that candidate are taken all the same (they are this search's), with the kept frontier there,
+  moved, its open starts' states taking their prefixes again; the search composes that candidate
+  and tries again only after it (`parted`), since a replay from any earlier candidate parts there
+  too. A tolerance pass whose paragraph start stays open (it places no line from it, or the
+  retirements at a midpoint no line reaches are withdrawn, "Tolerance passes") never meets the
+  kept search, so it searches on to the end: in `justify-2000-three` the earlier passes fail
+  and search from the edit to the paragraph's end on every keystroke.
+- **Not kept.** A paragraph with a drop cap, lanes, a span, a forced first line or a turned cell,
+  the exact flow search, the reference and complete traversals and the retirement oracle keep and
+  resume nothing. An inline object's box, maths' notation and face and a tab's stops are in the
+  resume key's styled ranges, so a paragraph holding them is kept and resumed as one of text
+  alone (`boxes_resume_search`, `tests/test_editor_session_maths.c`).
+
+With `reuse_verify` (the publication's verify control) a resumed search is also run from the
+paragraph's start and every state must be equal, or the build is refused; plan reuse off
+(`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store and so resumes nothing. `resumed_search`
+(`tests/test_paragraph_optimizer.c`) edits a paragraph in its middle, near its end, at its start
+and by a deletion under that control, each converging a few candidates after the edit.
+
+Measured (4 December 2026, second machine, editor worker, `justify-2000-three`: a 2000-word
+justified, hyphenated Tinos paragraph between two short ones; median edit-and-publish wall time of
+16 keystrokes, three runs): typing near its start 150–158 ms before resuming converged, 74–100 ms
+after; in its middle 116 ms (73 in one run) before, 73–81 ms after; near its end 83–84 ms before,
+57–59 ms after; in the short paragraph beside it 8–9 ms either way. Every paint compared equal to a
+cold worker's, and the verify control found every resumed search's states equal. Of the worker's
+time typing in the middle (laptop profile), the search is now about a quarter, mostly composing
+the candidates between the edit and convergence and where a replay parts; copying states into
+the kept search and taking them about a sixth; shaping, inspection capture and serialization
+the rest.
+
+Hyphenation is on by default and `hyphenate-limit` is 3 when absent (LANGUAGE §6). Measured
+(4 December 2026, laptop, `litryn compile` cold, median of three, A4 pages): 100, 400 and 1000
+varied Tinos paragraphs writing neither, justified and ragged, compose 20–37% slower than with
+hyphenation off (1000 justified: 1.89 s to 2.59 s; peak memory 248 to 290 MB; 1000 ragged 2.34
+s to 3.07 s, 267 to 287 MB) and to the same page counts. The limit of 3 costs nothing measurable
+(within ±7%). The cost is the hyphen candidates: each automatic break shapes its pre-break and
+post-break runs (`line_discretionary.c`). Their storage is reused (the paragraph-at-a-time fast
+index, one working storage per evaluator, one allocation per result, the shaping cache of
+TEXT_COMPOSITION "HarfBuzz adapter"). On a corpus of long justified Tinos paragraphs (40 to 120
+words; 4 December 2026, laptop, best of three, user time), 1000 paragraphs compose in 8.6 s with
+hyphenation against 6.8 s without (+27%; instructions +41%), at the same peak of 632 MB, in 1.52
+million allocations against 0.23 million; 70 paragraphs in 0.53 s against 0.37 s, in 71,800
+allocations against 13,200.
+
+## History-independent active frontier
+
+The uniform fast search can fold the active states at one finalized break when
+adjacent-fitness demerits are zero, every incoming reconstruction prefix is absent
+and the states agree in their run of hyphenated lines and whether their line ends in
+a hyphen, all that the consecutive- and final-hyphen demerits and `hyphenate-limit`
+read of a state's history. Every outgoing edge then has the same facts, new
+fitness/prefix key and score increments for those states.
+The representative minimizes overflow, score, automatic/discretionary counts,
+line count and original state index. All stored states and their indices remain;
+groups retain source order, so ordinary state creation/replacement and final ties
+remain the reference traversal's ties. Variable placement and transformed prefixes
+are excluded. Nonzero fitness demerits and expansion/tracking/optical-fitting paths
+retain the full active frontier and their existing work controls.
+
+A componentwise maximum of the cumulative counters certifies arithmetic for losing
+paths; that additional scoring check is counted as an edge. The terminal endpoint keeps
+its original traversal and bound-pruning order. Group finalization scans only its
+already admitted states once, invokes no callbacks and materializes no candidates.
+No widths, penalties or selected typography are changed.
+The separate exhaustive search and independent numerical enumerator remain controls.
+
+`tests/fixtures/flow` retains current-input regression witnesses for uniform report,
+long paragraph and automatic discretionary capacity. The trusted-fixture test tool
+`litryn_native_paint_tests --evaluate-flow-capacity FILE` reports sizing and final
+composition separately, each with its edges and the complete search's, with no persistent
+reuse.

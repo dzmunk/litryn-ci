@@ -1,0 +1,1078 @@
+# Litryn Editor
+
+The editor is one session over one Source and one reversible journal, shown as pages and,
+optionally, as source text. This document owns the session's commit boundary, the application
+protocol, browser input, history and scheduling, files and serving, the browser app's structure and
+its controls. [EDITING](EDITING.md) owns edit authority, the planners and source-safe spelling;
+[PUBLISHING](PUBLISHING.md) the document model, what each authoring action writes ([source
+ownership](PUBLISHING.md#source-ownership-and-editing),
+[assistance](PUBLISHING.md#source-authoring-assistance)) and [publication
+transfer](PUBLISHING.md#update-transport); [OUTPUT](OUTPUT.md) the inspection packet and its reader;
+[EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) the budgets. Editing and proof output compose with the
+document's authored paragraph or line composer; composition settings are source-owned, and no
+operation chooses a layout purpose.
+
+## Ownership and commit boundary
+
+One private coordinator owns one `litryn_live_session`, hence one Source; source edits, visual
+plans, formatting and history replay converge at its checked byte-batch commit. History and the next
+source projection are prepared before the batch applies, so publishing them cannot fail; a frontend
+or render failure never undoes commitment. The projection and history helpers take caller allocators
+and depend on no font, evaluator, browser or filesystem; history keeps owned forward and inverse
+edits, never owners, syntax handles or geometry.
+
+**Outcomes.** Errors distinguish malformed, stale, revoked or busy, unsupported, limit and
+committed-but-not-renderable. An exact retained duplicate returns its previous acknowledgement; a
+changed payload under an old identity refuses; an evicted sequence below the high-water mark refuses
+and requires status resynchronization. A timeout never implies no commit; no refused intention is
+replayed or queued.
+
+**Document replacement.** New, Open and Restore carry the current revision and next sequence. The
+worker stages the whole candidate and reserves the old session's lifecycle acknowledgement before
+destroying it; a refused candidate consumes its identity and keeps the old source and history. One
+owned request frame keeps the latest lifecycle result for exact replay across the switch; different
+bytes under that identity and older evicted document IDs refuse. The host keeps only a bounded
+fingerprint and routing receipt. A new document resets trust.
+
+**Writer lease.** A page instance and writer token jointly own the loopback writer lease, so a
+second tab, even with copied `sessionStorage` tokens, cannot edit silently; explicit takeover
+revokes the previous page; pagehide releases only that page's lease. Reload reconnects to the
+running host with source and history and a fresh native publication, never the disk file or old stop
+IDs. Disconnection keeps acknowledged bytes and the unacknowledged draft apart.
+
+**Feedback.** Typography activation refuses during a visual continuation or preedit, then passes the
+source barrier and revision check with the value captured before it; stale native settings there
+refuse without dispatch. Each form and panel action owns one result, cleared by its next attempt,
+replaced by a refusal, left clear by success; queries, publication changes and reopening a panel
+never erase it. Document replacement clears it, and an old document's completion publishes nothing.
+Query completion is not acknowledgement.
+
+## Source projection and visual authority
+
+### Source projection
+
+Valid UTF-8 without NUL (U+FFFD included) is admitted for interactive editing; an invalid Open
+leaves the previous document. An initial BOM is kept and hidden from selection; CRLF, CR and LF
+display as LF; UTF-16 positions map only at whole scalars and line endings; an inserted LF uses the
+first original line ending (LF if none). The projection is a revision-bound presentation, built and
+indexed in O(N) with no source cap ([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)) and mapped
+by binary search. Staging may stream a batch into temporary bytes but never creates another
+committed Source. The receipt carries one scalar-safe changed interval (`patch_from`, `patch_to`,
+`patch_inserted`, `patch_visits`), computed before commit within the reserved projection and applied
+to the CodeMirror view; full snapshots serve document changes and resynchronization.
+
+### Visual authority and reader
+
+DIRECT_STORY authority covers supported Text, Paragraph and blank owners in a declared story's own
+Content and an empty story's transient caret line; FORWARD_INPUT identifies a real, current, unique
+supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, generated, repeated,
+mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
+C; the packet carries no source positions, plans or handles
+([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
+selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
+rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
+`owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
+the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
+inspection has no document-settings authority.
+
+### Exact source reveal
+
+13 `reveal_source` maps a current native selection to projected source positions, or a projected
+selection to an exact native location; 14 `reveal_component` maps an inspected component to its
+generating invocation, never a union of glyph origins or an editing grant. One scan of the native
+source-stop capture needs unique exact endpoints and an admitted range, without allocating,
+evaluating or rebuilding; affinity ties, syntax-only locations and missing geometry refuse, with no
+nearest caret. `has_selection` marks `selection_from` and `selection_to`; `reveal_epoch` to
+`reveal_focus` carry the native location (zero `reveal_epoch`: none). Only the Source pane receives
+source coordinates. Undo and Redo return the affected interval as a reveal fallback.
+
+## Protocol
+
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
+IDs, word positions, record sizes, limits, composition field order and format flags;
+`tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
+the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
+(`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
+`apps/editor/src/protocol.ts` validates browser types and authority fields, and
+`tests/editor_wire.mjs` holds independent literal-offset fixtures.
+
+Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
+bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
+capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
+and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
+and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
+only for frame and page creation and fitting, graphic and image edits, page tree actions, style
+presets, paginate and paragraph fields, table joins, placed uses and newly generated declarations).
+Payloads and counts are checked before allocation; no operation takes a filesystem path, font URL,
+JavaScript or native method name.
+
+A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
+[`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
+other section is the editor's [messages](#messages); `tools/catalogue.py --check` keeps
+`src/problem_text.c` and `apps/editor/src/problem_text.ts` current with every code covered.
+
+### Names
+
+An id, name or `#N` key travels as a *name*: its byte length as a big-endian u64, then its bytes,
+none NUL, zero-padded to a multiple of eight, with no length bound, in the order each operation
+lists (23's story id alone fills its payload after one word). A name running past the payload,
+holding a NUL, nonzero padding or empty where one is needed is malformed; one the worker cannot hold
+fails as the allocation fails, changing nothing. IDs are names, not capabilities. A rename refuses a
+name the language would refuse at the declaration, such as a `\let` colour named like a built-in
+colour ([LANGUAGE "Names"](LANGUAGE.md#names)).
+
+### Source replacements
+
+Every response carries the source and its projection. After 100 `source_replacements` the worker
+sends each as a replacement of the last response's (only the bytes between their shared start and
+end, kept projection parts ending on character boundaries), or whole when it holds no copy of the
+last. The host (`ProtocolWorker`) keeps both as pieces (`apps/editor/host/source_pieces.mjs`), so a
+keystroke allocates only what changed, and refuses a replacement without a base, kept parts beyond
+it or a projection of another length; responses arrive in order. `LITRYN_SOURCE_DELTA=off` on the
+native host is the whole-response control (`tests/test_editor_response.c`). JSON replies may carry
+the source likewise ([PUBLISHING](PUBLISHING.md#update-transport)), rebuilt exactly before anything
+reads them.
+
+### Response payloads
+
+A response holds the source, its projection, paint, diagnostics (a call's message whole, within
+the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
+language name is the document's tag, of any length, and line diagnostics at most 16; a problem
+record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
+in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
+wrapping; the body equals the header plus their sizes, and operation and status agree with each
+section returned.
+
+| Word | Meaning |
+| --- | --- |
+| `files_generation` | Changes whenever project files change. |
+| `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
+| `edit_refusal` | 1 `cell-boundary`: a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; the selection words hold the source range Source then selects. |
+| `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
+| `refused_file` | One more than the index of the file an Open with files refused. |
+| `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |
+| `cpu_us_0` to `cpu_us_9`, `command_cpu_us` | Host CPU microseconds per phase and for the source command (zero may mean unavailable); core layout reads no clock. |
+
+### Operations
+
+Every source-changing operation is one replayed, journaled command: one checked source edit and one
+Undo step, identical replay exact, a changed-payload duplicate refused, a no-op keeping redo, a
+refusal changing nothing, commitment independent of rendering. Malformed payloads refuse before
+receipt admission; none grants caret, pointer or execution authority. Values are spelled as source
+spells them, lengths as [PUBLISHING](PUBLISHING.md#source-ownership-and-editing) writes them; a
+comment inside a span an edit would change refuses. JSON intentions name fields
+(`auto-hyphen-penalty`), never numbers. A host route is named where it differs from the operation.
+
+| Session and text | |
+| --- | --- |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
+| 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
+| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
+| 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
+| 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
+| 60 `command_schema`; 70 `outline` | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. Neither needs trust or evaluates. |
+| 71 `label_rename`; 72 `figure_set`; 73 `explain` | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations). |
+| 113 `table_join` | Merges the cells of a range's rectangle into its top-left one (`\cell(…, span: w, row-span: h){…}`, contents a blank line apart); refuses a range within one cell or beyond one table, a row left with no cell, a row part neither text nor one `\cell`, a span not a whole number, a comment among moved bytes, another file's bytes, a table with issues (route `command`, `table-join`). |
+
+| Document | |
+| --- | --- |
+| 82 `document_identity` | Into `\document`: title, author, description, keywords, `cmyk-profile` (a project `.icc` or `.icm`), `baseline-grid`, `baseline-grid-start`, `paper` or `slug`, of any length; or one language's `hyphenate-exceptions:` (any length; empty removes it; a list the graph refuses is 3260). |
+| 83 `page_numbering`; 84 `counter_style` | `numbering:` or `start:` on a page or paginate; `numbering:`, `reset-at:`, `label-style:` or a note's `mark-style:` in an element kind's `for:` style. |
+| 87 `non_printing`; 81 `font_add` | `non-printing: [...]` from layer indices, a word each, bottom first from 0, each once, however many ([layers](PUBLISHING.md#layers)); one `\font` per face of held font files, in one edit, from what each file says: its typographic family (name ID 16, else 1), `font-weight:` its `usWeightClass` unless 400 or covered by a `wght` axis, `font-width:` its `usWidthClass` unless 100% or covered by a `wdth` axis, and `italic: true` when its `fsSelection` marks it italic or oblique (with no OS/2 table, its `macStyle` italic); a collection's file copied once and each face declared with its `index:`. |
+| 79 `value_set`; 80 `value_fix`; 112 `value_given` | A `\let` value for every reader; up to 16 expressions replaced by their values ([relationships](PUBLISHING.md#relationships)); for any number of value starts, each expression's fixed value and range, or null (route `value-given`). |
+| 108 `embedding_licensed` | Replaces the SHA-256 list of font files whose restricted faces the person may embed: the person's decision through the host, as trust is, never the document's ([LANGUAGE](LANGUAGE.md#fonts)), kept in this browser apart from source, projects and recovery (`apps/editor/src/state/embedding_licences.ts`) and sent at every connection (route `embedding-licensed`); the export refusal's **I have a licence that allows embedding FILE…** states what the person asserts and adds the file after confirmation, and Dependencies, which shows each font file's permission, lists it as "Restricted — embedding licensed on this computer" with **Withdraw**. |
+
+#### Lifecycle and project files
+
+**86 `open_with_files`** opens a source with the project's library, image (PNG, JPEG, TIFF, PDF,
+SVG) and font files as one lifecycle transaction under Open's rules, each path of 1 byte or more
+named once with exact bytes. Framing, paths and the storage quota are checked before allocation,
+each file is supplied as by 74, and only a session admitting every file replaces the current one. A
+refusal (a path named twice, an image path holding no image (3064), the quota, memory) consumes only
+the sequence and sets `refused_file` and `refusal_problem`; an image its decoder refuses is held
+with its problem ([PUBLISHING](PUBLISHING.md#immutable-image-paint)). The `open` route sends 86 when
+its body carries `libraries` or `assets` (project Open, examples, starters, Restore, the SDK's
+`openProject`), else 1.
+
+**Project files** ([libraries](LANGUAGE.md#project-local-libraries), images, fonts, included files)
+live beside the source with no revision and never enter the journal. A font file (`.ttf`, `.otf`,
+`.ttc`, `.otc`) is read when it arrives: one holding no usable face (3028, 3250) is held at Open
+with its problem, each face naming it standing in, and refuses when supplied, naming the file, the
+current document unchanged. 74 `library_supply` (identical bytes
+change nothing), 75 `library_state` and 76 `library_get` run nothing and need no trust.
+Library-state's `luaFiles` spans the whole book, so one trust covers it; its `includes` gives each
+included file's state (`ready`, `missing`, `invalid-path` or `refused`, with `chain` for a cycle),
+and `unresolved` lists once each file named but not held (`missing`) or differing from its pin
+(`pin-differs`), a missing included file among them, with what names each and Supply file… or
+Replace from file… in Dependencies; `releaseDiffers` names each carried family of another release.
+
+**Books.** 91 `book_context` (the main file's project path, then this file's) makes the document
+that file of its book once (the same paths change nothing, others refuse), with no Source, history
+or Lua change; the session then composes the whole book with its own bytes in place, recomposing
+whenever an included file is supplied, and edits as below
+([books](LANGUAGE.md#books-included-files)). Locations in another file stand at its `\include` (with
+`sourceFile`); mappings of included text carry no range. A command runs only when `book_admits`
+(`cli/editor_session.c`) lists its kind (every source-changing kind but paragraph fields, table join
+and use place, each audited to plan only this file's bytes) and its target is this file's; anything
+else is tree refusal 24 (`included`). A rename reaching other files is one commit and Undo step
+(`litryn_live_apply_book`), whose Undo or Redo refuses once one of those files was supplied anew.
+**Open within the book** opens an included file (the host sending 91); **Back to book** reopens the
+main file with every file's current bytes.
+
+A session over the main file shows and inspects every file's pages and edits the main file's own
+content from its preview as one file's is: its stories' text and formats, its settings and styles,
+frames, graphics, boxes, decorations, flows, figures, shared values and their fixes, new frames on
+its pages, new pages (after its own last declaration), fonts it declares, its labels, the order of
+its own pages and paginates among their own places (another file's stand where its `\include` puts
+them), Fit frame to text and Extend to fit on its own routes measured in the book, every page tree
+action on its own nodes (a shape copied after itself in its file, a master page applied between two
+of its own pages, one of its own decorations detached onto its own page), and its images placed,
+moved, cropped and fitted. Another file's text has no caret there, and an edit of another file's
+record refuses. An included file's session composes the whole book with its own bytes in place,
+reading the main file and the other files as they were when it opened, so the main file's names,
+styles and numbers apply and its pages stand in their book positions; it edits its own content, and
+another file only where a rename or deletion of its own declaration reaches it. A main file that no
+longer includes it refuses (3157); a problem in the main file or another file stands at its start,
+naming that file. Renaming a declaration of the session's own file renames its references in the
+other files too (a label's `\ref`s and `\link`s, a frame's entry in a story's `through:`, an
+artwork's uses, decorations and masks, an outline's uses, clips and frame shapes): one edit over
+several files, committed together and undone in one step; another file's declaration is renamed in
+that file's session. Deleting one of the session's own frames that another file's story lists
+removes its entry from that `through:` list in the same edit, as in one file (a list naming it alone
+is left empty, the story's text unplaced); a comment inside that list refuses the deletion. An
+artwork a figure pictures, in any file, refuses to be renamed.
+
+#### Library sessions
+
+A writable [project library](LANGUAGE.md#project-local-libraries) is edited in its own session:
+Dependencies → **Open in Source** opens its bytes with the project's files and the using document's
+bytes, the host sending 91. When no file includes the path but one `\use`s it
+(`litryn_library_book_compose`), the engine composes the using document with the session's bytes at
+the library's path, the session's own file a detached entry contributing nothing
+(`LITRYN_AUTHORED_SPLICE_DETACHED`); the preview equals a cold session of the using document with
+those bytes, its text another file's (`included`). Source edits, Undo and Redo are the library's own
+journal; completion's proposal check reads its committed bytes. A problem in the library's own bytes
+is located in its Source (3004, `ownProblem`). **Back to document** reopens the document with the
+library's current bytes, also after a reload or local recovery. A path the book neither includes nor
+uses refuses as detached (3157). Elsewhere a library's style is read-only: Styles marks it "*q*
+library, read-only", and Edit Style disables its fields.
+
+#### Composition and paragraph settings
+
+Composition fields follow `compositionFields`, the last the composer (`composition_composer`: 0
+paragraph, 1 line); range parts are absolute signed values
+([payloads](TEXT_COMPOSITION.md#private-app-protocol)). No recipe number crosses the wire; the
+typography shortcuts write through 18 and 59.
+
+| Operation | |
+| --- | --- |
+| 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
+| 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
+| 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options. Mixed selections are read-only. |
+| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+
+#### Styles
+
+Style operations write or remove an option in place: a new one follows the subject, and a removed
+one takes its own comma.
+
+| Operation | |
+| --- | --- |
+| 31 `story_style`; 32 `text_style` | A story's style reference, empty resetting to the document defaults; a style on one current native selection (offsets, generated text, collapsed selections, a stale publication and an unsupported range refuse). |
+| 33 `paragraph_style` | One proved, clean authored Paragraph takes a style: a scope round its bytes, or a style symbol in a scope owning exactly it; inside a scope holding other paragraphs a new scope goes round it. Generated or unproved ranges, hidden siblings and a composition change in a shared scope refuse. |
+| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
+| 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text of any length, tags validated); a style holding exactly the values carried, an existing name refusing. |
+
+#### Publishing graph
+
+24 returns the current revision's source-derived graph without trust or Lua, a read-only observation
+granting no authority; a successful response carries its counted header even for a semantic refusal,
+operational errors none. Counts may be zero (empty source is a ready, empty graph) and have no
+ceiling. Records, sized by the schema's `records` and decoded by `apps/editor/host/publishing.mjs`,
+hold quantities as reduced exact-inch triples, never doubles, and UINT64_MAX for an absent
+reference. Generated frames follow source frames; there is one flow per `\paginate`; the document's
+style is the last style, `#document`, which no source spells and style operations write in
+`\document`; images and graphics are keyed by node `#N`, nodes in source pre-order, layers in paint
+order; an artwork input's default or a use's value over 127 bytes, or a use's value written in
+another file, has empty text. The decoder checks lengths, names, canonical values, IDs, bounds,
+duplicates, complete acyclic same-story threads and acyclic style inheritance of any length.
+
+#### Pages, frames and objects
+
+What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; refusals are the
+[`tree_refusal`](#response-payloads) names.
+
+| Operation | |
+| --- | --- |
+| 26 `frame_geometry`; 27 `frame_thread`; 50 `frame_properties` | A frame's x, y, width, height, inset and gutter, checked together; its story's frames by a complete permutation; columns (1 or more) and `column-balance`. |
+| 28 `frame_create`; 48 `frame_auto`; 61 `frame_fit` | A frame after a given one (or at the head); one with a generated ID, optionally a new story; Fit frame to text or Extend to fit, `fit_result` holding its `litryn_frame_fit_outcome`. Deleting is the page tree's. |
+| 49 `page_create`; 37 `page_order` | A `\page` with a reference page's settings; pages moved by a complete permutation of the current page IDs as exact-byte units. |
+| 55 `flow_set` | One `\paginate` page-geometry field everywhere it occurs: a length, columns (1 or more), `column-balance`, an edge of its own `bleed:` (one an inside or outside entry decides refuses), or `size:` replacing a written `width:` and `height:` (a comment inside them is 3326). |
+| 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (any number of artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
+| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
+| 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
+| 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
+| 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
+| 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
+
+The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
+path options of [text on a path](LANGUAGE.md#text-on-a-path), each one Undo step, the default
+removing the option; Shape set to a rectangle, an ellipse or a declared outline takes a frame off
+its path, writing its box or shape in place of `along:` and removing every path option in the same
+step. Text on a path is edited in place as a straight line is: each caret stop and selection cell
+turns with its letter under every effect ([turned cells](OUTPUT.md#turned-cells)), a click places
+the caret at a letter's nearer edge, Left and Right move along the path, and typing and deletion
+work as on a straight line; an empty frame on a path takes no caret.
+
+#### Facts and proofs
+
+These need zero sequence and count, explicit trust, the exact revision and an adopted complete
+publication, refusing staged, stale and selected-story ones; none composes, changes layout policy,
+commits or marks a save ([OUTPUT](OUTPUT.md#preflight-and-proof)).
+
+| Operation | |
+| --- | --- |
+| 44 `layout_facts` | The publication's identity and opaque `LTF1LE` bytes, every source and story association validated first ([PUBLISHING](PUBLISHING.md#canonical-layout-facts)). |
+| 45 `preflight` | Counts and a flag word per graph story (overset 1, unplaced 2, overfull 4, label or reference problem 8), parent furniture stories counted, unknown bits, inconsistent counts and other versions refused; overset, unplaced or overfull stories block proof export, with no override. |
+| 46 `proof_pdf`, 47 `proof_svg`, 93 `proof_pdfx` | Exact opaque bytes. SVG takes a page below 2^32 − 1; [PDF/X-4](OUTPUT.md#pdfx-4) is dated in whole seconds since 1970 UTC by the editor's clock, at most 253402300799. A problems word of 1 (**Export anyway**, route `proof-export` with `problems: true`) writes a document with problems standing in ([LANGUAGE](LANGUAGE.md#problems-and-their-stand-ins)); any other value refuses it. Each answers its file (X-4 `%PDF-1.6`) or `LTXR1` and up to 64 reasons with their UTF-16 places: X-4's 3225 to 3233, and for all three a face whose licence keeps its outlines out of output (3360); X-4's warnings (4020, an ICC profile of version 4.3 or 4.4) follow `LTXW1`. The dialog lists reasons with **Show in source** where placed. |
+
+The editor delivers a publication result only to the document, revision, publication and complete
+reader it captured, checked before dispatch and after completion, and never during unfinished input
+or preedit. A browser download does not acknowledge durable storage.
+
+## Input
+
+Browser input becomes native semantic actions; JavaScript never computes visual-edit source patches.
+[EDITING](EDITING.md) owns authority, whitespace, spelling and the adapters' event contracts ([keys,
+paste and committed input](EDITING.md#word-movement-paste-and-committed-input)).
+
+### Selection and geometry
+
+The native inspection reader supplies hit targets, selection endpoints, word boundaries and caret
+geometry, with page and body translation once; browser text ranges and glyph or line measures never
+supply editing coordinates. A click on blank paper proposes the closest region (a containing frame
+column, then vertical and horizontal distance), refusing equal-distance competing owners, and the
+native caret query must still admit it. Source reveal uses no proximity. Paint grants nothing:
+document, revision, publication and native target must agree. The visual input service
+(`apps/editor/src/core/visual_input.ts`) owns event translation and continuations, the publication
+service (`apps/editor/src/core/publication.ts`) adoption and retirement; candidates stay
+noninteractive until adopted, and obsolete readers cannot revive a selection. CodeMirror owns
+revision-bound source input; the Chrome EditContext and Firefox textarea bridges serve the page;
+both use one Source and journal.
+In the Text tool every authored frame's outline, an empty frame's included, is drawn dashed as a
+screen-only guide (`apps/editor/src/ui/canvas/guides.ts`): no hit surface, never in source, proof
+or export (the Select tool's outlines are its handles); clicking a frame that refused visual text
+says why.
+
+In tracked text the caret between two letters stands after the first's spacing, before the next
+letter, and a selection covers the spacing between the letters it holds. Caret stops follow
+`horizontal-scale`'s scaled widths; under any character transform the caret, a selection and a hit
+region keep the line's height and stand upright ([LANGUAGE](LANGUAGE.md#character-transforms)).
+
+### Gestures and commitment
+
+Gestures use the current native capability; refusals are explicit, change nothing and never fall
+back to source editing. A source barrier orders earlier source input before a visual intention.
+Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
+layout or admission failure never discards committed source. Enter submits a paragraph intention;
+Shift+Enter refuses. Collapsed deletion sends the key with its adjacent native range, widened to
+whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
+planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
+edit lands may join the continuation at the exact relocated caret. Cut, Copy and drop interrupt a
+continuation; preedit never becomes a paste.
+
+**Clipboard.** Copy in the page writes the text 30 extracts. Cut waits for that write, rechecks the
+exact selection, then submits one native range deletion; denial or a superseded selection changes
+nothing, and a write accepted before the selection changed is reported as copied but not deleted.
+
+**Format.** `set_format` names a fixed wrapper (`\strong`, `\emph`, `\strike`, `^{…}`, `_{…}`,
+`\underline`) with exact two-endpoint relocation; a script is not made inside the other kind. A
+`strike` or `underline` property, or a style's or the document's line, on every selected character
+shows the wrapper on and refuses removing it, as a scope's own `font-weight` or `italic` does for
+Strong and Emphasis. Collapsed carets issue no format queries per keystroke.
+
+### One keyboard owner
+
+The page has one input field for its window's life, owning the keyboard while the person types: it
+keeps focus across every edit and in-place adoption and is never disabled (a phone's keyboard
+closes, and an Android composition ends, when its field loses focus or is disabled). What is typed
+while an edit lands it hands in order to the continuation through the frame bridge, or between
+publications to the window's adapter; the continuation keeps its order, limit, recovery and replay.
+Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
+takes its field with it, the new field taking the keyboard in the same task. While the person has
+moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
+shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
+over before the page its last edit brought placed its caret begins a new continuation there.
+`tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
+and mobile emulation, and in Firefox.
+
+### The field's text
+
+With EditContext the field holds exactly the text this keyboard typed at the caret since it was
+placed, already in the source, so a phone's keyboard can read, correct and delete it. Each change is
+a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
+Backspace for what differs and the rest typed, in the field's order. The field empties when the
+caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
+step refuses visibly and empties it. A composition the page gives up writes nothing. The Firefox
+textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
+
+### Composition and platform input
+
+Preedit is transient and never mutates source; neither the field's text nor a composition end grants
+commitment. Composition captures one publication-bound selection or, begun while an edit lands or
+spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
+unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
+in its frame: the composition goes on, unless the map refuses that frame. Source composition while
+an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
+Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
+IME behaviour: desktop IME tests need fresh operator consent, and no ordinary test or launch tool
+changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
+
+### Selection by unit
+
+On page text a double click selects a word, a triple click a paragraph, Ctrl+click (Cmd on a Mac) a
+sentence; presses within half a second and 4 pixels are one multiple click, and a drag or
+Shift+click after one extends by its unit. Keys follow Word: Ctrl+Shift+Left/Right by words,
+Ctrl+Up/Down by paragraphs (Option on a Mac), Ctrl+Shift+Down to each paragraph's end,
+Shift+Home/End to the line's edge, Ctrl+A the caret's story. Units come from the native index
+([selection units](OUTPUT.md#selection-units)), so they hold in frames, threads, turned groups,
+cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`).
+
+### Touch selection
+
+A finger follows Android's text fields (`cli/native_touch.js`): lifted within 10 px before 500 ms it
+places the caret; held still 500 ms it selects the word; moving first it scrolls, two pinch. The
+selection is the page's own (`user-select: none`, no callout); a range has a handle at each end,
+dragged to the nearest stop and scrolling within 32 px of the window's edge (`touch-action: none`).
+The page's own menu offers Cut and Copy; paste is the keyboard's
+(`tests/editor_touch_selection_browser.mjs`).
+
+### The caret
+
+The page's caret is its own layer (`cli/native_caret.js`) on the engine's caret line, snapped to
+device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
+ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
+Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
+Animate Caret, off under reduced motion), moves at once on a click, an arrow or a new line, and is
+never hidden while a typed key is on its way; Source's caret follows the same settings. The one
+typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
+once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
+on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,
+whose `--write` only lowers ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#typing-latency)).
+
+### Pinch zoom
+
+A touchpad pinch, Safari's gesture events or Ctrl+wheel zoom the page, never the interface
+(`apps/editor/src/ui/canvas/pinch.ts`): the drawn page scales about the pointer, and 150 ms after
+the gesture rests the editor's zoom (10% to 800%, bounding every zoom and fit) redraws sharp with
+the point kept under the pointer; `litryn-view` messages keep caret, input and glyph tiles on the
+scaled page ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse);
+`tests/editor_pinch_browser.mjs`).
+
+### Find
+
+Source Find uses CodeMirror's search (case, whole word, Replace), counting at most 10,000 matches
+(`+` when capped); replacements are ordinary ChangeSets in the shared queue and history. **Find on
+the page** (Ctrl+F, Ctrl+H with Replace) maps each literal source match by `reveal` to its stops in
+the page's text, once per publication and query; a match the text does not hold (a name, an option,
+a comment, text spanning a command) is neither counted nor highlighted (`findHighlights`). Enter and
+Shift+Enter move between matches; Replace and Replace All are each one ChangeSet and Undo step,
+refused when the text changed since; Escape returns the keyboard to the page.
+
+### Structure on the page
+
+How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave under the caret:
+
+- A quote's paragraphs are typed into, deleted in, broken, joined and formatted like a `\block`'s
+  wherever the quote is written; a heading's body is edited with the same proof as a `\format` body
+  ([EDITING](EDITING.md#formatting)). Text before and after a block inside a paragraph is typed into
+  in place, and the caret crosses the block as a paragraph boundary.
+- Scripts are typed into, and Backspace works at their edges, as in `\strong{…}`. Type → Superscript
+  (Ctrl/Cmd+.) and Subscript (Ctrl/Cmd+,) make or remove one over a selection at any depth the
+  syntax admits, each where no script round the text is of its kind, and inside the other kind make
+  one in it; past the depth LANGUAGE sizes, the problem stands at it. An edit that would join a `^`
+  or `_` to a `{`, making a script of a group, refuses.
+- A drop cap's letters keep their caret stops at the cap's edges; typing before them or deleting
+  them makes the next letter the cap. Not implemented: the caret's height at the cap, which is its
+  first line's.
+- The caret stands on a first line's styled glyphs; the source holds no formatting there, so editing
+  the text moves the styled line with it. A tab keeps one caret stop, whatever its leader.
+- Problems on a reference: one asking a number of a target with none (2006) offers to number that
+  target (`numbering: arabic` on it), every one of its kind (its `for:` style, a heading's at its
+  level) or to show the title; one asking a title (2007) offers its page.
+- Typing on the page inside a [literal body](LANGUAGE.md#literal-text) is refused, and a paragraph
+  holding one is edited in Source. A native edit in a `\verbatim[[…]]` payload (the session's
+  literal plan; the editor's own pane edits listings in Source) keeps what it shows exact: a line
+  ending typed there takes the shared indentation, as does text typed on a line holding less, and
+  Backspace at a line's start or Delete at its end joins the two lines with the indentation between.
+  No caret stands in indentation a listing does not show.
+- [Inline maths](LANGUAGE.md#maths) is an atom: the caret stops at its edges, typing beside it goes
+  into the text, and Backspace or Delete beside it removes the whole construct. Broken across lines
+  it is still one atom: no stop inside it, its start where it starts (where the previous text ends,
+  or the line's start when it opens a paragraph) and its end where it ends, the caret before it
+  never drawn at the start of the line it ends on. Its pieces on each line are one region standing
+  for the whole maths: a click on any piece's left part puts the caret before the maths and on its
+  right part after it, and a selection holding the maths highlights it on every line. Left and Right
+  cross it whole; Up and Down never stop inside it. Its notation is edited in Source. Insert →
+  Inline Maths writes `\(\)` at the caret (or around a one-line selection), and Insert → Equation
+  writes `\equation{}` on the caret's empty line, else after its paragraph.
+- An [object in its line](LANGUAGE.md#anchored-objects) is one caret cell: the caret stands before
+  and after it, Backspace after it or Delete before it removes its whole command (with a space
+  beside it where two would meet), a selection holding it deletes it, and typing beside it types
+  into the text there. Copying a selection holding one is refused (it is no text); Source copies its
+  command.
+- A figure is no caret position; deleting its source deletes exactly it and leaves the text round
+  it.
+- Table cells are their text's: typed into, deleted in and formatted (Strong, Emphasis, Strike,
+  Underline, a named format) in place, upright or turned, wherever the table is written, as a list
+  item's and a caption's text are. Enter in a cell, at the caret or over a selection, writes a line
+  break, `\newline{}`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
+  are written in Source as `\cell{…}`. The empty line a break at a cell's text end opens takes the
+  caret (turned as the line before it), and Backspace there removes that break. Deleting a bare
+  cell's last character writes it `\cell{}`, whose empty body keeps the caret, as emptying a written
+  cell writes `{}`; a bare cell holding no text has no caret. Up and Down step through cells in
+  source order, and an edit across a `|`, a row or a table's braces refuses. Turned text takes a
+  caret where it stands, its caret and highlights turned with its glyphs as on a path. Repeated
+  header and footer rows take no caret; editing the written row changes every repetition. Insert →
+  Table… writes a table of the given columns and rows on the caret's empty line, else after its
+  paragraph, and Type → Turn Table Cell… a cell's `rotation`.
+- A note's text is edited where it is set (an endnote's where `\endnotes` sets it), each edit
+  writing the bytes inside the note. An empty note holds one caret line between its braces, sharing
+  its line with the label before it. A paragraph holding a note's mark, as one holding a `\ref`,
+  takes typing, deletion and Enter beside it, the mark kept whole; the mark itself takes no edit.
+- Generated structure's only source is its call, where Reveal goes; Rename id does not apply to it.
+- Edit Style's Italic offers **Toggle**, which writes `italic: toggle`.
+
+## History and scheduling
+
+### Typing and Undo
+
+History decides typed text's Undo steps from the typed characters alone, however keys arrive. Typed
+insertions of one typing run, each where the last ended, are one step until a word ends: spaces and
+punctuation after a letter join it, the next letter opens one; a batch holding several is that many
+steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
+restores the word typed over.
+
+A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
+Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
+positive integer on `source` and on `visual` but Enter) and starts another at every caret or
+selection move, focus change, paste and composition, whose commit is a step of its own. Queries,
+renders and refusals leave the run. An insertion holding a line break is not typing. Letters are
+Word_Break ALetter, Hebrew_Letter, Katakana, Numeric, ExtendNumLet, joiners and marks, and Other
+scalars past Latin-1 outside the punctuation and symbol blocks (`litryn_unicode_word_typed`). On the
+page a character the source spells otherwise (`\x`, `\space{}`) cuts the step where its spelling
+stands; an insertion spelled otherwise, or not a single insertion at the run's end, opens one.
+
+Backspace or Delete held is one step: a typed deletion adjoining the newest step of typed deletions
+joins it, one Undo restoring both spans (`litryn_source_history_prepare_deleted`). A deletion after
+typing, typing after a deletion and a deletion that also inserts open steps. Past the history's
+limits a typed command is a step of its own, not refused.
+
+### History and checkpoints
+
+History is bounded by application policy to 1,000 complete entries and 32 MiB; the footer says when
+the oldest steps were discarded. Inverse coordinates account for preceding deltas, equal-position
+inverse insertions are canonicalized, and reservation, pruning and redo replacement are prepared
+before commit; a no-op or refusal keeps redo; Undo and Redo are new transactions with new revisions.
+Saved and exported checkpoints compare exact retained bytes, not revisions: export reserves one
+snapshot before a file write, which `mark_snapshot` makes the saved or exported checkpoint only
+after the frontend reports completion. At most one unmarked snapshot and two checkpoints are kept; a
+second export supersedes an unmarked ticket; stale tickets refuse.
+
+### Source queue
+
+One mutation is in flight; up to 256 source transactions of any length may await acknowledgement,
+each relative to its acknowledged predecessors. Consecutive unsent typing, backward or forward
+deletion of one kind, selection and focus compose into one ChangeSet; the in-flight command is
+immutable; paste, composition, selection motion, focus changes and other kinds separate batches.
+CodeMirror has no history of its own. Native paint is stale and noninteractive until the source tail
+and its render are current. A mismatch or lost response keeps the draft and enters explicit
+recovery. Source typed during a visual command's response is mapped across that acknowledgement only
+where intervals are disjoint; otherwise dispatch stops, keeping the draft for recovery. There is no
+semantic merge, guessed inverse or concurrent writer.
+
+Trusted visual literals, Enter, Backspace and Delete may queue outside the replaceable frame,
+dispatching only through the fresh, uniquely relocated caret of the uninterrupted chain. Literals
+coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
+same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
+Selection, pane, source, history or document changes, or a missing relocation, break the chain,
+keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
+during a continuation refuse. At most 256 events await dispatch.
+
+A page with transformed frames is ready once its revision's graph gives their matrices; until then a
+deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
+click on an unplaced page and a submission the host finds stale each refuse visibly; no key is
+dropped. Dispatch is one at a time; a request made meanwhile is served after.
+
+### The host's state
+
+`preview` is `current` when the served publication was composed at the current revision with the
+current trust, else `outdated`, or `untrusted` awaiting trust. An untrusted document composes with
+each Lua call a stand-in until Trust's render makes the trusted publication current. A document with
+problems composes and is current, each problem standing in and boxed on the page with its quick
+fixes ([LANGUAGE](LANGUAGE.md#problems-and-their-stand-ins)), as is one with an option, declaration
+or page object in error (left out, listed, boxed) or a paragraph that cannot take its lanes or span
+(set without them); the status bar counts problems, with no banner. "Preview out of date." with
+Retry shows only while the shown publication is not current and no update runs: an engine or
+transport failure, or a problem refusing the whole document (class `document`).
+
+Undo and Redo presses wait for typed input and the queue, then a query, render or earlier press;
+work in flight never disables them. A Trust press also waits, reading “Trusting after this update…”;
+it trusts the source shown when pressed, unacknowledged input included, since trust is bound to the
+Lua bytes ([LANGUAGE](LANGUAGE.md#9-scripting)); source changed meanwhile refuses it. In source
+composition or disconnected, Trust is disabled and says so.
+
+### Rendering ahead
+
+Render eligibility follows [source
+scheduling](TEXT_COMPOSITION.md#source-scheduling-and-reader-storage). A typed command whose render
+will be eligible at once is one exchange: its request names `render: { sections, base }`, and the
+response (`application/vnd.litryn.exchange-v1`, `apps/editor/host/exchange.mjs`) sends the `reply`,
+then the `render` or the `update` against `base` as `update.bin` would send it, or `refused`, each
+part when ready. The page adopts the reply, then the render while still busy, so nothing reaches the
+host between them; the installation checks the carried update's headers and base, else asks
+`update.bin`. A carried render grants nothing a render does not; a failed or empty command carries
+none; a response lost before the reply is replayed, one broken after it leaves the render owed; each
+part has a 30-second deadline. `LITRYN_RENDER_AHEAD=off` on the native host is the same-build
+control (`tests/editor_update_host.mjs`).
+
+### Adoption and presentation
+
+Candidates are staged and adopted as [OUTPUT](OUTPUT.md#browser-and-live-lifecycle) and [owned
+presentation reuse](TEXT_COMPOSITION.md#owned-presentation-reuse) say: native geometry loads before
+retired paint is replaced, at most one candidate and one displayed publication exist, cancellation
+revives nothing, and a failed load is reported. During a continuation the retired frame keeps its
+caret or range as inert paint until the fresh frame is ready, its authority retired at once; clicks
+in it interrupt queued input. Source-focused adoption never focuses the document sink. The CSP
+allows `wasm-unsafe-eval`, not eval; assets stay local and manifest-bound; packets have no cap
+([sections](TEXT_COMPOSITION.md#bounded-installation-sections)). Prepared paint is reused only as
+[metadata binding](TEXT_COMPOSITION.md#current-metadata-and-resource-binding) allows (`reusedKeys`,
+`retainedPaintCodeUnits`), owned paragraph plans only under exact input equality
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#owned-selected-plan-reuse)). Status queries use
+a constant-size summary, overlays stage only touched pages, performance marks keep no text
+(`tests/editor_repeat_browser.mjs` with `LITRYN_REPEAT_PARAGRAPHS`,
+`editor_prose_capacity_browser.mjs`). The line breaker does no emergency character wrapping; the
+browser never inserts newlines, clips or shrinks native text.
+
+Zoom, Fit width and scroll survive publication with no unscaled intermediate. Zoom scales the SVG
+viewport, never CSS zoom (which Firefox leaves out of its SVG screen transform), keeping the caret
+in view, as a visual edit does. Toggling Source, Fit and an accepted zoom return focus to the caret;
+zoom and pane resizing never reflow content; the pointer is never hidden. The status bar's activity
+shows after 100 ms and holds across a burst with a 250 ms quiet interval; dirty state reads “Unsaved
+changes”, the footer “In-memory document” unless disconnected.
+
+## Files, recovery and serving
+
+### Application and files
+
+The header filename is host metadata of at most 128 UTF-8 bytes bound to the document and lease. The
+`rename` route checks the revision and a decimal `nameVersion`, replays only an identical last
+request and changes no source, history, publication, saved identity or file; New and Open reset it,
+reconnect keeps it, Save As adopts the chosen file's name unless the person renamed meanwhile. Open
+validates bytes before replacement and runs no imported Lua without consent. Save As writes an exact
+revision-bound snapshot and says Saved only after a successful close; Download records an export,
+never a save. The local host serves only bounded capability routes with Host, Origin and CSP
+protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
+cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
+its press format.
+
+### Browser-owned execution
+
+The browser package runs `litryn_editor_worker` in a dedicated Web Worker with pinned PUC Lua 5.1.5,
+called, not piped: `apps/editor/browser/engine.mjs` hands each frame to `litryn_worker_request`,
+which writes the whole response before returning, the session persisting between calls. Tabs are
+independent; a service worker restart cannot create a second journal.
+`apps/editor/browser/start.mjs` replaces `window.fetch` so a request for one of the tab's engine
+routes (`apps/editor/browser/routes.mjs`) goes to the engine with the service worker's method and
+content-type checks, the answer carrying the requested `url` since publication transfer refuses
+redirects. `apps/editor/browser/service.mjs` is the release's service worker and a stateless route
+for the publication frame's navigations, forwarding only to the matching tab.
+
+Packaging binds module, Wasm and inspection hashes, the module checked against its script's hash
+before instantiating. The pinned Tinos faces (`fonts`) are checked and written into the module's
+file system before `main`. The maths face (`mathFont`) is fetched when a document first holds maths;
+one that cannot be had leaves maths refused, asked for again when the browser is back online. A
+[catalogue](LANGUAGE.md#font-catalogue) or release fallback family is fetched the first time a
+document names or needs it and kept offline; one that cannot be had leaves its text a located
+`missing font`, asked for again when the browser is back online. A language's hyphenation pack
+(`policies.hyphenation`) is fetched when its text first hyphenates ([packs on first
+use](TEXT_COMPOSITION.md#packs-on-first-use)): a language without one has none (4041), one
+unfetchable or failing its digest leaves text unhyphenated (4042), retried on `online`; a script's
+word list (`policies.words`) likewise, its absence breaking only at spaces (4066). Nothing uploads
+source or evaluates without trust ([VALIDATION](VALIDATION.md#browser-owned-engine-1)).
+
+### Serving the browser app
+
+`node apps/editor/build.mjs … --browser` writes the app as a static host serves it
+(`apps/editor/served_form.mjs`): every loaded file also under a hashed name (`app.js` as
+`app.<first 16 hex digits of its SHA-256>.js`) served
+`Cache-Control: public, max-age=31536000, immutable`; `index.html`, `manifest.json` and
+`browser-service.js` under their names, `no-cache` with their digest as `ETag`; Brotli and gzip
+copies of a file compressing by a twentieth or more; `release-HASH.json` listing a release's hashed
+files. A Wasm module with a custom section refuses the build.
+
+`browser-service.js` serves the page and its files from its release's cache, filled as files are
+fetched and, once the page is editable (or after half a minute), with the rest, so repeat and
+offline visits start from it; offline, the app starts only once the whole release is held.
+Hyphenation packs and word lists are held once fetched, unless File › Keep All Languages Offline
+holds all. The Language lists offer every language of the release by name and tag ([language
+tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
+`lines break between words` and `held offline`. A new release installs as a new worker that fetches
+all its files first and takes over when no page of the old one is open, or when the one starting
+page asks; a page never mixes releases.
+
+A host keeps each release reachable while a page may hold it: hashed files are immutable and
+additive, a deploy replaces only files named without a hash (`index.html` last), and
+each hashed file stays at least 30 days after the last release naming it was replaced
+(`tools/release_files.mjs` `deploy`, recording `releases.json`, and `prune`). A 404 or 410 for a
+hashed file means the release is gone (a network error means offline): the service worker calls
+`registration.update()` and tells each page once, the feature degrades with its usual problem, and
+the page shows message 4068 with **Save** and **Reload**, which keeps a recovery checkpoint first
+when recovery is on; nothing reloads by itself. `tools/editor_browser.mjs` serves this form on
+loopback, checking every copy against the manifest; `/browser-service.js` keeps root scope.
+
+### Local recovery
+
+Local recovery is opt-in. A checkpoint copies `Snapshot.source` raw bytes after native
+acknowledgement only, never drafts, intentions or preedit, and changes nothing else. IndexedDB
+`litryn-source-recovery` keeps at most eight versioned records without eviction, a fresh random
+owner and record per tab and document or re-enable; one write and one waiting snapshot bound the
+pipeline. Each transaction checks the expected token, owner and generation, Discard the observed
+token; completion means transaction `complete`, strict durability requested, not promised. Failure
+stops automatic writes, keeping completed checkpoints; re-enabling forks a record; disabling deletes
+nothing.
+
+Version 3 records keep the project's files and the layout profile, read at the exact revision and
+again whenever `files_generation` changes, the read waiting out the exchange in flight, never
+interrupting input or queueing an edit, and once the source has moved on the newer acknowledgement
+reads instead; source has priority, so oversized or unavailable files
+give an explicitly source-only checkpoint; a book's file keeps `book`, so Restore reopens it within
+its book. Versions 1 and 2 restore as source only. Restore rechecks token and document, verifies
+every hash and the profile, and opens through normal Open: a complete matching record as one 86 (a
+refused file refuses the Restore, naming it and offering the source alone), others only after
+source-only confirmation. Fonts come from the matching host's pinned assets; trust, file handles,
+saved state and inspection authority are not restored. Corrupt or incompatible records stay visible,
+offering only raw download or Discard; filenames are text, never markup. A lost connection's
+recovery is one JSON download: the acknowledged source as base64 and, as separate uncommitted
+fields, the draft, unsent batches and visual payloads.
+
+## Browser app structure
+
+The browser app under `apps/editor/src` has this structure; the worker, wire, host and browser
+engine are outside it. A module named without a directory is at the top of `apps/editor/src`. Areas
+still to move keep their [current owners](DEVELOPMENT.md#browser-owners) ([Workspace
+rebuild](#workspace-rebuild)).
+
+### Layers and dependency direction
+
+```text
+        main.ts, root/   composition root: creates everything, mounts #app
+           │
+   ui/ ──▶ commands/ ──▶ core/ ──▶ wire (protocol.ts, transport.ts, publication.ts, …)
+   │          │           │
+   │          └──▶ edits/ ◀┘          pure source-change builders
+   ▼
+   ui/kit/   state/ ◀── one writer per slice, handed out by main.ts
+```
+
+An arrow is "may import values from"; type-only imports of wire types are allowed everywhere and
+everything else is forbidden: core never imports ui or commands, state imports no values, ui never
+imports core, the kit imports only itself and the icon sprite, and there are no cycles. Messages may
+be imported by edits, core, commands and ui. A top-level module other than the wire modules is
+*legacy*: it may import anything, and no layered module may import it. `apps/editor/src/testing/`
+holds test support outside the layer rules.
+
+The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
+`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
+services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
+`apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;
+`apps/editor/src/state/` the store, slices, selectors, events and `preferences.ts`;
+`apps/editor/src/messages/` the catalogue and `say`; `apps/editor/src/commands/` the registry,
+keymap, `settle.ts`, `text_place.ts` and `CommandServices`; `apps/editor/src/ui/kit/` the controls
+and `apps/editor/src/ui/` the components. The root (`main.ts`, `apps/editor/src/root/`) creates
+store and events, then commands and shell, then the legacy `ui` owner and the services (the wire's
+transport among them), connecting last, handing each slice writer to its owner.
+
+Core touches the DOM only through elements it is handed: the CodeMirror view and the preview frames
+are platform adapters living as long as the session. Services refer to one another through one
+record filled in creation order, read when used, never while created (`tests/editor_assembly.mjs`).
+The canvas overlay (`apps/editor/src/ui/canvas/`) works from a `CanvasContext` keyed
+`document:revision:publication` (`null` while anything is unsettled) and reaches the session only
+through `CanvasPorts`, which grant nothing: a gesture sends a change with the context captured at
+pointer-down, refused when the key no longer matches, and the session checks authority at the write.
+
+### One state owner
+
+The store (`apps/editor/src/state/store.ts`) is the app's one read model, plain data in typed
+slices; it holds no source beyond the projection, no journal, no undo stack and no edit authority.
+
+| Slice | Holds | Only writer |
+| --- | --- | --- |
+| `session` | document, revision, name, saved and exported, trust, problems, history, phase, queue, connection | `apps/editor/src/core/session.ts` (via `apps/editor/src/core/store_mirror.ts`) |
+| `publication` | id, generation, revision, whether current | `apps/editor/src/core/store_mirror.ts` |
+| `model` | query results keyed by `{document, revision}` and, for the page's graph, the publication | `apps/editor/src/core/queries.ts` and the readers |
+| `selection` | the subject (an object by owner key and publication, or text), formats, the page Properties shows | `apps/editor/src/core/selection.ts` |
+| `feedback` | each command's last outcome by owner | `apps/editor/src/commands/registry.ts` |
+| `workspace` | workspace, theme, declaration format, caret settings, source pane, baseline grid, zoom, collapsed sections, the style being edited | workspace commands, kept by `apps/editor/src/state/preferences.ts` |
+
+`createStore()` returns a read API and one writer per slice, which `main.ts` hands to its owner
+only. The writes of one task reach watchers as one change (`store.transaction` groups writes across
+a call); `store.watch(selector, render)` renders only when the selected value changed; components
+unsubscribe in `destroy()`. One-shot requests go through `apps/editor/src/state/events.ts`, and a
+consumer may decline. Browser-stored state is the preferences' one validated `litryn-workspace`
+entry, the embedding licences, the tab's writer identity (`sessionStorage`) and recovery copies
+(IndexedDB), never in source or the project.
+
+The selection names owners (object ids, a text selection's native target, page ids), never offsets,
+with the publication it was made on; on a new publication `apps/editor/src/core/selection.ts`
+re-resolves each owner or clears the selection, never retargeting by offset. The caret
+is not in the store (in Source it is CodeMirror's, on the page `litrynPreview.commandSelection`);
+`model` entries are written only while their key is current and stand until the next reading;
+editing asks core for current authority at the edit. Typing never goes through the store. A change
+moving core code or the store runs the responsiveness journeys
+([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#requirements)).
+
+### Calm while typing
+
+A panel keeps its last reading until the next arrives, then changes in place only the fields whose
+values changed: nothing rebuilt, emptied, collapsed or scrolled. Properties for text reads the
+caret's paragraph at once when the caret moves to another paragraph or the edit was not typed, else
+once typing rests (`apps/editor/src/core/paragraph_reading.ts`). During a continuation the shell is
+rebuilt once its page is painted, the character and caret first (`status_schedule.ts`); otherwise
+once per task. `tests/editor_typing_calm_browser.mjs` requires Properties for text never to empty,
+disable or rebuild a field or show "Reading…" while typing.
+
+### The typed command and event flow
+
+A key, click or menu entry runs a command spec (`apps/editor/src/commands/registry.ts`): an id in
+the hook grammar (`format.strong`), label, menu place, keys, context, `available(state)` giving why
+it is disabled (its tooltip) and `run(ctx, args)` returning an `Outcome` (`ok`, `refused` with a
+reason, or `stale`) that `feedback` holds. Menus, verbs, tooltips and menu shortcuts read the
+registry, so a key is written once. The keymap (`apps/editor/src/commands/keymap.ts`) reads
+`event.key` for letters and punctuation and `event.code` for digits and backquote, takes AltGr
+characters as typed, and does nothing during a composition (`isComposing`, key code 229) or in the
+document name field. The page's buttons name their command (`data-run`) and dialog
+(`data-close-dialog`).
+
+`run` captures `{document, revision}` (and the publication for page geometry) at the press; core
+refuses a stale identity. An outcome stays until its owner's next attempt; queries have no
+`feedback` writer. A field's commit is a command owned by the field. A disabled control's key still
+runs the command, which refuses with the reason. Undo and Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) wait
+as [the host's state](#the-hosts-state) says (`apps/editor/src/commands/settle.ts`); the adopted
+`postSelection` is revealed in Source (a `focus-source` event).
+
+### Commands at the caret
+
+Every command acts from the caret, selection or object where the person works, on the page or in
+Source; Source is a second view, never a requirement. Source's alone are the source text itself, an
+expression (the page shows its value and offers to fix it), a value holding a comment and a
+library's styles. No command refuses because typed input is landing:
+`apps/editor/src/commands/settle.ts` waits for it (`input`), the queue (`queue`) and, at the page's
+caret, for the page to show that revision (`page`). A text command writing source finds its place
+through `apps/editor/src/commands/text_place.ts`: Source's selection when Source has the keyboard,
+else the exact range the worker maps the page's selection to (generated text has none). A block goes
+on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
+paragraph. Document commands refuse while a composition or the page's input is unfinished.
+
+Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
+their command on a line of its own.
+
+Refused on the page with their reason: declaring an artwork or editing its body; text on a path or
+in a frame flattened to a line; resizing a shape by its segments; decorations by page, and inputs
+too long for a field or in another file; copying an object that turns or scales by itself or whose
+copy needs artwork inputs, its own story or decorations by page; grouping an object naming its own
+layer; moving a paginate with no pages; removing a figure's written span; an id for an Outline
+entry other than a heading, figure, table or equation; renaming an artwork story text names. Moving
+table cells across rows or columns and splitting a merged cell have no page command; Source does them.
+
+### Messages
+
+A message is **progress** (the status bar's indicator, no sentence), **confirmation** only when the
+result is not otherwise visible ("Saved"), **refusal** in plain words saying what to do, beside what
+it concerns (under a field or panel; a command's by the caret, the selected object or Source's
+caret, else the message line), or a **document problem** (Problems and its count). The status bar
+never changes height; a message stays until the person acts or another replaces it
+(`apps/editor/src/ui/shell/notice.ts`); an alert is linked to its controls; unchanged messages are
+not rewritten. An unanswered request is a lost connection (`editor.connection-lost`); only faults
+reach the console.
+
+Texts live in the messages section of the one catalogue, `apps/editor/messages/*.txt`;
+`tools/catalogue.py` writes `apps/editor/src/messages/catalogue.ts`, read by `say(key, values)`
+(`apps/editor/src/messages/say.ts`) with keys and placeholders typed. A thrown `Refusal`
+(`refusal(key)`) shows its text through `shown(error)`; any other error shows a plain fault message.
+`--check` (in `tools/validate.py modules`) fails on an internal term (native, capability, revision…)
+in a message, a problem, `index.html`'s visible and spoken text or the example list, a key or text
+written twice, a key used nowhere, and literal text where a message is shown.
+
+### Components from the kit
+
+Every visible part is a component, one factory per module (`create<Name>(props, ui)`) returning
+`{root, update(props), destroy()}`: it builds its subtree from kit controls, writes only what
+changed and never looks outside its root. Connected components take a `UiContext`
+(`apps/editor/src/ui/shell/context.ts`), leaves take callbacks, and none calls core. A part shown
+later loads through `lazyComponent`.
+
+**Test hooks.** Everything a journey uses carries a literal `data-test` hook naming what it does
+(`area.action`: `export.pdf-x4`), unique in `index.html` or set where a control is built; a repeated
+item has one hook and a key (a semantic attribute or `data-test-key`). Journeys select only by hook,
+never by id, class or `data-command` (`tests/editor_hooks.mjs`). `tests/editor_test_hooks.mjs` fails
+on a hook a journey names that the app lacks, a repeated static hook or a raw selector and, with
+`tests/editor_hook_map.json` (each hook kept, merged or retired), on an app hook the map lacks, a
+kept hook the app lacks and a journey naming a gone hook. A journey is never weakened: it is
+rewritten to the new interaction with the same assertions on source, history and output.
+
+**Tokens.** `apps/editor/src/ui/styles/tokens.css` holds every token (spacing on a 4px grid) and the
+interface faces' `@font-face` rules and is the only file with colour literals or raw pixel lengths.
+Light is the default; `data-theme="dark"` or `"light"` chooses, else the system preference applies
+through a dark block equal to the explicit one. Inter, JetBrains Mono and Lucide are vendored
+unmodified, each with a `LITRYN_VENDORED.json` checked by `apps/editor/vendored.mjs`, the fonts
+served under `font-src 'self'` ([DEPENDENCIES](../apps/editor/DEPENDENCIES.md));
+`tools/editor_icons.mjs` generates `apps/editor/src/ui/kit/icon_data.ts`.
+
+**The kit** (`apps/editor/src/ui/kit/`, one module and stylesheet per control, `.kit-<control>`):
+each control gives an accessible name, the states empty, disabled, mixed, error (`aria-invalid`, the
+refusal under the field) and loading (`aria-busy`, inert), and its keyboard behaviour: a dialog
+traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
+Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
+Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
+Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
+steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
+comes from, offering Reset only for one written here. Controls report through callbacks and never
+write source. The gallery (the app's address with `#kit`; no session) shows every control in
+every state and theme.
+
+### Size, naming and styles
+
+A module is at most **400 lines** and a function with its nested functions at most **60 lines**, as
+Prettier formats them, bar the checker's named exemptions (`protocol.ts`, literal-data modules).
+Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Service(deps)`,
+`<name>Slice`). Each component imports its own stylesheet, bundled into the one `style.css`
+`apps/editor/build.mjs` emits. Classes start with the component's name (`.action-bar__verb`, BEM) or
+`kit-` and the module and are styled only by their own sheet; states are attributes
+(`[aria-pressed]`, `[data-mixed]`, …). No inline styles but computed geometry.
+
+### Loading
+
+`apps/editor/build.mjs` builds `app.js` minified and split at its dynamic imports into content-named
+`chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
+module runs; on the browser-engine route the app loads while the engine starts. A part a first view
+does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
+Dependencies, Properties' sections for an unseen scope); its styles come with `style.css`, and the
+build refuses a chunk whose stylesheet `style.css` lacks. `tests/editor_load_browser.mjs` measures
+fresh and repeat loads against `apps/editor/load-budget.json`, whose `--write` only lowers ceilings;
+`--throttled` uses the [slow link](EDITOR_PERFORMANCE.md#load-on-a-slow-link)
+([measurements](EDITOR_PERFORMANCE.md#load)).
+
+### Testing
+
+Store, selectors, commands and edits have `node:test` units beside them (`*.test.ts`), bundled by
+`tests/editor_units.mjs`, over a fake core with no DOM faked. Components have `*.browser-test.ts`
+beside them, run by `tests/editor_components_browser.mjs` in Chrome and Firefox with a fake
+`UiContext` (no jsdom); `tests/editor_kit_browser.mjs` drives the gallery. The components runner
+is in `tests/editor_acceptance.mjs`'s full suite, the kit runner in `tools/validate.py
+editor-browser` (Chrome).
+esbuild, Prettier and TypeScript are pinned devDependencies of `apps/editor/package.json`.
+
+### Enforcement
+
+`tools/editor_architecture.mjs`, run by `python3 tools/validate.py modules` and
+`tests/editor_acceptance.mjs`, checks: (1) value imports against the layers, no cycles; (2)
+`document.getElementById`, `document.querySelector*` and `document.getElementsBy*` only in
+`main.ts`, an element's `.querySelector*` only in the root and under `apps/editor/src/ui/`,
+`innerHTML` and `insertAdjacentHTML` only in the icon sprite; (3) the sizes; (4) `writers.<slice>`
+only in `main.ts`, `localStorage` only in `apps/editor/src/state/preferences.ts`; (5) literal hook
+names, the kit exempt; (6) colours and pixel lengths only in `tokens.css`, classes prefixed by their
+component (`tests/editor_architecture.mjs` also requires the dark blocks equal). Modules breaking a
+rule, mostly the legacy ones, are held within `apps/editor/architecture-baseline.json`: the checker
+fails when an offender's number grows, a new file offends, or a number falls without the baseline
+lowered in the same commit; `--write` rewrites it, so a raise is a visible diff.
+`tests/editor_architecture.mjs` proves each rule on fixtures.
+
+## Workspace rebuild
+
+The editor is rebuilt area by area to the approved workspace design: each step moves one area into
+the structure above, deletes what it replaced and keeps every journey passing in Chrome and Firefox,
+with `npx tsc`, the architecture checker, the hook check, units, component tests and the bundled
+example PDFs byte-identical. The legacy owners (`ui.ts`, `publishing.ts`, `layers_panel.ts`,
+`outline_panel.ts`, `dependencies.ts`, with their helpers `image_repair.ts`, `form_draft.ts` and
+`dom.ts`) read the services through `EditorPorts` (`editor_ports.ts`), a live view built by
+`main.ts`; each goes when its baseline entry
+reaches zero.
+
+Every key binding is pressed in both browsers by `tests/editor_keyboard_browser.mjs`; a Properties
+field commits on Enter or on leaving it, its refusal under it. Still to build, in order: (1) the
+page's decorations and order; (2) shared values and the story's composer; (3) Properties and verbs
+for objects, one Delete; (4) Pages with the decorations strip, the Layers tree, Outline, rulers and
+guides; (5) the Review workspace, the library session strip, Export with presets and the remaining
+dialogs; (6) the palette (Ctrl+/), the `/` insert list, narrow layouts, landmarks, `index.html`
+reduced to the mount point, `editor_ports.ts` and the baseline deleted, `tools/check_docs.py`
+reading controls from the registry. With them come history step kinds on the wire and multi-object
+sets as one Undo step; until then Undo and Redo step without a History list and mixed fields are
+read-only.
+
+## GUI controls
+
+A **setting** writes document meaning into source; an **action** writes ordinary source through a
+checked native planner; a **workspace** preference or screen **overlay** stays outside the document.
+Saved source compiles identically with `litryn compile`, so no control supplies meaning any other
+way. Each source-writing control is one Undo step; a refusal states its reason and changes nothing.
+`tests/editor_starters_browser.mjs` proves workspaces, zoom, panels and the declaration format
+change neither source, publication nor paint, `tests/editor_layers_browser.mjs` that Hide, Isolate
+and Lock change neither source nor publication. Guides store nothing, and no control is build
+configuration. Numbers name operations.
+
+| Control | DOM | Class | Writes |
+| --- | --- | --- | --- |
+| Properties › Composition (nothing selected), default language | `composition.form` and its fields (`typography.alignment`, `.language`, `.hyphenation`, the word, letter and glyph range parts, `.protrusion`, `.line-penalty`, `.auto-hyphen-penalty`), `composition.starting-sets` (Book, Glyph Scaling and Letter Spacing, Optical Edges, Remove Composition: `typography.preset-book`, `-glyph-scaling`, `-optical-edges`, `-none`), `composition.show-source` | setting | A field by value-matrix path (`word-spacing.min`) at the revision its input lands on (16, 17); a starting set as one record, Remove Composition removing it (18). |
+| Styles dock (Window › Styles) | built by `apps/editor/src/ui/dock/dock.ts` and `styles_list.ts`: `dock.panel`, `dock.styles`, `styles.dock` with one `styles.row` per style keyed by its id (No style keyed `''`), `styles.menu` holding `style.apply-paragraph`, `style.apply-selection`, `style.apply-story`, `style.apply-element`, `styles.edit-style`, `styles.new`; `styles.action-error` | setting | A style for the caret's paragraph, the selection, the story, or (`style:`) the heading, list, item or figure at the caret; No style removes an own one. |
+| Edit Style (Type › Edit Style…) | built by `apps/editor/src/ui/dialogs/edit_style.ts`: `edit-style.dialog` (its `data-revision` the reading shown), `edit-style.style`, `edit-style.state`, `edit-style.section`, `edit-style.field`, `edit-style.origin`, `edit-style.reset` and `edit-style.error` (keyed by option), each field's link glyph `properties.link` and its menu as Properties for text's, the Font family list `typography.font-families`; the commands `style.edit`, `style.set`, `style.reset`, `value.set`, `value.fix`, `value.show-source` | setting | One option of Document or a declared style, read along the base chain; Reset removes the style's own. Font lists offer the document's families (Tinos when none), then the catalogue's (`policies.fonts`). |
+| New Style from Preset | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create` | action | A `\style` with Book body's, Narrow column's or Display heading's values (59). |
+| Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), `paragraph.alignment`, `paragraph.direction`, `paragraph.hyphenation`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of the caret's paragraph or its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
+| Bold, Italic, Underline, Strike | `format.strong`, `format.emphasis`, `format.underline`, `format.strike` | setting | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X). |
+| Type → Superscript, Subscript | `format.superscript`, `format.subscript` | setting | `^{…}` or `_{…}` (Ctrl+., Ctrl+,). |
+| Frame, image and graphic properties | `publishing-x`, `publishing-y`, `publishing-width`, `publishing-height`, `publishing-inset`, `publishing-gutter`, `publishing-columns`, `publishing-column-balance`, `publishing-frame`, `publishing-frame-apply`, `publishing-frame-fill`, `publishing-frame-stroke`, `publishing-frame-stroke-width`, `publishing-frame-column-rule`, `publishing-frame-corner`, `publishing-frame-corner-which`, `publishing-frame-styled`, `publishing-frame-shape`, `publishing-frame-path-side`, `publishing-frame-path-align`, `publishing-frame-path-effect`, `publishing-frame-vertical-align`, `publishing-frame-first-baseline`, `publishing-frame-first-baseline-length`, `publishing-frame-edge`, `publishing-frame-edge-paint`, `publishing-frame-edge-width`, `publishing-page`, `publishing-after`, `publishing-new-id`, `publishing-frame-create`, `publishing-image`, `publishing-image-*`, `publishing-graphic`, `publishing-graphic-*`, `frame-columns-apply`, `publishing-composer` | setting | The owning declaration's values; other fields and comments stay. |
+| Decorations | `decorations-open`, `publishing-decorations-owner`, `publishing-decorations-artwork`, `publishing-decorations-add`, `publishing-decorations-remove`, `publishing-decorations-detach`, `publishing-decorations-frame`, `publishing-decorations-level`, `publishing-decorations-which`, `publishing-decorations-show`, `publishing-decorations-head`, `publishing-decorations-count` | setting | `decorations:` (38); **Detach a copy** (77); a running head or `\page-count` (90). |
+| Figure and label | `insert.figure`, `figure-*`, `semantic-*` | setting | A `\figure`, or a label renamed with its references (71, 72). |
+| Insert → Image in Text, Artwork Figure…, Artwork in Text, Shape in Text | `insert.inline-image`, `insert.artwork-figure`, `insert.inline-artwork`, `insert.inline-shape` | action | At the caret, natural size: `\image("file")`, `\figure(id){\name(alt: "")` with a caption, `\name` (`{}` before a name character or bracket), `\rectangle(width: 3mm, height: 3mm, fill: black)`. |
+| New, New from a starter file; Examples | `file.new`, `new-publication`, `new.create`, `new.cancel`, `file.examples`, `examples`, `examples.close` | action | A blank document, or a copy with no relation opened through Open. |
+| Draw frame, rectangle, ellipse, line; Place image; Add page | `tool-frame`, `tool-image`, `tool-rectangle`, `tool-ellipse`, `tool-line`, `place-image-file`, `pages-add`, `page-add` | action | Ordinary declarations without ids for shapes and images; a placed image's drag writes `x`, `y` and `width`, a click its natural size. |
+| Outline: numbering of headings or figures | `semantic-numbering`, `semantic-numbering-format`, `semantic-numbering-apply` | action | `numbering:` in the `for:` style (84), declaring one if needed. |
+| Shape swatches; print colour | `publishing-graphic-swatches`; `publishing-graphic-c`, `publishing-graphic-m`, `publishing-graphic-y-ink`, `publishing-graphic-k`, `publishing-graphic-cmyk`, `publishing-graphic-overprint` | action | 85; **Use CMYK** and **Overprint** (88). |
+| Properties: Page | `properties.page` (its producer in `data-owner`), `page-numbering.style`, `page-numbering.format`, `page-numbering.start`, `page-numbering.error`; the command `page.set-numbering` | action | `numbering:` or `start:` of the page chosen in Pages (83); the first Numbering choice or an empty Start removes it. |
+| Properties: Pages of paginate | `properties.paginate`, `paginate.size`, `paginate.length` (keyed `width`, `height`, `margin.*`, `gutter`, `bleed.*`), `paginate.columns`, `paginate.balance`, `paginate.error`; the command `paginate.set` | action | One paginate option (55); None removes `size:`. |
+| Properties: Document | `identity.title`, `identity.author`, `identity.description`, `identity.keywords`, `identity.error`; the command `document.set-property` | action | Each committed field, in commit order (82). |
+| Properties: Text defaults, Paper and output | `baseline-grid.increment`, `baseline-grid.start` and `baseline-grid.error`; `identity.paper`, `identity.slug` and `identity.paper-error`; `identity.cmyk-profile`, `identity.cmyk-profile-choose`, `identity.cmyk-profile-file`; the commands `document.set-property` and `document.set-cmyk-profile` | action | 82 (empty removes); Choose File… supplies `profiles/NAME`. Removing the grid or profile is a Source edit. |
+| Properties: Hyphenation exceptions | `exceptions.words` (keyed by language tag in `data-test-key`), `exceptions.language`, `exceptions.error`; the command `document.set-exceptions` | action | One language's `hyphenate-exceptions:` (82), comma-separated; Add language takes a tag; a refused word shows 3260. |
+| Dependencies: add fonts | `dependencies.font-add`, `dependencies.font-file`, `dependencies.font-local`, `dependencies.font-local-family`, `dependencies.font-local-add` | action | **Add font files…** and **Add fonts from this computer…** (Chromium's local font access; elsewhere the file chooser): each face's file under `fonts/` and its `\font` (81), a collection's with `index:`, a lent face by PostScript name. |
+| Shared values | `relationships`, `relationship-prompt`, `relationship-prompt-text`, `relationship-fix`, `relationship-keep`, `relationship-object-heading`, `relationship-fields`, `shared-values`, `relationship-error` | action | A definition changed or a field fixed (79, 80); a drag on a field reading a value asks first. |
+| Object style | `object-style`, `object-style-apply`, `object-style-edit` | setting | The object's own `style:`. |
+| Duplicate, Delete, front and back, Mask, Master page | `object-duplicate`, `object-delete`, `publishing-frame-delete`, `object-back`, `object-front`, `object-mask`, `object-mask-apply`, `pages-master`, `pages-master-apply` | action | Page tree actions (77); a duplicate has no id, a master page leaves nothing linked. |
+| Layers actions | `layers-reveal`, `layers-forward`, `layers-backward`, `layers-front`, `layers-back`, `layers-group`, `layers-ungroup`, `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy`, `layers-delete` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
+| Layers: group composition, text wrap | `layers-group-matrix`, `layers-group-x`, `layers-group-y`, `layers-group-rotation`, `layers-group-skew`, `layers-group-scale-x`, `layers-group-scale-y`, `layers-group-origin-x`, `layers-group-origin-y`, `layers-group-width`, `layers-group-height`, `layers-group-fit`, `layers-group-content-align`, `layers-group-arrange`, `layers-group-columns`, `layers-group-rows`, `layers-group-gap`, `layers-group-clip`, `layers-group-mask`, `layers-group-opacity`, `layers-group-blend`, `layers-group-shadow-*`, `layers-group-glow-*`, `layers-group-feather`; `layers-wrap`, `layers-wrap-gap`, `layers-wrap-side` | setting | One page tree `set` per field. |
+| Layers: a use of an artwork; Place on Page | `layers-instance-scope`, `layers-instance-inputs`; `layers.source-place`, `layers.source-input` | setting | Each input's value (92), its size (`layers-instance-size`) in proportion; a new use on the page chosen in Pages (114). |
+| Crop tool; Image fit | `tool-crop`; `publishing-image-fit`, `publishing-image-content-align`, `publishing-image-fit-apply`, `publishing-image-fit-once` | setting | 41's crop, fit and fit once; the file never changes; the group's clip is edited in Layers. |
+| Text in a rotated, scaled or overlapping frame | `selection.show-in-source` | action | States the refusal and reveals the source; a translated frame edits visually. |
+| Properties › Layers, Non-printing | `document-layers.properties`, one `document-layers.non-printing` switch per layer | action | `non-printing:` (87). |
+| Layers: Hide, Isolate, Lock | `layers-isolate`; per-row Hide and Lock in `apps/editor/src/layers_panel.ts` | workspace | Tab-local presentation and hit testing. |
+| Thread order, Draw next frame | `publishing-order`, `publishing-frame-thread`, `thread-draw` | action | The story's `through:` list only (27). |
+| Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
+| Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
+| Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. |
+| Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
+| Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
+| Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |
+| Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `pages-close`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
+| Source pane toggle, switching pane; zoom | `view.source-pane` (``Ctrl+` ``), `view.switch-pane` (F6); `view.zoom`, `view.fit-width`, `view.zoom-in`, `view.zoom-out`, `view.fit-page` | workspace | Presentation and viewport scale (Ctrl+=, Ctrl+-, Ctrl+0). |
+| Properties header | `properties.title`, `properties.summary`, `properties.find`, each section's head | workspace | Find filters by label; open sections kept per kind. |
+| Canvas tool; declaration format | `publishing-frame-tool`, `publishing-text-tool`; `view.declarations-readable`, `view.declarations-compact` | workspace | How a gesture is read; `source_format` per transaction. |
+| Baseline grid lines (View) | `view.baseline-grid` | overlay | Drawn down every frame; nothing stored. |
+| Show story, Show all pages | `publishing-story`, `publishing-select`, `publishing-canvas` | workspace | Reading focus (23); the complete publication stays the proof route. |
+| Trust this document | `session.trust` | workspace | Session execution consent, never saved or granted by a document. |
+| Local recovery; filename | `recovery.panel`, `recovery.enabled`, `recovery.refresh`; `file.name` | workspace | Browser-local copies; the download name. |
+| Open, Download | `file.open`, `open-file`, `file.save`, `file.save-project`, `file.download-source`, `project-extract-source` | workspace | Exact bytes in and out; where the browser saves in place, File → Save is Save As… beside Download Source. |
+| Export | `file.export`, `export-close`, `publishing-preflight`, `publishing-proof-pdf`, `publishing-proof-pdfx`, `publishing-proof-svg`, `publishing-proof-show-problems`, `publishing-proof-anyway`, `publishing-proof-page` | workspace | Reads the current publication (45 to 47, 93). |
+| Problems, diagnostics, Find, About; session recovery | `problems`, `problems.toggle`, `diagnostic-line`, `edit.find`, `publishing-refresh`, `help.about`, `about`, `about.close`; `session.render`, `session.reconnect`, `session.takeover` | workspace | Inspection; retry or reattach. |
