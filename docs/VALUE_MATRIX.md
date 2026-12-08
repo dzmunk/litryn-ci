@@ -278,6 +278,15 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | heading | `level` | whole Scalar | a whole number from 1 to 6 | no | `1` | — | evaluation | no |
 | heading | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "Chapter {n}" | its style, then for: \heading | `none` | — | evaluation | no |
 | heading | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
+| heading | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \heading | `false` | — | evaluation | no |
+| block | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style | `true` | — | evaluation | yes |
+| quote | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \quote | `true` | — | evaluation | yes |
+| list | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \list | `true` | — | evaluation | yes |
+| figure | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \figure | `true` | — | evaluation | yes |
+| table | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \table | `true` | — | evaluation | yes |
+| equation | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \equation | `true` | — | evaluation | yes |
+| verbatim | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \verbatim | `true` | — | evaluation | yes |
+| contents | `indent-after` | Boolean, Boolean | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | its style, then for: \contents | `true` | — | evaluation | yes |
 | list | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "{p}{n}." | its style, then for: \list(kind: numbered) | `arabic` | — | evaluation | no |
 | list | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | `1` | — | evaluation | no |
 | figure | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "Plate {n}" | its style, then for: \figure | `arabic` | — | evaluation | no |
@@ -296,6 +305,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | list | `label-style` | Symbol | a declared style's name | its style, then for: \list(kind: numbered) | its element's own style | — | evaluation | no |
 | figure | `label-style` | Symbol | a declared style's name | its style, then for: \figure | its element's own style | — | evaluation | no |
 | table | `label-style` | Symbol | a declared style's name | its style, then for: \table | its element's own style | — | evaluation | no |
+| caption | `label-separator` | String, String | a String of at most 15 bytes with no control character: the text between its label and its text, as ": " | its style, then for: \caption | `". "` | — | evaluation | no |
 | equation | `label-style` | Symbol | a declared style's name | its style, then for: \equation | its element's own style | — | evaluation | no |
 | footnote | `label-style` | Symbol | a declared style's name | its style, then for: \footnote | its element's own style | — | evaluation | no |
 | endnote | `label-style` | Symbol | a declared style's name | its style, then for: \endnote | its element's own style | — | evaluation | no |
