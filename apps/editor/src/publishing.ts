@@ -314,9 +314,10 @@ export function createPublishing(
     const busy = () =>
         refusal(ports.sourceComposition ? 'editor.composing' : 'editor.still-updating');
     const changed = () => refusal('editor.changed-meanwhile');
-    const idle = () =>
+    // A read in the slot (`reading`) changes nothing a canvas drag under way stands on.
+    const idle = (reading = false) =>
         !ports.busy &&
-        !ports.querying &&
+        (reading || !ports.querying) &&
         !ports.pending.length &&
         !ports.disconnected &&
         !ports.sourceComposition;
@@ -331,8 +332,8 @@ export function createPublishing(
     const composerWanted = () =>
         ports.current && choice.value ? `${sourceKey()}:${choice.value}` : '';
     let followedStory = '';
-    // The canvas's gesture state, once the canvas exists (below).
-    let gesturing = () => false;
+    let gesturing = () => false, // The canvas's gesture state, once it exists (below).
+        moving = gesturing;
     let composerShown = '',
         composerStory = '', // Its composer shown: the control stays on while it is read again.
         composerReading = false,
@@ -1407,7 +1408,7 @@ export function createPublishing(
             !state ||
             key !== sourceKey() ||
             graph?.outcome !== 0 ||
-            !idle() ||
+            !idle(moving()) ||
             pendingInput() ||
             !ports.upToDate() ||
             state.selectedStory ||
@@ -1531,7 +1532,7 @@ export function createPublishing(
             }
         },
     });
-    gesturing = canvas.gesturing;
+    ({ gesturing, moving } = canvas);
     // Completion waits out a gesture, which a new publication would end, and a field in use.
     ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), gesturing);
     for (const [id, value] of [
@@ -3078,8 +3079,7 @@ export function createPublishing(
         const file = placing,
             after = threadAfter;
         const q = bounds.map((n) => inches(`${n}/64`));
-        const pageId = original.pages[page]?.id;
-        if (!pageId) return;
+        const pageId = original.pages[page]!.id; // Every page has one: `@pageN` without a name.
         try {
             let change: PublishingChange;
             if (activeTool === 'frame') {

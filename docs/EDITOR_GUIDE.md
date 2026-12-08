@@ -1295,7 +1295,9 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way.
+   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
+   Blank document's), which holds only its text, a drag writes nothing and says so: choose
+   **Page › Add Page** and draw on the page it adds.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
 3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.

@@ -63,7 +63,13 @@ class CanvasOverlay {
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
      * it. */
     gesturing() {
-        return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
+        return this.moving() || !!this.gestures.waiting;
+    }
+
+    /** A drag or crop under way, which a read in the session leaves standing; a press still
+     * waiting on its object waits for the read as well. */
+    moving() {
+        return !!this.gestures.drag || !!this.gestures.crop;
     }
 
     // Keep inert handles through publication refresh. Event handlers recheck the context;
@@ -195,5 +201,9 @@ class CanvasOverlay {
 /** The canvas overlay of the page frame; `sync` follows the session's publication and tool. */
 export function createCanvasOverlay(ports: CanvasPorts) {
     const overlay = new CanvasOverlay(ports);
-    return { sync: overlay.sync.bind(overlay), gesturing: overlay.gesturing.bind(overlay) };
+    return {
+        sync: overlay.sync.bind(overlay),
+        gesturing: overlay.gesturing.bind(overlay),
+        moving: overlay.moving.bind(overlay),
+    };
 }
