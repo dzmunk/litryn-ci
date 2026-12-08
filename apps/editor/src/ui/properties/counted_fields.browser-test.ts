@@ -1,0 +1,85 @@
+import { assert, test } from '../../testing/browser_harness';
+import { origin, settings, settle, setup } from '../../testing/text_properties_fixture';
+import type { CountedReading } from '../../protocol';
+import { createTextProperties } from './text_properties';
+
+const PLATE: CountedReading = {
+    element: 'figure',
+    level: 0,
+    kind: 'plate',
+    number: 'Plate II',
+    own: [
+        ['start', '2'],
+        ['style', 'Quote'],
+    ],
+    style: [['numbering', '"Plate {n:I}"']],
+};
+
+/** The text properties at a caret outside any numbered element, then in a numbered figure. */
+async function numbered(root: HTMLElement) {
+    const { ui, ran, caret, read } = setup();
+    const text = createTextProperties(ui);
+    root.append(text.root);
+    caret();
+    read();
+    await settle();
+    const section = text.root.querySelector<HTMLElement>('[data-test="paragraph.numbering"]')!;
+    assert.ok(section.hidden, 'no Numbering outside a numbered element');
+    read(settings, {}, [], null, PLATE);
+    await settle();
+    const field = (name: string) =>
+        section.querySelector<HTMLElement>(
+            `[data-test="paragraph.numbering-field"][data-test-key="${name}"]`,
+        )!;
+    const input = (name: string) => field(name).querySelector('input')!;
+    return { text, ran, read, section, field, input };
+}
+
+test('in a numbered element, Numbering shows its kind’s options and its own', async (root) => {
+    const { text, read, section, field, input } = await numbered(root);
+    assert.ok(!section.hidden, 'Numbering in a numbered element');
+    assert.equal(
+        section.querySelector('[data-test="paragraph.numbering-of"]')!.textContent,
+        'Plate II · numbering of plates',
+        'what the kind’s fields number',
+    );
+    assert.equal(input('numbering').value, 'Plate {n:I}', 'the kind’s numbering, as its text');
+    assert.equal(origin(text.root, 'counted.numbering').dataset.origin, 'overridden', 'written');
+    assert.equal(input('start').value, '2', 'its own start');
+    assert.equal(
+        origin(text.root, 'counted.start').dataset.tooltip,
+        'Written on this one',
+        'on the element',
+    );
+    assert.ok(field('mark-style').hidden, 'a mark style is a note’s');
+    assert.ok(!field('label-style').hidden, 'every numbered kind has a label style');
+    const style = field('style').querySelector('select')!;
+    assert.equal(
+        [...style.options].map((o) => o.text).join(', '),
+        'None, Body, Quote',
+        'the document’s named styles',
+    );
+    assert.equal(style.value, 'Quote', 'its own style');
+    assert.equal(origin(text.root, 'counted.style').dataset.origin, 'overridden', 'written');
+    text.destroy();
+});
+
+test('in a numbered element, Numbering writes each of its own options', async (root) => {
+    const { text, ran, field, input } = await numbered(root);
+    const style = field('style').querySelector('select')!;
+    input('own-numbering').value = 'roman';
+    input('own-numbering').dispatchEvent(new Event('change'));
+    await settle();
+    style.value = '';
+    style.dispatchEvent(new Event('change'));
+    await settle();
+    assert.equal(
+        JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
+        JSON.stringify([
+            ['paragraph.set', 'counted.own-numbering', 'roman'],
+            ['paragraph.set', 'counted.style', ''],
+        ]),
+        'a set each',
+    );
+    text.destroy();
+});

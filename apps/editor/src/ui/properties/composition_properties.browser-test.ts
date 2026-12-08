@@ -1,0 +1,149 @@
+import { createEvents } from '../../state/events';
+import { initialState, type Outcome } from '../../state/slices';
+import { createStore } from '../../state/store';
+import { assert, test } from '../../testing/browser_harness';
+import type { UiContext } from '../shell/context';
+import { createCompositionProperties } from './composition_properties';
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settings = {
+    capabilities: 3,
+    outcome: 0,
+    alignment: 1,
+    hyphenation: false,
+    protrusion: true,
+    scoring: [10, 50],
+    language: { present: true, outcome: 0, text: 'en-us', revealable: false, from: 0, to: 0 },
+    wordSpacing: { min: '75%', desired: '100%', max: '150%' },
+    glyphScaling: { min: '99%', desired: '100%', max: '101%' },
+    letterSpacing: { min: '-0.4%', desired: '0%', max: '0.8%' },
+};
+
+type Ran = { id: string; arg: Record<string, unknown> };
+function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
+    const { store, writers } = createStore(initialState());
+    const ran: Ran[] = [];
+    const ui = {
+        store,
+        events: createEvents(),
+        commands: {
+            run: async (id: string, arg?: unknown) => {
+                const call = { id, arg: arg as Record<string, unknown> };
+                ran.push(call);
+                await settle();
+                return answer(call);
+            },
+        },
+    } as unknown as UiContext;
+    const read = (revision: string, state: unknown = settings, refused = '') => {
+        writers.session.set({ document: '1', revision });
+        writers.model.set({
+            composition: { document: '1', revision, state: state as never, refused },
+        });
+    };
+    return { ui, ran, read, writers };
+}
+const control = <T extends HTMLElement>(root: HTMLElement, hook: string, tag = 'input') =>
+    root.querySelector<T>(`[data-test="${hook}"] ${tag}`)!;
+
+test('the fields show the settings read at the current revision', async (root) => {
+    const { ui, read } = setup();
+    const section = createCompositionProperties(ui);
+    root.append(section.root);
+    const form = section.root.querySelector<HTMLElement>('[data-test="composition.form"]')!;
+    const align = control<HTMLSelectElement>(form, 'typography.alignment', 'select');
+    assert.ok(align.disabled, 'nothing to edit before a reading');
+    read('4');
+    await settle();
+    assert.equal(form.dataset.revision, '1:4', 'the revision shown');
+    assert.equal(align.value, '1', 'justified');
+    assert.equal(control<HTMLInputElement>(form, 'typography.language').value, 'en-us', 'language');
+    const max = form.querySelector<HTMLInputElement>('[aria-label="Word spacing max (%)"]')!;
+    assert.equal(max.value, '150', 'a range part in percent');
+    const desired = form.querySelector('[data-test="typography.glyph-scaling-desired"]')!;
+    assert.equal(desired.textContent, '100%', 'desired glyph scaling is shown');
+    const hyphenation = control<HTMLSelectElement>(form, 'typography.hyphenation', 'select');
+    assert.ok(hyphenation.options[1]!.disabled, 'Auto is unavailable in this engine');
+    section.destroy();
+});
+
+test('a field commits once with its document; a refusal stays under it through readings', async (root) => {
+    const { ui, ran, read } = setup((call) =>
+        call.arg.field === 'word-spacing.max' ? { kind: 'refused', reason: 'No.' } : { kind: 'ok' },
+    );
+    const section = createCompositionProperties(ui);
+    root.append(section.root);
+    read('4');
+    await settle();
+    const max = section.root.querySelector<HTMLInputElement>(
+        '[aria-label="Word spacing max (%)"]',
+    )!;
+    max.value = '160';
+    max.dispatchEvent(new Event('change'));
+    await settle();
+    await settle();
+    assert.equal(
+        JSON.stringify(ran.map((r) => r.arg)),
+        JSON.stringify([{ field: 'word-spacing.max', value: '160', document: '1' }]),
+        'one command with the value and document',
+    );
+    const line = section.root.querySelector<HTMLElement>('[data-test="typography.setting-error"]')!;
+    assert.equal(line.textContent, 'No.', 'the reason');
+    assert.equal(line.dataset.testKey, 'word-spacing.max', 'it names its field');
+    assert.equal(max.getAttribute('aria-invalid'), 'true', 'the field is marked');
+    read('5');
+    await settle();
+    assert.equal(line.textContent, 'No.', 'a new reading never erases a refusal');
+    section.destroy();
+});
+
+test('a starting set runs as one command; a refused reading says why', async (root) => {
+    const { ui, ran, read, writers } = setup((call) =>
+        call.id === 'composition.preset'
+            ? { kind: 'refused', reason: 'Edit it in Source.' }
+            : { kind: 'ok' },
+    );
+    const section = createCompositionProperties(ui);
+    root.append(section.root);
+    read('4');
+    await settle();
+    section.root.querySelector<HTMLButtonElement>('[data-test="typography.preset-book"]')!.click();
+    await settle();
+    await settle();
+    assert.equal(
+        JSON.stringify(ran.at(-1)),
+        JSON.stringify({ id: 'composition.preset', arg: { preset: 1, document: '1' } }),
+        'Book',
+    );
+    const action = section.root.querySelector('[data-test="typography.action-error"]')!;
+    assert.equal(action.textContent, 'Edit it in Source.', 'its refusal');
+    writers.session.set({ document: '2' });
+    await settle();
+    assert.equal(action.textContent, '', 'another document clears it');
+    read('6', null, 'The composition settings could not be read.');
+    await settle();
+    const error = section.root.querySelector('[data-test="typography.error"]')!;
+    assert.equal(error.textContent, 'The composition settings could not be read.', 'why');
+    assert.ok(
+        control<HTMLSelectElement>(section.root, 'typography.alignment', 'select').disabled,
+        'nothing to edit',
+    );
+    section.destroy();
+});
+
+test('the section fits a narrow panel: nothing scrolls sideways', async (root) => {
+    const { ui, read } = setup();
+    const section = createCompositionProperties(ui);
+    const panel = document.createElement('div');
+    panel.style.width = '250px';
+    panel.style.overflow = 'auto';
+    panel.append(section.root);
+    root.append(panel);
+    read('4');
+    await settle();
+    assert.ok(
+        panel.scrollWidth <= panel.clientWidth,
+        `${panel.scrollWidth} ≤ ${panel.clientWidth}`,
+    );
+    section.destroy();
+});

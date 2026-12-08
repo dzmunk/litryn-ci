@@ -1,0 +1,25 @@
+-- Fixed capacity: a story in one frame, which never continues onto generated pages. Its frame is too short, so the rest
+-- of the text is overset and blocks export until the source changes. Select the frame
+-- and use Fit frame to text or Extend to fit; each writes plain source and Undo removes
+-- it. The empty page and the rule are intentional and neither action touches them. The frame's
+-- fill and corner are its own paint: each frame Extend adds copies them as written.
+\document(font-size: 11pt)
+
+\page(brief, width: 6in, height: 9in){
+  \frame(brief-frame, fill: (r: 246, g: 241, b: 228), corner: 4pt, x: 0.75in, y: 0.75in, width: 4.5in, height: 2in)
+  \line(x: 0.75in, y: 8.4in, to: (x: 4.5in, y: 0in), stroke: (paint: (r: 0, g: 0, b: 0), width: 0.5pt))
+}
+\page(notes, width: 6in, height: 9in)
+
+\style(brief-body, font-size: 11pt, leading: 15pt, space-after: 6pt, composer: line)
+\story(brief-text, through: [brief-frame], text-style: brief-body){
+The harbour board meets on the first Tuesday of each month and publishes this brief a week before, so that anyone with a mooring, a stall or an opinion can read what is proposed and arrive prepared. Nothing in it is decided. It is a list of questions with the figures that bear on them.
+
+The first question is the north slipway. Its lower courses have shifted again after the winter storms, and the engineer's survey describes the movement as slow but continuing. Repair in the coming season would close the slip for nine weeks. Deferring it another year keeps the slip open but raises the likely cost by a third, because the footing would by then need underpinning as well as resetting.
+
+The second question is dredging. The inner channel has lost about a foot of depth at low water since the last dredge, and two of the larger boats now wait for the tide before leaving. The contractor who did the work six years ago has offered a price held until the autumn. The spoil would go to the licensed ground off the point, as it did then, and the board has asked for the sampling results to be published before any vote.
+
+The third question is the fish market roof. The ridge timbers are sound, but the sheeting has reached the end of its life, and the leaks over the eastern stalls are now a matter of food hygiene rather than comfort. Stallholders have asked that any work be done in the closed weeks after the new year. The treasurer notes that this would fall in the same financial period as the slipway, if the slipway goes ahead, and that the reserve cannot carry both without a loan.
+
+The last question is smaller and has come up at every meeting this year. The bench by the harbour office faces the car park. It could face the water. The cost is an afternoon's work and four new bolts, and no one has yet been able to say whose decision it is.
+}

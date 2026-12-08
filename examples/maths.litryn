@@ -1,0 +1,58 @@
+-- Maths: \( … \) sets maths in a line and \equation sets it on lines of its own, in TeX's
+-- notation, in the release's maths face (STIX Two Math), whatever the text's face. Inline maths
+-- is one object of its line, which grows to hold it, and breaks across lines after a relation or
+-- a binary operator, as TeX breaks it; in a justified line the spaces beside its operators and
+-- relations stretch and shrink as TeX's do; an equation is centred, its lines broken
+-- with \\ and aligned with &, and numbered, at the right, when its numbering asks: here every
+-- equation is, "({n})", and \ref reads the number. Notes, table cells, headings and quotes hold
+-- maths as any paragraph does; the contents sets the heading's maths again. A hat or tilde over a
+-- wide base stretches, and scripts tuck into their letters' corners by the face's kerns. The notation is
+-- edited in Source; on the page the caret stops at its edges. In
+-- the PDF each maths is a Formula whose alternative text is its TeX, and copying it copies that
+-- TeX. math-font names the face maths is set in, a family with an OpenType MATH table: here the
+-- release's own.
+\style(for: \equation, numbering: arabic)
+\document(math-font: "STIX Two Math")
+
+\paginate(notes, size: a5, margin: 18mm){
+\contents(depth: 1)
+
+\heading{Three results on \(a^2 + b^2\)}
+
+A right triangle with legs \(a\) and \(b\) has a hypotenuse \(c = \sqrt{a^2 + b^2}\), and the
+roots of \(ax^2 + bx + c\) are
+\equation(roots){x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}}
+whenever \(a \neq 0\). Summing the first \(n\) numbers in pairs gives
+\equation(gauss){\sum_{i=1}^{n} i = \frac{n(n+1)}{2},}
+so equation \ref(gauss) holds for every \(n \ge 1\).
+
+A rotation by \(\theta\) is a matrix, and its square turns twice as far:
+\equation(turn){R_\theta &= \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \\
+R_\theta^2 &= R_{2\theta}}
+with \(\det R_\theta = 1\) and \(\left( \int_0^1 x\,\mathrm{d}x \right)^2 = \frac{1}{4}\).
+
+An estimate \(\hat{p}\) wears the face's own hat, a product \(\hat{xy}\) a wider one and
+\(\tilde{abc}\) a wide tilde; scripts tuck into their letters' corners, as in \(P_x\) and \(V_n^2\).
+
+Squaring a sum of four terms gives
+\((a + b + c + d)^2 = a^2 + b^2 + c^2 + d^2 + 2ab + 2ac + 2ad + 2bc + 2bd + 2cd\), longer than a
+line: it breaks after a relation or a binary operator, as TeX breaks it, the operator ending the
+line and never repeated.
+
+\block(align: justify){Justified, a line gives the spaces beside maths' operators and relations
+their share of its width, as TeX does, and as it gives its word spaces theirs: \((a + b)^2 = a^2
++ 2ab + b^2\) and \((a - b)^2 = a^2 - 2ab + b^2\), so \((a + b)^2 - (a - b)^2 = 4ab\) for
+every pair of numbers \(a\) and \(b\), each line filling the measure.}
+
+Powers of two count subsets\footnote{A set of \(n\) things has \(\binom{n}{k}\) subsets of
+\(k\) of them, and \(\sum_{k=0}^{n} \binom{n}{k} = 2^n\).}:
+
+\table(header-rows: 1){\row{\(n\) | \(2^n\)}
+\row{1 | 2}
+\row{2 | 4}
+\row{3 | 8}}
+
+\quote{Euler's identity joins five constants
+\equation(euler){e^{i\pi} + 1 = 0}
+in one line.}
+}
