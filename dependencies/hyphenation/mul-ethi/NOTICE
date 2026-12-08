@@ -1,0 +1,9 @@
+Hyphenation patterns for languages written in the Ethiopic script (mul-ethi), version 0.2 2016-05-22.
+Copyright (C) 2011, 2016 Arthur Reutenauer
+Authors: Arthur Reutenauer, Mojca Miklavec.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-mul-ethi.tex is the original source, and upstream/hyph-mul-ethi.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/mul-ethi.hyph is generated from hyph-mul-ethi.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT; see LICENSE.
