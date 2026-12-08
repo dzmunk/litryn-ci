@@ -134,7 +134,7 @@ function finish(c: Cropping, event: PointerEvent) {
         c.view.layer.releasePointerCapture(event.pointerId);
     if (!steps.dx && !steps.dy) return;
     try {
-        if (!c.inst.kept()) throw refusal('editor.changed-meanwhile');
+        if (!c.inst.current()) throw refusal('editor.changed-meanwhile');
         c.inst.report('');
         void c.inst.ports.change(intention(c, part, steps.dx, steps.dy), c.inst.context);
     } catch (error) {

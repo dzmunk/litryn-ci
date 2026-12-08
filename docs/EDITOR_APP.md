@@ -108,10 +108,7 @@ and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 
 only for frame and page creation and fitting, graphic and image edits, page tree actions, style
 presets, paginate and paragraph fields, table joins, placed uses and newly generated declarations).
 Payloads and counts are checked before allocation; no operation takes a filesystem path, font URL,
-JavaScript or native method name. The host serves one request at a time: one made while another is
-served waits and is served after, in the order made, never refused for it; a command's exchange is
-one turn, its render and update served before the next request (`serve`). The page's session sends
-one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
+JavaScript or native method name.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
@@ -812,7 +809,6 @@ The canvas overlay (`apps/editor/src/ui/canvas/`) works from a `CanvasContext` k
 `document:revision:publication` (`null` while anything is unsettled) and reaches the session only
 through `CanvasPorts`, which grant nothing: a gesture sends a change with the context captured at
 pointer-down, refused when the key no longer matches, and the session checks authority at the write.
-The key stands while only a read is in flight (`held`): a gesture under way goes on through it.
 
 ### One state owner
 

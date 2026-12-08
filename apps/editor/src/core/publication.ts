@@ -8,8 +8,6 @@ import { prepareFrame } from './publication_frame';
 import {
     cancelInstallation,
     discardFrame,
-    installationEnded,
-    installing,
     type Publication,
     type PublicationDeps,
     type PublicationState,
@@ -35,10 +33,6 @@ export interface PublicationService {
     retire(keepPaint?: boolean): void;
     /** Whether the frame shows the session's current publication, with nothing pending. */
     upToDate(): boolean;
-    /** Resolves once no publication is on its way to the frame (installed in place or loading
-     * in a new one), whether it was shown or not: the event an action that waits for the
-     * publication it asked for awaits. */
-    installed(): Promise<void>;
     /** The shown current publication's pages left pending (PUBLISHING "Pending pages"): the exact
      * ones before the first pending page, of how many; null when it has none or is not shown. */
     pendingPages(): { exact: number; pages: number } | null;
@@ -55,7 +49,6 @@ function retire(p: Publication, keepPaint = false) {
     if (preview) preview.retire(preview.publication, keepPaint);
     if (p.state.preparedFrame) discardFrame(p.state.preparedFrame);
     p.state.preparedFrame = null;
-    installationEnded(p);
 }
 
 function upToDate({ state, deps }: Publication) {
@@ -90,7 +83,6 @@ export function createPublicationState(deps: PublicationDeps): Publication {
         carried: null,
         adoptingFrame: false,
         draining: null,
-        installedWaiters: [],
         frameResize: new ResizeObserver(() => {
             if (deps.fitWidth()) deps.applyZoom();
         }),
@@ -130,10 +122,6 @@ export function createPublicationService(deps: PublicationDeps): PublicationServ
         cancelInstallation: () => cancelInstallation(p),
         retire: (keepPaint) => retire(p, keepPaint),
         upToDate: () => upToDate(p),
-        installed: () =>
-            installing(p)
-                ? new Promise<void>((resolve) => state.installedWaiters.push(resolve))
-                : Promise.resolve(),
         pendingPages: () =>
             upToDate(p)
                 ? (state.frame.contentWindow?.litrynPreview?.pendingPages?.() ?? null)

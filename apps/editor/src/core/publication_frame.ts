@@ -8,7 +8,6 @@ import {
     discardFrame,
     documentFocused,
     frameTiming,
-    installationEnded,
     markEditable,
     placeNewDocumentCaret,
     type Publication,
@@ -55,7 +54,6 @@ async function readerReady(p: Publication, candidate: HTMLIFrameElement, win: Wi
         if (candidate === p.state.preparedFrame) {
             discardFrame(candidate);
             p.state.preparedFrame = null;
-            installationEnded(p);
             fault(error);
             p.deps.message(say('editor.pages-unloaded'));
             p.deps.status();
@@ -86,7 +84,6 @@ async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string,
     if (!stillCurrent(p, candidate, win)) {
         discardFrame(candidate);
         state.preparedFrame = null;
-        installationEnded(p);
         deps.status();
         return;
     }
@@ -129,7 +126,6 @@ function replaceFrame(
         discardFrame(state.frame);
         state.frame = candidate;
         state.preparedFrame = null;
-        installationEnded(p);
         state.installedUrl = url;
         state.installedBase = null;
         candidate.id = 'native-frame';

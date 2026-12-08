@@ -387,46 +387,6 @@ try {
     // The flow outcome survives non-render replies.
     const query = await post('publishing-state');
     assert.equal(query.flow.outcome, 'unplaceable');
-
-    // Dispatch is one at a time (EDITOR_APP "Protocol"): requests made while one is served are
-    // served after it, in the order made, never refused for it. A completion and the reads its
-    // publication starts, with a reveal and an Open made meanwhile: each is answered, the Open
-    // last, and the reads before it at the document they named.
-    {
-        await open(storySource('', long(40)), 'Queued.litryn');
-        const at = current,
-            asked = { writer, page, document: at.document, revision: at.revision };
-        const order = [];
-        const served = (name, route, body) =>
-            host.post(route, { ...asked, ...body }).then((reply) => {
-                order.push(name);
-                return reply;
-            });
-        const replies = await Promise.all([
-            served('completion', 'render', { sections: true, complete: 0 }),
-            served('graph', 'publishing-state'),
-            served('outline', 'outline'),
-            served('reveal', 'reveal', {
-                kind: 'format',
-                visual: false,
-                wrapper: 0,
-                state: 0,
-                from: 0,
-                to: 0,
-                target: Array(10).fill('0'),
-            }),
-            served('open', 'open', {
-                sequence: String(BigInt(at.highWater) + 1n),
-                bytes: Buffer.from(storySource('', long(2))).toString('base64'),
-                name: 'Opened.litryn',
-            }),
-        ]);
-        assert.deepEqual(order, ['completion', 'graph', 'outline', 'reveal', 'open']);
-        for (const reply of replies.slice(0, 4)) assert.equal(reply.document, at.document);
-        assert.equal(replies[1].publishing.outcome, 0);
-        assert.notEqual(replies[4].document, at.document, 'the Open is served after them');
-        current = replies[4];
-    }
 } finally {
     worker.close();
 }

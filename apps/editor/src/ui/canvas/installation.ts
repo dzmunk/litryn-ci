@@ -24,9 +24,6 @@ export type CanvasContext = {
 
 export interface CanvasPorts {
     context: () => CanvasContext | null;
-    /** The key of the publication and source the controls stand on while a read alone holds the
-     * session (no context then), else ''. A gesture under way on that key goes on. */
-    held?: () => string;
     select: (object: CanvasObject) => void;
     layerBlocked?: (id: string) => boolean;
     edit?: (object: CanvasObject) => void;
@@ -59,9 +56,6 @@ export interface Installation {
     report(message: string): void;
     /** Whether this installation's publication, tool and view are still the session's. */
     current(): boolean;
-    /** Whether a gesture begun on it may go on: it is current, or its publication and source
-     * still are while a read holds the session a moment. */
-    kept(): boolean;
     /** Keeps a layer to remove when the installation ends. */
     add(layer: SVGGElement): void;
 }

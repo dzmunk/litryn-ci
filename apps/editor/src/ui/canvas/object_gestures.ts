@@ -158,7 +158,7 @@ function move(h: Handles, o: ObjectHandle, event: PointerEvent) {
     event.stopImmediatePropagation();
     const graph = h.inst.context.graph;
     try {
-        if (!h.inst.kept()) throw refusal('editor.changed-meanwhile');
+        if (!h.inst.current()) throw refusal('editor.changed-meanwhile');
         // The pointer maps back through the object's matrix: an exact delta in the coordinates
         // its source values use.
         const at = pagePoint(o.page, event);

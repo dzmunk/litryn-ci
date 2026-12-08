@@ -474,10 +474,10 @@ try {
         );
         // Chrome may reuse the download filename; remove only this test's first artifact.
         await fs.unlink(downloaded);
-        // A completed file transfer precedes the application's save acknowledgement. Hold that
-        // real response: an Open made meanwhile waits for it and is sent after it.
+        // A completed file transfer precedes the application's save acknowledgement.
+        // Hold that real response to exercise refusal before a second explicit Open.
         await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.__saveMarkReleased=false;window.__opens=[];window.fetch=async(...args)=>{if(String(args[0])==='open')window.__opens.push(window.__saveMarkReleased?'after':'during');const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'&&!window.__saveMarkHeld){window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=()=>{window.__saveMarkReleased=true;resolve();});}return response;};})()`,
+            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'){window.fetch=original;window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=resolve);}return response;};})()`,
         );
         const previousDownloads = new Set(await fs.readdir(b.downloadDir));
         await click(
@@ -505,18 +505,26 @@ try {
         await b.wait(() => b.evaluate('window.__saveMarkHeld'));
         const pendingSaveSource = app.snapshot().source,
             pendingSaveHistory = app.snapshot().steps;
-        // Open while the save is acknowledged: it waits for the save and is served after it
-        // (EDITOR_APP "Protocol"), neither refusing nor changing anything meanwhile.
         await b.files(hook('file.open-input'), [optimizedFile]);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('status.notice')}).textContent.includes("The document is still updating")`,
+            ),
+        );
         check(
             app.snapshot().document === '3' &&
                 app.snapshot().source === pendingSaveSource &&
-                app.snapshot().steps === pendingSaveHistory &&
-                (await b.evaluate('window.__opens.length')) === 0,
-            'An Open made during a save waits without source/history mutation',
+                app.snapshot().steps === pendingSaveHistory,
+            'Busy Open refuses without source/history mutation',
         );
         await b.evaluate('window.__releaseSaveMark()');
+        await b.wait(() => app.snapshot().exported);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('status.save-state')}).textContent.includes("Exported copy")`,
+            ),
+        );
+        await b.files(hook('file.open-input'), [optimizedFile]);
         try {
             await b.wait(() => app.snapshot().document === '4');
         } catch (error) {
@@ -541,10 +549,6 @@ try {
         check(
             app.snapshot().source === optimizedSource && !app.snapshot().trusted,
             'Optimized reopen retains exact untrusted source',
-        );
-        check(
-            (await b.evaluate('JSON.stringify(window.__opens)')) === '["after"]',
-            'The Open is sent once, after the save it waited for',
         );
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');

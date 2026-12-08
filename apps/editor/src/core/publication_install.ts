@@ -14,7 +14,6 @@ import { observeInstallation, type InstallationObservation } from '../publicatio
 import {
     cancelInstallation,
     documentFocused,
-    installationEnded,
     frameTiming,
     markEditable,
     placeNewDocumentCaret,
@@ -88,7 +87,6 @@ async function install(p: Publication, attempt: Attempt) {
             p.state.installationUrl = '';
             p.deps.status();
         }
-        installationEnded(p);
     }
 }
 
@@ -198,7 +196,6 @@ function commit(
                   };
         state.installation = null;
         state.installationUrl = '';
-        installationEnded(p);
         deps.applyZoom();
         win.scrollTo(x, y);
         win.litrynPreview?.adopted(

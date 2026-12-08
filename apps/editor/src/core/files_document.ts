@@ -17,10 +17,7 @@ export interface FilesDeps {
     readonly session: {
         current(): Snapshot | null;
         busy(): boolean;
-        querying(): boolean;
         setBusy(busy: boolean): void;
-        /** Resolves once no request is in flight: a query, a render or completion, a command. */
-        turn(): Promise<void>;
         pending(): readonly Intent[];
         composing(): boolean;
         /** Drops queued source input that a replaced document makes meaningless. */
@@ -79,11 +76,10 @@ function openRefusal(next: Snapshot) {
     return say('files.open-refused');
 }
 
-/** Whether the document may be replaced: none is shown, source input waits or the person keeps
- * unsaved work refuse. */
+/** Whether the current document may be replaced: nothing pending, and loss confirmed. */
 function mayReplace({ deps }: Files, current: Snapshot | null): current is Snapshot {
     const { session, continuation } = deps;
-    if (!current || session.pending().length || session.composing()) {
+    if (!current || session.busy() || session.pending().length || session.composing()) {
         deps.message(
             say(
                 !current
@@ -110,17 +106,7 @@ export async function replaceDocument(
 ): Promise<Snapshot | null> {
     const { deps } = f;
     const { session } = deps;
-    const asked = session.current();
-    // A query, render, completion or command in flight (a Save's acknowledgement) is waited out:
-    // the replacement is served after it (EDITOR_APP "Protocol"). Whether it may replace the
-    // document, unsaved work asked about, is decided then, of the document as it stands, in the
-    // same turn as it takes the session.
-    while (session.querying() || session.busy()) await session.turn();
     const current = session.current();
-    if (asked && current?.document !== asked.document) {
-        deps.message(say('editor.changed-meanwhile'));
-        return null;
-    }
     if (!mayReplace(f, current)) return null;
     session.setBusy(true);
     deps.status();
