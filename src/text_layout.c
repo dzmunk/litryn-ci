@@ -4958,6 +4958,8 @@ shaping:
             .reuse = q->reuse,
             .local_edit = q->local_edit,
             .local_paragraph = q->local_paragraph,
+            .local_count = q->local_count,
+            .local_was = q->local_was,
             .flow = q->frames ? &frames.flow : NULL,
             .line_oriented = frames.line_oriented,
             .observe_work = q->observe_optimizer,
@@ -5844,6 +5846,7 @@ shaping:
             if (q->local_edit && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was)
             {
                 display_local = (litryn_text_display_local){.paragraph = q->local_paragraph,
+                                                            .count = q->local_count,
                                                             .plan_generation = plan_was};
                 dq.local = &display_local;
             }
@@ -5936,6 +5939,11 @@ shaping:
     dq.geometry = glyphs.result;
     dq.signer = signer;
     dq.verify = q->verify_reuse;
+    dq.exact_pages = q->exact_pages;
+    dq.exact_sources = q->exact_sources;
+    dq.exact_source_count = q->exact_source_count;
+    dq.sources_read_later = q->sources_read_later;
+    dq.painted_pages = q->painted_pages;
     RUN(litryn_text_display_capture(a, &dq, &r.display));
     {
         litryn_text_display_view captured;

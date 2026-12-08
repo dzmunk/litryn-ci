@@ -107,6 +107,22 @@ typedef struct litryn_live_native_policy
     /* The same-build control of the paragraph-local fast path (LITRYN_PARAGRAPH_EDITS=full): no
      * capture takes an edit as one paragraph's (litryn_paragraph_edit_outcome). */
     bool paragraph_edits_full;
+    /* A capture's pages [0, exact_pages) are exact and every later page is pending (PUBLISHING
+     * "Pending pages"): composition and placement stay whole, while display, capture and
+     * inspection stop at the last line of the last exact page. Zero: every page. A presentation
+     * that serializes itself captures every page. */
+    size_t exact_pages;
+    /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
+     * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop
+     * later than exact_pages. */
+    const size_t *exact_sources;
+    size_t exact_source_count;
+    /* With exact_sources: a later story's stop reads this one's
+     * (litryn_text_display_request.sources_read_later). */
+    bool sources_read_later;
+    /* With exact_pages: the pages the session holds a last paint of
+     * (litryn_text_display_request.painted_pages). */
+    size_t painted_pages;
 } litryn_live_native_policy;
 
 /* Whether a story's capture took its edit as one paragraph's (PUBLISHING "The
@@ -148,6 +164,19 @@ typedef enum litryn_native_phase
     LITRYN_NATIVE_READY
 } litryn_native_phase;
 
+/* Why a capture asked to leave pages pending captured every page instead (PUBLISHING "Pending
+ * pages"): an exact page's output would read what the stop left out. */
+typedef enum litryn_native_stop_refusal
+{
+    LITRYN_NATIVE_STOP_TAKEN = 0,
+    /* A table's footer rows repeated on an exact page stand on a pending one. */
+    LITRYN_NATIVE_STOP_REPEATED_ROWS,
+    /* A pending page would have no last paint to keep: the session shows none of it yet, or the
+     * text runs to more pages than it last did (litryn_text_display_request.painted_pages). */
+    LITRYN_NATIVE_STOP_UNPAINTED,
+    LITRYN_NATIVE_STOP_CAUSES
+} litryn_native_stop_refusal;
+
 typedef struct litryn_native_report
 {
     litryn_native_phase phase;
@@ -155,7 +184,8 @@ typedef struct litryn_native_report
     litryn_evaluated_work projection;
     litryn_inspection_work inspection;
     size_t inspection_capture_visits, gap_visits;
-    /* Host clock() microseconds (see native_timing.h): semantic preview, shaping, linebreak,
+    /* CPU microseconds of the worker's thread (litryn_native_cpu_now): semantic preview, shaping,
+     * linebreak,
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
      */
     litryn_u64 cpu_us[10];
@@ -165,6 +195,7 @@ typedef struct litryn_native_report
     litryn_authored_origin origin;
     /* Why layout refused the text there, when a hint names it (a split paragraph's). */
     litryn_publishing_hint hint;
+    size_t stops_refused[LITRYN_NATIVE_STOP_CAUSES]; /* By cause; [0] unused. */
 } litryn_native_report;
 
 /* One placed block figure: where layout put its line. Its paint is derived on every
@@ -375,6 +406,8 @@ typedef struct litryn_native_presentation
      * the first record of the table it is the first placed line of, or zero. Empty without one. */
     litryn_vector table_paints, line_tables;
     litryn_vector table_repeats; /* litryn_native_table_repeat, by part and line. */
+    /* Set when this capture, asked to stop, cannot: it is then made again whole. */
+    litryn_native_stop_refusal stop_refused;
     /* Where they stand, as inspection bands (litryn_inspection_band, in line order): a point
      * there finds the repetition, read-only, and no caret. */
     litryn_vector table_bands;

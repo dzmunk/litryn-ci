@@ -61,7 +61,14 @@ try {
         await openSourcePane(b);
         await click('.cm-content');
         await caretToStoryEnd(b, source);
+        console.log('DIAG before ' + JSON.stringify({ rev: app.snapshot().revision, preview: app.snapshot().preview, pub: app.snapshot().artifact?.publication }) + ' ' + (await b.evaluate(`(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return JSON.stringify({pending:p?.pendingPages?.(),id:p?.identity,pages:document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page').length,notice:document.querySelector(${jsHook('status.notice')}).textContent})})()`)));
         await click(hook('selection.reveal-document'));
+        for (let i = 0; i < 40; i++) {
+            const d = await b.evaluate(`(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return JSON.stringify({t:performance.now()|0,pending:p?.pendingPages?.(),id:p?.identity,sel:!!p?.observe().nativeSelection,active:document.activeElement?.tagName+'.'+String(document.activeElement?.className).slice(0,30),notice:document.querySelector(${jsHook('status.notice')}).textContent,held:!!window.litrynCompletionHeld})})()`);
+            console.log('DIAG after ' + JSON.stringify({ rev: app.snapshot().revision, preview: app.snapshot().preview, pub: app.snapshot().artifact?.publication }) + ' ' + d);
+            if (d.includes('"sel":true')) break;
+            await new Promise((r) => setTimeout(r, 250));
+        }
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
@@ -201,6 +208,13 @@ try {
         }
         await current();
         check(await visible(), 'Fresh caret stays visible after typing reflows across lines/pages');
+        // Pages the typing left pending complete once the session is quiet (PUBLISHING "Pending
+        // pages"); the caret move is measured after.
+        await b.wait(async () =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return !!p&&!p.pendingPages()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+            ),
+        );
         // The page's frame map arrives after it is shown and paints the caret in its frame: the
         // count below is of the caret move's staging alone.
         await b.wait(() =>
