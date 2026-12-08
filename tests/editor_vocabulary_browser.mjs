@@ -29,6 +29,7 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
+        await b.evaluate(`(()=>{window.__fl=[];const o=window.fetch;let n=0;window.fetch=async(...a)=>{const id=++n,u=String(a[0]?.url??a[0]).split('/').pop(),t=performance.now()|0;let body='';try{body=JSON.parse(a[1]?.body??'{}');}catch{}const e={id,u,t,rev:body.revision,doc:body.document,complete:body.complete};window.__fl.push(e);try{const r=await o(...a);e.ms=(performance.now()|0)-t;e.st=r.status;if(r.status>=400){e.err=await r.clone().text();}return r;}catch(x){e.ex=String(x);throw x;}};})()`);
         await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
@@ -211,6 +212,7 @@ try {
         await ready();
         check((await paint()) === painted, 'Undo restores the listing');
         if (shot) await b.screenshot(shot);
+        if (b.errors.length) console.log('DIAG fetches ' + (await b.evaluate('JSON.stringify(window.__fl.slice(-80))')));
         check(!b.errors.length, JSON.stringify(b.errors));
         console.log(
             JSON.stringify({

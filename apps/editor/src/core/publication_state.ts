@@ -3,7 +3,7 @@
 import type { NativePreview } from '../native_bridge';
 import type { Snapshot } from '../protocol';
 import type { CarriedUpdate } from '../exchange';
-import type { SectionBytes } from '../publication';
+import type { SectionBytes, SectionUnits } from '../publication';
 import { type StageTiming, reuseStatistics } from './stage_timing';
 import type { MessageKind } from '../messages/say';
 
@@ -37,8 +37,7 @@ interface InstalledBase {
     document: string;
     publication: string;
     sections: SectionBytes;
-    units?: Map<number, Uint8Array>;
-    decoded?: Map<string, string>;
+    units?: SectionUnits;
 }
 
 export interface PublicationState {
