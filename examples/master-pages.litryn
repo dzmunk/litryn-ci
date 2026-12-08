@@ -1,0 +1,28 @@
+-- Master pages, a detached decoration and the mask tool: copies the editor writes once, into
+-- Source. Nothing stays linked: what the language shares live is a decoration, an artwork or a
+-- style. Pages → Master page copies `layout` into another page; Decorations → Detach a copy turns
+-- a decoration into a page's own content; the object's Mask paints it through an artwork. Page →
+-- Delete Page removes a page with what it holds; its frames leave the story's route.
+\style(fine, font-size: 9pt, composer: line)
+\document(leading: 16pt)
+
+\artwork(furniture){
+  \rectangle(x: 0.75in, y: 0.6in, width: 4.5in, height: 0.02in, fill: (r: 120, g: 120, b: 120))
+  \frame(folio, x: 0.75in, y: 7.9in, width: 4.5in, height: 0.3in, text-style: fine){Harbour guide, page \page-number}
+}
+
+\artwork(fade){
+  \ellipse(x: 0.75in, y: 1in, width: 4.5in, height: 2.5in, fill: (r: 0, g: 0, b: 0))
+}
+
+\page(layout, width: 6in, height: 8.5in, decorations: [furniture]){
+  \rectangle(x: 0.75in, y: 1in, width: 4.5in, height: 2.5in, fill: (r: 46, g: 104, b: 140))
+  \frame(caption, x: 0.75in, y: 3.6in, width: 4.5in, height: 0.4in){The outer harbour at low water.}
+  \frame(column, x: 0.75in, y: 4.2in, width: 4.5in, height: 3.4in)
+}
+
+\page(next, width: 6in, height: 8.5in)
+
+\story(guide, through: [column]){The harbour is sheltered by two breakwaters, and between their heads the fairway is buoyed in red and green. Inside the quay the water stays calm even when the wind turns north.
+
+At low water the sand bar at the mouth shows as a pale line. Visitors should enter on the rising tide and keep the green buoys close to starboard; the leading lights on the hill mark the line after dark.}
