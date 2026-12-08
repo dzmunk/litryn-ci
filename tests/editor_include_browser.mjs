@@ -331,7 +331,7 @@ try {
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === book);
         await ready();
-        await click(hook('pages.toggle'));
+        await click(hook('pages.close'));
 
         stage = "a frame drawn and a shape moved on the main file's own page";
         // A page of the main file's own, pasted before the opening (one Undo step): Draw text

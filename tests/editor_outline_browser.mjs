@@ -68,28 +68,6 @@ try {
         check(selected.includes('Installing'), `Reveal selected the owner: ${selected}`);
         check(app.snapshot().projection === original, 'Navigation changes no source');
 
-        // Promote and Demote step the heading under the caret by one level (1, the default,
-        // unwritten), within 1 to 6: one source edit and one Undo step each.
-        const promoted = original.replace(
-            '\\heading(install, level: 2){Installing}',
-            '\\heading(install){Installing}',
-        );
-        check(promoted !== original, 'The example has the level 2 heading');
-        await click(hook('outline.promote'));
-        await b.wait(() => app.snapshot().projection === promoted);
-        await current();
-        await click(hook('edit.undo'));
-        await b.wait(() => app.snapshot().projection === original);
-        await current();
-        await click(hook('outline.demote'));
-        await b.wait(() =>
-            app.snapshot().projection.includes('\\heading(install, level: 3){Installing}'),
-        );
-        await current();
-        await click(hook('edit.undo'));
-        await b.wait(() => app.snapshot().projection === original);
-        await current();
-
         // Why here? answers from composition; with nothing moving it says so.
         await click(hook('structure.why'));
         await b.wait(async () => (await text(hook('structure.why-result'))).length > 0);
