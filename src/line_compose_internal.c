@@ -244,7 +244,7 @@ static litryn_result map_original(builder *b, size_t start, size_t length)
                                      .origin = LITRYN_LINE_DISCRETIONARY_ORIGINAL,
                                      .logical_start = start,
                                      .logical_length = length};
-    return litryn_vector_append(&b->result->mappings, &m, 1);
+    return litryn_vector_push(&b->result->mappings, &m, sizeof(m));
 }
 
 static bool same_key(const litryn_typesetting_key *a, const litryn_typesetting_key *b)
@@ -659,10 +659,10 @@ static litryn_result copy_logical(builder *b, const litryn_typesetting_run *stat
             ((litryn_typesetting_glyph *)b->result->glyphs.data)[j].cluster =
                 narrow(b, b->result->clusters.length);
         }
-        TRY(litryn_vector_append(&b->result->clusters, &out, 1));
+        TRY(litryn_vector_push(&b->result->clusters, &out, sizeof(out)));
     }
     group_assign(b, &run, (size_t)(state - b->text.runs));
-    TRY(litryn_vector_append(&b->result->runs, &run, 1));
+    TRY(litryn_vector_push(&b->result->runs, &run, sizeof(run)));
     return append_width(b, width);
 }
 
@@ -805,7 +805,7 @@ static litryn_result copy_patch(builder *b, const patch_state *p, size_t side,
             .logical_start = m->logical_start,
             .logical_length = m->logical_length,
             .affinity = side == 0 ? LITRYN_LINE_COMPOSE_BEFORE : LITRYN_LINE_COMPOSE_AFTER};
-        TRY(litryn_vector_append(&b->result->mappings, &out, 1));
+        TRY(litryn_vector_push(&b->result->mappings, &out, sizeof(out)));
     }
     for (size_t i = x->first_run; i < x->first_run + x->run_count; ++i)
     {
@@ -849,10 +849,10 @@ static litryn_result copy_patch(builder *b, const patch_state *p, size_t side,
                 ((litryn_typesetting_glyph *)b->result->glyphs.data)[k].cluster =
                     narrow(b, b->result->clusters.length);
             }
-            TRY(litryn_vector_append(&b->result->clusters, &out, 1));
+            TRY(litryn_vector_push(&b->result->clusters, &out, sizeof(out)));
         }
         group_assign(b, &run, x->original_run);
-        TRY(litryn_vector_append(&b->result->runs, &run, 1));
+        TRY(litryn_vector_push(&b->result->runs, &run, sizeof(run)));
         TRY(append_width(b, width));
     }
     return LITRYN_OK;
@@ -1015,10 +1015,10 @@ static litryn_result attach_bidi(builder *b, litryn_line_compose_bidi_run *r, si
         }
         c->bidi_run = narrow(b, b->result->bidi.length);
         litryn_line_compose_visual_cluster v = {.cluster = narrow(b, ci)};
-        TRY(litryn_vector_append(&b->result->visual, &v, 1));
+        TRY(litryn_vector_push(&b->result->visual, &v, sizeof(v)));
     }
     r->visual_cluster_count = b->result->visual.length - r->first_visual_cluster;
-    return litryn_vector_append(&b->result->bidi, r, 1);
+    return litryn_vector_push(&b->result->bidi, r, sizeof(*r));
 }
 
 static litryn_result final_bidi(builder *b, litryn_line_compose_line *line, size_t first_cluster)
@@ -3326,7 +3326,7 @@ void litryn_compose_prefix_original(litryn_compose_evaluator *e, litryn_compose_
             ++*counted; \
             break; \
         } \
-        litryn_result status_ = litryn_vector_append(&p->signature, &value_, 1); \
+        litryn_result status_ = litryn_vector_push(&p->signature, &value_, sizeof(value_)); \
         if (status_ != LITRYN_OK) \
             return status_; \
     } while (0)

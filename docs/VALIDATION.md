@@ -336,8 +336,9 @@ artifacts. Firefox's live IBus connection is deliberately unverified by this
 read-only check. See [above](#check-prerequisites-without-building) for selection, metadata and
 no-write boundaries. This does not replace acceptance.
 
-Build in a fresh directory with CMake 3.31.6 or newer, GCC/C++, Node/npm and the
-pinned Emscripten toolchain on PATH. Install the locked frontend dependencies
+Build in a fresh directory with CMake 3.31.6 or newer, Clang with `llvm-ar` (Apple Clang on
+macOS), Node/npm and the pinned Emscripten toolchain on PATH. Built so, the programs link with
+ThinLTO ([DEVELOPMENT](DEVELOPMENT.md#build-profiles)); GCC builds them too, without it. Install the locked frontend dependencies
 explicitly; native configure/build never downloads dependencies. These commands
 leave existing editor sessions and build assets alone:
 
@@ -345,8 +346,8 @@ leave existing editor sessions and build assets alone:
 npm --prefix apps/editor ci --ignore-scripts
 emcmake cmake -S wasm/inspection -B build-editor-local/inspection -DCMAKE_BUILD_TYPE=Release
 cmake --build build-editor-local/inspection -j4
-cmake -S . -B build-editor-local/native -DLITRYN_PROFILE=editor \
-  -DCMAKE_C_COMPILER=gcc -DLITRYN_INSPECTION_ASSETS="$PWD/build-editor-local/inspection"
+CC=clang CXX=clang++ cmake -S . -B build-editor-local/native -DLITRYN_PROFILE=editor \
+  -DLITRYN_BUILD_TESTS=OFF -DLITRYN_INSPECTION_ASSETS="$PWD/build-editor-local/inspection"
 cmake --build build-editor-local/native -j4 --target litryn_editor_worker litryn
 node apps/editor/build.mjs build-editor-local/app \
   build-editor-local/native/litryn_editor_worker build-editor-local/inspection
@@ -550,7 +551,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | Trigger | Lanes |
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
-| push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
+| push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `product`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
 | `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
 
 | Lane | What it runs |
@@ -560,10 +561,11 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `native` | `validate.py native --lane` gcc-debug, gcc-release and clang-release, one job each |
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
 | `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers |
-| `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
+| `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers, then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI; `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
+| `product` | the programs alone, the CLI and the worker, built as the editor and product build is: Clang Release with ThinLTO, which configure must report; every bundled example they typeset must be byte-identical to the GCC test tree's CLI's (`tools/example_pdfs_match.py`) |
 | `editor-makefiles` | the same profile built with Unix Makefiles (every other lane configures with Ninja) |
 | `editor-sanitizer` | the editor profile, Clang Debug with ASan/UBSan: CTest without the browser, IME and over-long tests, in five shards |
 | `providers` | `validate.py` `libraries`, `luajit-native`, `hyphenation_liang`, `paragraph_optimizer_fast`, `harfbuzz` and the portable `wasm` suite, one job each |
