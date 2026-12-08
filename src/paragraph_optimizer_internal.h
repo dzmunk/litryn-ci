@@ -304,7 +304,7 @@ typedef struct litryn_optimizer_builder
      * spanning cell among them closes (SIZE_MAX: none open). */
     size_t note_rows;
     /* How the build took the caller's local edit (litryn_optimizer_splice_begin) and, spliced, the
-     * edited paragraph's lines [splice_lines[0], splice_lines[1]): every other line is the last
+     * edited paragraphs' lines [splice_lines[0], splice_lines[1]): every other line is the last
      * generation's, which its build checked against its composition. */
     litryn_paragraph_splice splice;
     size_t splice_lines[2];

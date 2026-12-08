@@ -60,9 +60,10 @@ class CanvasOverlay {
         this.install(context);
     }
 
-    /** A press waiting on its object or a drag under way: a session read now would end it. */
+    /** A press waiting on its object, or a drag or crop under way: a session read now would end
+     * it. */
     gesturing() {
-        return !!this.gestures.drag || !!this.gestures.waiting;
+        return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
     }
 
     // Keep inert handles through publication refresh. Event handlers recheck the context;
