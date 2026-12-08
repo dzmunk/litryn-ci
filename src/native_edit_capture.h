@@ -103,10 +103,9 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
     return LITRYN_OK;
 }
 
-/* Whether two captures' first `count` stop sources are equal, stop by stop, each holding at least
- * that many. */
+/* Whether two captures' stop sources are equal, stop by stop. */
 bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *,
-                                      const litryn_native_edit_capture *, size_t count);
+                                      const litryn_native_edit_capture *);
 
 /* What a page's inspection regions and editing cells read beyond its display records: the items
  * and mappings over its bytes (with their components, forwards, targets, authorities and source
@@ -137,11 +136,8 @@ typedef struct litryn_page_semantics
  * moved, read nowhere: its items part is copied without comparing its items. */
 typedef struct litryn_page_semantics_local
 {
-    /* Paragraphs [paragraph, paragraph + count), items [first_item, first_item + item_count) of
-     * this capture; past them every source byte moved by `source` and every target by `targets`
-     * (modular). */
-    size_t paragraph, count, first_item, item_count;
-    size_t source, targets;
+    size_t paragraph, first_item, item_count;
+    size_t source;
 } litryn_page_semantics_local;
 
 typedef struct litryn_page_semantics_previous

@@ -95,6 +95,13 @@ static bool scene_pdf_checks(const litryn_native_scene *scene, const char *prefi
     CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
                                   &observed) == LITRYN_ERROR_LIMIT);
     CHECK(sentinel.data == pdf.data && observed.glyphs == 937 && memory.live_count == live);
+    /* Storage one byte short of the writer's peak (its plans, fonts and order among it) refuses
+     * as a limit, with nothing written. */
+    tight = svg_limits();
+    tight.storage_bytes = work.peak_bytes - 1;
+    CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
+                                  &observed) == LITRYN_ERROR_LIMIT);
+    CHECK(sentinel.data == pdf.data && observed.glyphs == 937 && memory.live_count == live);
     for (size_t page = 0; page < pages; ++page)
     {
         litryn_vector svg = {0};

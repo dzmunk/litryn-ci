@@ -317,60 +317,92 @@ litryn_result litryn_prose_tracking_intrinsic(void *user,
 }
 #endif
 
+/* microtype's default protrusion (TEXT_COMPOSITION "Optical margin alignment"): its `default` and
+ * `T1-default` lists, which a Unicode (TU) font takes, and the accented letters its TU character
+ * inheritance gives their base letter's amounts; U+2010 and U+00AD take the hyphen's. Thousandths
+ * of the cluster's unexpanded advance at its line's left and right edges, sorted by scalar. */
+static const struct
+{
+    litryn_u32 scalar;
+    unsigned short left, right;
+} protrusions[] = {{0x0021, 0, 100},   {0x0025, 50, 50},   {0x0028, 100, 0},   {0x0029, 0, 200},
+                   {0x002A, 200, 200}, {0x002B, 250, 250}, {0x002C, 0, 500},   {0x002D, 500, 500},
+                   {0x002E, 0, 700},   {0x002F, 100, 200}, {0x0031, 50, 50},   {0x0034, 50, 50},
+                   {0x0037, 50, 50},   {0x003A, 0, 500},   {0x003B, 0, 300},   {0x003C, 200, 100},
+                   {0x003E, 100, 200}, {0x003F, 0, 100},   {0x0040, 50, 50},   {0x0041, 50, 50},
+                   {0x0046, 0, 50},    {0x004A, 50, 0},    {0x004B, 0, 50},    {0x004C, 0, 50},
+                   {0x0054, 50, 50},   {0x0056, 50, 50},   {0x0057, 50, 50},   {0x0058, 50, 50},
+                   {0x0059, 50, 50},   {0x005C, 100, 200}, {0x005F, 100, 100}, {0x006B, 0, 50},
+                   {0x0072, 0, 50},    {0x0076, 50, 50},   {0x0077, 50, 50},   {0x0078, 50, 50},
+                   {0x0079, 0, 50},    {0x007B, 400, 200}, {0x007D, 200, 400}, {0x007E, 200, 250},
+                   {0x00A1, 100, 0},   {0x00AB, 200, 200}, {0x00AD, 500, 500}, {0x00BB, 200, 200},
+                   {0x00BF, 100, 0},   {0x00C0, 50, 50},   {0x00C1, 50, 50},   {0x00C2, 50, 50},
+                   {0x00C3, 50, 50},   {0x00C4, 50, 50},   {0x00C5, 50, 50},   {0x00C6, 50, 0},
+                   {0x00DD, 50, 50},   {0x00FD, 0, 50},    {0x00FF, 0, 50},    {0x0102, 50, 50},
+                   {0x0104, 50, 50},   {0x0139, 0, 50},    {0x013D, 0, 50},    {0x0141, 0, 50},
+                   {0x0155, 0, 50},    {0x0159, 0, 50},    {0x0162, 50, 50},   {0x0164, 50, 50},
+                   {0x0178, 50, 50},   {0x2010, 500, 500}, {0x2013, 200, 200}, {0x2014, 150, 150},
+                   {0x2018, 300, 400}, {0x2019, 300, 400}, {0x201A, 400, 400}, {0x201C, 300, 300},
+                   {0x201D, 300, 300}, {0x201E, 400, 400}, {0x2039, 400, 300}, {0x203A, 300, 400}};
+
+/* The one scalar a cluster displays, or 0 for none: every scalar the table holds takes at most
+ * three bytes, and an overlong form is none. */
+static litryn_u32 one_scalar(const unsigned char *s, size_t length)
+{
+    litryn_u32 scalar = 0;
+    if (length == 1 && s[0] < 0x80)
+    {
+        scalar = s[0];
+    }
+    else if (length == 2 && (s[0] & 0xe0u) == 0xc0u && (s[1] & 0xc0u) == 0x80u)
+    {
+        scalar = (litryn_u32)(s[0] & 0x1fu) << 6 | (s[1] & 0x3fu);
+        scalar = scalar >= 0x80 ? scalar : 0;
+    }
+    else if (length == 3 && (s[0] & 0xf0u) == 0xe0u && (s[1] & 0xc0u) == 0x80u &&
+             (s[2] & 0xc0u) == 0x80u)
+    {
+        scalar =
+            (litryn_u32)(s[0] & 0x0fu) << 12 | (litryn_u32)(s[1] & 0x3fu) << 6 | (s[2] & 0x3fu);
+        scalar = scalar >= 0x800 ? scalar : 0;
+    }
+    return scalar;
+}
+
 static litryn_layout_unit optical_allowance(const unsigned char *display, size_t length,
                                             litryn_typesetting_script script,
                                             litryn_typesetting_face face,
                                             litryn_layout_unit natural, bool right)
 {
-    /* Every edge of a line search asks this for both of the line's edges: lengths are stored and
-     * the first byte rejects most clusters. */
-    static const struct
-    {
-        const char *text;
-        size_t length;
-        unsigned left_divisor, right_divisor;
-    } table[] = {{"\"", 1, 4, 4},
-                 {"'", 1, 4, 4},
-                 {"(", 1, 4, 0},
-                 {"[", 1, 4, 0},
-                 {"{", 1, 4, 0},
-                 {"\xe2\x80\x98", 3, 4, 0},
-                 {"\xe2\x80\x9c", 3, 4, 0},
-                 {")", 1, 0, 4},
-                 {"]", 1, 0, 4},
-                 {"}", 1, 0, 4},
-                 {"\xe2\x80\x99", 3, 0, 4},
-                 {"\xe2\x80\x9d", 3, 0, 4},
-                 {",", 1, 0, 2},
-                 {".", 1, 0, 2},
-                 {":", 1, 0, 4},
-                 /* Hyphens hang half, as full stops and commas do, so a hyphenated line ends
-                  * where they end; an en dash a fifth and an em dash a seventh, at either end
-                  * (microtype's values). */
-                 {"-", 1, 0, 2},
-                 {"\xc2\xad", 2, 0, 2},
-                 {"\xe2\x80\x90", 3, 0, 2},
-                 {"\xe2\x80\x93", 3, 5, 5},
-                 {"\xe2\x80\x94", 3, 7, 7},
-                 {";", 1, 0, 4},
-                 {"!", 1, 0, 4},
-                 {"?", 1, 0, 4}};
-
-    if (natural <= 0 || !face.value || !length || length > 3 ||
+    /* Every edge of a line search asks this for both of the line's edges. */
+    if (natural <= 0 || !face.value ||
         (memcmp(script.tag, "Latn", 4) && memcmp(script.tag, "Zyyy", 4)))
     {
         return 0;
     }
-    for (size_t i = 0; i < sizeof(table) / sizeof(*table); ++i)
+    const litryn_u32 scalar = one_scalar(display, length);
+    size_t low = 0;
+    size_t high = sizeof(protrusions) / sizeof(*protrusions);
+    while (scalar && low < high)
     {
-        const unsigned divisor = right ? table[i].right_divisor : table[i].left_divisor;
-        if (divisor && table[i].length == length && (unsigned char)table[i].text[0] == display[0] &&
-            !memcmp(display, table[i].text, length))
+        const size_t mid = low + (high - low) / 2;
+        if (protrusions[mid].scalar < scalar)
         {
-            return natural / divisor;
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
         }
     }
-    return 0;
+    if (!scalar || low == sizeof(protrusions) / sizeof(*protrusions) ||
+        protrusions[low].scalar != scalar)
+    {
+        return 0;
+    }
+    const litryn_layout_unit t = right ? protrusions[low].right : protrusions[low].left;
+    /* floor(natural x t / 1000) without forming the product. */
+    return natural / 1000 * t + natural % 1000 * t / 1000;
 }
 
 #ifdef LITRYN_TEXT_OPTIMIZER

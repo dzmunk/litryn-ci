@@ -144,9 +144,7 @@ typedef struct litryn_visual_local
 {
     const litryn_forward_targets *previous;
     const litryn_evaluated_snapshot *view;
-    /* Paragraphs [paragraph, paragraph + was_count) of `view` became [paragraph, paragraph +
-     * count) of this one; every later position moved by `logical`. */
-    size_t paragraph, count, was_count;
+    size_t paragraph;
     litryn_i64 logical;
 } litryn_visual_local;
 

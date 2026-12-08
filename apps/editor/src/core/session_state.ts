@@ -65,7 +65,6 @@ export interface SessionDeps {
         | 'carry'
         | 'retire'
         | 'upToDate'
-        | 'pendingPages'
     >;
     /** Typing on the page that waits for its caret (VisualContinuation). */
     readonly input: {
@@ -112,18 +111,6 @@ export interface SessionState {
     trustWaiting: number;
     // The work in flight is a render or a history step, which Undo and Redo wait out.
     busyYields: boolean;
-    // Completing pages left pending once the session has been quiet a while (session_queue.ts):
-    // the timer, how many more times it looks again while a publication installs, and the
-    // publication whose completion failed, not asked again, what holds it back (a canvas gesture
-    // under way, which a new publication would end, or a field in use), and the gesture whose end
-    // an answered completion waits for before it is installed.
-    completion: {
-        timer: number;
-        looks: number;
-        failed: string | null;
-        held: () => boolean;
-        gesture: () => boolean;
-    };
     readonly barrierWaiters: (() => void)[];
     // A refused command retired the preview it ran over and changed nothing: its publication,
     // still current, is installed again, so the pages and their tools come back.
@@ -168,13 +155,6 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             historyWaiting: 0,
             trustWaiting: 0,
             busyYields: false,
-            completion: {
-                timer: 0,
-                looks: 0,
-                failed: null,
-                held: () => false,
-                gesture: () => false,
-            },
             barrierWaiters: [],
             reinstall: false,
             initialView: true,

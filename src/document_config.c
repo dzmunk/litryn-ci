@@ -407,24 +407,24 @@ litryn_result litryn_page_spec_validate(const litryn_page_spec *spec)
     return LITRYN_OK;
 }
 
-unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *s)
+void litryn_composition_settle(litryn_composition_spec *s)
 {
     /* Squared at each hyphen (TEXT_COMPOSITION "Scoring"): 5 lets ragged text hyphenate where that
-     * saves a line about a quarter of its measure short, 50 (TeX's) keeps justified text from
-     * hyphenating where its ranges set the lines well without (PARAGRAPH_OPTIMIZATION "Hyphen
-     * frequency"). */
-    return s->scoring[1] != LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET ? s->scoring[1]
-           : s->justify                                             ? 50u
-                                                                    : 5u;
+     * saves a line about a quarter of its measure short; 100 sets justified text with the hyphens
+     * TeX's two passes choose, in one (PARAGRAPH_OPTIMIZATION "Hyphen frequency"). */
+    if (!s->hyphen_penalty_written)
+    {
+        s->scoring[1] = s->justify ? 100u : 5u;
+    }
 }
 
 litryn_composition_spec litryn_composition_defaults(void)
 {
     /* Hyphenation on, where the text's language has patterns (LANGUAGE §6); word spacing 80% to
-     * 133%; glyph scaling and letter spacing off; the hyphen penalty by alignment
-     * (litryn_composition_hyphen_penalty). */
+     * 133%; glyph scaling and letter spacing off; the hyphen penalty unwritten, so ragged text's.
+     */
     return (litryn_composition_spec){.hyphenation = true,
-                                     .scoring = {10, LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET},
+                                     .scoring = {10, 5},
                                      .word_spacing = {80, 100, 133},
                                      .glyph_scaling = {1000000, 1000000, 1000000},
                                      .letter_spacing = {0, 0, 0}};
@@ -440,8 +440,7 @@ litryn_document_config_outcome litryn_composition_validate(const litryn_composit
     }
     for (size_t i = 0; i < sizeof(s->scoring) / sizeof(*s->scoring); ++i)
     {
-        if (s->scoring[i] > 1000000 &&
-            !(i == 1 && s->scoring[i] == LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET))
+        if (s->scoring[i] > 1000000)
         {
             return LITRYN_DOCUMENT_CONFIG_BOUNDS;
         }
@@ -665,7 +664,8 @@ static litryn_result composition_boolean(composition_reader *b, litryn_authored_
 /* An `align` word over one bool and one placement (LANGUAGE §6): `justify` is
  * `start-justify`, its last line at the start; `center-justify` centres a justified paragraph's
  * unjustified lines (its last, and each before a `\newline`); `full-justify` justifies those too;
- * center and end do not justify. True for a word this reads as none. */
+ * center and end do not justify; an unwritten hyphen penalty follows (litryn_composition_settle).
+ * True for a word this reads as none. */
 static bool alignment(const char *word, litryn_composition_spec *s)
 {
     static const struct
@@ -687,6 +687,7 @@ static bool alignment(const char *word, litryn_composition_spec *s)
         {
             s->justify = words[i].justify;
             s->placement = words[i].placement;
+            litryn_composition_settle(s);
             return false;
         }
     }
@@ -747,6 +748,8 @@ static litryn_document_config_outcome composition_quantity(litryn_composition_sp
         return LITRYN_DOCUMENT_CONFIG_BOUNDS;
     }
     s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY] = (unsigned)r.numerator;
+    s->hyphen_penalty_written =
+        s->hyphen_penalty_written || key == LITRYN_COMPOSITION_AUTOMATIC_PENALTY;
     return LITRYN_DOCUMENT_CONFIG_RESOLVED;
 }
 
@@ -1952,9 +1955,8 @@ long litryn_composition_value(const litryn_composition_spec *s, litryn_compositi
         case LITRYN_COMPOSITION_COMPOSER:
             return (long)s->composer;
         case LITRYN_COMPOSITION_LINE_PENALTY:
-            return (long)s->scoring[0];
         case LITRYN_COMPOSITION_AUTOMATIC_PENALTY:
-            return (long)litryn_composition_hyphen_penalty(s);
+            return (long)s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY];
         default:
             return range_key((size_t)key)
                        ? range_get(s, range_owner((size_t)key), key - range_owner((size_t)key) - 1)
@@ -1978,6 +1980,7 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
                            : value == 4 ? LITRYN_COMPOSITION_PLACE_CENTER
                            : value > 1  ? (litryn_composition_placement)(value - 1)
                                         : LITRYN_COMPOSITION_PLACE_START;
+            litryn_composition_settle(s);
             break;
         case LITRYN_COMPOSITION_HYPHENATION:
             s->hyphenation = value != 0;
@@ -1994,6 +1997,8 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
         case LITRYN_COMPOSITION_LINE_PENALTY:
         case LITRYN_COMPOSITION_AUTOMATIC_PENALTY:
             s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY] = (unsigned)value;
+            s->hyphen_penalty_written =
+                s->hyphen_penalty_written || key == LITRYN_COMPOSITION_AUTOMATIC_PENALTY;
             break;
         default:
             return range_part(s, (size_t)key, value);

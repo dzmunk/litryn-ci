@@ -327,8 +327,7 @@ static bool capture_word_retry(const litryn_native_presentation *frame, const fi
             CHECK(litryn_native_edit_get(candidate.geometry, &edited) == LITRYN_OK &&
                   edited.count == original.count &&
                   !litryn_native_edit_word_records(candidate.geometry));
-            CHECK(candidate.stop_count == baseline.stop_count &&
-                  litryn_native_edit_sources_equal(&candidate, &baseline, candidate.stop_count));
+            CHECK(litryn_native_edit_sources_equal(&candidate, &baseline));
             litryn_native_edit_capture_destroy(&candidate);
             CHECK(memory.live_count == live);
         }
