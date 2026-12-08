@@ -1,0 +1,128 @@
+.kit-colour-well {
+    position: relative;
+    display: inline-block;
+}
+.kit-colour-well__button {
+    width: var(--h-control);
+    height: var(--h-control);
+    padding: var(--s-1);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-1);
+    background: var(--c-field);
+}
+.kit-colour-well__button:disabled {
+    opacity: 0.45;
+}
+.kit-colour-well__paint {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--r-1);
+    background: var(--kit-paint);
+}
+/* A stroke is a ring; text colour is a letter over a bar of the paint; a highlight is a letter
+   on the paint. */
+.kit-colour-well[data-kind='stroke'] .kit-colour-well__paint {
+    border: var(--s-1) solid var(--kit-paint);
+    background: transparent;
+}
+.kit-colour-well[data-kind='text'] .kit-colour-well__paint,
+.kit-colour-well[data-kind='highlight'] .kit-colour-well__paint {
+    background: transparent;
+    color: var(--c-fg);
+    font-size: var(--fs-sm);
+    font-weight: var(--w-strong);
+    line-height: 1;
+    text-align: center;
+}
+.kit-colour-well[data-kind='text'] .kit-colour-well__paint::before,
+.kit-colour-well[data-kind='highlight'] .kit-colour-well__paint::before {
+    content: 'A';
+}
+.kit-colour-well[data-kind='text'] .kit-colour-well__paint {
+    box-shadow: inset 0 calc(-1 * var(--kit-paint-bar)) 0 var(--kit-paint);
+}
+.kit-colour-well[data-kind='highlight'] .kit-colour-well__paint {
+    background: var(--kit-paint);
+}
+.kit-colour-well[data-none] .kit-colour-well__paint,
+.kit-colour-well__swatch[data-none]::before {
+    background: linear-gradient(
+        to top right,
+        transparent calc(50% - var(--line-width)),
+        var(--c-danger) 50%,
+        transparent calc(50% + var(--line-width))
+    );
+    box-shadow: none;
+}
+.kit-colour-well[data-mixed] .kit-colour-well__paint {
+    background: linear-gradient(135deg, var(--c-fg-3) 50%, var(--c-field) 50%);
+    box-shadow: none;
+}
+.kit-colour-well__pop {
+    position: absolute;
+    z-index: 40;
+    top: 100%;
+    left: 0;
+    display: grid;
+    gap: var(--s-2);
+    margin-top: var(--s-1);
+    padding: var(--s-3);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+    background: var(--c-popover);
+    box-shadow: var(--shadow-pop);
+}
+.kit-colour-well__pop[hidden] {
+    display: none;
+}
+.kit-colour-well__grid {
+    display: grid;
+    grid-template-columns: repeat(var(--kit-swatch-columns), var(--kit-swatch));
+    gap: var(--s-1);
+}
+.kit-colour-well__swatch {
+    position: relative;
+    width: var(--kit-swatch);
+    height: var(--kit-swatch);
+    min-height: 0;
+    padding: 0;
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-1);
+}
+/* The paint over the button's own hover and pressed backgrounds. */
+.kit-colour-well__swatch::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--r-1);
+    background: var(--kit-paint);
+}
+.kit-colour-well__swatch[aria-pressed='true'] {
+    outline: var(--focus-ring);
+    outline-offset: var(--line-width);
+}
+.kit-colour-well__swatch:focus-visible,
+.kit-colour-well__button:focus-visible,
+.kit-colour-well__hex:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-inset);
+}
+.kit-colour-well__hex {
+    height: var(--h-control);
+    padding: 0 var(--s-3);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-1);
+    background: var(--c-field);
+    color: var(--c-fg);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+}
+.kit-colour-well__hex[aria-invalid] {
+    border-color: var(--c-danger);
+}
+.kit-colour-well__message {
+    margin: 0;
+    color: var(--c-danger);
+    font-size: var(--fs-xs);
+}

@@ -108,7 +108,6 @@ export const MESSAGES = Object.freeze({
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
     "edits.keep-size": "An object needs some width and height.",
-    "edits.label-separator": "A label separator is at most 15 bytes of text, as \": \", between a caption's label and its text.",
     "edits.language-tag": "Enter a language tag, such as de or en-GB.",
     "edits.leading-zero": "Leading is more than zero.",
     "edits.length-negative": "A length here is zero or more.",
@@ -251,7 +250,7 @@ export const MESSAGES = Object.freeze({
     "outline.why-refused": "Put the caret in a paragraph on the page to see why it stands there.",
     "pages.choose-paper": "Choose a named paper.",
     "pages.columns": "Use a whole number of columns, 1 or more.",
-    "pages.numbering-format": "A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.",
+    "pages.numbering-format": "A numbering format has text only before {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), and Start at is a whole number from 1.",
     "pages.paginate-refused": "This paginate cannot take that value here.",
     "paragraph.no-own-style": "The paragraph has no style of its own to update.",
     "paragraph.no-style": "The paragraph takes no style.",
@@ -590,7 +589,6 @@ export interface MessageValues {
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};
     "edits.keep-size": {};
-    "edits.label-separator": {};
     "edits.language-tag": {};
     "edits.leading-zero": {};
     "edits.length-negative": {};
