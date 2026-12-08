@@ -13,7 +13,6 @@ import { languageList } from '../properties/language_list';
 import { STYLE_FIELDS, STYLE_SECTIONS, type StyleField } from '../../edits/style_fields';
 import { DOCUMENT_STYLE } from '../../edits/styles';
 import { dialog } from '../kit/dialog';
-import { checkField } from '../kit/check_field';
 import { make, uid } from '../kit/dom';
 import { type KitField, textField } from '../kit/field';
 import { type KitProvenance, provenance } from '../kit/provenance';
@@ -74,8 +73,6 @@ function replaceOptions(
 
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void): Field {
-    if (spec.kind === 'check')
-        return checkField({ label: spec.label, test: 'edit-style.field', onChange: commit });
     if (spec.choices)
         return selectField({
             label: spec.label,
@@ -136,10 +133,8 @@ function bindFields(
 }
 
 /** Shows one field's value and mark; a field being edited keeps its text. */
-function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
+function showBound(bound: Bound, facts: StyleFacts | null) {
     const { field, spec } = bound;
-    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does.
-    field.element.hidden = spec.name === 'indent-after' && style === DOCUMENT_STYLE;
     field.setDisabled(!facts || !!facts.blocked);
     if (!facts) return bound.link.set(undefined);
     if (spec.name === 'first-line-style') {
@@ -164,12 +159,7 @@ function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
     }
     const value = facts.values[spec.name] ?? '';
     if (field.value !== undefined) showValue(field as Field & { value: string }, value);
-    // A checkbox holds no typing in progress: it shows the value read even while focused.
-    else if (
-        document.activeElement !== field.control ||
-        (field.control instanceof HTMLInputElement && field.control.type === 'checkbox')
-    )
-        field.control.value = value;
+    else if (document.activeElement !== field.control) field.control.value = value;
     const origin = facts.origins[spec.name]!;
     bound.origin.set(origin.origin, origin.source);
     bound.link.set(facts.links[spec.name], facts.computed[spec.name]);
@@ -279,7 +269,7 @@ export function createEditStyle(ui: UiContext): EditStyle {
         for (const section of elements)
             section.hidden =
                 section.dataset.testKey === 'Paragraph box' && style === DOCUMENT_STYLE;
-        for (const b of bound) showBound(b, facts, style);
+        for (const b of bound) showBound(b, facts);
     };
     const unwatch = [
         ui.store.watch(styleView, show, sameStyleView),

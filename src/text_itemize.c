@@ -1313,67 +1313,6 @@ static bool continues_after_block(const builder *b, size_t scope, bool *lead)
     return true;
 }
 
-/* Whether the paragraph beginning in `context` takes no first indent its scope inherits
- * (litryn_text_paragraph.unindented): walking back over the paragraphs before it, the contexts
- * each leaves before this one's are the elements that end between them. One whose `indent-after`
- * is false unindents it; one that is a figure or a footnote, a list's or note's marker, or an
- * anchored object's paragraph, is passed over; else the nearest paragraph is ordinary text before
- * it. None before it, or a note this one opens, makes it the first of its text. */
-static bool unindented(const builder *b, size_t context)
-{
-    const litryn_text_itemization *r = b->result;
-    const litryn_typography_result *t = r->typography;
-    const litryn_typography_context *own = litryn_typography_context_at(t, context);
-    const litryn_typography_context *scope =
-        own && own->paragraph_scope ? litryn_typography_context_at(t, own->paragraph_scope) : NULL;
-    if (!own || (scope && scope->first_indent_own))
-    {
-        return false; /* Its own first indent stands. */
-    }
-    const litryn_text_paragraph *paragraphs = r->paragraphs.data;
-    for (size_t k = r->paragraphs.length; k-- > 0;)
-    {
-        const litryn_text_paragraph *p = &paragraphs[k];
-        /* A marker belongs to the paragraph after it; an anchored object stands aside. */
-        bool passed =
-            p->list_marker || (p->object && (p->object_place & LITRYN_TEXT_OBJECT_ANCHORED));
-        /* Each context's parent comes before it: the walk meets at their nearest common one. */
-        size_t before = p->context, at = context;
-        while (before != at)
-        {
-            const bool left = before > at;
-            const litryn_typography_context *c =
-                litryn_typography_context_at(t, left ? before : at);
-            if (!c || c->parent >= (left ? before : at))
-            {
-                return false;
-            }
-            if (!left && c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE)
-            {
-                return true; /* The first paragraph of a footnote. */
-            }
-            if (left && c->unindent_next)
-            {
-                return true;
-            }
-            passed |= left && c->passed_over;
-            if (left)
-            {
-                before = c->parent;
-            }
-            else
-            {
-                at = c->parent;
-            }
-        }
-        if (!passed)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* The scope's paragraph block becomes `block`, held in place of the one it had. */
 static void hold_scope(builder *b, const litryn_publishing_paragraph *block)
 {
@@ -1411,21 +1350,20 @@ static litryn_result begin_paragraph(builder *b)
     {
         litryn_typography_paragraph_hold(defaults);
     }
-    const litryn_text_paragraph paragraph = {
-        .paragraph_defaults = defaults,
-        .continues = continues,
-        .unindented = !continues && !b->list_marker && unindented(b, b->flow_context),
-        .continues_lead = lead,
-        .separated_before = separated,
-        .paragraph_composition = b->paragraph_composition,
-        .heading_level = b->heading_level,
-        .list_marker = b->list_marker,
-        .identity = b->identity,
-        .owner = b->flow_owner,
-        .context = b->flow_context,
-        .logical_start = r->bytes.length,
-        .first_item = r->item_count + r->items.length,
-        .first_mapping = r->mapping_count + r->mappings.length};
+    const litryn_text_paragraph paragraph = {.paragraph_defaults = defaults,
+                                             .continues = continues,
+                                             .continues_lead = lead,
+                                             .separated_before = separated,
+                                             .paragraph_composition = b->paragraph_composition,
+                                             .heading_level = b->heading_level,
+                                             .list_marker = b->list_marker,
+                                             .identity = b->identity,
+                                             .owner = b->flow_owner,
+                                             .context = b->flow_context,
+                                             .logical_start = r->bytes.length,
+                                             .first_item = r->item_count + r->items.length,
+                                             .first_mapping =
+                                                 r->mapping_count + r->mappings.length};
     b->paragraph = r->paragraphs.length;
     litryn_result status = litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_RECORDS, 1);
     if (status == LITRYN_OK)
@@ -2022,27 +1960,7 @@ litryn_result litryn_text_flow_generated_title(builder *b,
                                                size_t title)
 {
     size_t at = title < length ? title : length;
-    /* Its label's `{tab}` is a tab, set at the paragraph's next stop (LANGUAGE §8), where in
-     * other generated text a tab is a space. */
-    size_t from = 0;
-    do
-    {
-        const unsigned char *tab = memchr(bytes + from, '\t', at - from);
-        const size_t end = tab ? (size_t)(tab - bytes) : at;
-        TRY(generated_at(b, fragment, bytes + from, end - from, from));
-        if (tab)
-        {
-            static const unsigned char character = '\t';
-            if (b->paragraph == SIZE_MAX)
-            {
-                TRY(begin_paragraph(b));
-                b->keepable = b->deferring = false;
-            }
-            TRY(contribution(b, fragment, (litryn_authored_origin){.start = end, .length = 1},
-                             LITRYN_TEXT_ITEM_TEXT, &character, 1));
-        }
-        from = end + (tab != NULL);
-    } while (from < at);
+    TRY(generated_at(b, fragment, bytes, at, 0));
     while (at < length)
     {
         const unsigned char *open = memchr(bytes + at, LITRYN_SEMANTIC_MATH_OPEN, length - at);
@@ -2463,8 +2381,7 @@ bool litryn_text_itemization_equal(const litryn_text_itemization *a,
             p->first_mapping != q->first_mapping || p->mapping_count != q->mapping_count ||
             p->kind != q->kind || p->context != q->context || p->object_place != q->object_place ||
             p->edge != q->edge || p->object_span != q->object_span ||
-            p->unindented != q->unindented || p->object_nudged != q->object_nudged ||
-            !same_wrap(&p->object_wrap, &q->object_wrap) ||
+            p->object_nudged != q->object_nudged || !same_wrap(&p->object_wrap, &q->object_wrap) ||
             (p->object_nudged && (!same_length(p->object_nudge[0], q->object_nudge[0]) ||
                                   !same_length(p->object_nudge[1], q->object_nudge[1]))))
         {

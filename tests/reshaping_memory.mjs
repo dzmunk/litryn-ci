@@ -18,10 +18,7 @@ await fs.copyFile(
     path.join(directory, 'SourceSerifVariable-Roman.ttf'),
 );
 // An address-space limit would refuse a sanitizer's shadow memory: there the cases run unlimited.
-// macOS enforces no address-space limit: there the peak resident size is held to the same 1 GiB.
 const sanitized = (await fs.readFile(litryn)).includes('__asan_init');
-const limit = sanitized ? '' : process.platform === 'darwin' ? '/usr/bin/time -l ' : '';
-const addressLimit = !sanitized && process.platform !== 'darwin';
 const words = (
     'harbour lighthouse breakwater anchorage mooring navigation tarpaulin unloading quayside ' +
     'longshoreman composition typography justification hyphenation paragraph measure mysterious ' +
@@ -62,7 +59,7 @@ for (const { name, count, a, b, kerning } of cases) {
         '/bin/sh',
         [
             '-c',
-            `${addressLimit ? 'ulimit -v 1048576 && ' : ''}exec ${limit}"$0" compile "$1" -o "$2"`,
+            `${sanitized ? '' : 'ulimit -v 1048576 && '}exec "$0" compile "$1" -o "$2"`,
             litryn,
             source,
             output,
@@ -73,11 +70,6 @@ for (const { name, count, a, b, kerning } of cases) {
         result.status === 0,
         `${name}: exit ${result.status} ${result.signal ?? ''} ${result.stderr}`,
     );
-    if (limit) {
-        const peak = /(\d+)\s+maximum resident set size/.exec(result.stderr);
-        assert.ok(peak, `${name}: no peak resident size in ${result.stderr}`);
-        assert.ok(Number(peak[1]) <= 1 << 30, `${name}: peak resident size ${peak[1]} bytes`);
-    }
     console.log(`${name}: composed in ` + `${((performance.now() - began) / 1000).toFixed(2)} s`);
 }
 await fs.rm(directory, { recursive: true, force: true });

@@ -521,6 +521,49 @@ bytes), and builders writing into blocks. Lowering's peak is the process's at ev
 syntax cache (about 5 KB a call) and scratch vectors (about 4 KB) are live while it builds.
 Constructs nested `d` deep parse in about `d²/2` steps (16 nested groups in 0.03 s).
 
+## Native builds
+
+**Link-time optimization.** CPU of the CLI's cold compile of `numbered-prose-1545` and of a
+1,200-paragraph document (400 sections of a heading and three long paragraphs), and of the native
+worker typing 30 characters (20 on the laptop) into `numbered-prose-1545`, each arm alternated with the other over
+ten rounds (eight on the laptop) in one session, editor profile, commit `aa95137c4`; the paired
+difference of link-time optimization against none, median and range:
+
+| Build | Machine | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- | --- |
+| Clang 21 ThinLTO | aarch64 VM, CPU time | −4.2 % (−4.7 to −3.5) | −4.7 % (−5.4 to −3.9) | −4.1 % (−6.6 to −2.2) |
+| Clang 23 ThinLTO | laptop, user cycles | −4.4 % (−5.9 to −3.1) | −4.9 % (−5.7 to −4.5) | −5.7 % (−9.9 to −4.0) |
+| GCC 15 LTO | aarch64 VM, CPU time | +4.4 % (+3.6 to +5.6) | +4.9 % (+4.4 to +5.4) | +5.3 % (+3.7 to +7.6) |
+| GCC 16 LTO | laptop, user instructions | −1.1 % | −0.4 % | +22.0 % |
+
+Every Clang round was faster and every GCC round on the VM slower, so a native Clang Release
+build links with ThinLTO (`LITRYN_NATIVE_LTO`, on by default; off links as before) and a GCC build
+does not. Every PDF is byte-identical. ThinLTO needs Clang for C++ too (`CXX=clang++`, for the
+vendored HarfBuzz) and `llvm-ar`; without them the build links as before and says so at configure.
+It applies only to a build of the programs alone: built with ThinLTO on the VM's four cores, the CLI
+and the worker took 188 s against 127 s and their code is 7 % smaller (8.05 to 7.52 MB for the
+CLI), but the editor profile's every target, tests included, took 1,811 s against 184 s, each
+test program linking the whole engine again, so builds with tests or benchmarks link without it.
+
+**Appends.** A vector's append checks its capacity before calling growth, and the hottest
+single-element appends (shaping's scalars, glyphs and clusters, line composition's runs, clusters,
+mappings and bidi records, line geometry, the composition signature) use `litryn_vector_push`,
+whose copy has the element's size where it is called. Profiled with call graphs on the VM, the
+appends' own work and copies fell from 4.5 to 1.8 % of the 1,200-paragraph compile and from 6.4 to
+2.1 % of `numbered-prose-1545`'s; paired as above (GCC 15, VM CPU time; laptop instructions):
+
+| Change | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- |
+| Capacity checked before growth | −1.4 % (−2.5 to −0.3) | −1.3 % (−2.5 to −0.5) | −1.9 % (−5.1 to 0) |
+| Inline single-element copies | −1.8 % (−2.5 to −1.1) | −1.0 % (−1.9 to −0.1) | none (−0.4 %, −2.3 to +3.8) |
+| Both, laptop user cycles | −1.7 % (−3.1 to −0.3) | −1.7 % (−2.7 to −0.6) | none (+0.1 %, −6.4 to +7.8) |
+| Both, laptop user instructions | −3.6 % | −2.7 % | −3.6 % |
+
+A keystroke's copies are a different matter: 9 % of the typing worker's samples are whole-array
+appends of the story's kept results (the paragraph optimizer's splice, kept line-break analyses,
+page semantics, realization splices, the publication's serialization), copies at memory speed
+whose size follows the story rather than the edit. Sorting is under 0.1 % of a compile.
+
 ## Artwork instances
 
 Each use of an artwork whose inputs differ from its defaults draws a hidden instance, one per

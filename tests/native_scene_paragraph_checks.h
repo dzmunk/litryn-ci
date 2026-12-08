@@ -1273,23 +1273,22 @@ static bool native_baseline_grid(litryn_font_opentype *fonts)
 }
 
 /* Paragraph properties inherit (LANGUAGE §6, resolution step 4): the document style's
- * first-indent reaches a plain paragraph, not a heading, whose built-in look sets none, though its
- * `for: \heading` style may; a block's leading reaches a heading inside it, whose `for:
- * \heading` style sets none, while a heading's own leading wins; a paragraph's own style still
- * overrides the document's. */
+ * first-indent reaches a plain paragraph and a heading; a block's leading reaches a heading inside
+ * it, whose `for: \heading` style sets none, while a heading's own leading wins; a paragraph's own
+ * style still overrides the document's. */
 static bool native_paragraph_inheritance(litryn_font_opentype *fonts)
 {
     static const char text[] =
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start,"
         "first-indent:0.5in,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\document(style: basic)\n"
-        "\\style(for: \\heading(level: 2), leading: 20pt, first-indent: 0.5in)\n"
+        "\\style(for: \\heading(level: 2), leading: 20pt)\n"
         "\\style(roomy,leading:40pt)\n"
         "\\style(flush,first-indent:0in)\n"
         "\\page(p,width:8in,height:8in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:6in,height:6in,inset:0in)\n"
         "}\n"
-        "\\story(s,through:[f]){Plain\n\n\\block(roomy){\\heading{Head}\n\nBody\n\nMore}\n\n"
+        "\\story(s,through:[f]){Plain\n\n\\block(roomy){\\heading{Head}\n\nBody}\n\n"
         "\\block(flush){Flush}\n\n\\heading(level: 2){Second}}\n";
     fixture f;
     litryn_publishing_report graph;
@@ -1301,76 +1300,28 @@ static bool native_paragraph_inheritance(litryn_font_opentype *fonts)
     CHECK(result == LITRYN_OK && !p.layout.overset);
     litryn_text_display_view d;
     CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-          d.line_count == 6);
+          d.line_count == 5);
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH, half = inch / 2;
-    /* More takes the document's first indent and Second its level's style's; Head none, its
-     * built-in look's; Flush its own none; Plain, the first of its text, and Body, directly after
-     * a heading, none (LANGUAGE §4). */
-    static const bool indented[6] = {false, false, false, true, false, true};
-    for (size_t i = 0; i < 6; ++i)
+    /* Plain, Head, Body and Second take the document's first indent; Flush its own none. */
+    for (size_t i = 0; i < 5; ++i)
     {
-        if (d.lines[i].inline_origin != inch + (indented[i] ? half : 0))
+        if (d.lines[i].inline_origin != inch + (i == 3 ? 0 : half))
             fprintf(stderr, "inheritance line %zu: origin %lld\n", i,
                     (long long)d.lines[i].inline_origin);
-        CHECK(d.lines[i].inline_origin == inch + (indented[i] ? half : 0));
+        CHECK(d.lines[i].inline_origin == inch + (i == 3 ? 0 : half));
     }
     /* The heading inside the block stands 40pt high, the block's leading; the level-2 heading
      * outside it takes its own 20pt (a strut under the heading's own font height takes that). */
     const litryn_layout_unit forty = inch * 40 / 72;
     CHECK(d.lines[2].block_start - d.lines[1].block_start == forty);
-    CHECK(d.lines[5].block_end - d.lines[5].block_start < forty);
+    CHECK(d.lines[4].block_end - d.lines[4].block_start < forty);
     litryn_native_presentation_destroy(&p);
     litryn_document_destroy(document.result);
     litryn_document_report_release(&document);
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
-    printf("PASS paragraph inheritance: the document style's first indent where a paragraph "
-           "takes one, a block's leading in a heading inside it, own styles first\n");
-    return true;
-}
-
-/* After a heading (LANGUAGE §4 "Indents"), only a positive first indent the paragraph inherits
- * goes: a hanging indent stays, as does a first indent its own block writes; a heading takes none,
- * its built-in look's. */
-static bool native_indent_after_heading(litryn_font_opentype *fonts)
-{
-    static const char text[] =
-        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start,"
-        "first-indent:0.5in,space-before:0pt,space-after:0pt,composer:line)\n"
-        "\\document(style: basic)\n"
-        "\\style(hang,start-indent:0.5in,first-indent:-0.25in)\n"
-        "\\style(own,first-indent:0.25in)\n"
-        "\\page(p,width:8in,height:8in,bleed:0in){\n"
-        "  \\frame(f,x:1in,y:1in,width:6in,height:6in,inset:0in)\n"
-        "}\n"
-        "\\story(s,through:[f]){\\heading{One}\n\n\\block(hang){Hang}\n\n\\heading{Two}\n\n"
-        "\\block(own){Own}}\n";
-    fixture f;
-    litryn_publishing_report graph;
-    litryn_document_report document;
-    litryn_native_presentation p;
-    litryn_native_report report;
-    litryn_result result;
-    CHECK(split_capture(fonts, text, &f, &graph, &document, &p, &report, &result));
-    CHECK(result == LITRYN_OK && !p.layout.overset);
-    litryn_text_display_view d;
-    CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
-          d.line_count == 4);
-    const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
-    /* One and Two none, a heading's look; Hang its hang; Own its own. */
-    const litryn_layout_unit origins[4] = {inch, inch + inch / 4, inch, inch + inch / 4};
-    for (size_t i = 0; i < 4; ++i)
-    {
-        if (d.lines[i].inline_origin != origins[i])
-            fprintf(stderr, "indent after line %zu: origin %lld\n", i,
-                    (long long)d.lines[i].inline_origin);
-        CHECK(d.lines[i].inline_origin == origins[i]);
-    }
-    litryn_native_presentation_destroy(&p);
-    litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
-    destroy(&f);
-    printf("PASS indent-after: a hang and an own block's first indent stay after a heading\n");
+    printf("PASS paragraph inheritance: the document style's first indent in every paragraph, a "
+           "block's leading in a heading inside it, own styles first\n");
     return true;
 }
 

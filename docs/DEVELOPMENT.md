@@ -28,6 +28,12 @@ Configure/build is offline.
 editor host; it requires `LITRYN_BUILD_PARAGRAPH_OPTIMIZER=ON` (configure refuses
 otherwise) because paragraph-wide optimization is the only line breaking. `LITRYN_BUILD_NATIVE_PUBLICATION` builds the native publication stack behind `litryn compile`.
 
+A native Clang Release build of the programs alone (`LITRYN_BUILD_TESTS=OFF`, no benchmarks,
+`CC=clang CXX=clang++`, `llvm-ar` installed) links with ThinLTO, which makes the CLI and the
+worker 4 to 6 % faster; `LITRYN_NATIVE_LTO=OFF` turns it off. GCC builds and builds with tests
+link without it ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#native-builds)). Emscripten Release
+builds use full link-time optimization (`LITRYN_WASM_LTO`).
+
 Root CMake composes options/warnings, providers, engine targets, host tools,
 EditorHost, TextDisplay, native hosts, tests and benchmarks. Upstream settings stay
 isolated. `Warnings.cmake` applies strict C17 warnings and warnings-as-errors to
