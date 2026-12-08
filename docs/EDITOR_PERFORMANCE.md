@@ -268,11 +268,6 @@ optimization leaves every bundled example's PDF byte-identical:
   pages were taken from its last display, and refuses any difference.
 - `LITRYN_NATIVE_PLAN_REUSE=off` is the cold composition route: `tests/editor_flow_plan_reuse.mjs`
   requires equal packet, SVG, layout facts and search admission with it.
-- Sizing builds one capacity graph a pass (`litryn_native_flow_report.graphs`, checked against
-  `passes` by `native_flow_sizing_graphs`). Each pass still builds the whole graph, so a document of
-  P paginates builds P graphs of P paginates each: 301 one-page paginates compile in 1.9 s of CPU
-  (8.3 s when each paginate built a graph to count its pages too, with lengths summed through a
-  128-bit bit division).
 - Sizing tries the last ready occurrence counts first ([PUBLISHING](PUBLISHING.md#continuation));
   `report.flow_speculation` (none, exact, rejected or estimated) records which happened, and
   `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case.

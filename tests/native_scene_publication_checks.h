@@ -1139,7 +1139,7 @@ static bool paged_story_bases(litryn_font_opentype *fonts)
           inspection.component_count > 2 && inspection.contributor_count && inspection.pages == 2);
     CHECK(paged_equals_flat(&q, publication, 2));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return true;
 }
@@ -1218,7 +1218,7 @@ static bool publication_producer_checks(const fixture *f, const litryn_publishin
                                     foreign.authored, foreign_graph.result,
                                     litryn_allocator_system(), 16000000, &untouched) != LITRYN_OK);
     CHECK(!untouched.data && !untouched.length);
-    litryn_publishing_report_destroy(&foreign_graph);
+    litryn_publishing_destroy(foreign_graph.result);
     destroy(&foreign);
     CHECK(scene_facts_checks(litryn_native_publication_scene(publication), independent, graph, f));
     litryn_vector a, b;
@@ -1483,7 +1483,7 @@ static bool publication_cardinality_checks(litryn_font_opentype *fonts)
             CHECK(status == LITRYN_ERROR_LIMIT && refused == p && failure.completed == 1);
         }
         litryn_native_publication_destroy(p);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     return true;

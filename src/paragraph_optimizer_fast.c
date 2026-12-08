@@ -2881,14 +2881,13 @@ bool litryn_optimizer_same_evaluation_prefix(const litryn_compose_prefix *a,
 }
 
 /* Finalize the active frontier once per destination, scanning only already
- * admitted states. With no incoming reconstruction prefix and no fitness
- * demerits, states alike in their hyphen run and whether their line ends in a
- * hyphen (all the consecutive- and final-hyphen demerits read) have identical
- * future facts and increments on every outgoing edge. Keep all stored states (and
- * their stable indices) for replay; only the active expansion is represented by
- * its best ordered predecessor. A componentwise ceiling preserves
- * checked-arithmetic refusal on losing paths. Fitness demerits, adjustment
- * environments (including inactive controls), varying placement and transformed
+ * admitted states. With no incoming reconstruction prefix and no
+ * history-dependent penalties, every outgoing edge has identical future facts
+ * and increments. Keep all stored states (and their stable indices) for replay;
+ * only the active expansion is represented by its best ordered predecessor.
+ * A componentwise ceiling preserves checked-arithmetic refusal on losing paths.
+ * Nonzero history costs, adjustment environments (including inactive controls),
+ * varying placement and transformed
  * prefixes retain their existing traversal and independent work controls. */
 static bool frontier_folds(const builder *b)
 {
@@ -2897,7 +2896,8 @@ static bool frontier_folds(const builder *b)
            !b->request->tracking_policy && !b->request->fitting &&
            !b->options.expansion_intrinsic && !b->options.tracking_intrinsic &&
            !b->options.fitting_intrinsic && (!b->request->flow || b->forced_capture) &&
-           !cost->adjacent_fitness_demerits;
+           !cost->adjacent_fitness_demerits && !cost->double_discretionary_demerits &&
+           !cost->final_discretionary_demerits;
 }
 
 static active_group frontier(builder *b, active_group group)
@@ -2911,10 +2911,8 @@ static active_group frontier(builder *b, active_group group)
     for (size_t i = group.first; i < group.first + group.count; ++i)
     {
         /* A run of hyphenated lines (hyphenate_limit) bars edges from one state and not from
-         * another, and a line ending in a hyphen costs the next one's hyphen more, so their
-         * futures differ. */
-        if (states[i].prefix || states[i].hyphens != states[group.first].hyphens ||
-            states[i].discretionary != states[group.first].discretionary)
+         * another, so their futures differ. */
+        if (states[i].prefix || states[i].hyphens != states[group.first].hyphens)
         {
             return group;
         }
@@ -3796,8 +3794,7 @@ static bool group_shares(const builder *b, const convergence *v, const active_gr
     {
         if ((i < v->nt ? states[i].prefix != NULL
                        : litryn_optimizer_resume_prefixed(v->r, i - v->nt + v->kt)) ||
-            states[i].hyphens != states[group->first].hyphens ||
-            states[i].discretionary != states[group->first].discretionary)
+            states[i].hyphens != states[group->first].hyphens)
         {
             return false;
         }

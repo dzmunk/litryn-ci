@@ -654,7 +654,7 @@ RGB record (`{r = 250, g = 245, b = 230}`, whole channels 0 to 255) or a name (a
 gradient for a fill, a built-in, `'none'`); a line a paint's or `\let` line's name or a record of
 parts (`{paint = 'ink', width = 0.5 * pt, dash = {2 * pt, 1 * pt}}`); a stroke a line or a record of
 edges; an inset or corner a length or a record (`{top_left = 2 * pt}`). Each value is kept flat at a
-dotted key (`stroke.top.width`; as many as the table writes): an unknown part
+dotted key (`stroke.top.width`; at most `LITRYN_CONTENT_MAX_TABLE_SETTINGS`): an unknown part
 refuses at construction, and every value gets source's admission at realization. CMYK, Lab and spot
 colours, tints and `dash = {}` have no Lua spelling: name the colour with `\let`, and leave a solid
 line without a dash. A bare cell (never a forwarded input or a block) is set as source sets one; an

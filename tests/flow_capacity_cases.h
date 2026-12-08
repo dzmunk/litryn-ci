@@ -44,7 +44,7 @@ static bool flow_capacity_reference(const litryn_native_publication_request *bas
     litryn_vector_destroy(&a);
     litryn_vector_destroy(&z);
     litryn_native_publication_destroy(reference);
-    litryn_publishing_report_destroy(&resolved);
+    litryn_publishing_destroy(resolved.result);
     litryn_native_flow_report_release(&flow);
     return true;
 }
@@ -108,8 +108,8 @@ static void paged_publication_destroy(paged_publication *p)
 {
     litryn_native_publication_destroy(p->publication);
     litryn_native_flow_report_release(&p->flow);
-    litryn_publishing_report_destroy(&p->resolved);
-    litryn_publishing_report_destroy(&p->graph);
+    litryn_publishing_destroy(p->resolved.result);
+    litryn_publishing_destroy(p->graph.result);
     destroy(&p->f);
 }
 
@@ -299,8 +299,8 @@ static bool flow_capacity_file(const char *path)
            reference_equal ? "true" : "false", reference_edges);
     litryn_native_flow_report_release(&flow);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&resolved);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(resolved.result);
+    litryn_publishing_destroy(graph.result);
     litryn_font_opentype_destroy(fonts);
     destroy(&f);
     litryn_deallocate(litryn_allocator_system(), text, capacity, 1);

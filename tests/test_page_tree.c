@@ -51,7 +51,7 @@ static const litryn_gradient_stop *stops_of(const litryn_publishing_view *view,
 
 static void doc_close(doc *d)
 {
-    litryn_publishing_report_destroy(&d->report);
+    litryn_publishing_destroy(d->report.result);
     litryn_authored_result_destroy(d->authored);
     litryn_syntax_tree_destroy(d->syntax);
     litryn_token_stream_destroy(d->tokens);
@@ -62,7 +62,7 @@ static void doc_close(doc *d)
 static bool doc_build(doc *d)
 {
     litryn_allocator a = litryn_allocator_system();
-    litryn_publishing_report_destroy(&d->report);
+    litryn_publishing_destroy(d->report.result);
     litryn_authored_result_destroy(d->authored);
     d->report = (litryn_publishing_report){0};
     d->authored = NULL;
@@ -847,75 +847,6 @@ static bool document_layers(void)
     return true;
 }
 
-/* Forty document layers, as many as a document declares: names found whatever their order, a
- * decoration's parts on layers far apart, a paginate's text between them, non-printing layers
- * flagged, and a name declared twice refused at its second place. */
-static bool many_document_layers(void)
-{
-    char declared[512] = "\\document(layers:[";
-    size_t used = strlen(declared);
-    for (unsigned k = 0; k < 40; ++k)
-    {
-        used +=
-            (size_t)snprintf(declared + used, sizeof(declared) - used, "%sL%u", k ? "," : "", k);
-    }
-    CHECK(used < sizeof(declared) - 64);
-    static char text[4096];
-    CHECK(snprintf(text, sizeof(text),
-                   "%s],default-layer:L20,non-printing:[L39,L25])\n"
-                   "\\artwork(mix){\\group(layer:L1){" RECT("w") "}\\group(layer:L25){" RECT("m") "}\\group(layer:L38){" RECT(
-                       "s") "}}\n"
-                            "\\paginate(t,layer:L30,decorations:[mix]){x}\n" PAGE
-                            "{\\group(layer:L2){" RECT("a") "}\\group(layer:L17){" RECT(
-                                "c") "}" RECT("b") "\\group(layer:L39){" RECT("d") "}}\n",
-                   declared) < (int)sizeof(text));
-    doc d;
-    CHECK(doc_open(&d, text));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.document_layer_count == 40 &&
-          !strcmp(d.view.document_layers[d.view.default_layer], "L20"));
-    CHECK(drawn(&d, 0, "[mix/L1] [mix/L25] @t/1 [mix/L38]"));
-    CHECK(drawn(&d, 1, "a c b d"));
-    for (size_t k = 0; k < 40; ++k)
-    {
-        CHECK(d.view.non_printing_layers[k] == (k == 25 || k == 39));
-    }
-    /* The decoration's layers, lowest first, as the view lists them. */
-    const litryn_publishing_placement *mix = NULL;
-    for (size_t i = 0; i < d.view.placement_count; ++i)
-    {
-        mix = !strcmp(d.view.placements[i].artwork_id, "mix") ? d.view.placements + i : mix;
-    }
-    CHECK(mix && mix->layer_count == 3 && mix->first_layer + 3 <= d.view.placement_layer_count &&
-          d.view.placement_layers[mix->first_layer] == 1 &&
-          d.view.placement_layers[mix->first_layer + 1] == 25 &&
-          d.view.placement_layers[mix->first_layer + 2] == 38);
-    size_t flagged = 0;
-    for (size_t i = 0; i < d.view.layer_count; ++i)
-    {
-        const litryn_publishing_layer *row = d.view.layers + i;
-        const bool expected = row->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? row->part == 25
-                              : row->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC && row->page == 1
-                                  ? d.view.nodes[d.view.graphics[row->object].node].layer == 39
-                                  : row->non_printing;
-        CHECK(row->non_printing == expected);
-        flagged += row->non_printing;
-    }
-    CHECK(flagged >= 2);
-    doc_close(&d);
-    /* L33 written again, then L7: the first written again is the problem. */
-    char twice[600];
-    CHECK(snprintf(twice, sizeof(twice), "%s,L33,L7],default-layer:L1)\n" PAGE "{}\n", declared) <
-          (int)sizeof(twice));
-    CHECK(doc_open(&d, twice));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_UNSUPPORTED &&
-          d.report.hint == LITRYN_PUBLISHING_HINT_LAYERS &&
-          d.report.origin.start == (size_t)(strstr(twice, ",L33,L7]") - twice) + 1 &&
-          d.report.origin.length == 3);
-    doc_close(&d);
-    puts("PASS many document layers: forty declared, found by name, painted in order, flagged");
-    return true;
-}
-
 /* With a binding pages have sides (LANGUAGE §7): page 1 on `first-page`, right by default;
  * `inside` and `outside` margins land on the spine and outer edges of each side; `left:` and
  * `right:` decorations choose by side, below `first`. Without a binding there are no sides. */
@@ -1002,7 +933,7 @@ static bool break_pages(void)
     CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), d.source, ID, d.authored,
                                             &wrong, NULL,
                                             &unbuilt) == LITRYN_ERROR_INVALID_ARGUMENT);
-    litryn_publishing_report_destroy(&unbuilt);
+    litryn_publishing_destroy(unbuilt.result);
     doc_close(&d);
     /* A root spread after a left page starts on the next left page: one blank page, `@blank1`,
      * on its first page's paper, with nothing on it and a warning at the spread. */
@@ -1432,26 +1363,6 @@ static bool print_colours(void)
     {
         CHECK(outcome_is(refused[i].source, LITRYN_PUBLISHING_UNSUPPORTED, refused[i].hint));
     }
-    /* A spot ink's name runs to PDF's 127 bytes for a name, and no further. */
-    {
-        char longest[512];
-        char name[129];
-        memset(name, 'n', 127);
-        name[127] = 0;
-        snprintf(longest, sizeof(longest),
-                 "\\let(s:(spot:\"%s\",fallback:(c:1%%,m:0%%,y:0%%,k:0%%)))\n"
-                 "\\page(p,width:4in,height:4in){" BOX "fill:s)}\n",
-                 name);
-        CHECK(doc_open(&d, longest));
-        CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.spot_count == 1 &&
-              !strcmp(d.view.spots[0].name, name) && !strcmp(d.view.values[0].spot_name, name));
-        doc_close(&d);
-        name[127] = 'n';
-        name[128] = 0;
-        snprintf(longest, sizeof(longest),
-                 "\\let(s:(spot:\"%s\",fallback:(c:1%%,m:0%%,y:0%%,k:0%%)))\n", name);
-        CHECK(outcome_is(longest, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_COLOR));
-    }
     /* The profile is a project file located as a font is: missing, not a CMYK ICC profile, or
      * one whose header says so. */
     litryn_library_bank *bank = NULL;
@@ -1504,7 +1415,7 @@ static bool print_colours(void)
             CHECK(litryn_library_bank_asset(bank, "press.icc", &asset) &&
                   !memcmp(asset.digest, view.cmyk_profile_digest, 32));
         }
-        litryn_publishing_report_destroy(&built);
+        litryn_publishing_destroy(built.result);
         doc_close(&e);
     }
     doc_close(&d);
@@ -2326,34 +2237,6 @@ static bool new_objects_enter_the_body_last(void)
     CHECK(doc_build(&d));
     CHECK(drawn_at(&d, 0, "1 2"));
     doc_close(&d);
-    /* Into a body closing at an indentation of any width, here 700 spaces: the new record takes
-     * it and two spaces more on each of its lines. */
-    {
-        char text[2048];
-        char indent[701];
-        memset(indent, ' ', 700);
-        indent[700] = 0;
-        CHECK(snprintf(text, sizeof(text),
-                       "\\story(s,through:[]){x}\n" PAGE "{\n%s" RECT("0") "\n%s}\n", indent,
-                       indent) < (int)sizeof(text));
-        CHECK(doc_open(&d, text));
-        g.lengths[0].absolute.numerator = 1;
-        char *wide = malloc(65536);
-        CHECK(wide);
-        CHECK(litryn_publishing_graphic_edit(d.report.result, d.source, ID, d.revision,
-                                             LITRYN_PUBLISHING_GRAPHIC_CREATE, &g, wide, 65536,
-                                             &plan, false) == LITRYN_OK);
-        CHECK(litryn_source_apply(d.source, d.revision, plan.edits, plan.count) == LITRYN_OK);
-        free(wide);
-        CHECK(doc_build(&d));
-        CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-        char *after = doc_text(&d);
-        char line[1600];
-        snprintf(line, sizeof(line), "\n%s  \\rectangle(\n%s    x:", indent, indent);
-        CHECK(after && strstr(after, line));
-        free(after);
-        doc_close(&d);
-    }
     /* A generated page takes none: not the paginate's text, not its decorations. */
     CHECK(doc_open(&d, "\\artwork(band){" RECT("shared") "}\n"
                                                          "\\paginate(f,decorations:[band]){x}\n"));
@@ -2716,16 +2599,16 @@ int main(void)
         groups_are_contiguous_and_empty_ones_paint_nothing() && object_placement_diagnoses() &&
         generated_page_paints_decorations_then_text() &&
         renames_and_reading_order_do_not_restack() && document_defaults() && area_boxes() &&
-        document_layers() && many_document_layers() && binding_sides() && break_pages() &&
-        spread_in_text() && optional_ids() && spreads() && page_numbers() && color_values() &&
-        print_colours() && rename_updates_references_or_refuses() &&
-        group_and_ungroup_preserve_order_and_bytes() && moves_keep_wrapped_declarations_exact() &&
-        invalid_grouping_refuses_atomically() && reparent_and_arrange_have_stated_positions() &&
-        translate_moves_each_object_once() && copy_keeps_every_option() &&
-        translate_writes_unstated_positions() && delete_repairs_links_and_keeps_text() &&
-        membership_is_not_page_order() && new_objects_enter_the_body_last() &&
-        detach_paints_where_the_decoration_did() && master_page_copies_into_a_page() &&
-        deleting_a_page_takes_what_it_holds() && mask_tool_masks_through_a_group() &&
-        shapes_in_text_are_edited_in_text() && tree_size_has_no_ceiling();
+        document_layers() && binding_sides() && break_pages() && spread_in_text() &&
+        optional_ids() && spreads() && page_numbers() && color_values() && print_colours() &&
+        rename_updates_references_or_refuses() && group_and_ungroup_preserve_order_and_bytes() &&
+        moves_keep_wrapped_declarations_exact() && invalid_grouping_refuses_atomically() &&
+        reparent_and_arrange_have_stated_positions() && translate_moves_each_object_once() &&
+        copy_keeps_every_option() && translate_writes_unstated_positions() &&
+        delete_repairs_links_and_keeps_text() && membership_is_not_page_order() &&
+        new_objects_enter_the_body_last() && detach_paints_where_the_decoration_did() &&
+        master_page_copies_into_a_page() && deleting_a_page_takes_what_it_holds() &&
+        mask_tool_masks_through_a_group() && shapes_in_text_are_edited_in_text() &&
+        tree_size_has_no_ceiling();
     return pass ? 0 : 1;
 }

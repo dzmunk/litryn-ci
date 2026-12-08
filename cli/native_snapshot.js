@@ -73,7 +73,7 @@ window.litrynSnapshot = (input) => {
     const fail = () => {
         throw Error('Invalid publication snapshot');
     };
-    if (data.version !== 3 || !Array.isArray(data.stories)) fail();
+    if (data.version !== 3 || !Array.isArray(data.stories) || data.stories.length > 4096) fail();
     const integer = (n) => Number.isSafeInteger(n) && n >= 0;
     const range = (start, length, total) =>
         integer(start) && integer(length) && start <= total && length <= total - start;
@@ -275,6 +275,7 @@ window.litrynSnapshotHead = (input) => {
     if (
         ![3, 4].includes(input.version) ||
         !Array.isArray(input.stories) ||
+        input.stories.length > 4096 ||
         !Array.isArray(input.native?.edits)
     )
         fail();

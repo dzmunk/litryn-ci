@@ -375,7 +375,7 @@ try {
         // Edit Style sets a shared style's composition, the style chosen first.
         await openEditStyle(b, 'Body');
         const prior = await state();
-        await setStyleField(b, 'scoring.auto-hyphen-penalty', '40');
+        await setStyleField(b, 'scoring.auto-hyphen-penalty', '50');
         await b.wait(async () => (await state()).revision !== prior.revision);
         try {
             await ready();
@@ -386,7 +386,7 @@ try {
             });
             throw e;
         }
-        assert((await state()).projection.includes('auto-hyphen-penalty:40'));
+        assert((await state()).projection.includes('auto-hyphen-penalty:50'));
         stage = 'preset';
         // Type › New Style from Preset… declares the style, then Edit Style shows it.
         await closeEditStyle(b);

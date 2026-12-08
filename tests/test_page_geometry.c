@@ -217,7 +217,7 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
     CHECK(litryn_publishing_column_materialize(graph.result, 0, count, &box) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memcmp(&box, &sentinel, sizeof(box)));
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return true;
 }
 
@@ -815,8 +815,7 @@ static bool outline_wrap_room(void)
         litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES] = {0, IN(4, 1)};
         size_t n = 1;
         CHECK(litryn_publishing_outline_cut(rings.data, outlines.data, 1, 0, IN(4, 1), IN(1, 1),
-                                            IN(5, 4), litryn_allocator_system(), room,
-                                            &n) == LITRYN_OK);
+                                            IN(5, 4), room, &n) == LITRYN_OK);
         if (!k)
         {
             /* Between 1.75in and 2.25in at heights 1in to 1.25in. */
@@ -827,19 +826,16 @@ static bool outline_wrap_room(void)
             room[1] = IN(4, 1);
             n = 1;
             CHECK(litryn_publishing_outline_cut(rings.data, outlines.data, 1, 0, IN(4, 1), IN(3, 1),
-                                                IN(1, 4), litryn_allocator_system(), room,
-                                                &n) == LITRYN_OK &&
+                                                IN(1, 4), room, &n) == LITRYN_OK &&
                   n == 1 && room[1] == IN(4, 1));
             n = 1;
             CHECK(litryn_publishing_outline_cut(rings.data, outlines.data, 1, 0, IN(4, 1), IN(1, 2),
-                                                IN(1, 2), litryn_allocator_system(), room,
-                                                &n) == LITRYN_OK &&
+                                                IN(1, 2), room, &n) == LITRYN_OK &&
                   n == 1 && room[0] == 0 && room[1] == IN(4, 1));
             /* Wide at the base: both sides narrower than a quarter, no room. */
             n = 1;
             CHECK(litryn_publishing_outline_cut(rings.data, outlines.data, 1, 0, IN(4, 1),
-                                                IN(11, 4), IN(1, 4), litryn_allocator_system(),
-                                                room, &n) == LITRYN_OK &&
+                                                IN(11, 4), IN(1, 4), room, &n) == LITRYN_OK &&
                   n == 0);
         }
         else
@@ -903,7 +899,7 @@ static litryn_publishing *file_graph(const char *text, const char *path, const v
     }
     if (graph.outcome != LITRYN_PUBLISHING_READY)
     {
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         return NULL;
     }
     return graph.result;
@@ -927,8 +923,7 @@ static bool cut_is(const litryn_vector *rings, const litryn_vector *outlines,
     litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES] = {0, IN(8, 1)};
     size_t n = 1;
     CHECK(litryn_publishing_outline_cut(rings->data, outlines->data, outlines->length, 0, IN(8, 1),
-                                        top, top + height, litryn_allocator_system(), room,
-                                        &n) == LITRYN_OK);
+                                        top, top + height, room, &n) == LITRYN_OK);
     const litryn_layout_unit want[4] = {l0, r0, l1, r1};
     bool same = n == count;
     for (size_t i = 0; same && i < 2 * count; ++i)

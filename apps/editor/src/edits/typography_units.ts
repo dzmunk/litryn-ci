@@ -52,6 +52,8 @@ const rangeHelp = (part: RangePart) => `${RANGE_PARTS[part].low}% to ${RANGE_PAR
 
 // The editor's shortcuts write ordinary values: each is the fields it sets, as the composition
 // and style intentions take them (a range's part as its source value, a length exact in inches).
+// Each is the whole set; the session writes only the fields that change what the target would
+// otherwise have, read from the document's styles where the bytes are made.
 type CompositionPair = readonly [string, number | string];
 const GLYPH_SCALING: readonly CompositionPair[] = [
     ['glyph-scaling.min', '99%'],
@@ -134,7 +136,8 @@ export function compositionValue(
     typed: string,
 ): { value: string | number } | string {
     const text = typed.trim();
-    if (field === 'language') return text ? { value: text } : say('edits.language-tag');
+    if (field === 'language')
+        return text && text.length <= 255 ? { value: text } : say('edits.language-tag');
     if (isRangePart(field)) {
         const value = rangeEntry(text.replace(/%$/, ''), field);
         const { decimals } = RANGE_PARTS[field];

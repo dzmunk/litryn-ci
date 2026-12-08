@@ -196,26 +196,21 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     const bool ragged = terminal || b->request->start_aligned;
     litryn_u64 required = (litryn_u64)(shrink ? -demand : demand);
     litryn_u64 capacity = (litryn_u64)(shrink ? r->shrink : r->stretch);
-    const litryn_u64 space_capacity = capacity;
-    /* A justified line takes the width it lacks or has too much from every range it has, and its
-     * fit and badness are measured against them all (TEXT_COMPOSITION "Justification ranges"):
-     * glyph scaling first, within its capacity, then word spacing, then letter spacing. */
-    const bool adjusts = !ragged && physical->display_length;
+    litryn_u64 space_capacity = capacity;
     litryn_paragraph_expansion_line *x = &next->expansion_records[index];
-    litryn_paragraph_tracking_line *t = &next->tracking_records[index];
-    litryn_u64 scaled = 0;
-    litryn_u64 spaced = 0;
     if (b->request->expansion_policy)
     {
         *x = *expansion;
-        if (adjusts)
+        if (!ragged && physical->display_length)
         {
-            const litryn_u64 available = (litryn_u64)(shrink ? x->shrink : x->stretch);
-            scaled = required < available ? required : available;
-            TRY(add_score(capacity, available, &capacity));
-            if (scaled)
+            litryn_u64 available = (litryn_u64)(shrink ? x->shrink : x->stretch);
+            litryn_u64 remaining = required - (required < capacity ? required : capacity);
+            litryn_u64 used = remaining < available ? remaining : available;
+            x->applied = shrink ? -(int64_t)used : (int64_t)used;
+            x->post_residual = shrink ? -(int64_t)(remaining - used) : (int64_t)(remaining - used);
+            if (used)
             {
-                TRY(litryn_paragraph_badness(scaled, available, r->fitting_target, &x->badness));
+                TRY(litryn_paragraph_badness(used, available, r->fitting_target, &x->badness));
                 litryn_u64 multiplier = b->request->scoring.font_expansion_badness_demerits;
                 if (x->badness && multiplier > UINT64_MAX / x->badness)
                 {
@@ -223,29 +218,23 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
                 }
                 x->demerits = multiplier * x->badness;
             }
+            if (required > capacity)
+            {
+                TRY(add_score(capacity, available, &capacity));
+            }
         }
     }
-    if (adjusts)
-    {
-        spaced = required - scaled < space_capacity ? required - scaled : space_capacity;
-    }
-    if (b->request->expansion_policy && adjusts)
-    {
-        const litryn_u64 left = required - scaled - spaced;
-        x->applied = shrink ? -(int64_t)scaled : (int64_t)scaled;
-        x->post_residual = shrink ? -(int64_t)left : (int64_t)left;
-    }
+    litryn_paragraph_tracking_line *t = &next->tracking_records[index];
     if (b->request->tracking_policy)
     {
         *t = *tracking;
-        if (adjusts)
+        if (!ragged && physical->display_length)
         {
-            const litryn_u64 available = (litryn_u64)(shrink ? t->shrink : t->stretch);
-            const litryn_u64 remaining = required - scaled - spaced;
-            const litryn_u64 used = remaining < available ? remaining : available;
+            litryn_u64 available = (litryn_u64)(shrink ? t->shrink : t->stretch);
+            litryn_u64 remaining = required - (required < capacity ? required : capacity);
+            litryn_u64 used = remaining < available ? remaining : available;
             t->applied = shrink ? -(int64_t)used : (int64_t)used;
             t->post_residual = shrink ? -(int64_t)(remaining - used) : (int64_t)(remaining - used);
-            TRY(add_score(capacity, available, &capacity));
             if (used)
             {
                 TRY(litryn_paragraph_badness(used, available, r->fitting_target, &t->badness));
@@ -255,6 +244,10 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
                     return LITRYN_ERROR_LIMIT;
                 }
                 t->demerits = multiplier * t->badness;
+            }
+            if (required > capacity)
+            {
+                TRY(add_score(capacity, available, &capacity));
             }
         }
     }
@@ -324,10 +317,7 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
                          : required <= capacity   ? LITRYN_PARAGRAPH_LOOSE
                                                   : LITRYN_PARAGRAPH_VERY_LOOSE;
         }
-        /* What word spacing leaves: glyph scaling's share and anything past the ranges. */
-        const litryn_u64 remaining =
-            adjusts ? required - spaced
-                    : required - (required < space_capacity ? required : space_capacity);
+        litryn_u64 remaining = required - (required < space_capacity ? required : space_capacity);
         r->residual = b->request->start_aligned ? 0
                       : shrink                  ? -(int64_t)remaining
                                                 : (int64_t)remaining;
@@ -362,9 +352,7 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     {
         TRY(add_score(r->line_demerits, s->adjacent_fitness_demerits, &r->line_demerits));
     }
-    /* A line ending in a hyphen: at a discretionary break, or after a hard hyphen or en dash. */
-    const bool hyphenated = r->discretionary || (index == 0 && c->hyphen_end);
-    if (next->discretionary && hyphenated)
+    if (next->discretionary && r->discretionary)
     {
         TRY(add_score(r->line_demerits, s->double_discretionary_demerits, &r->line_demerits));
     }
@@ -378,7 +366,7 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     r->cumulative_demerits = next->score;
     r->cumulative_demerit_parts = next->parts;
     next->fitness = r->fitness;
-    next->discretionary = hyphenated;
+    next->discretionary = r->discretionary;
     /* The run of lines ending in a hyphen, which a limit bars beyond (saturated there: a longer
      * run bars the same); none counted without one. */
     if (s->hyphenate_limit)

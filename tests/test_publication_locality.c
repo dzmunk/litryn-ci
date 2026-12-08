@@ -1208,7 +1208,7 @@ static bool session_open_untrusted_graph(const char *text, size_t call)
         view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 1 &&
         view.warning_count == 1 && view.warnings[0].kind == LITRYN_PUBLISHING_WARNING_NEEDS_TRUST &&
         view.warnings[0].origin.start == call;
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(stood_in && litryn_editor_session_state(s).lua_runs == 0);
     /* A command planned from that graph could write the stand-in into source: it waits for
      * trust, every byte unchanged; granted, it commits. */
@@ -1446,7 +1446,7 @@ static bool use_node(session *t, size_t k, char key[24])
     {
         node = view.placements[p].use && seen++ == k ? view.placements[p].node : SIZE_MAX;
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     CHECK(node != SIZE_MAX);
     snprintf(key, 24, "#%zu", node);
     return true;

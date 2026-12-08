@@ -233,7 +233,7 @@ static bool stands_in_plain(litryn_font_opentype *fonts, const char *text, const
     {
         litryn_native_presentation_destroy(&p[i]);
         litryn_document_destroy(document[i].result);
-        litryn_publishing_report_destroy(&graph[i]);
+        litryn_publishing_destroy(graph[i].result);
         destroy(&f[i]);
     }
     return true;
@@ -325,7 +325,7 @@ static bool composed_build(composed *c, const char *source, litryn_font_opentype
     CHECK(r == LITRYN_OK || (!required && r == LITRYN_ERROR_OUT_OF_MEMORY));
     if (r != LITRYN_OK)
     {
-        litryn_publishing_report_destroy(&c->graph);
+        litryn_publishing_destroy(c->graph.result);
         destroy(&c->f);
     }
     return r == LITRYN_OK;
@@ -340,7 +340,7 @@ static bool composed_create(composed *c, const char *source, litryn_font_opentyp
 static void composed_destroy(composed *c)
 {
     litryn_native_publication_destroy(c->publication);
-    litryn_publishing_report_destroy(&c->graph);
+    litryn_publishing_destroy(c->graph.result);
     destroy(&c->f);
 }
 

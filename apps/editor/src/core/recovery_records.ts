@@ -128,6 +128,7 @@ export async function checkedRecovery(entry: RecoveryEntry): Promise<RecoveryRec
         !Number.isSafeInteger(r.generation) ||
         r.generation < 1 ||
         typeof r.name !== 'string' ||
+        r.name.length > 255 ||
         !(r.bytes instanceof Uint8Array) ||
         r.bytes.length > recoverySourceLimit ||
         !validHash(r.sha256) ||

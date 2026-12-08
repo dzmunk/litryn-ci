@@ -308,6 +308,10 @@ static litryn_result read_choice(reader *r, litryn_authored_handle h, litryn_com
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_VALUE, h, message);
     }
+    if (list.entry_count > LITRYN_COMMAND_MAX_CHOICES)
+    {
+        return refuse(r, LITRYN_COMMAND_MANIFEST_SCHEMA, h, "\\choice admits at most 64 names");
+    }
     const litryn_authored_handle values = e.target;
     for (size_t i = 0; i < list.entry_count; ++i)
     {
@@ -344,6 +348,10 @@ static litryn_result read_list_default(reader *r, litryn_authored_handle h, litr
     if (n.flags != 0 || n.issue_count != 0 || n.child_count != 0)
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_VALUE, h, message);
+    }
+    if (n.entry_count > LITRYN_COMMAND_MAX_LIST_ITEMS)
+    {
+        return refuse(r, LITRYN_COMMAND_MANIFEST_LIMIT, h, "A list default has at most 256 items");
     }
     const size_t start = r->lists.length;
     for (size_t i = 0; i < n.entry_count; ++i)

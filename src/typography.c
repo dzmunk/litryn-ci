@@ -2173,7 +2173,8 @@ static litryn_result collect_named_id_as(builder *b, const char *id, litryn_auth
     }
     /* Lookup compares bounded copied IDs; charge its worst-case scan before
      * resolving. Property records and original source reads charge below. */
-    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 2 * view.style_count));
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS,
+                           2 * view.style_count + LITRYN_PUBLISHING_STYLE_DEPTH));
     size_t declared = 0;
     while (declared < view.style_count && strcmp(view.styles[declared].id, id))
     {
@@ -2184,22 +2185,26 @@ static litryn_result collect_named_id_as(builder *b, const char *id, litryn_auth
         return refuse(b, LITRYN_TYPOGRAPHY_UNKNOWN_STYLE, subject,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
-    size_t at = SIZE_MAX;
+    litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count;
     if (litryn_publishing_named_style(b->request->publishing, b->request->source,
-                                      b->request->source_id, b->request->authored, id, &at,
-                                      paragraph) != LITRYN_OK)
+                                      b->request->source_id, b->request->authored, id, records,
+                                      &count, paragraph) != LITRYN_OK)
     {
         return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, subject,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
+    size_t at = 0;
+    while (strcmp(view.styles[at].id, id))
+    {
+        ++at; /* Declared: the lookup above found it. */
+    }
     litryn_authored_node_info n;
     bool selected[LITRYN_TYPOGRAPHY_PROPERTY_COUNT] = {false};
-    /* Nearest first, to the chain's root: acyclic, of any length. */
-    while (at != SIZE_MAX)
+    for (size_t i = 0; i < count; ++i)
     {
         TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
         const litryn_library_style *library = view.styles[at].library;
-        const litryn_authored_handle record = view.styles[at].properties;
         at = view.styles[at].base;
         if (library)
         {
@@ -2236,16 +2241,16 @@ static litryn_result collect_named_id_as(builder *b, const char *id, litryn_auth
             }
             continue;
         }
-        if (!litryn_authored_handle_is_valid(record))
+        if (!litryn_authored_handle_is_valid(records[i]))
         {
             continue; /* This style sets no text properties; a base still may. */
         }
         /* The style's own flat options: only its text-class bindings are this owner's. */
-        TRY(litryn_authored_result_node(b->request->authored, record, &n));
+        TRY(litryn_authored_result_node(b->request->authored, records[i], &n));
         for (size_t j = 0; j < n.entry_count; ++j)
         {
             litryn_authored_entry entry;
-            TRY(litryn_authored_result_entry(b->request->authored, record, j, &entry));
+            TRY(litryn_authored_result_entry(b->request->authored, records[i], j, &entry));
             if (litryn_publishing_omits(b->request->publishing, entry.target))
             {
                 continue; /* Left out by the graph: as if not written. */
@@ -2425,7 +2430,7 @@ static bool same_origin(const litryn_publishing_style *a, const litryn_publishin
 /* Whether `style` is `ancestor` or builds on it through `base:`. */
 static bool derives_from(const litryn_publishing_view *view, size_t style, size_t ancestor)
 {
-    for (size_t depth = 0; style != SIZE_MAX && depth <= view->style_count; ++depth) /* Acyclic. */
+    for (size_t depth = 0; style != SIZE_MAX && depth <= LITRYN_PUBLISHING_STYLE_DEPTH; ++depth)
     {
         if (style == ancestor)
         {
@@ -2677,44 +2682,12 @@ static litryn_result own_paragraph(builder *b, litryn_authored_handle node,
     return LITRYN_OK;
 }
 
-/* The `for:` styles matching (command, level, kind), most specific first, from
- * (*matched)[first], `*count` of them, sized by those that match rather than by every style:
- * `small` (room `room`) when they fit, else the builder's scratch, grown once to the most any
- * element matches and kept, so lowering allocates per element at most until it has grown.
- * `*read` false when the graph refuses the query. */
-static litryn_result matching_styles(builder *b, const char *command, unsigned level,
-                                     const char *kind, size_t first, size_t *small, size_t room,
-                                     size_t **matched, size_t *count, bool *read)
-{
-    *matched = small;
-    *count = 0;
-    *read = litryn_publishing_for_styles(b->request->publishing, command, level, kind,
-                                         small + first, room - first, count) == LITRYN_OK;
-    if (!*read || *count <= room - first)
-    {
-        return LITRYN_OK;
-    }
-    const size_t want = *count;
-    if (want > SIZE_MAX - first)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    TRY(litryn_vector_reserve(&b->matching, first + want));
-    size_t *held = b->matching.data;
-    *read = litryn_publishing_for_styles(b->request->publishing, command, level, kind, held + first,
-                                         want, count) == LITRYN_OK &&
-            *count == want;
-    *matched = held;
-    return LITRYN_OK;
-}
-
-/* With `own_id` (a generated element's own `style`, NULL or empty for none) in place of `own`;
- * `small` holds `room` rows, the element's matches when they fit (matching_styles). */
-static litryn_result collect_matched(builder *b, const char *command, unsigned level,
-                                     const char *kind, litryn_authored_handle node,
-                                     litryn_authored_handle own, const char *own_id,
-                                     litryn_publishing_paragraph *paragraph, const char **style_id,
-                                     bool *text_set, size_t *small, size_t room)
+/* With `own_id` (a generated element's own `style`, NULL or empty for none) in place of `own`. */
+static litryn_result collect_for_id(builder *b, const char *command, unsigned level,
+                                    const char *kind, litryn_authored_handle node,
+                                    litryn_authored_handle own, const char *own_id,
+                                    litryn_publishing_paragraph *paragraph, const char **style_id,
+                                    bool *text_set)
 {
     const bool list_named = b->shape && b->shape->list_style_set;
     const bool named = litryn_authored_handle_is_valid(own) || (own_id && own_id[0]);
@@ -2744,15 +2717,20 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
     }
     /* matched[0] is the element's own `style:` when it has one (step 2), and an item's list's
      * follows it: each hides every `for:` style per property and never ties with one. */
+    size_t matched[LITRYN_PUBLISHING_STYLE_DEPTH + 2];
     const size_t first = (size_t)named + (size_t)list_named;
-    size_t count = 0, *matched = small;
-    bool read = false;
-    TRY(matching_styles(b, command, level, kind, first, small, room, &matched, &count, &read));
-    if (!read)
+    size_t count = 0;
+    if (litryn_publishing_for_styles(b->request->publishing, command, level, kind, matched + first,
+                                     LITRYN_PUBLISHING_STYLE_DEPTH, &count) != LITRYN_OK)
     {
         return structure_error(b, node);
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, count));
+    if (count > LITRYN_PUBLISHING_STYLE_DEPTH)
+    {
+        return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, node,
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+    }
     litryn_publishing_view view;
     if (litryn_publishing_get(b->request->publishing, &view) != LITRYN_OK)
     {
@@ -2791,7 +2769,8 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
         matched[n] = at;
         count += 1;
     }
-    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, count * (count + 1)));
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS,
+                           count * (count + LITRYN_PUBLISHING_STYLE_DEPTH)));
     size_t field_owner[LITRYN_PUBLISHING_PARAGRAPH_FIELDS];
     size_t box_owner[LITRYN_PUBLISHING_BOX_PROPERTIES];
     for (size_t i = 0; i < LITRYN_PUBLISHING_BOX_PROPERTIES; ++i)
@@ -2904,18 +2883,6 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
         }
     }
     return own_paragraph(b, node, paragraph);
-}
-
-/* The styles an element matches, as many as there are (matching_styles). */
-static litryn_result collect_for_id(builder *b, const char *command, unsigned level,
-                                    const char *kind, litryn_authored_handle node,
-                                    litryn_authored_handle own, const char *own_id,
-                                    litryn_publishing_paragraph *paragraph, const char **style_id,
-                                    bool *text_set)
-{
-    size_t small[16];
-    return collect_matched(b, command, level, kind, node, own, own_id, paragraph, style_id,
-                           text_set, small, sizeof(small) / sizeof(*small));
 }
 
 static litryn_result collect_for(builder *b, const char *command, unsigned level, const char *kind,
@@ -3034,11 +3001,34 @@ static litryn_result collect_named_value(builder *b, litryn_authored_handle valu
  * then the chain its `style:` names, are the document defaults, a library's included. */
 static bool root_style(builder *b, litryn_authored_handle child);
 
-/* The document's style from this source's own chain, leaf first, of any length: its text-class
- * options only. */
-static litryn_result local_defaults(builder *b, litryn_authored_handle subject,
-                                    const litryn_authored_handle *chain, size_t count)
+static litryn_result collect_defaults(builder *b)
 {
+    if (litryn_authored_handle_equal(b->configuration, litryn_authored_handle_null()))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_authored_handle subject =
+        litryn_authored_handle_equal(b->style_value, litryn_authored_handle_null())
+            ? b->configuration
+            : b->style_value;
+    litryn_publishing_view view;
+    if (b->request->publishing)
+    {
+        if (litryn_publishing_get(b->request->publishing, &view) != LITRYN_OK ||
+            view.document_style == SIZE_MAX)
+        {
+            return structure_error(b, subject);
+        }
+        return collect_named_id_as(b, view.styles[view.document_style].id, subject, NULL,
+                                   LITRYN_TYPOGRAPHY_DOCUMENT_CONTRIBUTION);
+    }
+    /* Without a graph: this source's own chain, leaf first, its text-class options only. */
+    const litryn_document_config config = {.declaration = b->configuration,
+                                           .style_value = b->style_value};
+    litryn_authored_handle chain[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count = 0;
+    TRY(litryn_document_style_local_chain(b->request->source, b->request->source_id,
+                                          b->request->authored, &config, b->budget, chain, &count));
     if (!count)
     {
         return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, subject,
@@ -3105,41 +3095,6 @@ static litryn_result local_defaults(builder *b, litryn_authored_handle subject,
         }
     }
     return LITRYN_OK;
-}
-
-static litryn_result collect_defaults(builder *b)
-{
-    if (litryn_authored_handle_equal(b->configuration, litryn_authored_handle_null()))
-    {
-        return LITRYN_OK;
-    }
-    const litryn_authored_handle subject =
-        litryn_authored_handle_equal(b->style_value, litryn_authored_handle_null())
-            ? b->configuration
-            : b->style_value;
-    litryn_publishing_view view;
-    if (b->request->publishing)
-    {
-        if (litryn_publishing_get(b->request->publishing, &view) != LITRYN_OK ||
-            view.document_style == SIZE_MAX)
-        {
-            return structure_error(b, subject);
-        }
-        return collect_named_id_as(b, view.styles[view.document_style].id, subject, NULL,
-                                   LITRYN_TYPOGRAPHY_DOCUMENT_CONTRIBUTION);
-    }
-    /* Without a graph: this source's own chain, leaf first, its text-class options only. */
-    const litryn_document_config config = {.declaration = b->configuration,
-                                           .style_value = b->style_value};
-    litryn_vector chain;
-    TRY(litryn_vector_init(&chain, b->result->allocator, sizeof(litryn_authored_handle),
-                           _Alignof(litryn_authored_handle)));
-    litryn_result r =
-        litryn_document_style_local_chain(b->request->source, b->request->source_id,
-                                          b->request->authored, &config, b->budget, &chain);
-    r = r == LITRYN_OK ? local_defaults(b, subject, chain.data, chain.length) : r;
-    litryn_vector_destroy(&chain);
-    return r;
 }
 
 /* The native heading look for levels 1-6, shared by authored \\heading and generated heading
@@ -3261,7 +3216,7 @@ static litryn_result counter_value(builder *b, litryn_authored_handle value, boo
         TRY(evaluate_named(b, value, &q));
         valid = q.outcome == LITRYN_QUANTITY_EVALUATED && q.value.kind == LITRYN_QUANTITY_SCALAR &&
                 !q.value.as.scalar.negative && q.value.as.scalar.denominator == 1 &&
-                q.value.as.scalar.numerator >= 1 && q.value.as.scalar.numerator <= UINT_MAX;
+                q.value.as.scalar.numerator >= 1 && q.value.as.scalar.numerator <= 99999;
     }
     else if (!start && v.kind == LITRYN_AUTHORED_SENTINEL_LITERAL)
     {
@@ -4253,7 +4208,9 @@ static litryn_result collect_contents(builder *b, litryn_authored_handle node, s
             out->contents_of = LITRYN_TYPOGRAPHY_CONTENTS_FIGURES;
             static const char *const kind_key[] = {"kind", NULL};
             litryn_authored_handle kind[1];
-            shape selector = {.info = of, .body_entry = LITRYN_TYPOGRAPHY_NONE};
+            shape selector = {.info = of,
+                              .body_entry = LITRYN_TYPOGRAPHY_NONE,
+                              .label_value = litryn_authored_handle_null()};
             TRY(native_options(b, values[0], &selector, kind_key, kind, false));
             if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
             {
@@ -4380,7 +4337,8 @@ static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
     }
     if (named[0])
     {
-        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 2 * view.style_count));
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS,
+                               view.style_count + LITRYN_PUBLISHING_STYLE_DEPTH));
         size_t at = 0;
         while (at < view.style_count && strcmp(view.styles[at].id, named))
         {
@@ -4391,7 +4349,7 @@ static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
             return refuse(b, LITRYN_TYPOGRAPHY_UNKNOWN_STYLE, own,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        while (at != SIZE_MAX) /* An acyclic chain of any length. */
+        for (size_t depth = 0; at != SIZE_MAX && depth <= LITRYN_PUBLISHING_STYLE_DEPTH; ++depth)
         {
             if (counter_style_set(&view.styles[at], label)[0])
             {
@@ -4401,22 +4359,20 @@ static litryn_result counter_style_of(builder *b, litryn_authored_handle node,
             at = view.styles[at].base;
         }
     }
-    /* Every style matching it, most specific first (matching_styles). */
-    size_t small[16], *matched = small, count = 0;
-    bool read = false;
-    TRY(matching_styles(b, kind.command, kind.level, kind.variant, 0, small,
-                        sizeof(small) / sizeof(*small), &matched, &count, &read));
-    if (!read)
+    size_t matched[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count = 0;
+    if (litryn_publishing_for_styles(b->request->publishing, kind.command, kind.level, kind.variant,
+                                     matched, LITRYN_PUBLISHING_STYLE_DEPTH, &count) != LITRYN_OK)
     {
         return structure_error(b, node);
     }
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, count));
-    for (size_t m = 0; m < count; ++m)
+    for (size_t m = 0; m < count && m < LITRYN_PUBLISHING_STYLE_DEPTH; ++m)
     {
         if (counter_style_set(&view.styles[matched[m]], label)[0])
         {
             *id = counter_style_set(&view.styles[matched[m]], label);
-            break;
+            return LITRYN_OK;
         }
     }
     return LITRYN_OK;
@@ -4431,6 +4387,7 @@ static litryn_result label_style(builder *b, litryn_authored_handle node,
     const char *id = "";
     TRY(counter_style(b, node, own, written, kind, true, &id));
     out->label_style = id;
+    out->label_value = written;
     return LITRYN_OK;
 }
 
@@ -5523,8 +5480,8 @@ static litryn_result figure_body(builder *b, litryn_authored_handle body, figure
 }
 
 /* An image's file, its subject String, decoded into `out`; false when it cannot be a path. */
-static litryn_result figure_file(builder *b, litryn_authored_handle file, const char **out,
-                                 bool *fits)
+static litryn_result figure_file(builder *b, litryn_authored_handle file, char *out,
+                                 size_t capacity, bool *fits)
 {
     litryn_vector decoded;
     TRY(litryn_vector_init(&decoded, b->result->allocator, 1, 1));
@@ -5533,13 +5490,18 @@ static litryn_result figure_file(builder *b, litryn_authored_handle file, const 
     const litryn_result r = litryn_authored_decode_string(b->request->source, b->request->source_id,
                                                           b->request->authored, file, b->budget,
                                                           &decoded, &read, &valid);
-    *fits =
-        r == LITRYN_OK && valid && (!decoded.length || !memchr(decoded.data, 0, decoded.length));
-    /* Held in the builder's names, whole however long; "" decodes to no storage. */
-    const litryn_result held =
-        *fits ? litryn_held_text_hold(&b->names, decoded.data, decoded.length, out) : r;
+    *fits = r == LITRYN_OK && valid && decoded.length < capacity &&
+            (!decoded.length || !memchr(decoded.data, 0, decoded.length));
+    if (*fits)
+    {
+        if (decoded.length) /* "" decodes to no storage. */
+        {
+            memcpy(out, decoded.data, decoded.length);
+        }
+        out[decoded.length] = 0;
+    }
     litryn_vector_destroy(&decoded);
-    return held;
+    return r;
 }
 
 /* The one picture a figure's \\group holds: a declared artwork's name, `\\name`, with no options
@@ -5946,11 +5908,13 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
                                            bool anchored)
 {
     /* A file's path, or an artwork's name or drawn key, held in the builder's names. */
-    const char *picture = "";
+    char path[LITRYN_PUBLISHING_PATH_BYTES] = {0};
+    const char *picture = path;
     shape own = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                  .body = litryn_authored_handle_null(),
                  .local_composition = litryn_authored_handle_null(),
-                 .own_style = litryn_authored_handle_null()};
+                 .own_style = litryn_authored_handle_null(),
+                 .label_value = litryn_authored_handle_null()};
     TRY(litryn_authored_result_node(b->request->authored, visual, &own.info));
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(b->request->authored, visual, &construct));
@@ -6234,7 +6198,8 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             shape inner = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                            .body = litryn_authored_handle_null(),
                            .local_composition = litryn_authored_handle_null(),
-                           .own_style = litryn_authored_handle_null()};
+                           .own_style = litryn_authored_handle_null(),
+                           .label_value = litryn_authored_handle_null()};
             TRY(litryn_authored_result_node(b->request->authored, image, &inner.info));
             TRY(native_options(b, image, &inner, file_keys, file, false));
             if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -6292,7 +6257,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         }
         else
         {
-            TRY(figure_file(b, named, &picture, &fits));
+            TRY(figure_file(b, named, path, sizeof(path), &fits));
         }
         if (!fits)
         {
@@ -7730,8 +7695,10 @@ static litryn_result cell_styled(builder *b, bool *out)
     {
         return LITRYN_OK;
     }
-    size_t count = 0; /* Counted only. */
-    TRY(litryn_publishing_for_styles(b->request->publishing, "cell", 0, "", NULL, 0, &count));
+    size_t matched[LITRYN_PUBLISHING_STYLE_DEPTH];
+    size_t count = 0;
+    TRY(litryn_publishing_for_styles(b->request->publishing, "cell", 0, "", matched,
+                                     LITRYN_PUBLISHING_STYLE_DEPTH, &count));
     *out = count != 0;
     return LITRYN_OK;
 }
@@ -8871,7 +8838,8 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
     *out = (shape){.body_entry = LITRYN_TYPOGRAPHY_NONE,
                    .body = litryn_authored_handle_null(),
                    .local_composition = litryn_authored_handle_null(),
-                   .own_style = litryn_authored_handle_null()};
+                   .own_style = litryn_authored_handle_null(),
+                   .label_value = litryn_authored_handle_null()};
     litryn_vector_clear(&b->candidates);
     TRY(litryn_authored_result_node(b->request->authored, node, &out->info));
     ++b->resolution.work.nodes;
@@ -11231,7 +11199,11 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
          * properties over it, which its generated label takes, as a drop cap's letters take
          * theirs. */
         litryn_vector_clear(&b->candidates);
-        TRY(collect_named_id(b, out_shape->label_style, node, NULL));
+        /* An unknown style is reported at the value naming it, where the element writes one. */
+        TRY(collect_named_id(
+            b, out_shape->label_style,
+            litryn_authored_handle_is_valid(out_shape->label_value) ? out_shape->label_value : node,
+            NULL));
         if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
         {
             return LITRYN_OK;
@@ -11316,7 +11288,8 @@ static litryn_result text_style_scope(builder *b, litryn_authored_handle style, 
     shape scope = {.body_entry = LITRYN_TYPOGRAPHY_NONE,
                    .body = litryn_authored_handle_null(),
                    .local_composition = litryn_authored_handle_null(),
-                   .own_style = litryn_authored_handle_null()};
+                   .own_style = litryn_authored_handle_null(),
+                   .label_value = litryn_authored_handle_null()};
     litryn_vector_clear(&b->candidates);
     TRY(litryn_authored_result_node(b->request->authored, style, &scope.info));
     ++b->resolution.work.nodes;
@@ -11974,10 +11947,6 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_vector_init(&b.matching, allocator, sizeof(size_t), _Alignof(size_t));
-    }
-    if (status == LITRYN_OK)
-    {
         status = litryn_vector_init(&b.separators, allocator, sizeof(litryn_authored_handle),
                                     _Alignof(litryn_authored_handle));
     }
@@ -11996,7 +11965,6 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
     }
     litryn_vector_destroy(&stack);
     litryn_vector_destroy(&b.candidates);
-    litryn_vector_destroy(&b.matching);
     litryn_vector_destroy(&b.separators);
     litryn_vector_destroy(&b.spanned[0]);
     litryn_vector_destroy(&b.spanned[1]);
@@ -12146,7 +12114,6 @@ litryn_result litryn_typography_build_init(builder *b, litryn_allocator allocato
     TRY(litryn_vector_init(&r->gradients, allocator, sizeof(litryn_gradient),
                            _Alignof(litryn_gradient)));
     TRY(litryn_vector_init(&b->candidates, allocator, sizeof(candidate), _Alignof(candidate)));
-    TRY(litryn_vector_init(&b->matching, allocator, sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&b->separators, allocator, sizeof(litryn_authored_handle),
                            _Alignof(litryn_authored_handle)));
     for (size_t k = 0; k < 2; ++k)

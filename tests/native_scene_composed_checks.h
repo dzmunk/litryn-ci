@@ -57,7 +57,7 @@ static bool composed_paint_outlives_graph(litryn_font_opentype *fonts)
                                   &work) == LITRYN_OK);
     CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &before[1], &work) ==
           LITRYN_OK);
-    litryn_publishing_report_destroy(&c.graph);
+    litryn_publishing_destroy(c.graph.result);
     c.graph.result = NULL;
     CHECK(litryn_native_scene_svg(scene, litryn_allocator_system(), svg_limits(), &after[0],
                                   &work) == LITRYN_OK);

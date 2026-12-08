@@ -27,7 +27,7 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_UNDO,
     LITRYN_EDITOR_REDO,
     LITRYN_EDITOR_TRUST,
-    LITRYN_EDITOR_NON_PRINTING, /* layers: the document layers to be non-printing. */
+    LITRYN_EDITOR_NON_PRINTING, /* composition_value: bit k for document layer k. */
     LITRYN_EDITOR_SET_FORMAT,
     LITRYN_EDITOR_EXPORT_SNAPSHOT,
     LITRYN_EDITOR_MARK_SNAPSHOT,
@@ -158,9 +158,6 @@ typedef struct litryn_editor_command
     const char *input;              /* USE_INPUT: the input's name; USE_PLACE: the page. */
     const char *const *decorations; /* OWNER_DECORATIONS, in paint order. */
     size_t decoration_count;
-    /* NON_PRINTING: document layers by index, bottom first from 0, each once, in any order. */
-    const size_t *layers;
-    size_t layer_count;
     unsigned furniture_field;
     litryn_quantity_length furniture_length;
     litryn_publishing_property_change property;
@@ -308,6 +305,8 @@ litryn_result litryn_editor_session_paragraph_settings(litryn_editor_session *,
 litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *,
                                                      litryn_live_edit_target, size_t cap,
                                                      litryn_vector *out);
+/* The most fields one value-given query names. */
+#define LITRYN_EDITOR_VALUE_GIVEN_FIELDS 256u
 /* The value each field gives whose value starts at a byte of `starts` (eight big-endian bytes
  * each), as a fixed value would write it (litryn_publishing_value_given), as JSON of at most `cap`
  * bytes: {"given":[[spelling, from, to] or null]}, with the expression's UTF-16 range in the
@@ -321,12 +320,8 @@ litryn_result litryn_editor_session_style_settings(litryn_editor_session *, litr
 /* A declared text owner's starting composition: its wrapping \\block's own fields specified. */
 litryn_result litryn_editor_session_story_settings(litryn_editor_session *, litryn_u64 revision,
                                                    const char *, litryn_editor_composition_state *);
-/* The document's composition and its language, whose tag the state holds until
- * litryn_editor_composition_state_destroy. */
 litryn_result litryn_editor_session_composition(litryn_editor_session *, litryn_u64 revision,
                                                 litryn_editor_composition_state *);
-/* Gives back what a state holds; any state, however made. */
-void litryn_editor_composition_state_destroy(litryn_editor_composition_state *);
 
 typedef struct litryn_editor_checkpoint_info
 {

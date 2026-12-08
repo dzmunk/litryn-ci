@@ -3,23 +3,6 @@
 #include <stdint.h>
 #include <string.h>
 
-/* The live allocations are an open-addressed table keyed by address (linear probing, deletion by
- * backward shift), so a test holding thousands of live blocks pays a few probes per call rather
- * than a scan of the whole table. A full table is a metadata error, as before. */
-static test_allocation *records_of(test_allocator_state *state, size_t *capacity)
-{
-    *capacity =
-        state->tracking ? state->tracking_capacity : sizeof(state->live) / sizeof(state->live[0]);
-    return state->tracking ? state->tracking : state->live;
-}
-
-static size_t home_slot(const void *memory, size_t capacity)
-{
-    /* Fibonacci hashing of the address without its alignment bits. */
-    const uint64_t key = (uint64_t)(uintptr_t)memory >> 4;
-    return (size_t)((key * UINT64_C(0x9e3779b97f4a7c15)) >> 32) % capacity;
-}
-
 static void *tracked_allocate(void *user, size_t size, size_t alignment)
 {
     test_allocator_state *state = user;
@@ -29,80 +12,50 @@ static void *tracked_allocate(void *user, size_t size, size_t alignment)
     {
         return NULL;
     }
-    size_t capacity = 0;
-    test_allocation *records = records_of(state, &capacity);
-    if (state->live_count >= capacity)
+    test_allocation *records = state->tracking ? state->tracking : state->live;
+    const size_t capacity =
+        state->tracking ? state->tracking_capacity : sizeof(state->live) / sizeof(state->live[0]);
+    for (size_t i = 0; i < capacity; ++i)
     {
-        state->metadata_error = true;
-        return NULL;
+        if (records[i].memory == NULL)
+        {
+            if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
+            {
+                return NULL;
+            }
+            records[i] = (test_allocation){memory, size, alignment};
+            ++state->allocations;
+            ++state->live_count;
+            return memory;
+        }
     }
-    if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
-    {
-        return NULL;
-    }
-    size_t i = home_slot(memory, capacity);
-    while (records[i].memory != NULL)
-    {
-        i = i + 1 == capacity ? 0 : i + 1;
-    }
-    records[i] = (test_allocation){memory, size, alignment};
-    ++state->allocations;
-    ++state->live_count;
-    return memory;
+    state->metadata_error = true;
+    return NULL;
 }
 
 static void tracked_deallocate(void *user, void *memory, size_t size, size_t alignment)
 {
     test_allocator_state *state = user;
-    size_t capacity = 0;
-    test_allocation *records = records_of(state, &capacity);
-    size_t i = home_slot(memory, capacity);
-    for (size_t probes = 0; memory && probes < capacity && records[i].memory; ++probes)
+    test_allocation *records = state->tracking ? state->tracking : state->live;
+    const size_t capacity =
+        state->tracking ? state->tracking_capacity : sizeof(state->live) / sizeof(state->live[0]);
+    for (size_t i = 0; i < capacity; ++i)
     {
-        if (records[i].memory == memory)
+        const test_allocation record = records[i];
+        if (record.memory == memory)
         {
-            if (records[i].size != size || records[i].alignment != alignment)
+            if (record.size != size || record.alignment != alignment)
             {
                 state->metadata_error = true;
             }
-            litryn_deallocate(litryn_allocator_system(), memory, records[i].size,
-                              records[i].alignment);
-            /* Backward shift: each later record of the probe run whose home slot does not lie
-             * cyclically in (hole, its slot] moves into the hole. */
-            size_t hole = i;
-            records[hole] = (test_allocation){0};
-            for (size_t j = hole + 1 == capacity ? 0 : hole + 1; records[j].memory;
-                 j = j + 1 == capacity ? 0 : j + 1)
-            {
-                const size_t home = home_slot(records[j].memory, capacity);
-                const bool stays = hole <= j ? hole < home && home <= j : hole < home || home <= j;
-                if (!stays)
-                {
-                    records[hole] = records[j];
-                    records[j] = (test_allocation){0};
-                    hole = j;
-                }
-            }
+            litryn_deallocate(litryn_allocator_system(), memory, record.size, record.alignment);
+            records[i] = (test_allocation){0};
             ++state->deallocations;
             --state->live_count;
             return;
         }
-        i = i + 1 == capacity ? 0 : i + 1;
     }
     state->metadata_error = true;
-}
-
-size_t test_allocator_live_bytes(const test_allocator_state *state)
-{
-    const size_t capacity =
-        state->tracking ? state->tracking_capacity : sizeof(state->live) / sizeof(state->live[0]);
-    const test_allocation *records = state->tracking ? state->tracking : state->live;
-    size_t bytes = 0;
-    for (size_t i = 0; i < capacity; ++i)
-    {
-        bytes += records[i].size;
-    }
-    return bytes;
 }
 
 litryn_allocator test_allocator_make(test_allocator_state *state)

@@ -173,6 +173,9 @@ typedef struct litryn_typography_shape
      * over its own context's, zero for none: a heading's number, a caption's "Figure 3", an
      * equation's number, a numbered item's or a note's label. */
     const char *label_style;
+    /* Its own `label-style:` value as written on the element (a caption's on its figure), where an
+     * unknown style is reported; null when the style comes from a style chain or `for:` style. */
+    litryn_authored_handle label_value;
     size_t label_context;
     /* \contents: what it lists (LANGUAGE §8), zero for no contents, else a
      * litryn_typography_contents_of; for headings, the deepest level listed. */
@@ -245,9 +248,6 @@ typedef struct litryn_typography_builder
     litryn_typography_result *result;
     litryn_typography_resolution resolution;
     litryn_vector candidates;
-    /* The `for:` styles an element matches when more than a small set in place: grown to the
-     * most any element has matched and kept for the next (matching_styles). */
-    litryn_vector matching;
     litryn_flow_budget *budget;
     litryn_flow_owner owner;
     litryn_authored_handle root_content, configuration, style_binding, style_value;

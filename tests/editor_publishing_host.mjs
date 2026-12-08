@@ -196,13 +196,8 @@ try {
     assert.notEqual(current.artifact.publication, first.publication);
     assert.equal(current.revision, '1');
     assert.equal(current.steps, 0);
-    for (const story of ['', 'a\0other', '../a', 42])
+    for (const story of ['', 'a\0other', '../a', 'x'.repeat(64), 42])
         await assert.rejects(post('render', { story }), /Invalid story/);
-    // A story id of any length reaches the worker: one of 300 characters names no story here.
-    const longStory = await post('render', { story: 'x'.repeat(300) });
-    assert.equal(longStory.selectedStory, 'x'.repeat(300));
-    assert.notEqual(longStory.preview, 'current');
-    current = await post('render', { story: 'b' });
     assert.equal(host.snapshot().selectedStory, 'b');
     // Source mutation keeps selected story intent; the next render composes the
     // same authored policy, with a fresh publication and one journal transaction.
@@ -398,12 +393,6 @@ try {
     // The graph reads back any count of columns.
     const many = (await post('publishing-state')).publishing;
     assert.equal(many.frames.find((frame) => frame.columns === 300)?.columns, 300);
-    // Frame properties take any count of columns too.
-    await command('frame-properties', { frame: 'h', columns: 400, columnBalance: true });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.match(current.projection, /columns: 400/);
-    await command('undo');
     await command('undo');
     assert.equal(current.source, beforeMany);
     await command('frame-create', {
@@ -510,32 +499,6 @@ try {
     assert.equal((await post('publishing-state')).publishing.stories[0].style, 1); // after the document style
     await command('undo');
     assert.equal(current.source, beforeStyle);
-    // A `base:` chain of any length reads back whole, opened and after an edit.
-    {
-        let chain = '\\style(s0, font-size: 10pt)\n';
-        for (let i = 1; i < 40; i++) chain += `\\style(s${i}, base: s${i - 1})\n`;
-        chain +=
-            '\\page(p, width: 4in, height: 4in){\\frame(f, x: 0in, y: 0in, width: 2in, height: 2in)}\n' +
-            '\\story(a, through: [f]){Text.}\n';
-        current = await post('open', {
-            sequence: String(BigInt(current.highWater) + 1n),
-            bytes: Buffer.from(chain).toString('base64'),
-            name: 'Chain.litryn',
-        });
-        const depth = (publishing, from) => {
-            let n = 0;
-            for (let at = from; at !== null; at = publishing.styles[at].base) n++;
-            return n;
-        };
-        let state = (await post('publishing-state')).publishing;
-        const leaf = state.styles.findIndex((style) => style.id === 's39');
-        assert.equal(depth(state, leaf), 40);
-        await command('story-style', { story: 'a', style: 's39' });
-        assert.equal(current.status, 0);
-        assert(current.committed);
-        state = (await post('publishing-state')).publishing;
-        assert.equal(depth(state, state.stories[0].style), 40);
-    }
     // A paginate without an id (LANGUAGE §3) is `@paginateN`, its text `@@paginateN` and its
     // pages `@@paginateN/k`; every command reaches it by those names and writes no id.
     {
@@ -1023,6 +986,7 @@ try {
     for (const invalid of [
         { field: 'font-family', inherit: true, text: 'bad' },
         { field: 'font-family', inherit: false, text: '\ud800' },
+        { field: 'font-family', inherit: false, text: 'x'.repeat(256) },
         { field: 'font-size', inherit: false },
         { field: 'font-weight', inherit: false, boolean: 1 },
         { field: 'language', inherit: false, text: 'en', boolean: false },
@@ -1342,7 +1306,11 @@ try {
         assert.equal(current.source, doubled.source);
     }
     // Malformed payloads never reach the worker.
-    for (const extra of [{ owner: 'p' }, { owner: 'p', decorations: 'base' }]) {
+    for (const extra of [
+        { owner: 'p' },
+        { owner: 'p', decorations: 'base' },
+        { owner: 'p', decorations: Array(65).fill('base') },
+    ]) {
         const before = host.snapshot();
         await assert.rejects(
             post('command', {
@@ -1354,13 +1322,6 @@ try {
         assert.equal(host.snapshot().source, before.source);
         assert.equal(host.snapshot().highWater, before.highWater);
     }
-    // Any number of artworks: 100 in one list.
-    await command('owner-decorations', { owner: 'p', decorations: Array(100).fill('base') });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.equal((await post('publishing-state')).publishing.instances.length, 100);
-    await command('undo');
-    assert.equal(current.source, doubled.source);
     await command('owner-decorations', { owner: 'p', decorations: [] });
     assert.equal(current.status, 0);
     assert(current.committed);

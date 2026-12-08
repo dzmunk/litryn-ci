@@ -1031,7 +1031,7 @@ static bool frame_paint(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_report_destroy(&model);
+    litryn_publishing_destroy(model.result);
 #ifdef LITRYN_TEST_TEXT_DISPLAY
     litryn_text_display_view detached_view;
     CHECK(litryn_text_display_get(detached, &detached_view) == LITRYN_OK && detached_view.framed &&

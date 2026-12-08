@@ -118,20 +118,7 @@ typedef struct composition_context
     /* Letter spacing's basis: each shaped face's own space (litryn_prose_tracking). */
     const litryn_prose_face_space *faces;
     size_t face_count;
-    /* Each paragraph's first-line indent and end indent (litryn_text_layout_frames.line_indents),
-     * NULL without them: an indented first line's opening cluster hangs nowhere. */
-    const litryn_layout_unit *line_indents;
-    size_t indent_count;
 } composition_context;
-
-/* Whether the cluster at `byte` opens paragraph pi on a first line its first-line indent moves,
- * which stands at no margin and so takes no protrusion (TEXT_COMPOSITION "Optical margin
- * alignment"). */
-static bool indented_opening(const composition_context *c, size_t pi, size_t byte)
-{
-    return c->line_indents && pi < c->indent_count && pi < c->shaped.paragraph_count &&
-           c->line_indents[2 * pi] && byte == c->shaped.paragraphs[pi].logical_start;
-}
 
 /* A paragraph's drop cap: its runs, [*first, *end), empty without one. */
 static void cap_runs(const composition_context *c, size_t pi, size_t *first, size_t *end)
@@ -300,21 +287,6 @@ static litryn_result hyphenate_zone(const composition_context *c, size_t pi,
     return zone.absolute.numerator ? litryn_layout_from_length(zone, out) : LITRYN_OK;
 }
 
-/* A paragraph's scoring (TEXT_COMPOSITION "Scoring"): its line and hyphen penalties, a `\\-` break
- * costing what an automatic one does, as in TeX; a line ending in a hyphen after another four times
- * a hyphen's cost and the second-last line ending in one twice it; no fitness demerits; and, where
- * justified, a first pass without automatic hyphens. */
-static litryn_paragraph_scoring paragraph_scoring(const litryn_composition_spec *p)
-{
-    const litryn_u64 hyphen = litryn_composition_hyphen_penalty(p);
-    return (litryn_paragraph_scoring){.line_penalty = p->scoring[0],
-                                      .authored_discretionary_penalty = (litryn_u32)hyphen,
-                                      .automatic_hyphenation_penalty = (litryn_u32)hyphen,
-                                      .double_discretionary_demerits = 4 * hyphen * hyphen,
-                                      .final_discretionary_demerits = 2 * hyphen * hyphen,
-                                      .unhyphenated_first = p->justify};
-}
-
 static size_t paragraph_at(const composition_context *c, size_t byte)
 {
     size_t low = 0;
@@ -376,10 +348,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         const litryn_line_compose_cluster cluster = litryn_line_compose_cluster_at(v, ci);
         if ((ci < q->first_suppressed || ci >= q->after_suppressed) && cluster.display_length)
         {
-            out->left = litryn_line_compose_run_at(v, cluster.run).record->drop_cap ||
-                                indented_opening(user, line->paragraph, cluster.logical_start)
-                            ? 0
-                            : out->left;
+            out->left = litryn_line_compose_run_at(v, cluster.run).record->drop_cap ? 0 : out->left;
             break;
         }
     }
@@ -392,10 +361,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         if ((ci < q->first_suppressed || ci >= q->after_suppressed) && cluster.display_length)
         {
             const litryn_line_compose_run *run = litryn_line_compose_run_at(v, cluster.run).record;
-            out->right = (run->drop_cap && (run->level & 1u)) ||
-                                 indented_opening(user, line->paragraph, cluster.logical_start)
-                             ? 0
-                             : out->right;
+            out->right = run->drop_cap && (run->level & 1u) ? 0 : out->right;
             break;
         }
     }
@@ -464,10 +430,8 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (!p->protrusion ||
-        (q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT &&
-         in_cap(user, q->paragraph, q->geometry.logical_start)) ||
-        indented_opening(user, q->paragraph, q->geometry.logical_start))
+    if (!p->protrusion || (q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT &&
+                           in_cap(user, q->paragraph, q->geometry.logical_start)))
     {
         *out = (litryn_margin_protrusion_limit){0};
         return LITRYN_OK;
@@ -545,15 +509,9 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
         return LITRYN_OK;
     }
     const litryn_result s = litryn_prose_fitting_intrinsic((void *)p, q, out);
-    if (s == LITRYN_OK && !q->empty &&
-        (in_cap(user, q->paragraph, q->left.logical_start) ||
-         indented_opening(user, q->paragraph, q->left.logical_start)))
+    if (s == LITRYN_OK && !q->empty && in_cap(user, q->paragraph, q->left.logical_start))
     {
         out->allowance.left = 0; /* A drop cap at its line's start hangs nowhere. */
-    }
-    if (s == LITRYN_OK && !q->empty && indented_opening(user, q->paragraph, q->right.logical_start))
-    {
-        out->allowance.right = 0;
     }
     if (s == LITRYN_OK && !q->empty && (q->right.final_level & 1u) &&
         in_cap(user, q->paragraph, q->right.logical_start))
@@ -734,11 +692,8 @@ typedef struct frame_composition
     size_t note_paragraph;
     litryn_layout_unit *kept; /* With footnotes, kept_before with the bodies' zero. */
     bool *grid; /* With footnotes on the baseline grid, grid_align with the bodies' false. */
-    /* Text wrap: the flow's blocks (wrap_count), and one column's as the graph gives them, room
-     * for the most any column has (wrap_read_count). */
+    /* Text wrap: the flow's blocks (wrap_count). */
     litryn_paragraph_wrap *wraps;
-    litryn_publishing_wrap_block *wrap_read;
-    size_t wrap_read_count;
     /* Shaped frames (the flow's shaped and room): every shaped frame's outline as straight rings
      * (outline_rings), and for each region its rings, inset and column box (rooms, region_count
      * of them; count zero for a region of a rectangular frame). */
@@ -811,8 +766,7 @@ static litryn_result frame_room(void *user, size_t region, litryn_layout_unit to
         s = litryn_publishing_outline_cut(
             (const litryn_path_segment *)f->outline_rings.data,
             (const litryn_publishing_wrap_outline *)f->wrap_outlines.data + r->wrap_first,
-            r->wrap_count, r->left, r->right, r->top + top, r->top + top + height, f->allocator,
-            out, count);
+            r->wrap_count, r->left, r->right, r->top + top, r->top + top + height, out, count);
     }
     if (s != LITRYN_OK)
     {
@@ -1125,8 +1079,6 @@ static void frame_destroy(frame_composition *f)
                       _Alignof(bool));
     litryn_deallocate(f->allocator, f->wraps, f->flow.wrap_count * sizeof(*f->wraps),
                       _Alignof(litryn_paragraph_wrap));
-    litryn_deallocate(f->allocator, f->wrap_read, f->wrap_read_count * sizeof(*f->wrap_read),
-                      _Alignof(litryn_publishing_wrap_block));
     litryn_deallocate(f->allocator, f->start_aligned, f->settings_count * sizeof(bool),
                       _Alignof(bool));
     litryn_deallocate(f->allocator, f->fitting, f->settings_count * sizeof(bool), _Alignof(bool));
@@ -2502,7 +2454,7 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
     }
     /* Text wrap (LANGUAGE §5): the blocks each wrap on a column's page makes there, read from
      * the graph as pagination reads them (litryn_publishing_wraps). */
-    size_t wrapped = 0, most = 0;
+    size_t wrapped = 0;
     for (int pass = 0; pass < 2 && !input->wraps_ignored; ++pass)
     {
         size_t column_at = 0, at = 0;
@@ -2511,17 +2463,14 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
         {
             for (size_t i = 0; i < model.frames[holder].columns; ++i, ++column_at)
             {
-                /* Counted first, then read whole: however many wraps reach the column. */
+                litryn_publishing_wrap_block blocks[64];
                 size_t count = 0;
-                const litryn_publishing_wrap_block *blocks = f->wrap_read;
-                FRAME_TRY(litryn_publishing_wraps(input->publishing, holder, i,
-                                                  pass ? f->wrap_read : NULL,
-                                                  pass ? f->wrap_read_count : 0, &count));
-                if (pass && count > f->wrap_read_count)
+                FRAME_TRY(
+                    litryn_publishing_wraps(input->publishing, holder, i, blocks, 64, &count));
+                if (count > 64)
                 {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                    return LITRYN_ERROR_LIMIT;
                 }
-                most = count > most ? count : most;
                 for (size_t k = 0; pass && k < count; ++k, ++at)
                 {
                     f->wraps[at] = (litryn_paragraph_wrap){.region = column_at,
@@ -2540,14 +2489,6 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
                                      (void **)&f->wraps));
             f->flow.wraps = f->wraps;
             f->flow.wrap_count = wrapped;
-            if (most > SIZE_MAX / sizeof(*f->wrap_read))
-            {
-                return LITRYN_ERROR_OVERFLOW;
-            }
-            FRAME_TRY(litryn_allocate(f->allocator, most * sizeof(*f->wrap_read),
-                                      _Alignof(litryn_publishing_wrap_block),
-                                      (void **)&f->wrap_read));
-            f->wrap_read_count = most;
         }
         if (!wrapped)
         {
@@ -2657,9 +2598,9 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
                 {
                     continue;
                 }
-                if (column_at >= f->flow.region_count)
+                if (column_at >= f->flow.region_count || count > 64)
                 {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                    return count > 64 ? LITRYN_ERROR_LIMIT : LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 outlined = true;
                 FRAME_TRY(rooms_open(f));
@@ -4417,11 +4358,7 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
         return LITRYN_OK;
     }
     const litryn_composition_spec defaults = policy;
-    composition_context context = {
-        .items = items,
-        .defaults = &defaults,
-        .line_indents = q->frames ? q->frames->line_indents : NULL,
-        .indent_count = q->frames && q->frames->line_indents ? q->frames->indent_count : 0};
+    composition_context context = {.items = items, .defaults = &defaults};
     /* Glyph scaling and letter spacing run when some paragraph is justified with a range. */
     bool scales = litryn_composition_scales_glyphs(&policy);
     bool spaces = litryn_composition_spaces_letters(&policy);
@@ -4954,7 +4891,11 @@ shaping:
             .tracking_user = &context,
             .desired = desired ? scoped_desired : NULL,
             .desired_user = &context,
-            .scoring = paragraph_scoring(&policy)};
+            /* A `\\-` break costs what an automatic one does, as in TeX; the formula's other terms
+             * are fixed at zero (TEXT_COMPOSITION "Scoring"). */
+            .scoring = {.line_penalty = policy.scoring[0],
+                        .authored_discretionary_penalty = policy.scoring[1],
+                        .automatic_hyphenation_penalty = policy.scoring[1]}};
         const litryn_paragraph_interactive_options options = {
             .spacing_intrinsic = policy.justify ? scoped_spacing_intrinsic : NULL,
             .spacing_intrinsic_user = &context,
@@ -4992,7 +4933,10 @@ shaping:
                 frames.start_aligned[i] = !p->justify;
                 frames.justify_last[i] = justifies_last(p);
                 frames.fitting[i] = p->protrusion;
-                frames.scoring[i] = paragraph_scoring(p);
+                frames.scoring[i] =
+                    (litryn_paragraph_scoring){.line_penalty = p->scoring[0],
+                                               .authored_discretionary_penalty = p->scoring[1],
+                                               .automatic_hyphenation_penalty = p->scoring[1]};
             }
             for (size_t i = 0; i < frames.settings_count; ++i)
             {

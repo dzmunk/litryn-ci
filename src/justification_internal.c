@@ -566,20 +566,6 @@ static litryn_result distribute(builder *b, litryn_justification_line *line)
     litryn_u64 wanted =
         (litryn_u64)(shrink ? -line->requested_adjustment : line->requested_adjustment);
     litryn_u64 available = (litryn_u64)(shrink ? line->total_shrink : line->total_stretch);
-    if (b->request->scaled_first && line->input_line < b->request->scaled_first_count)
-    {
-        const litryn_layout_unit first = b->request->scaled_first[line->input_line];
-        if ((first < 0) != shrink && first)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const litryn_u64 taken = (litryn_u64)(first < 0 ? -first : first);
-        if (taken > wanted)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        wanted -= taken;
-    }
     litryn_u64 amount = wanted < available ? wanted : available;
     if (amount == 0)
     {

@@ -27,7 +27,7 @@ typedef struct doc
 
 static void doc_close(doc *d)
 {
-    litryn_publishing_report_destroy(&d->report);
+    litryn_publishing_destroy(d->report.result);
     litryn_authored_result_destroy(d->authored);
     litryn_syntax_tree_destroy(d->syntax);
     litryn_token_stream_destroy(d->tokens);
@@ -223,7 +223,7 @@ static bool long_strings(void)
                   view.input_string_count == 1 &&
                   !strcmp(view.strings + view.input_strings[0].string, given));
         }
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
         CHECK(!memory.live_count && !memory.metadata_error);
         if (memory.attempts < failure)
         {
@@ -937,7 +937,7 @@ static bool lua_visuals(void)
             CHECK(litryn_publishing_get(report.result, &view) == LITRYN_OK &&
                   view.node_count == 4 && view.graphic_count == 2);
         }
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
         CHECK(!memory.live_count && !memory.metadata_error);
         if (memory.attempts < failure)
         {
@@ -1173,7 +1173,7 @@ static bool drawn_pictures(void)
             litryn_publishing_build_values(test_allocator_make(&memory), d.source, ID, d.authored,
                                            NULL, NULL, NULL, NULL, &report);
         const bool built = r == LITRYN_OK && report.outcome == LITRYN_PUBLISHING_READY;
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
         CHECK(!memory.live_count && !memory.metadata_error);
         if (memory.attempts < failure)
         {

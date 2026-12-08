@@ -226,7 +226,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "align": "`start`, `center` or `end`: where a table narrower than its column stands",
         "row-rule": "a line between body rows: a paint or a line record; none when omitted; `column-rule` the same between columns",
         "numbering": "a counter style's name, none, or a format such as \"Table {n}\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
     },
     "row": {
@@ -244,7 +244,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "align": "`start`, `center` or `end`: where a figure narrower than its column stands",
         "kind": "any word, identifying: the kind it is counted and listed by, `\"Plate {n}\"` for plate; figure when omitted",
         "numbering": "a counter style's name, none, or a format such as \"Plate {n}\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
     },
     "figure picture": {
@@ -347,7 +347,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
     "list": {
         "kind": "bulleted or numbered, identifying; bulleted when omitted",
         "numbering": "a counter style's name, none, or a format such as \"{p}{n}.\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
     },
     "space": {
@@ -356,25 +356,25 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
     "heading": {
         "level": "a whole number from 1 to 6",
         "numbering": "a counter style's name, none, or a format such as \"Chapter {n}\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
         "id": "a Symbol, the subject",
         "style": "a declared style's name",
     },
     "equation": {
         "numbering": "a counter style's name, none, or a format such as \"({n})\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "label-style": "a declared style's name",
     },
     "footnote": {
         "numbering": "a counter style's name, none, or a format such as \"[{n}]\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "mark-style": "a declared style's name",
         "label-style": "a declared style's name",
     },
     "endnote": {
         "numbering": "a counter style's name, none, or a format such as \"[{n}]\"",
-        "start": "a whole number from 1 to 4294967295",
+        "start": "a whole number from 1 to 99999",
         "mark-style": "a declared style's name",
         "label-style": "a declared style's name",
     },

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initialState } from '../state/slices';
-import { layerSpecs, printingLayers } from './layer_commands';
+import { layerSpecs, printingMask } from './layer_commands';
 import type { CommandContext } from './registry';
 
 // Bottom first, as the graph lists them.
@@ -10,15 +10,11 @@ const layers = [
     { name: 'notes', nonPrinting: true },
 ];
 
-test('a layer is added to or taken from the non-printing ones, the others kept', () => {
-    assert.deepEqual(printingLayers(layers, 'art', true), [0, 1]);
-    assert.deepEqual(printingLayers(layers, 'notes', false), []);
-    assert.deepEqual(printingLayers(layers, 'notes', true), [1]);
-    assert.equal(printingLayers(layers, 'gone', true), null);
-    // However many layers there are: the fortieth's index, past any fixed width.
-    const many = Array.from({ length: 40 }, (_, k) => ({ name: `L${k}`, nonPrinting: k === 3 }));
-    assert.deepEqual(printingLayers(many, 'L39', true), [3, 39]);
-    assert.deepEqual(printingLayers(many, 'L3', false), []);
+test('a layer sets or clears only its own bit', () => {
+    assert.equal(printingMask(layers, 'art', true), 3);
+    assert.equal(printingMask(layers, 'notes', false), 0);
+    assert.equal(printingMask(layers, 'notes', true), 2);
+    assert.equal(printingMask(layers, 'gone', true), null);
 });
 
 /** A context whose graph was read at `read` and whose session stands at revision 4. */
@@ -53,11 +49,11 @@ function setup(read = '4') {
 }
 const run = (context: CommandContext, arg: unknown) => layerSpecs[0]!.run!(context, arg);
 
-test('a layer’s printing is one edit of the whole list at the current revision', async () => {
+test('a layer’s printing is one edit of the whole mask at the current revision', async () => {
     const { context, changes } = setup();
     const outcome = await run(context, { layer: 'notes', nonPrinting: false, document: '1' });
     assert.deepEqual(outcome, { kind: 'ok' });
-    assert.deepEqual(changes, [[{ kind: 'non-printing', layers: [] }, '1', '4']]);
+    assert.deepEqual(changes, [[{ kind: 'non-printing', value: 0 }, '1', '4']]);
 });
 
 test('another document or a graph of another revision is refused, unchanged', async () => {

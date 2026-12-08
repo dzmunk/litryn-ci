@@ -283,68 +283,6 @@ static bool natural_sizes_follow_their_sources(void)
     return true;
 }
 
-/* Any number of wraps on a column (LANGUAGE "Limits"): 100 rectangles wrapping their bounds and
- * 70 their outlines, past the 64 once fixed, compose cold and after an edit equal to cold, with
- * and without the worker's reuse. */
-static bool many_wraps_compose(void)
-{
-    static char source[32768];
-    size_t at = (size_t)snprintf(source, sizeof(source),
-                                 "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,"
-                                 "width:3in,height:3in)\n");
-    for (int i = 0; i < 100; ++i)
-    {
-        at += (size_t)snprintf(source + at, sizeof(source) - at,
-                               "\\rectangle(x:0.5in,y:%d.%03din,width:0.1in,height:0.02in,"
-                               "fill:black,wrap:bounds,wrap-side:right)\n",
-                               (500 + 25 * i) / 1000, (500 + 25 * i) % 1000);
-    }
-    for (int i = 0; i < 70; ++i)
-    {
-        at += (size_t)snprintf(source + at, sizeof(source) - at,
-                               "\\rectangle(x:3.3in,y:%d.%03din,width:0.1in,height:0.02in,"
-                               "fill:black,wrap:outline,wrap-side:left)\n",
-                               (500 + 35 * i) / 1000, (500 + 35 * i) % 1000);
-    }
-    at += (size_t)snprintf(source + at, sizeof(source) - at,
-                           "}\n\\story(s,through:[a]){Lorem ipsum dolor sit amet, consectetur "
-                           "adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore "
-                           "magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.}\n");
-    CHECK(at < sizeof(source));
-    litryn_live_native_policy worker = session_native;
-    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
-    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
-    worker.retention_allocator = litryn_allocator_system();
-    worker.queries_elsewhere = true;
-    for (int mode = 0; mode < 2; ++mode)
-    {
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        if (mode)
-        {
-            policy.native = &worker;
-        }
-        litryn_editor_session *session;
-        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 1984, &policy,
-                                                      source, at, NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-        CHECK(equals_cold(session, &report));
-        CHECK(picture_source_edit(session, "\\rectangle(x:0.5in,y:0.500in,width:0.1in",
-                                  "\\rectangle(x:0.5in,y:0.500in,width:0.6in", 10, &report));
-        CHECK(equals_cold(session, &report));
-        CHECK(picture_source_edit(session, "\\rectangle(x:3.3in,y:0.500in,width:0.1in",
-                                  "\\rectangle(x:2.9in,y:0.500in,width:0.5in", 11, &report));
-        CHECK(equals_cold(session, &report));
-        litryn_editor_session_destroy(session);
-    }
-    puts("PASS a column with 170 wraps, bounds and outlines, composes cold and after edits equal "
-         "to cold");
-    return true;
-}
-
 /* Wrap options through object styles (LANGUAGE §6): a rectangle's and an artwork use's named
  * style, a group's `for:` style; each Source edit of a style's wrap (its kind, a gap, a gap left
  * with no wrap, the object's own `wrap: none` over it, the style removed, the use's style removed
@@ -2746,7 +2684,6 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(nudged_object_editing());
     SESSION_CASE(margin_note_line_editing());
     SESSION_CASE(styled_wraps_follow_their_styles());
-    SESSION_CASE(many_wraps_compose());
     SESSION_CASE(figure_pictures_follow_edits());
     SESSION_CASE(svg_text_follows_edits());
     SESSION_CASE(edge_objects_follow_edits());

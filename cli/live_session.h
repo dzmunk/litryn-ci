@@ -108,9 +108,8 @@ typedef struct litryn_live_report
     bool native_has_origin;
     size_t native_origin_start, native_origin_length;
     /* A problem in an included file (LANGUAGE §7): the origin above is its \\include, and
-     * this is the file's project path, whole and the session's until it prepares again, and the
-     * problem's one-based line and column in it; "" or NULL for none. */
-    const char *included;
+     * this is the file's project path and the problem's one-based line and column in it; "". */
+    char included[LITRYN_PUBLISHING_PATH_BYTES];
     size_t included_line, included_column;
     litryn_publishing_hint publishing_hint; /* The problem a graph refusal names. */
     /* Automatic continuation: 0 ready, 1 unplaceable content, 2 page-number width;
@@ -592,6 +591,9 @@ litryn_result litryn_live_library_supply(litryn_live_session *, const char *path
 const litryn_library_bank *litryn_live_libraries(const litryn_live_session *);
 /* Whether the host supplied the release's maths face (LITRYN_MATH_RELEASE_FAMILY). */
 bool litryn_live_release_maths(const litryn_live_session *);
+/* The text every document starts from below its own style (LANGUAGE §6): the host's family, size
+ * and language, upright at weight 400 unless the policy says otherwise. */
+const litryn_typography_baseline *litryn_live_baseline(const litryn_live_session *);
 
 /* A release fallback family a document's text needs (LANGUAGE "Selection"): its name, how many
  * characters it sets that a `font-family` list lacks, and the first of them, UTF-8. */

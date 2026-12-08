@@ -174,32 +174,19 @@ export async function dragChrome(call, a, b) {
 // by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
 // button's list).
 const CLOSED_OPENER = `(e)=>{let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;}if(!closed)return null;return closed.matches('details')?closed.querySelector(':scope>summary'):[...document.querySelectorAll('[aria-haspopup]')].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
-// The events an opener's click delivers, recorded from before it until it opens what it opens:
-// what a reveal that never opens reports.
-const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
 const revealer = (evaluate, click, wait) => async (selector) => {
     for (let depth = 0; depth < 8; depth++) {
         const p = await evaluate(
             `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));if(!o)return null;o.scrollIntoView({block:'nearest'});const r=o.getBoundingClientRect();return{x:r.x+Math.min(20,r.width/2),y:r.y+r.height/2};})()`,
         );
         if (!p) return;
-        await evaluate(REVEAL_RECORD);
         await click(p.x, p.y);
-        try {
-            await wait(
-                async () =>
-                    !(await evaluate(
-                        `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));return !!o&&o.contains(document.elementFromPoint(${p.x},${p.y}));})()`,
-                    )),
-            );
-        } catch (error) {
-            const record = await evaluate('window.__litrynReveal.stop()').catch(() => null);
-            throw Error(
-                `Clicking what opens ${selector} at ${p.x},${p.y} never opened it: ${JSON.stringify(record)}`,
-                { cause: error },
-            );
-        }
-        await evaluate('window.__litrynReveal.stop()');
+        await wait(
+            async () =>
+                !(await evaluate(
+                    `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));return !!o&&o.contains(document.elementFromPoint(${p.x},${p.y}));})()`,
+                )),
+        );
     }
     throw Error('Could not reveal ' + selector);
 };
@@ -1084,27 +1071,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
     }
 }
 
-/** A check for the download ending in `suffix` that `before` (the folder's names before it began)
- * did not hold: its path once it is whole, else null. A browser writes a download under other
- * names first (Firefox a `.part` beside it, renamed into place), so a name read once may be gone
- * at the next look: the download is whole when no partial file stands beside it and the same
- * name holds `bytes` bytes at two looks running. */
-export function downloadCheck(dir, before, suffix, bytes) {
-    let last = '';
-    return async () => {
-        const names = await fs.readdir(dir);
-        const name = names.find((n) => n.endsWith(suffix) && !before.has(n));
-        const size =
-            name && !names.some((n) => n.endsWith('.part') || n.endsWith('.crdownload'))
-                ? (await fs.stat(path.join(dir, name)).catch(() => null))?.size
-                : undefined;
-        const seen = size === bytes ? name : '';
-        const whole = !!seen && seen === last;
-        last = seen;
-        return whole ? path.join(dir, name) : null;
-    };
-}
-
 // Every accepted edit composes the one final layout. Wait for that publication to
 // be installed and idle; never issue a user intention to obtain it.
 export async function awaitPublication(browser, app) {
@@ -1287,11 +1253,6 @@ export const styleField = (name) => `${hookKey('edit-style.field', name)} :is(in
 /** Type › Edit Style… showing `style`, its options read at the current revision. */
 export async function openEditStyle(browser, style) {
     const open = `document.querySelector(${jsHook('edit-style.dialog')})?.open===true`;
-    // Each change the dialog shows from here (its reading, whether open, the style chosen and
-    // how many there are to choose), timed: what a failure reports.
-    await browser.evaluate(
-        `(()=>{window.__litrynStyleObserver?.disconnect();const log=[],t0=performance.now(),d=()=>document.querySelector(${jsHook('edit-style.dialog')}),c=()=>document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}),note=(why)=>log.push([Math.round(performance.now()-t0),why,d()?.dataset.revision,d()?.open,c()?.value,c()?.options.length,document.activeElement===c()]);window.__litrynStyleLog=note;window.__litrynStyleLog.entries=log;const o=new MutationObserver(()=>note('dom'));o.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-revision','open']});window.__litrynStyleObserver=o;note('start')})()`,
-    );
     if (!(await browser.evaluate(open))) {
         await browser.clickElement(hook('menu.type'));
         await browser.clickElement(hook('menu.style-edit'));
@@ -1304,10 +1265,9 @@ export async function openEditStyle(browser, style) {
         ),
     );
     await browser.evaluate(
-        `(()=>{const e=document.querySelector(${chooser});window.__litrynStyleLog?.('choose');if(e.value===${JSON.stringify(style)})return;e.value=${JSON.stringify(style)};e.dispatchEvent(new Event('change',{bubbles:true}));window.__litrynStyleLog?.('chosen')})()`,
+        `(()=>{const e=document.querySelector(${chooser});if(e.value===${JSON.stringify(style)})return;e.value=${JSON.stringify(style)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
     );
     await styleReady(browser, style);
-    await browser.evaluate('window.__litrynStyleObserver?.disconnect()');
 }
 /** Edit Style shows `style`, read at the store's revision (its key is empty until then). */
 export async function styleReady(browser, style) {
@@ -1320,7 +1280,7 @@ export async function styleReady(browser, style) {
     } catch (error) {
         // What the dialog shows instead: the reading it holds and its note.
         const shown = await browser.evaluate(
-            `JSON.stringify({revision:document.querySelector(${jsHook('edit-style.dialog')})?.dataset.revision,note:document.querySelector(${jsHook('edit-style.state')})?.textContent,chosen:document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))})?.value,seen:window.__litrynStyleLog?.entries})`,
+            `JSON.stringify({revision:document.querySelector(${jsHook('edit-style.dialog')})?.dataset.revision,note:document.querySelector(${jsHook('edit-style.state')})?.textContent,chosen:document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))})?.value})`,
         );
         throw Error(`${error.message}: Edit Style for ${style} shows ${shown}`);
     }

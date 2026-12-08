@@ -191,11 +191,6 @@ try {
         null,
         null,
     ]);
-    // Any number of starts, here 300, each answered in order.
-    const many = Array.from({ length: 300 }, (_, k) => starts[k % starts.length]);
-    const answered = (await post('value-given', { starts: many })).given;
-    assert.equal(answered.length, 300);
-    assert.deepEqual(answered.slice(294), given);
     const unfixed = current.revision;
     await command('value-fix', { starts: [at('body * 1.1')] });
     assert.notEqual(current.revision, unfixed);

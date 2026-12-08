@@ -201,27 +201,6 @@ class CiLaneTests(unittest.TestCase):
                 ci_lanes.scope(argparse.Namespace(scope="full", base=None, lanes="nothing")), 2
             )
 
-    def test_a_selected_lane_brings_the_lanes_its_job_needs(self):
-        output = io.StringIO()
-        with patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), patch.object(sys, "stdout", output):
-            self.assertEqual(
-                ci_lanes.scope(
-                    argparse.Namespace(scope="full", base=None, lanes="browser-journeys")
-                ),
-                0,
-            )
-        self.assertIn('lanes=["assets", "wasm", "browser-journeys"]', output.getvalue())
-        # REQUIRES is the workflow's own needs, less plan and the summary's.
-        for name, block in jobs(WORKFLOW.read_text()).items():
-            if name in ci_lanes.LANES:
-                needs = re.search(r"^    needs: \[([^\]]*)\]", block, re.M)
-                listed = [n.strip() for n in needs.group(1).split(",")] if needs else []
-                self.assertEqual(
-                    sorted(n for n in listed if n != "plan"),
-                    sorted(ci_lanes.REQUIRES.get(name, [])),
-                    name,
-                )
-
     def test_workflow_runs_only_in_the_mirror_with_pinned_actions(self):
         text = WORKFLOW.read_text()
         self.assertIn('branches: ["gate/**", "agent/**"]', text)

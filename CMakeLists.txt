@@ -93,14 +93,8 @@ endif()
 # Sanitizer builds run several times slower than the builds the tests' own TIMEOUT properties
 # were measured on: scale each written limit rather than let the slowest tests time out there.
 # A UBSan report fails its test, as validate.py's sanitizer profile has it, in every sanitizer
-# tree (UBSan otherwise prints the report and lets the test pass). LITRYN_TEST_SIZE=reduced sizes
-# the capacity and stress tests for a sanitizer tree: fewer repetitions and a smaller corpus
-# reaching the same lines and branches, each boundary at its full magnitude (docs/VALIDATION.md
-# "Sanitizer sizes"); other trees run them at full size.
+# tree (UBSan otherwise prints the report and lets the test pass).
 if(LITRYN_ENABLE_SANITIZERS)
-    # SHA-256 of each font, image and pack a compile loads takes most of a small compile when
-    # unoptimized under ASan; it stays instrumented, optimized.
-    set_source_files_properties(src/resource_digest.c PROPERTIES COMPILE_OPTIONS -O2)
     get_property(sanitized_tests DIRECTORY PROPERTY TESTS)
     foreach(t IN LISTS sanitized_tests)
         get_test_property(${t} TIMEOUT limit)
@@ -109,6 +103,6 @@ if(LITRYN_ENABLE_SANITIZERS)
             set_tests_properties(${t} PROPERTIES TIMEOUT ${limit})
         endif()
         set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION
-            "UBSAN_OPTIONS=set:halt_on_error=1:print_stacktrace=1" "LITRYN_TEST_SIZE=set:reduced")
+            "UBSAN_OPTIONS=set:halt_on_error=1:print_stacktrace=1")
     endforeach()
 endif()

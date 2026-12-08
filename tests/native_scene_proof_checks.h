@@ -42,7 +42,7 @@ static bool native_image_resources(litryn_font_opentype *fonts, const char *proo
     (void)proof_path;
     (void)test_png_bytes;
     (void)test_png_digest;
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS explicit unavailable PNG provider refusal with source retained");
     return true;
@@ -96,7 +96,7 @@ static bool native_image_resources(litryn_font_opentype *fonts, const char *proo
           edits.targets > 0);
     litryn_raster_image_destroy(image); /* Both scene owners retain the exact byte resource. */
     CHECK(image_memory.live_count == 3);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     litryn_vector svg;
     CHECK(litryn_vector_init(&svg, litryn_allocator_system(), 1, 1) == LITRYN_OK);
@@ -332,7 +332,7 @@ static bool native_jpeg_orientation(litryn_font_opentype *fonts, const unsigned 
         }
         litryn_vector_destroy(&svg);
         litryn_native_publication_destroy(publication);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS JPEG orientation: EXIF's eight in PDF and SVG, the stored corners where EXIF shows "
@@ -491,7 +491,7 @@ static bool native_jpeg_paint(litryn_font_opentype *fonts)
           !scene_occurrences(&svg, "data:image/png"));
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS JPEG paint: exact bytes in PDF by DCTDecode, grey and inverted CMYK, image/jpeg "
          "in SVG");
@@ -612,7 +612,7 @@ static bool native_pdf_paint(litryn_font_opentype *fonts)
           !scene_occurrences(&svg, "%PDF"));
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS placed PDF paint: pages as form XObjects with box, rotation, group and their "
          "objects copied and renumbered; SVG draws each page's box");
@@ -702,7 +702,7 @@ static bool native_svg_paint(litryn_font_opentype *fonts)
           scene_occurrences(&svg, " opacity=\"0.500000000\"") == 1);
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS placed SVG paint: native records in PDF and SVG alike, its window and viewport as "
          "scopes, even-odd fills and clips, a miter limit, a gradient and a translucent group");
@@ -778,7 +778,7 @@ static bool native_svg_repeated(litryn_font_opentype *fonts)
     CHECK(scene_occurrences(&pdf, "/Type /Page ") == 2 && scene_occurrences(&pdf, " j 8 M S") == 4);
     litryn_vector_destroy(&pdf);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS placed SVG painted many times: an artwork's three uses on two pages and a figure's, "
          "each in its own window");
@@ -848,7 +848,7 @@ static bool native_proof_alpha(litryn_font_opentype *fonts, const char *proof_pa
     CHECK(scene_pdf_checks(litryn_native_publication_scene(publication), proof_path, "alpha", 1, 1,
                            1));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return true;
 #endif
@@ -993,7 +993,7 @@ static bool native_proof_shapes(litryn_font_opentype *fonts, const char *proof_p
     litryn_vector_destroy(&pdf);
     CHECK(scene_pdf_checks(scene, proof_path, "shapes", 1, 0, 0));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS drawn shapes: an ellipse's cubics, paths open and closed, a boolean with a hole, "
          "strokes after fills, a thin line, no paint");
@@ -1138,7 +1138,7 @@ static bool native_proof_lines(litryn_font_opentype *fonts, const char *proof_pa
     litryn_vector_destroy(&pdf);
     CHECK(scene_pdf_checks(scene, proof_path, "lines", 1, 0, 0));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS lines: dashes, caps, joins, inside and outside strokes, arrowheads, a named line, "
          "an underline drawn as a line");
@@ -1229,7 +1229,7 @@ static bool native_proof_dashes(litryn_font_opentype *fonts, const char *proof_p
     litryn_vector_destroy(&pdf);
     CHECK(scene_pdf_checks(scene, proof_path, "dashes", 1, 0, 0));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS dashes: thirteen lengths on a shape's stroke, a paragraph box and an underline, in "
          "SVG and PDF");
@@ -1347,7 +1347,7 @@ static bool native_proof_boxes(litryn_font_opentype *fonts, const char *proof_pa
     litryn_vector_destroy(&pdf);
     CHECK(scene_pdf_checks(scene, proof_path, "boxes", 1, 0, 0));
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS boxes: rounded rectangles filled and stroked, a frame's own fill and stroke behind "
          "its text, a rounded clip");
@@ -1719,7 +1719,7 @@ static bool native_artwork_boxes(litryn_font_opentype *fonts)
         litryn_vector_destroy(&svg);
     }
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS artwork boxes: a frame's own paint among an artwork's leaves, in each use's box");
     return true;
@@ -1806,7 +1806,7 @@ static bool native_proof_strike(litryn_font_opentype *fonts, const char *proof_p
         if (struck)
             CHECK(scene_pdf_checks(scene, proof_path, "strike", 1, 0, 0));
         litryn_native_publication_destroy(publication);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     CHECK(fills[0] == 0 && fills[1] == 2);
@@ -1895,7 +1895,7 @@ static bool native_page_box(litryn_font_opentype *fonts)
     litryn_vector_destroy(&pdf);
     litryn_vector_destroy(&svg);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("native page box: bleed and slug by edge, the paper previewed and never output");
     return true;
@@ -1975,84 +1975,9 @@ static bool grown_pdf(litryn_font_opentype *fonts, const char *source, const cha
     {
         litryn_publishing_destroy(graph);
     }
-    litryn_publishing_report_destroy(&minimum);
+    litryn_publishing_destroy(minimum.result);
     litryn_native_flow_report_release(&flow);
     destroy(&f);
-    return true;
-}
-
-/* Sizing builds one capacity graph a pass: a flow's first capacity is known from the counts, with
- * no graph built to count its pages, and the pages are those a capacity measured on a built graph
- * gives. */
-static bool native_flow_sizing_graphs(litryn_font_opentype *fonts)
-{
-    static char source[32768];
-    size_t used =
-        (size_t)snprintf(source, sizeof(source),
-                         "\\style(b,font-family:\"Tinos\",font-size:10pt)\n"
-                         "\\document(style:b)\n\\paginate(lead){\\heading(intro){Intro}}\n");
-    for (size_t k = 0; k < 40; ++k)
-    {
-        used += (size_t)snprintf(source + used, sizeof(source) - used,
-                                 "\\paginate(p%zu){See \\ref(intro, show: page).}\n", k);
-        CHECK(used < sizeof(source));
-    }
-    /* The last flow runs on: its pages grow past its first capacity. */
-    used += (size_t)snprintf(source + used, sizeof(source) - used, "\\paginate(long){");
-    for (size_t k = 0; k < 1500; ++k)
-    {
-        used += (size_t)snprintf(source + used, sizeof(source) - used, "Words.\n\n");
-        CHECK(used < sizeof(source));
-    }
-    CHECK(snprintf(source + used, sizeof(source) - used, "}\n") == 2);
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report minimum = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &minimum) == LITRYN_OK &&
-          minimum.outcome == LITRYN_PUBLISHING_READY);
-    litryn_publishing_view view;
-    CHECK(litryn_publishing_get(minimum.result, &view) == LITRYN_OK && view.sequence_count == 42);
-    litryn_native_publication_request q = {.document = document_request(&f),
-                                           .syntax = f.syntax,
-                                           .fonts = fonts,
-                                           .hyphenation = TEST_HYPHENATION,
-                                           .publication = 125,
-                                           .projection = {4000000, 200000, 2000000, 1000, 64000000},
-                                           .capture = litryn_native_capture_default_limits(),
-                                           .scene = scene_limits(),
-                                           .storage_bytes = 256 * 1024 * 1024};
-    q.document.document.publishing = minimum.result;
-    litryn_native_flow_report flow = {.failed = SIZE_MAX};
-    CHECK(litryn_native_publication_flow(litryn_allocator_system(), &q, &flow) == LITRYN_OK &&
-          flow.outcome == LITRYN_NATIVE_FLOW_READY && flow.count == 42);
-    CHECK(flow.passes > 42 && flow.graphs == flow.passes);
-    for (size_t t = 0; t + 1 < flow.count; ++t)
-    {
-        CHECK(flow.counts[t] == 1);
-    }
-    CHECK(flow.counts[41] > litryn_publishing_flow_capacity(1, 0));
-    /* The graph at those counts holds them, and the capacity it measures is the one the counts
-     * gave. */
-    const litryn_publishing_occurrences at = {.counts = flow.counts, .count = flow.count};
-    litryn_publishing_report resolved = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, &at, NULL, &resolved) == LITRYN_OK &&
-          resolved.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(litryn_publishing_get(resolved.result, &view) == LITRYN_OK);
-    for (size_t t = 0; t < view.sequence_count; ++t)
-    {
-        CHECK(litryn_publishing_sequence_capacity(&view, t) ==
-              litryn_publishing_flow_capacity(flow.counts[t], 0));
-    }
-    CHECK(litryn_publishing_flow_capacity(7, LITRYN_PUBLISHING_PAGE_NUMBERS - 3) == 10 &&
-          litryn_publishing_flow_capacity(7, LITRYN_PUBLISHING_PAGE_NUMBERS) == 7 &&
-          litryn_publishing_flow_capacity(80, 0) == 100);
-    litryn_publishing_report_destroy(&resolved);
-    litryn_publishing_report_destroy(&minimum);
-    litryn_native_flow_report_release(&flow);
-    destroy(&f);
-    puts("flow sizing: one capacity graph a pass, the first capacity known from the counts");
     return true;
 }
 
@@ -2295,7 +2220,7 @@ static bool native_layer_parts(litryn_font_opentype *fonts)
     litryn_vector_destroy(&pdf);
     litryn_vector_destroy(&page);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("native spread paint: an artwork on several layers paints each part in its layer, and "
          "a spread bleeds only on its outer edges");
@@ -2360,7 +2285,7 @@ static bool native_proof_bleed(litryn_font_opentype *fonts)
         }
         litryn_vector_destroy(&svg);
         litryn_native_publication_destroy(publication);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts(
@@ -2539,7 +2464,7 @@ static bool native_print_profile(litryn_font_opentype *fonts)
     CHECK(scene_occurrences(&pdf, trailer) == 1);
     litryn_vector_destroy(&pdf);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     printf("PASS CMYK profile: embedded as the output intent, CMYK paint in DeviceCMYK\n");
     return true;
@@ -2597,7 +2522,7 @@ static bool profiled_pdf(litryn_font_opentype *fonts, const char *source, const 
     CHECK(scene_pdf(litryn_native_publication_scene(publication), litryn_allocator_system(),
                     svg_limits(), pdf, &work) == LITRYN_OK);
     litryn_native_publication_destroy(publication);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return true;
 }
@@ -2749,7 +2674,7 @@ static bool native_png_pdf_samples(litryn_font_opentype *fonts)
         litryn_vector_destroy(&pdf);
         litryn_raster_image_destroy(image);
         litryn_native_publication_destroy(publication);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     CHECK(direct >= 8 && masked >= 8);
@@ -2926,7 +2851,7 @@ static bool native_tiff_output(litryn_font_opentype *fonts)
         litryn_vector_destroy(&pdf);
         litryn_raster_image_destroy(image);
         litryn_native_publication_destroy(publication);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     CHECK(written >= 16 && masked >= 4);

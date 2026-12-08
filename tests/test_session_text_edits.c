@@ -885,48 +885,6 @@ static bool allocation_sweeps(int count, char **names)
     return true;
 }
 
-/* The sources of 16 KiB or less whose cases the default run takes at the sanitizer size: those
- * that together reach every line and branch of src/ and cli/ all of them do, in 13% of their time,
- * and 254, whose case is the one of its relation (docs/VALIDATION.md "Sanitizer sizes"). */
-static const unsigned sanitizer_sources[] = {
-    3,    4,    5,    9,    14,   15,   19,   24,   25,   26,   27,   28,   30,   56,   62,
-    68,   80,   94,   108,  109,  141,  143,  152,  155,  156,  161,  166,  186,  189,  195,
-    197,  200,  204,  205,  215,  216,  218,  221,  223,  224,  226,  232,  234,  243,  247,
-    251,  253,  254,  256,  257,  262,  265,  274,  286,  287,  291,  326,  327,  329,  331,
-    333,  334,  336,  361,  363,  366,  374,  376,  377,  379,  382,  403,  418,  419,  423,
-    428,  430,  431,  434,  436,  440,  443,  454,  456,  537,  567,  602,  606,  609,  615,
-    627,  630,  631,  634,  635,  644,  662,  669,  674,  678,  719,  722,  723,  748,  749,
-    752,  770,  812,  813,  842,  845,  879,  881,  882,  884,  892,  909,  926,  934,  940,
-    944,  948,  973,  990,  992,  995,  997,  1001, 1004, 1006, 1009, 1010, 1011, 1013, 1017,
-    1019, 1020, 1022, 1024, 1027, 1028, 1033, 1035, 1037, 1046, 1052, 1054, 1058, 1059, 1060,
-    1061, 1062, 1063, 1064, 1065, 1067, 1068, 1070, 1071, 1075, 1076, 1077, 1078, 1080};
-
-static bool sanitizer_source(unsigned source)
-{
-    for (size_t k = 0; k < sizeof(sanitizer_sources) / sizeof(*sanitizer_sources); ++k)
-    {
-        if (sanitizer_sources[k] == source)
-            return true;
-    }
-    return false;
-}
-
-/* The cases of sources over 16 KiB that `--large` runs at the sanitizer size: those that together
- * reach every line and branch of src/ and cli/ the whole sweep does, in 45% of its time
- * (docs/VALIDATION.md "Sanitizer sizes"). */
-static const size_t sanitizer_large_cases[] = {1488, 1490, 1497, 1616, 1622,
-                                               1623, 1624, 1667, 1680, 1689};
-
-static bool sanitizer_large_case(size_t index)
-{
-    for (size_t k = 0; k < sizeof(sanitizer_large_cases) / sizeof(*sanitizer_large_cases); ++k)
-    {
-        if (sanitizer_large_cases[k] == index)
-            return true;
-    }
-    return false;
-}
-
 int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "--stops") || !strcmp(argv[1], "--print-stops")))
@@ -937,16 +895,12 @@ int main(int argc, char **argv)
     }
     if (argc >= 2 && !strcmp(argv[1], "--histories"))
     {
-        /* 200 steps of each; the former view's histories made 1000 (`--histories 1000`). At the
-         * sanitizer size the third, whose 1024 paragraphs make it the slow one, stops at 130,
-         * past the cold composition that first sizes its guide's pages from the lines composed
-         * (docs/VALIDATION.md "Sanitizer sizes"); the first two need their 200 to merge and
-         * redistribute the source tree's nodes. */
+        /* The gate runs 200 steps of each; the former view's histories made 1000 (`--histories
+         * 1000`). */
         const size_t steps = argc == 3 ? strtoul(argv[2], NULL, 10) : 200;
-        const size_t third = argc == 3 || !test_size_reduced() ? steps : 130;
         test_allocator_state fonts = {0};
         CHECK(session_fonts(&fonts) && steps <= 1000);
-        return history(0, steps) && history(1, steps) && history(2, third) ? EXIT_SUCCESS
+        return history(0, steps) && history(1, steps) && history(2, steps) ? EXIT_SUCCESS
                                                                            : EXIT_FAILURE;
     }
     if (argc >= 2 && !strcmp(argv[1], "--allocation"))
@@ -968,26 +922,10 @@ int main(int argc, char **argv)
     CHECK(session_fonts(&fonts));
     size_t classes[CLASS_COUNT] = {0};
     const size_t count = sizeof(edit_cases) / sizeof(*edit_cases);
-    /* At the sanitizer size `--large` runs the cases listed above, and the default run the
-     * cases of the sources listed above. */
-    const bool listed_only = large && test_size_reduced();
-    const bool listed_sources = !large && !one && !keep_going && !negative && test_size_reduced();
-    for (size_t k = 0; k < sizeof(sanitizer_large_cases) / sizeof(*sanitizer_large_cases); ++k)
-    {
-        CHECK(sanitizer_large_cases[k] < count &&
-              edit_case_sources[edit_cases[sanitizer_large_cases[k]].source].length > 16384);
-    }
-    for (size_t k = 0; k < sizeof(sanitizer_sources) / sizeof(*sanitizer_sources); ++k)
-    {
-        CHECK(sanitizer_sources[k] < sizeof(edit_case_sources) / sizeof(*edit_case_sources) &&
-              edit_case_sources[sanitizer_sources[k]].length <= 16384);
-    }
     for (size_t i = 0; i < count; ++i)
     {
         if ((one && edit_cases[i].source != only) ||
-            (!keep_going && (edit_case_sources[edit_cases[i].source].length > 16384) != large) ||
-            (listed_only && !sanitizer_large_case(i)) ||
-            (listed_sources && !sanitizer_source(edit_cases[i].source)))
+            (!keep_going && (edit_case_sources[edit_cases[i].source].length > 16384) != large))
             continue;
         /* The control expects other bytes from the first committed case: it must fail. */
         const bool corrupt = negative && edit_cases[i].committed;

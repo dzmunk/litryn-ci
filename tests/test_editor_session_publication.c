@@ -1342,7 +1342,7 @@ static size_t prepared_pages(litryn_editor_session *s, litryn_live_report *repor
         graph.outcome == LITRYN_PUBLISHING_READY &&
         litryn_publishing_get(graph.result, &view) == LITRYN_OK)
         pages = view.page_count;
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return pages;
 }
 

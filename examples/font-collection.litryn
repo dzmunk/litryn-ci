@@ -7,7 +7,7 @@
 \document(leading: 16pt)
 
 \paginate(text, size: a6, margin: 14mm){
-\heading(collection, level: 1){A font collection}
+\heading(collection){A font collection}
 
 One file holds both faces of this text. Its regular words are set in the collection's first face,
 and \strong{its strong words in the second}, each named by its index.

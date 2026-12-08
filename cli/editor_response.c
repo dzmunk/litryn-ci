@@ -736,7 +736,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
         const size_t layer =
             node->layer == LITRYN_PUBLISHING_LAYER_DEFAULT ? view->default_layer : node->layer;
         encode(record + 72, 8,
-               view->document_layer_count && view->non_printing_layers[layer] ? 1u : 0u);
+               view->document_layer_count && (view->non_printing & (1u << layer)) ? 1u : 0u);
         const int64_t world[] = {node->world.a, node->world.b, node->world.c,
                                  node->world.d, node->world.e, node->world.f};
         for (size_t j = 0; j < 6; ++j)
@@ -1000,9 +1000,9 @@ static bool write_publishing(const litryn_publishing_report *graph,
     for (size_t i = 0; i < view->font_count; ++i)
     {
         memset(record, 0, LITRYN_APP_RECORD_PUBLISHING_FONT);
-        encode(record, 8, (view->fonts[i].weight == 700) + 2u * view->fonts[i].italic);
-        if (!write_bytes(write, user, view->fonts[i].family, view->fonts[i].family_length) ||
-            !write(user, record, LITRYN_APP_RECORD_PUBLISHING_FONT))
+        memcpy(record, view->fonts[i].family, view->fonts[i].family_length);
+        encode(record + 128, 8, (view->fonts[i].weight == 700) + 2u * view->fonts[i].italic);
+        if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_FONT))
         {
             return false;
         }
@@ -1084,17 +1084,15 @@ static bool write_publishing(const litryn_publishing_report *graph,
             return false;
         }
     }
-    /* Its document layers, bottom first: their count, then each one's name and its word, 1 when
-     * it is non-printing. */
     encode(record, 8, view->document_layer_count);
-    if (!write(user, record, 8))
+    encode(record + 8, 8, view->non_printing);
+    if (!write(user, record, 16))
     {
         return false;
     }
     for (size_t i = 0; i < view->document_layer_count; ++i)
     {
-        encode(record, 8, view->non_printing_layers[i] ? 1u : 0u);
-        if (!write_name(write, user, view->document_layers[i]) || !write(user, record, 8))
+        if (!write_name(write, user, view->document_layers[i]))
         {
             return false;
         }
@@ -1922,9 +1920,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                const void *clipboard, size_t clipboard_length, const litryn_live_resource *resource,
                const litryn_vector *facts, const litryn_native_preflight *preflight,
                const litryn_vector *proof, const litryn_publishing_report *graph,
-               const litryn_publishing_view *view, const litryn_editor_composition_state *queried,
-               litryn_editor_section_transport *transport, litryn_editor_source_transport *sources,
-               litryn_editor_write_fn write, void *user)
+               const litryn_publishing_view *view, litryn_editor_section_transport *transport,
+               litryn_editor_source_transport *sources, litryn_editor_write_fn write, void *user)
 {
     const litryn_live_state state = litryn_editor_session_state(s);
     const litryn_editor_checkpoint_info checkpoints = litryn_editor_session_checkpoints(s);
@@ -1992,6 +1989,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
     }
     const size_t diagnostic = report->document.runtime.diagnostic_length;
+    if (diagnostic > sizeof(report->document.diagnostic))
+    {
+        return false;
+    }
     litryn_editor_composition_state composition = {0};
     if (result == LITRYN_OK && receipt->composition &&
         (operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS ||
@@ -1999,9 +2000,9 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     {
         composition = *receipt->composition;
     }
-    if (queried)
+    if (operation == LITRYN_APP_OP_COMPOSITION_STATE && result == LITRYN_OK)
     {
-        composition = *queried; /* The caller's, which it gives back. */
+        result = litryn_editor_session_composition(s, state.revision, &composition);
     }
     /* The graph's length is what writing it gives: its names make it no fixed size. */
     size_t graph_length = 0;
@@ -2295,8 +2296,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     for (size_t i = 0; i < sizeof(cp->scoring) / sizeof(*cp->scoring); ++i)
     {
-        encode(header + 4 + (LITRYN_APP_FIELD_COMPOSITION_SCORE_0 + i) * 8, 8,
-               i ? litryn_composition_hyphen_penalty(cp) : cp->scoring[i]);
+        encode(header + 4 + (LITRYN_APP_FIELD_COMPOSITION_SCORE_0 + i) * 8, 8, cp->scoring[i]);
     }
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_SELECTED_LINES * 8, 8, report->selected_lines);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_ADJUSTED_SPACES * 8, 8, report->adjusted_spaces);
@@ -2374,7 +2374,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                       (wired    ? wire_write(transport, &complete, write, user)
                        : pieced ? sections_stream(&complete, write, user)
                                 : write(user, snapshot.html, snapshot.html_length)) &&
-                      (!diagnostic || write(user, report->document.diagnostic, diagnostic)) &&
+                      write(user, report->document.diagnostic, diagnostic) &&
                       write_problems(s, report, problem_count, write, user) &&
                       write(user, composition.language.text, composition.language.length) &&
                       write(user, line_bytes, report->line_usage_count * LITRYN_APP_RECORD_LINE) &&
@@ -2429,22 +2429,12 @@ bool litryn_editor_write_sections_response(
             result = litryn_publishing_get(graph.result, &view);
         }
     }
-    /* The composition state holds its language's tag, however long, until it is written. */
-    litryn_editor_composition_state composition = {0};
-    const bool composed = operation == LITRYN_APP_OP_COMPOSITION_STATE && result == LITRYN_OK;
-    if (composed)
-    {
-        result = litryn_editor_session_composition(
-            session, litryn_editor_session_state(session).revision, &composition);
-    }
     const bool sections = transport && paint && operation == LITRYN_APP_OP_PREPARE_SECTIONS;
     const bool sent =
         write_response(session, operation, document, result, receipt, report, paint, live_bytes,
                        peak_bytes, clipboard, clipboard_length, resource, facts, preflight, proof,
                        query && result == LITRYN_OK ? &graph : NULL, &view,
-                       composed && result == LITRYN_OK ? &composition : NULL,
                        sections ? transport : NULL, sources, write, user);
-    litryn_editor_composition_state_destroy(&composition);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     return sent;
 }

@@ -48,7 +48,7 @@ function documentValue(field: IdentityField, value: string): { written: string }
         return written ? { written: written[1] ?? '' } : say('commands.slug-format');
     }
     if (field === 'paper')
-        return !text || /^[A-Za-z][A-Za-z0-9.-]*$/.test(text)
+        return !text || /^[A-Za-z][A-Za-z0-9.-]{0,62}$/.test(text)
             ? { written: text }
             : say('commands.paper-format');
     return { written: value };
@@ -92,7 +92,8 @@ type Exceptions = { language: string; words: string };
 
 function setExceptions(context: CommandContext, arg: unknown) {
     const { language, words } = arg as Exceptions;
-    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(language)) return refused(say('commands.language-tag'));
+    if (!/^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(language))
+        return refused(say('commands.language-tag'));
     const { session } = context.services;
     return change(
         context,

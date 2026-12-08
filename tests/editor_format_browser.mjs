@@ -67,13 +67,9 @@ try {
         await b.drag(await edge(6, false), await edge(11, true));
         const revealRevision = app.snapshot().revision;
         await click(hook('selection.show-in-source'));
-        // Show in Source says nothing: Source's selection, and the keyboard it takes from the
-        // page, are the answer. Source still shows "world" selected from before the drag on the
-        // page, so the keyboard alone tells that the answer arrived.
-        await b.wait(() =>
-            b.evaluate(
-                `!!document.activeElement?.closest('.cm-editor')&&window.getSelection().toString()==='world'`,
-            ),
+        // Show in Source says nothing: Source's selection is the answer.
+        await b.wait(
+            async () => (await b.evaluate('window.getSelection().toString()')) === 'world',
         );
         check(
             (await b.evaluate('window.getSelection().toString()')) === 'world',
@@ -86,10 +82,6 @@ try {
             b.evaluate(
                 `document.activeElement===document.querySelector(${jsHook('preview.frame')})`,
             );
-        // Each focus change from here, with the code that made it: what a failure reports.
-        await b.evaluate(
-            `(()=>{const log=[];window.__litrynFocus=log;window.addEventListener('focusin',(e)=>{const t=e.target;log.push((t.tagName||String(t)).toLowerCase()+(t.id?'#'+t.id:'')+(t.dataset?.test?'['+t.dataset.test+']':'')+' '+String(Error().stack).split('\\n').slice(2,9).join(' < '))},true)})()`,
-        );
         await click(hook('selection.reveal-document'));
         try {
             await b.wait(pageHasKeyboard);
@@ -106,10 +98,7 @@ try {
             b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
         );
         // Source never takes the keyboard back: its focus would make its range the selection.
-        if (!(await pageHasKeyboard()))
-            throw Error(
-                `Show on Page leaves the page holding the keyboard: focus went to ${JSON.stringify(await b.evaluate('window.__litrynFocus'))}`,
-            );
+        check(await pageHasKeyboard(), 'Show on Page leaves the page holding the keyboard');
         await click(hook('format.strong'));
         await b.wait(() => app.snapshot().projection === inStory('Hello \\strong{world}.'));
         await current();

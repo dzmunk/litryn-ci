@@ -22,7 +22,7 @@ litryn_document_request litryn_preview_policy(const litryn_source *source,
                       .vm_bytes = (size_t)4 * 1024 * 1024,
                       .instructions = 100000,
                       .result_bytes = 100000,
-                      .diagnostic_bytes = 100000, /* A call's message whole, as its result. */
+                      .diagnostic_bytes = 256,
                       .input_count = 100,
                       .native_operations = 10000,
                       .table_entries = 100000,
@@ -251,7 +251,7 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
         {
             break;
         }
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
         for (size_t i = 0; r == LITRYN_OK && i < misses; ++i)
         {
             r = run_miss(allocator, source, id, authored, &commands, values, i);
@@ -280,12 +280,12 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
         litryn_publishing_lua_values_destroy(standing);
         if (r == LITRYN_OK && shown.outcome == LITRYN_PUBLISHING_READY)
         {
-            litryn_publishing_report_destroy(&report);
+            litryn_publishing_destroy(report.result);
             report = shown;
         }
         else
         {
-            litryn_publishing_report_destroy(&shown);
+            litryn_publishing_destroy(shown.result);
         }
     }
     if (r == LITRYN_OK)
@@ -294,7 +294,7 @@ litryn_result litryn_preview_graph_results(litryn_allocator allocator, const lit
     }
     else
     {
-        litryn_publishing_report_destroy(&report);
+        litryn_publishing_destroy(report.result);
     }
     return r;
 }
