@@ -38,7 +38,6 @@ static bool plan_reuse_bounds(void)
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
-    litryn_composition_settle(&policy);
     q.composition = &policy;
     litryn_paragraph_reuse *reuse = NULL;
     /* The bounds this store is created with, so saturation is reached within a fixture. */
@@ -110,7 +109,6 @@ static bool plan_reuse_pipeline(void)
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = policy.protrusion = true;
-    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
@@ -263,7 +261,6 @@ static bool plan_reuse_partner(void)
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = policy.protrusion = true;
-    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     q.composition = &policy;
@@ -343,7 +340,6 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
-    litryn_composition_settle(&policy);
     q.composition = &policy;
     q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
     q.reuse = store;
@@ -485,7 +481,6 @@ static bool plan_reuse_composition(void)
     CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &store) == LITRYN_OK);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = policy.protrusion = true;
-    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     for (size_t t = 0; t < sizeof(texts) / sizeof(*texts); ++t)
@@ -579,7 +574,6 @@ static bool plan_reuse_splice(void)
     CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &other) == LITRYN_OK);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
-    litryn_composition_settle(&policy);
     const size_t count = sizeof(edits) / sizeof(*edits);
     /* Last, a text whose first paragraph differs too, with a store that last followed the
      * fourth's. */

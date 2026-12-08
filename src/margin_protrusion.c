@@ -45,9 +45,6 @@ typedef struct builder
     litryn_line_compose_patch patch;
     litryn_margin_protrusion_result *previous; /* When the patch is from its composition. */
     litryn_margin_protrusion_view was;         /* The previous result's, when there is one. */
-    /* The line being built's number in its paragraph. A patch keeps whole paragraphs, so a
-     * carried line's is its line's there. */
-    size_t line_in_paragraph;
 } builder;
 
 /* Ordinary suppression is one contiguous logical suffix. Validate this invariant
@@ -208,7 +205,6 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
     {
         litryn_margin_protrusion_policy_request q = {
             .paragraph = v->lines[o.line].paragraph,
-            .line_in_paragraph = b->line_in_paragraph,
             .linebreak = v->linebreak,
             .display_utf8 = litryn_line_compose_text(v, c->display_start),
             .display_length = c->display_length,
@@ -398,9 +394,6 @@ static litryn_result build(builder *b)
     litryn_margin_protrusion_result *r = b->result;
     for (size_t li = 0; li < b->composed.line_count; ++li)
     {
-        const litryn_line_compose_line *lines = b->composed.lines;
-        b->line_in_paragraph =
-            li && lines[li - 1].paragraph == lines[li].paragraph ? b->line_in_paragraph + 1 : 0;
         if (b->previous)
         {
             bool carried = false;

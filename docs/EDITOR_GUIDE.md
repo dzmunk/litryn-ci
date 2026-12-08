@@ -102,7 +102,9 @@ Open: **File → New…**, **Create document**.
    stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
-   brings every character back.
+   brings every character back, the caret after them on the page, which keeps the keyboard.
+   Ctrl+Y redoes it, the caret where the deletion left it. In Source, Ctrl+Z selects there
+   instead, and the page's caret moves to the same place.
 3. Double-click `Hvordan` to select the word, Ctrl+click it for the sentence, triple-click it
    for the paragraph; Ctrl+Shift+Right extends word by word, Ctrl+A selects the story's text. On
    a phone, tap to place the caret and hold a finger on a word to select it, then drag a handle.
@@ -117,7 +119,7 @@ Open: **File → New…**, **Create document**.
    never reformatted.
 
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
-[literal spaces](EDITING.md#literal-spaces).
+[Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).
 
 ### Empty, unplaced and unowned sources
 
@@ -819,9 +821,7 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
    `glyph-scaling: (min: 99%, max: 100.4%)`, and the justified lines compose again.
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
-3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+3. **Optical margin alignment** writes `protrusion:`, hanging punctuation past the margin.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -829,9 +829,8 @@ Rules: [Justification](LANGUAGE.md#justification).
 
 Open **Typography preferences**, then **File → Document Settings**.
 
-1. Under **Composition** drag the **Hyphen penalty** slider from **Better spacing** toward
-   **Fewer hyphens**: on release Source changes that one value. Type `100000` in its field, and a
-   hyphen becomes the composer's last choice, never forbidden. Undo.
+1. Under **Composition** set **Hyphen penalty** to `100000`: Source changes that one value, and
+   a hyphen becomes the composer's last choice, never forbidden. Undo.
 2. For a paragraph of its own, use **Properties** for text; for a shared style, **Type → Edit
    Style…**; for a new style, **Type → New Style from Preset…**.
 

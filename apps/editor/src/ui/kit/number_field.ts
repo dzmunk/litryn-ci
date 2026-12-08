@@ -61,9 +61,7 @@ export function numberField(options: NumberOptions): KitNumberField {
             commit();
         }
     });
-    // Configurable: a field built on this one (slider_number.ts) shows a set value too.
     return Object.defineProperty(field, 'value', {
-        configurable: true,
         get: () => committed,
         set: (value: string) => {
             committed = input.value = value;
