@@ -184,17 +184,19 @@ for (const row of selected) {
             check(pages > 1, 'Complete later pages exist');
             // Source navigation asks the native source-reveal query for an exact fresh stop.
             // Expected source positions below are assertions only, never submitted patches.
+            // The page holds the keyboard with its caret: a reveal has landed. A caret alone may be
+            // the one an Undo left there, while the keyboard is still in Source.
+            const pageHoldsKeyboard = () =>
+                b.evaluate(
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return document.activeElement===f&&!!f.contentWindow.litrynPreview.observe().nativeSelection&&f.contentDocument.activeElement?.getAttribute('aria-label')==='Committed native text input';})()`,
+                );
             const reveal = async (paragraph) => {
                 await openSourcePane(b);
                 await click(hook('source.editor'));
                 await caretAtOffset(b, paragraphStart(row.source, paragraph));
                 await click(hook('selection.reveal-document'));
                 await ready();
-                await wait(() =>
-                    b.evaluate(
-                        `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
-                    ),
-                );
+                await wait(pageHoldsKeyboard);
             };
             for (const paragraph of [0, 50]) {
                 await reveal(paragraph);
@@ -216,11 +218,7 @@ for (const row of selected) {
             await caretToStoryEnd(b, row.source);
             await click(hook('selection.reveal-document'));
             await ready();
-            await wait(() =>
-                b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
-                ),
-            );
+            await wait(pageHoldsKeyboard);
             const start = Date.now();
             for (let i = 0; i < 40; i++) {
                 await b.type('x');

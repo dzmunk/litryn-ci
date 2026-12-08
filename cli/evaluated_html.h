@@ -125,6 +125,11 @@ typedef struct litryn_native_html_parts
     bool relocated_range;
     size_t relocation_focus;
     size_t relocation_target, relocation_stop;
+    /* 0 for the stop at the selection's own position; else the rank of the stop taken in its
+     * stead: a restored caret's later place (LITRYN_AUTHORED_EDIT_POST_RESTORED) or the next stop
+     * after a caret before text, the lowest the best. */
+    size_t relocation_rank;
+    bool relocation_reveal; /* A restored caret: the view scrolls to it. */
     litryn_u64 resource_namespace, measure, page_extent;
 } litryn_native_html_parts;
 
