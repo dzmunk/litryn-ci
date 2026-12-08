@@ -152,10 +152,12 @@ static const char *const paragraph_names[] = {"leading",
                                               "hyphenate-capitalized",
                                               "hyphenate-zone",
                                               "keep-together",
-                                              "indent-after"};
-static const char *const composition_names[] = {
-    "composer",       "align",      "hyphenate", "word-spacing", "glyph-scaling",
-    "letter-spacing", "protrusion", "scoring",   "direction",    "protrusion-amounts"};
+                                              "indent-after",
+                                              "balance-lines",
+                                              "hyphenate-across"};
+static const char *const composition_names[] = {"composer",     "align",         "hyphenate",
+                                                "word-spacing", "glyph-scaling", "letter-spacing",
+                                                "protrusion",   "scoring",       "direction"};
 static const char *const counter_names[] = {"numbering", "mark-style", "label-style", "reset-at",
                                             "label-separator"};
 static const char *const box_names[] = {"fill", "stroke", "corner", "inset", "box-width"};

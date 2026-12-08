@@ -28,7 +28,6 @@ import {
     showValue,
 } from '../properties/field_commit';
 import { type LinkMark, linkMark } from '../properties/shared_links';
-import { amountsField } from '../properties/protrusion_amounts';
 import { type StyleFacts, type StyleView, sameStyleView, styleView } from './style_facts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
@@ -77,8 +76,6 @@ function replaceOptions(
 function control(spec: StyleField, commit: (value: string) => void): Field {
     if (spec.kind === 'check')
         return checkField({ label: spec.label, test: 'edit-style.field', onChange: commit });
-    if (spec.kind === 'amounts')
-        return amountsField({ label: spec.label, test: 'edit-style.field', onCommit: commit });
     if (spec.choices)
         return selectField({
             label: spec.label,

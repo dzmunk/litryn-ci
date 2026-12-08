@@ -48,37 +48,6 @@ const compositionPairs = (pairs) => {
     });
     return bytes;
 };
-// A `protrusion-amounts` list's entries (LANGUAGE §6), each its characters and a left and a
-// right Ratio from 0% to 100% to 0.1% ('50%', '50.5%'), one or both: a u64 left and a u64 right in
-// thousandths, 65535 for a side not set, then the characters as a wire name. None refuses.
-const UNSET = 65535n;
-const thousandths = (ratio) => {
-    if (ratio === undefined) return UNSET;
-    const m = typeof ratio === 'string' ? /^(\d{1,3})(?:\.(\d))?%$/.exec(ratio) : null;
-    const t = m ? BigInt(m[1]) * 10n + BigInt(m[2] ?? '0') : -1n;
-    if (t < 0n || t > 1000n) throw Error('Invalid protrusion amount');
-    return t;
-};
-const amountEntries = (entries) => {
-    if (!Array.isArray(entries) || !entries.length) throw Error('Invalid protrusion amounts');
-    return Buffer.concat(
-        entries.map((entry) => {
-            const sides = Buffer.alloc(16);
-            const left = thousandths(entry?.left),
-                right = thousandths(entry?.right);
-            if (
-                (left === UNSET && right === UNSET) ||
-                typeof entry.characters !== 'string' ||
-                !entry.characters ||
-                [...entry.characters].some((c) => c < ' ' || c === '\x7f')
-            )
-                throw Error('Invalid protrusion amounts');
-            sides.writeBigUInt64BE(left);
-            sides.writeBigUInt64BE(right, 8);
-            return Buffer.concat([sides, wireName(entry.characters)]);
-        }),
-    );
-};
 // A name on the wire (EDITOR_APP "Names"): its byte length as a u64, then its UTF-8 bytes zero
 // padded to a multiple of eight, however long.
 export const wireName = (value) => {
@@ -721,21 +690,26 @@ const paragraphChange = (body) => {
         'hyphenate-zone',
         'keep-together',
         'indent-after',
+        'balance-lines',
+        'hyphenate-across',
     ];
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
     // Hyphenation's word rules (LANGUAGE §6): counts, a limit and a Boolean (a
-    // zone is a length, below); markers are written from the Outline. Keeping a
-    // paragraph's lines together and indenting the next paragraph are Booleans.
+    // zone is a length, below), and across a column 0 true, 1 false, 2 spread;
+    // markers are written from the Outline. Keeping a paragraph's lines together,
+    // indenting the next paragraph and balancing lines are Booleans.
     const hyphenation = is(
         'hyphenate-min-word',
         'hyphenate-before',
         'hyphenate-after',
         'hyphenate-limit',
         'hyphenate-capitalized',
+        'hyphenate-across',
         'keep-together',
         'indent-after',
+        'balance-lines',
     );
     // Indents (LANGUAGE §4), the lanes' gutter and a hyphenation zone are
     // lengths; a first-line indent may be negative.
@@ -811,11 +785,14 @@ const paragraphChange = (body) => {
                                         'hyphenate-capitalized',
                                         'keep-together',
                                         'indent-after',
+                                        'balance-lines',
                                     )
                                   ? 1
-                                  : field >= 4
-                                    ? 8
-                                    : 3) ||
+                                  : is('hyphenate-across')
+                                    ? 2
+                                    : field >= 4
+                                      ? 8
+                                      : 3) ||
                 (is('drop-cap') && choice < 1) ||
                 (is('split') && choice < 2) ||
                 (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||
@@ -1688,22 +1665,12 @@ export async function createEditorHost({
                         body.kind === 'story-composition') &&
                     route === 'command'
                 ) {
-                    // A style's `protrusion-amounts` list travels as its entries after the
-                    // field's words, its value word 0.
-                    const listed =
-                        body.kind === 'style-composition' &&
-                        body.field === 'protrusion-amounts' &&
-                        Array.isArray(body.value);
                     const field = compositionField(body.field),
-                        wire =
-                            body.inherit || listed
-                                ? 0
-                                : compositionWireValue(body.field, body.value);
+                        wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
                     if (
                         field < 0 ||
                         typeof body.inherit !== 'boolean' ||
-                        (body.inherit ? body.value !== undefined : wire === null) ||
-                        (listed && body.inherit)
+                        (body.inherit ? body.value !== undefined : wire === null)
                     )
                         throw Error('Invalid style composition intention');
                     const tail = Buffer.alloc(24);
@@ -1725,11 +1692,7 @@ export async function createEditorHost({
                         payload = Buffer.concat([storyId(body.story), tail]);
                     } else {
                         op = OP.style_composition;
-                        payload = Buffer.concat([
-                            styleId(body.style),
-                            tail,
-                            listed ? amountEntries(body.value) : Buffer.alloc(0),
-                        ]);
+                        payload = Buffer.concat([styleId(body.style), tail]);
                     }
                 } else if (body.kind === 'style-property' && route === 'command') {
                     const { tail, text } = propertyChange(body);
@@ -1761,7 +1724,6 @@ export async function createEditorHost({
                         body.counted,
                         body.countedKind,
                         body.bound,
-                        body.amounts,
                     ].filter((v) => v !== undefined);
                     const owned = body.list ?? body.counted ?? body.countedKind;
                     const option =
@@ -1817,8 +1779,8 @@ export async function createEditorHost({
                     body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
                     // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
                     // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
-                    // option bound to a shared value: its name, `:` and the value's, 8 its
-                    // `protrusion-amounts` list's entries) and which option.
+                    // option bound to a shared value: its name, `:` and the value's) and
+                    // which option.
                     const head = Buffer.alloc(24);
                     head.writeBigUInt64BE(BigInt(action));
                     let tail = Buffer.alloc(40),
@@ -1837,9 +1799,6 @@ export async function createEditorHost({
                     } else if (body.bound !== undefined) {
                         text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
                         head.writeBigUInt64BE(7n, 8);
-                    } else if (body.amounts !== undefined) {
-                        text = amountEntries(body.amounts);
-                        head.writeBigUInt64BE(8n, 8);
                     } else if (body.box !== undefined || owned !== undefined) {
                         text = Buffer.from((body.box ?? owned).value, 'utf8');
                         head.writeBigUInt64BE(

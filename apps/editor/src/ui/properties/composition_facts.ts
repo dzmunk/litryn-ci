@@ -19,8 +19,7 @@ export type CompositionField =
     | 'glyph-scaling.max'
     | 'protrusion'
     | 'scoring.line-penalty'
-    | 'scoring.auto-hyphen-penalty'
-    | 'protrusion-amounts';
+    | 'scoring.auto-hyphen-penalty';
 
 export interface CompositionFacts {
     /** The document and revision the values were read at, `document:revision`. */
@@ -58,8 +57,6 @@ export function compositionValues(state: CompositionState): Record<CompositionFi
         protrusion: state.protrusion ? '1' : '0',
         'scoring.line-penalty': String(state.scoring[0] ?? ''),
         'scoring.auto-hyphen-penalty': String(state.scoring[1] ?? ''),
-        // The list as Source writes it, where this file writes it.
-        'protrusion-amounts': state.amountsText ?? '',
     } as Record<CompositionField, string>;
 }
 

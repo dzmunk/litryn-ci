@@ -4,7 +4,6 @@
 // every value again.
 import { say } from '../messages/say';
 import { compositionValue } from './typography_units';
-import { amountsValue } from './protrusion_amounts';
 import type { BoxCorner, BoxEdge, BoxField, PublishingChange, TextStyleField } from '../protocol';
 import { MOST_COLUMNS, parseLength, typedUnit } from './pages';
 import { STYLE_FIELDS, type StyleField } from './style_fields';
@@ -101,6 +100,11 @@ function paragraphValue(change: ParagraphChange, field: StyleField, text: string
         const span = text === 'all' ? 0 : count(text, 2, MOST_COLUMNS);
         if (span === null) return say('edits.span');
         change.count = span;
+    } else if (name === 'hyphenate-across') {
+        // 0 true, 1 false, 2 spread (LANGUAGE §6).
+        const across = ['true', 'false', 'spread'].indexOf(text);
+        if (across < 0) return say('edits.listed-value');
+        change.count = across;
     } else if (field.kind === 'choice' || field.kind === 'check') {
         if (!BOOLEAN.includes(text)) return say('edits.listed-value');
         change.count = text === 'true' ? 1 : 0;
@@ -140,18 +144,6 @@ function paragraphChange(style: string, field: StyleField, text: string): Change
 
 function compositionChange(style: string, name: string, text: string): Change {
     const field = name as Extract<PublishingChange, { kind: 'style-composition' }>['field'];
-    if (name === 'protrusion-amounts') {
-        // The list's entries, spelled natively; none writes `[]`.
-        const entries = amountsValue(text);
-        if (typeof entries === 'string') return entries;
-        return {
-            kind: 'style-composition',
-            style,
-            field,
-            inherit: false,
-            value: entries.length ? entries : 0,
-        };
-    }
     if (name === 'composer') {
         if (text !== '0' && text !== '1') return say('edits.listed-value');
         return { kind: 'style-composition', style, field, inherit: false, value: Number(text) };

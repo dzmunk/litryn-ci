@@ -2379,6 +2379,7 @@ static void paragraph_field(litryn_publishing_paragraph *into,
         case LITRYN_PUBLISHING_HYPHENATE_LIMIT:
         case LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED:
         case LITRYN_PUBLISHING_HYPHENATE_ZONE:
+        case LITRYN_PUBLISHING_HYPHENATE_ACROSS:
             litryn_publishing_paragraph_hyphenation(into, from, 1u << field);
             break;
         case LITRYN_PUBLISHING_KEEP_TOGETHER:
@@ -2386,6 +2387,9 @@ static void paragraph_field(litryn_publishing_paragraph *into,
             break;
         case LITRYN_PUBLISHING_INDENT_AFTER:
             into->indent_after = from->indent_after;
+            break;
+        case LITRYN_PUBLISHING_BALANCE_LINES:
+            into->balance_lines = from->balance_lines;
             break;
         default:
             break;
@@ -2572,21 +2576,13 @@ static litryn_result scope_composition(builder *b, const char *style, litryn_aut
         &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
     if (parent->paragraph_scope && parent->paragraph_composition.present)
     {
-        TRY(litryn_composition_resolve_over(
+        return litryn_composition_resolve_over(
             b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out));
+            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out);
     }
-    else
-    {
-        TRY(litryn_composition_resolve_scope(
-            b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-            b->budget, b->request->publishing, b->request->story, style, local, out));
-    }
-    /* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
-    return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
-               ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
-                                                   &b->result->store->protrusion)
-               : LITRYN_OK;
+    return litryn_composition_resolve_scope(
+        b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
+        b->budget, b->request->publishing, b->request->story, style, local, out);
 }
 
 /* The paragraph, box and composition properties written on the element, over everything its
@@ -3049,8 +3045,9 @@ static litryn_result indent_after_of(builder *b, litryn_authored_handle node, co
 }
 
 /* A heading's styles (LANGUAGE §6): its `for: \\heading` styles, most specific first; the
- * native heading look (bold, a size factor, keep-with-next, no first indent) fills, per property,
- * only what they leave unset, as a built-in style below every declared one. */
+ * native heading look (bold, a size factor, keep-with-next, no first indent, balanced lines)
+ * fills, per property, only what they leave unset, as a built-in style below every declared one.
+ */
 static litryn_result heading_styles(builder *b, litryn_authored_handle node, shape *out)
 {
     litryn_publishing_paragraph declared = {0};
@@ -3068,6 +3065,12 @@ static litryn_result heading_styles(builder *b, litryn_authored_handle node, sha
         declared.first_indent =
             (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
         declared.specified |= first;
+    }
+    const unsigned balance = 1u << LITRYN_PUBLISHING_BALANCE_LINES;
+    if (!(declared.specified & balance))
+    {
+        declared.balance_lines = true;
+        declared.specified |= balance;
     }
     out->paragraph_defaults = declared;
     out->heading_default = true;
@@ -3887,6 +3890,69 @@ static litryn_result collect_nobreak(builder *b, litryn_authored_handle node, sh
     out->style = true;
     out->nobreak = true;
     return LITRYN_OK;
+}
+
+/* \\break(kind) (LANGUAGE "\\break"): bodiless, its one subject the place the next paragraph
+ * starts, written alone or as `kind:`; page when left out. */
+static litryn_result collect_break(builder *b, litryn_authored_handle node, shape *out)
+{
+    static const char *const kinds[] = {"column", "frame", "page", "left", "right"};
+    const litryn_authored_node_info info = out->info;
+    litryn_authored_handle subject = litryn_authored_handle_null();
+    for (size_t i = 0; i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(b->request->authored, node, i, &entry));
+        if (litryn_publishing_omits(b->request->publishing, entry.target))
+        {
+            continue; /* Left out by the graph: as if not written. */
+        }
+        litryn_authored_node_info a;
+        TRY(litryn_authored_result_node(b->request->authored, entry.target, &a));
+        bool named = false;
+        if (entry.kind == LITRYN_AUTHORED_ENTRY_ARGUMENT && a.kind == LITRYN_AUTHORED_BINDING &&
+            a.entry_count == 1 && !own_issue(a))
+        {
+            char key[8] = {0};
+            bool fits = false;
+            TRY(name(b, entry.target, key, sizeof(key), &fits));
+            named = fits && !strcmp(key, "kind");
+        }
+        if (entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
+            (a.kind != LITRYN_AUTHORED_POSITIONAL_ARGUMENT && !named) ||
+            litryn_authored_handle_is_valid(subject) || a.entry_count != 1 || own_issue(a))
+        {
+            /* A body, another option or a second kind: it takes its one kind alone. */
+            return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, entry.target,
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        }
+        litryn_authored_entry value;
+        TRY(litryn_authored_result_entry(b->request->authored, entry.target, 0, &value));
+        subject = value.target;
+    }
+    if (!litryn_authored_handle_is_valid(subject))
+    {
+        out->break_kind = 3; /* `\\break` alone: a page break. */
+        out->leaf = true;
+        return LITRYN_OK;
+    }
+    const char *kind = "";
+    TRY(value_symbol(b, subject, &kind));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(*kinds); ++k)
+    {
+        if (!strcmp(kind, kinds[k]))
+        {
+            out->break_kind = (unsigned char)(k + 1);
+            out->leaf = true;
+            return LITRYN_OK;
+        }
+    }
+    return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, subject,
+                  LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
 }
 
 /* \\quote{…} (LANGUAGE §4): a block quotation, a paragraph scope whose paragraphs take its
@@ -9249,6 +9315,15 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
             }
             return collect_contents(b, node, out);
         }
+        if (construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+        {
+            if (!construct.complete || info.child_count != 0 || info.reference_count != 0 ||
+                own_issue(info))
+            {
+                return structure_error(b, node);
+            }
+            return collect_break(b, node, out);
+        }
         if (construct.core_form == LITRYN_AUTHORED_CORE_TABLE ||
             construct.core_form == LITRYN_AUTHORED_CORE_ROW ||
             construct.core_form == LITRYN_AUTHORED_CORE_CELL)
@@ -10942,7 +11017,9 @@ static void plain_paragraph(litryn_publishing_paragraph *out)
     PLAIN_GAP(p, out, break_before, keep_with_next);
     PLAIN_GAP(p, out, keep_with_next, keep_together);
     PLAIN_GAP(p, out, keep_together, indent_after);
-    PLAIN_GAP(p, out, indent_after, orphans);
+    PLAIN_GAP(p, out, indent_after, balance_lines);
+    PLAIN_GAP(p, out, balance_lines, hyphenate_across);
+    PLAIN_GAP(p, out, hyphenate_across, orphans);
     PLAIN_GAP(p, out, orphans, widows);
     PLAIN_GAP(p, out, widows, start_indent);
     plain_length(&out->start_indent);
@@ -12058,10 +12135,6 @@ static litryn_result store_create(litryn_allocator allocator, bool distinct,
     {
         made = litryn_stop_table_init(&store->stop_lists, allocator);
     }
-    if (made == LITRYN_OK)
-    {
-        made = litryn_protrusion_tables_init(&store->protrusion, allocator);
-    }
     if (made == LITRYN_OK && graph)
     {
         made = litryn_tab_table_copy(&store->tab_lists, litryn_publishing_tab_lists(graph));
@@ -12101,8 +12174,7 @@ size_t litryn_typography_store_bytes(const litryn_typography_store *s)
     return s ? sizeof(*s) + s->contexts.capacity * s->contexts.element_size + s->text.capacity +
                    pool_bytes(&s->properties) + pool_bytes(&s->paragraphs) +
                    pool_bytes(&s->values) + litryn_held_names_bytes(&s->names) +
-                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists) +
-                   litryn_protrusion_tables_bytes(&s->protrusion)
+                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists)
              : 0;
 }
 
@@ -12172,7 +12244,6 @@ void litryn_typography_store_drop(const litryn_typography_store *store)
     litryn_held_names_destroy(&s->names);
     litryn_tab_table_destroy(&s->tab_lists);
     litryn_stop_table_destroy(&s->stop_lists);
-    litryn_protrusion_tables_destroy(&s->protrusion);
     litryn_deallocate(s->allocator, s, sizeof(*s), _Alignof(litryn_typography_store));
 }
 
@@ -12186,12 +12257,6 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *result)
 {
     return result && result->store ? &result->store->tab_lists : NULL;
-}
-
-const litryn_protrusion_tables *
-litryn_typography_protrusion_tables(const litryn_typography_result *result)
-{
-    return result && result->store ? &result->store->protrusion : NULL;
 }
 
 const litryn_stop_table *litryn_typography_stop_lists(const litryn_typography_result *result)

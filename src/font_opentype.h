@@ -91,12 +91,6 @@ litryn_result litryn_font_opentype_metrics(void *,
  * descent, as litryn_font_opentype_metrics reads them: what sizes a drop cap. */
 litryn_result litryn_font_opentype_face_metrics(void *, litryn_typesetting_face,
                                                 litryn_typesetting_face_metrics *);
-/* litryn_typesetting_face_margins_fn: the face's `lfbd` and `rtbd` (TEXT_COMPOSITION "Optical
- * margin alignment"), read once per face and instance, the first time asked, and held by the
- * provider, in its allocator, until it is destroyed. */
-litryn_result litryn_font_opentype_face_margins(void *, litryn_typesetting_face,
-                                                const litryn_typesetting_margin_glyph **out,
-                                                size_t *count);
 /* A face's text lines in design units, as the text writers draw a text line's from it (OpenType
  * post and OS/2, HarfBuzz's fallbacks where a value is missing): out[0] its underline's top
  * above the baseline (post underlinePosition, negative below), out[1] its thickness, out[2] its

@@ -399,8 +399,11 @@ static bool frame_thread(void)
                 selected_plan.line_count = 7;
                 selected_plan.positions = positions;
             }
-            /* Correct geometry alone is insufficient: reject a too-short
-             * finite segment using physical placement, not optimizer metadata. */
+            /* Correct geometry alone is insufficient: the keeps are checked by physical
+             * placement, not optimizer metadata. Columns of two lines cannot keep three before or
+             * after a split, so those rules stand aside (LANGUAGE §6) and the plan is placed; a
+             * keep past eight lines, a plan without its keeps or floors, or with a floor it was
+             * not placed from, is refused. */
             for (unsigned invalid = 0; invalid < 8; ++invalid)
             {
                 if (invalid == 0)
@@ -421,10 +424,22 @@ static bool frame_thread(void)
                     floor = 4;
                 const size_t live = memory.live_count;
                 selected_flow = r;
-                CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q,
-                                                   &selected_flow) ==
-                          LITRYN_ERROR_INVALID_ARGUMENT &&
-                      selected_flow == r && memory.live_count == live && !memory.metadata_error);
+                if (invalid < 2)
+                {
+                    CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q,
+                                                       &selected_flow) == LITRYN_OK &&
+                          selected_flow != r);
+                    litryn_publishing_flow_destroy(selected_flow);
+                    CHECK(memory.live_count == live && !memory.metadata_error);
+                }
+                else
+                {
+                    CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q,
+                                                       &selected_flow) ==
+                              LITRYN_ERROR_INVALID_ARGUMENT &&
+                          selected_flow == r && memory.live_count == live &&
+                          !memory.metadata_error);
+                }
                 keep = (litryn_publishing_flow_keep){.minimum_before = 2, .minimum_after = 2};
                 selected_plan.keeps = &keep;
                 selected_plan.keep_count = 1;

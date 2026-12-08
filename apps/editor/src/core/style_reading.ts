@@ -3,7 +3,6 @@
 // option it and its bases write as written, taken from the source at the revision the publishing
 // graph was read under, with the value each one written as an expression gives. One reading per
 // style and revision, written only while both are current.
-import { withAmounts } from './amounts_reading';
 import { COMPOSITION_FIELDS, type CompositionState, type PublishingState } from '../protocol';
 import type { Given, ModelKey, ModelState, StyleReading } from '../state/slices';
 import { say, shown } from '../messages/say';
@@ -155,10 +154,7 @@ async function readStyle(
     const { style, document, revision, source } = key;
     try {
         const result = await deps.session.queryStyle(document, revision, style);
-        const state =
-            result.status || !result.composition
-                ? null
-                : withAmounts(result.composition, { revision, source }, revision);
+        const state = result.status || !result.composition ? null : result.composition;
         const faces = at ? `${document}\n${JSON.stringify(at.graph.fonts)}` : '';
         const chain = at ? chainValues(at.graph, style, source) : { written: {}, starts: {} };
         return {

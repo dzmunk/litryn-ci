@@ -38,6 +38,7 @@
     X("newline", INLINE, SOURCE, NONE) \
     X("space", INLINE, SOURCE, NONE) \
     X("blankline", BLOCK, SOURCE, BLANKLINE) \
+    X("break", BLOCK, SOURCE, BREAK) \
     X("command", CONTEXTUAL, SOURCE, NONE) \
     X("use", CONTEXTUAL, SOURCE, NONE) \
     X("include", CONTEXTUAL, SOURCE, NONE) \
@@ -104,6 +105,7 @@
     X("newline", "") \
     X("tab", "") \
     X("blankline", "") \
+    X("break", "kind") \
     X("nobreak", "") \
     X("footnote", "id") \
     X("endnote", "id") \

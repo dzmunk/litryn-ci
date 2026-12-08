@@ -354,27 +354,6 @@ typedef litryn_result (*litryn_typesetting_face_metrics_fn)(void *user,
                                                             litryn_typesetting_face face,
                                                             litryn_typesetting_face_metrics *out);
 
-/* A glyph the face's own optical margin data lists (OpenType `lfbd` and `rtbd`, TEXT_COMPOSITION
- * "Optical margin alignment"): how far it hangs past a line's left and right edges, in its
- * design units, never negative (a glyph the font sets inward hangs nothing). `listed` holds
- * LITRYN_TYPESETTING_MARGIN_LEFT for a glyph `lfbd` lists and _RIGHT for one `rtbd` lists: an
- * edge the font does not list is not zero, and takes optical margin alignment's other amounts. */
-#define LITRYN_TYPESETTING_MARGIN_LEFT 1u
-#define LITRYN_TYPESETTING_MARGIN_RIGHT 2u
-
-typedef struct litryn_typesetting_margin_glyph
-{
-    litryn_u32 glyph;
-    litryn_u32 left, right;
-    litryn_u32 listed;
-} litryn_typesetting_margin_glyph;
-
-/* A face's margin glyphs in ascending glyph order, borrowed while the caller's fonts live; none
- * (count zero) for a face without `lfbd` and `rtbd`. Facts of the caller's immutable fonts. */
-typedef litryn_result (*litryn_typesetting_face_margins_fn)(
-    void *user, litryn_typesetting_face face, const litryn_typesetting_margin_glyph **out,
-    size_t *count);
-
 /* A paragraph's strut, nonnegative absolute lengths above and below its baselines. */
 typedef struct litryn_typesetting_strut
 {
