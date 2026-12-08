@@ -281,6 +281,23 @@ static litryn_u32 hyphenate_limit(const composition_context *c, size_t pi)
     return paragraph_hyphen_limit(c->items.paragraphs[pi].paragraph_defaults);
 }
 
+/* A paragraph's `balance-lines` and `hyphenate-across` (LANGUAGE §6) as its search reads them:
+ * balance where it is ragged; across where it hyphenates automatically. */
+static void balance_across(const composition_context *c, size_t pi, litryn_paragraph_scoring *s)
+{
+    if (pi >= c->items.paragraph_count)
+    {
+        return;
+    }
+    const litryn_publishing_paragraph *d = c->items.paragraphs[pi].paragraph_defaults;
+    const litryn_composition_spec *policy = paragraph_policy(c, pi);
+    s->balance = (d->specified & (1u << LITRYN_PUBLISHING_BALANCE_LINES)) && d->balance_lines &&
+                 !policy->justify;
+    s->across = (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS)) && policy->hyphenation
+                    ? d->hyphenate_across
+                    : 0;
+}
+
 /* A paragraph's `hyphenate-zone` (LANGUAGE §6) in layout units where it hyphenates
  * automatically, an `em` of its own font size; zero for none. */
 static litryn_result hyphenate_zone(const composition_context *c, size_t pi,
@@ -1280,7 +1297,8 @@ static litryn_result frame_vertical(void *user, const litryn_line_compose_view *
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = (litryn_paragraph_vertical){.above = measured.line.above_baseline,
-                                       .below = measured.line.below_baseline};
+                                       .below = measured.line.below_baseline,
+                                       .ascent = measured.line.content_ascent};
     const litryn_text_layout_frames *frames = f->request->frames;
     if (frames->indent_count && frames->hanging_ends[v->lines[line].paragraph])
     {
@@ -1369,10 +1387,14 @@ static litryn_result frame_vertical_intrinsic(void *user,
     {
         return s;
     }
+    /* A face standing in for its text's first family sets no line's content height, as line
+     * geometry measures it. */
+    const bool stands_in = (fragment->face.value & LITRYN_TYPESETTING_FACE_STANDS_IN) != 0;
     *out = (litryn_paragraph_vertical_certificate){
         .certified = true,
         .vertical = {.above = ascent > strut.above_baseline ? ascent : strut.above_baseline,
-                     .below = descent > strut.below_baseline ? descent : strut.below_baseline}};
+                     .below = descent > strut.below_baseline ? descent : strut.below_baseline,
+                     .ascent = stands_in ? 0 : ascent}};
     return LITRYN_OK;
 }
 
@@ -2315,8 +2337,18 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
         FRAME_TRY(frame_allocate(f, f->paragraphs, f->flow.identity_words * sizeof(litryn_u64),
                                  _Alignof(litryn_u64), (void **)&f->flow.paragraph_identity));
     }
-    /* Spans make their bands from each frame's first column and page (span_columns). */
-    if (input->break_count || spanning)
+    /* Spans make their bands from each frame's first column and page (span_columns), and
+     * `hyphenate-across: spread` finds a page turn by them (litryn_paragraph_scoring.across). */
+    bool turns = false;
+    litryn_text_itemization_view items;
+    FRAME_TRY(litryn_text_itemization_get(q->items, &items));
+    for (size_t i = 0; i < items.paragraph_count && !turns; ++i)
+    {
+        const litryn_publishing_paragraph *d = items.paragraphs[i].paragraph_defaults;
+        turns = d && (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS)) &&
+                d->hyphenate_across == 2;
+    }
+    if (input->break_count || spanning || turns)
     {
         FRAME_TRY(frame_allocate(f, f->flow.region_count, sizeof(unsigned char),
                                  _Alignof(unsigned char), (void **)&f->flow.region_starts));
@@ -2740,6 +2772,11 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
         f->flow.first_lengths = f->first_lengths;
         f->flow.first_metrics = f->first_metrics;
         f->flow.first_count = f->paragraphs;
+    }
+    if (input->first_floors && f->flow.region_count)
+    {
+        f->flow.first_floors = input->first_floors;
+        f->flow.floor_count = f->paragraphs;
     }
     if (f->flow.region_count)
     {
@@ -4490,17 +4527,20 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
         }
 #endif
     }
-    /* A hyphenate limit and zone (LANGUAGE §6) are a paragraph's own search settings. */
+    /* A hyphenate limit and zone (LANGUAGE §6) are a paragraph's own search settings, and so are
+     * balanced lines and a hyphen kept from a column's end. */
     for (size_t i = 0; i < items.paragraph_count && !scoped; ++i)
     {
         const litryn_publishing_paragraph *d = items.paragraphs[i].paragraph_defaults;
-        scoped = d &&
-                 (paragraph_hyphen_limit(d) ||
-                  ((d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE)) &&
-                   (d->hyphenate_zone.absolute.numerator || d->hyphenate_zone.em.numerator))) &&
-                 (items.paragraphs[i].paragraph_composition.present
-                      ? items.paragraphs[i].paragraph_composition.hyphenation
-                      : policy.hyphenation);
+        scoped =
+            d && ((d->specified & ((1u << LITRYN_PUBLISHING_BALANCE_LINES) |
+                                   (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))) ||
+                  ((paragraph_hyphen_limit(d) ||
+                    ((d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE)) &&
+                     (d->hyphenate_zone.absolute.numerator || d->hyphenate_zone.em.numerator))) &&
+                   (items.paragraphs[i].paragraph_composition.present
+                        ? items.paragraphs[i].paragraph_composition.hyphenation
+                        : policy.hyphenation)));
     }
 #ifndef LITRYN_TEXT_OPTIMIZER
     if (scoped || desired)
@@ -5033,6 +5073,7 @@ shaping:
             {
                 frames.scoring[i].hyphenate_limit = hyphenate_limit(&context, i);
                 RUN(hyphenate_zone(&context, i, &frames.scoring[i].hyphenate_zone));
+                balance_across(&context, i, &frames.scoring[i]);
             }
             oq.paragraph_scoring = frames.scoring;
             oq.paragraph_start_aligned = frames.start_aligned;
@@ -5648,7 +5689,8 @@ shaping:
             .note_starts = frames.note_starts,
             .note_count = frames.note_mark_lines ? frames.flow.note_count : 0,
             .note_paragraph = frames.note_paragraph,
-            .first_metrics = frames.first_metrics};
+            .first_metrics = frames.first_metrics,
+            .first_floors = frames.flow.first_floors};
         const litryn_publishing_flow_request flow_request = {.publishing = q->frames->publishing,
                                                              .story = q->frames->story,
                                                              .layout = blocks.result,

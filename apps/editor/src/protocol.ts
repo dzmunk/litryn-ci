@@ -242,7 +242,9 @@ type ParagraphFieldChange = {
         | 'hyphenate-capitalized'
         | 'hyphenate-zone'
         | 'keep-together'
-        | 'indent-after';
+        | 'indent-after'
+        | 'balance-lines'
+        | 'hyphenate-across';
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;

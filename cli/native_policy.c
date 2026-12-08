@@ -118,13 +118,15 @@ litryn_result litryn_native_strut(void *u, const litryn_line_geometry_strut_requ
 {
     (void)u;
     (void)q;
-    litryn_layout_unit above;
-    litryn_layout_unit below;
-    if (!point_measure("10", &above) || !point_measure("3", &below))
+    /* The default leading, 1.2em of the default 12pt (LANGUAGE §6): 72pt / 5, ten thirteenths of
+     * it above the baseline. */
+    litryn_layout_unit inch, leading, above;
+    if (!point_measure("72", &inch) || litryn_layout_scale_ratio(inch, 1, 5, &leading) ||
+        litryn_layout_scale_ratio(leading, 10, 13, &above))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    *out = (litryn_line_geometry_strut){above, below};
+    *out = (litryn_line_geometry_strut){above, leading - above};
     return LITRYN_OK;
 }
 
