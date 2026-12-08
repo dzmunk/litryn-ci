@@ -4406,12 +4406,17 @@ static litryn_result break_indent(const litryn_authored_text_edit_request *r, si
     return LITRYN_OK;
 }
 
-/* Whether a heading at [start, end) stands as a paragraph of its own: a blank line, its body's
- * brace or the source's edge on each side, past spaces. */
-static litryn_result break_alone(const litryn_authored_text_edit_request *r, size_t start,
-                                 size_t end, bool *ok, litryn_authored_edit_measurement *work)
+/* The line endings a paragraph written beside a heading at [start, end) needs on each side to
+ * stand apart from text there: none past a blank line, its body's brace or the source's edge
+ * (only spaces between), one past a single line ending, two on the same line. A heading ends the
+ * paragraph before it and starts the one after it wherever it is written (LANGUAGE "Blocks inside
+ * a paragraph"), but a paragraph Enter writes beside it is ordinary text, which would otherwise
+ * run on into that text. */
+static litryn_result heading_separation(const litryn_authored_text_edit_request *r, size_t start,
+                                        size_t end, size_t *before, size_t *after,
+                                        litryn_authored_edit_measurement *work)
 {
-    *ok = false;
+    *before = *after = 0;
     size_t lf = 0, cr = 0, at = end;
     unsigned char byte = 0;
     litryn_result status = LITRYN_OK;
@@ -4425,11 +4430,12 @@ static litryn_result break_alone(const litryn_authored_text_edit_request *r, siz
         lf += byte == '\n';
         cr += byte == '\r';
     }
-    if (status != LITRYN_OK ||
-        !(at == r->expected_length || byte == '}' || lf >= 2 || (!lf && cr >= 2)))
+    size_t lines = lf ? lf : cr;
+    if (status != LITRYN_OK)
     {
         return status;
     }
+    *after = at == r->expected_length || byte == '}' || lines >= 2 ? 0 : 2 - lines;
     lf = cr = 0;
     for (at = start; at > 0; --at)
     {
@@ -4441,7 +4447,8 @@ static litryn_result break_alone(const litryn_authored_text_edit_request *r, siz
         lf += byte == '\n';
         cr += byte == '\r';
     }
-    *ok = status == LITRYN_OK && (at == 0 || byte == '{' || lf >= 2 || (!lf && cr >= 2));
+    lines = lf ? lf : cr;
+    *before = at == 0 || byte == '{' || lines >= 2 ? 0 : 2 - lines;
     return status;
 }
 
@@ -4926,17 +4933,14 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
                                        out_disposition, out_capability, out_measurement);
     }
     const size_t box_end = box->whole.start + box->whole.length;
+    /* The line endings a paragraph written before or after the heading needs. */
+    size_t lead_lines = 0, trail_lines = 0;
     if (heading)
     {
-        bool alone = false;
-        status = break_alone(r, box->whole.start, box_end, &alone, &work);
-        if (status != LITRYN_OK || !alone)
+        status = heading_separation(r, box->whole.start, box_end, &lead_lines, &trail_lines, &work);
+        if (status != LITRYN_OK)
         {
-            return status != LITRYN_OK
-                       ? status
-                       : litryn_edit_unsupported(
-                             LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY, work, out_plan,
-                             out_disposition, out_capability, out_measurement);
+            return status;
         }
     }
     /* The bytes a step copies: the container's line indent, its header (an item's), the list's
@@ -5015,7 +5019,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         }
     }
     /* One payload, the edits pointing into it. */
-    size_t capacity = 4 * separator_length + 2 * BREAK_HEADER + 2 * blank_length + 16 +
+    size_t capacity = 6 * separator_length + 2 * BREAK_HEADER + 2 * blank_length + 16 +
                       (line_from - indent_start) * 2;
     for (size_t w = 0; w < count; ++w)
     {
@@ -5127,6 +5131,10 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         /* At the start: an empty paragraph (an empty item) before it; the caret stays in it. */
         if (heading)
         {
+            for (size_t i = 0; i < lead_lines; ++i)
+            {
+                BREAK_PUT(separator, separator_length);
+            }
             BREAK_PUT(blank, blank_length);
             BREAK_SEPARATOR();
         }
@@ -5155,6 +5163,10 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
             BREAK_SEPARATOR();
             post = box_end - (to - from) + used;
             BREAK_PUT(blank, blank_length);
+            for (size_t i = 0; i < trail_lines; ++i)
+            {
+                BREAK_PUT(separator, separator_length);
+            }
         }
         else
         {
@@ -5267,9 +5279,15 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         edits[edit_count++] = (litryn_authored_plan_edit){lead, spaces - lead, payload, used};
         if (heading)
         {
-            /* The heading's own closing was written at the cut. */
-            edits[edit_count++] = (litryn_authored_plan_edit){box->interior_end,
-                                                              box_end - box->interior_end, NULL, 0};
+            /* The heading's own closing was written at the cut; the rest ends there, apart from
+             * the text after the heading. */
+            const size_t rest = used;
+            for (size_t i = 0; i < trail_lines; ++i)
+            {
+                BREAK_PUT(separator, separator_length);
+            }
+            edits[edit_count++] = (litryn_authored_plan_edit){
+                box->interior_end, box_end - box->interior_end, payload + rest, used - rest};
         }
     }
 #undef BREAK_PUT
@@ -5818,11 +5836,6 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
             }
             status = join_sibling(r, scope, flow, SIZE_MAX, end, LITRYN_AUTHORED_CORE_HEADING,
                                   &heading, &found, &work);
-        }
-        if (status == LITRYN_OK && found)
-        {
-            status = break_alone(r, heading.whole.start, heading.whole.start + heading.whole.length,
-                                 &found, &work);
         }
         if (status != LITRYN_OK || !found)
         {
