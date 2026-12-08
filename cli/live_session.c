@@ -2011,6 +2011,47 @@ static litryn_result staged_files_parse(litryn_live_session *s, const staged_fil
     return s->limited ? LITRYN_ERROR_LIMIT : r;
 }
 
+static bool is_blank(unsigned char byte)
+{
+    return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+}
+
+void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, size_t start,
+                                size_t end)
+{
+    /* The whitespace on either side of it, which a paragraph break leaves unshown: at most a
+     * window's, as a caret needs no more. */
+    size_t space[2] = {0, 0};
+    unsigned char window[64];
+    const size_t length = litryn_source_length(s->source);
+    const size_t before = start < sizeof(window) ? start : sizeof(window);
+    const size_t after = length - end < sizeof(window) ? length - end : sizeof(window);
+    if (litryn_source_copy(s->source, revision, start - before, before, window) == LITRYN_OK)
+    {
+        while (space[0] < before && is_blank(window[before - 1 - space[0]]))
+        {
+            ++space[0];
+        }
+    }
+    if (litryn_source_copy(s->source, revision, end, after, window) == LITRYN_OK)
+    {
+        while (space[1] < after && is_blank(window[space[1]]))
+        {
+            ++space[1];
+        }
+    }
+    s->post =
+        (litryn_authored_edit_post_selection){.source_id = {11103},
+                                              .revision = revision,
+                                              .start = start,
+                                              .length = end - start,
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = LITRYN_AUTHORED_EDIT_POST_RESTORED,
+                                              .space_before = space[0],
+                                              .space_after = space[1]};
+}
+
 litryn_result litryn_live_apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
                                 litryn_live_update *out)

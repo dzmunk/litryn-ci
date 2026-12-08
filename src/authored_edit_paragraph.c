@@ -631,6 +631,102 @@ static litryn_result inner_block_edge(const litryn_syntax_tree *syntax, const li
     return LITRYN_OK;
 }
 
+/* Whether only whitespace stands in `text` between `from` and `to`. */
+static bool spaces_only(const litryn_edit_text_context *text, size_t from, size_t to)
+{
+    if (from < text->start || to > text->end || from > to)
+    {
+        return false;
+    }
+    for (size_t at = from; at < to; ++at)
+    {
+        const unsigned char byte = text->bytes[at - text->start];
+        if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether the paragraph's child `index` is a \\block or \\quote. */
+static litryn_result block_child(const litryn_authored_result *result,
+                                 const litryn_edit_paragraph_context *paragraph, size_t index,
+                                 bool *out, litryn_authored_edit_measurement *work)
+{
+    litryn_authored_handle child;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_child(result, paragraph->handle, index, &child);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(result, child, &info);
+    }
+    work->authored_records_inspected += 2;
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return status;
+    }
+    litryn_authored_construct_info construct;
+    status = litryn_authored_result_construct(result, child, &construct);
+    ++work->authored_records_inspected;
+    *out = status == LITRYN_OK && construct.complete &&
+           construct.core_form == LITRYN_AUTHORED_CORE_BLOCK;
+    return status;
+}
+
+static litryn_result caret_retained(litryn_authored_text_edit_plan *plan, size_t caret,
+                                    litryn_authored_edit_affinity affinity);
+
+/* An empty paragraph at the caret, before the block that follows its text (the marker, the caret
+ * on it) or after the one before it (the caret staying at the text's start). */
+static litryn_result blank_beside_block(litryn_allocator allocator, const break_request *request,
+                                        bool before, litryn_authored_edit_measurement measurement,
+                                        litryn_authored_text_edit_plan **out_plan,
+                                        litryn_authored_edit_disposition *out_disposition,
+                                        litryn_authored_edit_capability *out_capability,
+                                        litryn_authored_edit_measurement *out_measurement)
+{
+    static const unsigned char marker[] = "\\blankline{}";
+    const unsigned char *ending;
+    size_t ending_length;
+    litryn_edit_single_line_ending_bytes(request->line_ending, &ending, &ending_length);
+    unsigned char bytes[sizeof(marker) + 12];
+    size_t n = 0;
+    for (size_t i = 0; i < (before ? 2u : 1u); ++i, n += ending_length)
+    {
+        memcpy(bytes + n, ending, ending_length);
+    }
+    const size_t caret = n;
+    memcpy(bytes + n, marker, sizeof(marker) - 1);
+    n += sizeof(marker) - 1;
+    for (size_t i = 0; i < (before ? 1u : 2u); ++i, n += ending_length)
+    {
+        memcpy(bytes + n, ending, ending_length);
+    }
+    const size_t at = request->caret.start;
+    litryn_result status = litryn_authored_plan_single(
+        allocator,
+        (litryn_authored_plan_basis){.source = request->source,
+                                     .source_id = request->source_id,
+                                     .expected_revision = request->expected_revision,
+                                     .expected_length = request->expected_length},
+        at, at, bytes, n, caret, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, measurement, out_plan,
+        out_disposition, out_capability, out_measurement);
+    if (status != LITRYN_OK || !*out_plan)
+    {
+        return status;
+    }
+    if (before)
+    {
+        litryn_authored_edit_post_selection *post =
+            &litryn_authored_plan_draft_get(*out_plan)->post_selection;
+        post->kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+        post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+        return LITRYN_OK;
+    }
+    return caret_retained(*out_plan, at, LITRYN_AUTHORED_EDIT_BEFORE_NEXT);
+}
+
 /* Enter at a caret inside a paragraph (not at its displayed edges, which the structure planner
  * places itself), in its direct Text or in a fixed scope's. */
 static litryn_result paragraph_break_plan(litryn_allocator allocator, const break_request *request,
@@ -770,6 +866,35 @@ static litryn_result paragraph_break_plan(litryn_allocator allocator, const brea
         /* A paragraph's edge: its own Enter (litryn_authored_content_structure_plan_create). */
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         goto done;
+    }
+    {
+        /* Text a \\block or \\quote follows (or precedes) in its source paragraph, no blank line
+         * between, ends (or starts) a paragraph of its own: Enter at that end (or start) writes
+         * an empty paragraph there, as at any paragraph's edge, since a blank line alone would
+         * change nothing shown (EDITING "Enter"). */
+        bool block_after = false, block_before = false;
+        if (spaces_only(&text, request->caret.start, text.end) &&
+            selected_index + 1 < paragraph.info.child_count)
+        {
+            status = block_child(request->result, &paragraph, selected_index + 1, &block_after,
+                                 &measurement);
+        }
+        if (status == LITRYN_OK && !block_after &&
+            spaces_only(&text, text.start, request->caret.start) && selected_index > 0)
+        {
+            status = block_child(request->result, &paragraph, selected_index - 1, &block_before,
+                                 &measurement);
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (block_after || block_before)
+        {
+            litryn_edit_destroy_text_context(allocator, &text);
+            return blank_beside_block(allocator, request, block_after, measurement, out_plan,
+                                      out_disposition, out_capability, out_measurement);
+        }
     }
     const split_request split = {
         .source = request->source,
@@ -1251,6 +1376,16 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
             bool span = false, link = false;
             size_t header_end = 0;
             status = litryn_authored_profile_projection_context(projection, i, &scope);
+            /* A scope closing before the left paragraph's end or opening after the right one's
+             * start is not at the seam, as a \\quote written in the same source paragraph as the
+             * text it follows or precedes (no blank line between): the join leaves its bytes as
+             * they are. */
+            if (status == LITRYN_OK && scope.has_whole_origin &&
+                (side ? scope.whole_origin.start > right_start
+                      : scope.whole_origin.start + scope.whole_origin.length < left_end))
+            {
+                continue;
+            }
             /* A \\link is admitted as a span is; it pairs with none (join_same_span), so links
              * at the seam stay apart. */
             if (status == LITRYN_OK)

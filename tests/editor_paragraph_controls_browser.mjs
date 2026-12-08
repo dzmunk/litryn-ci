@@ -336,7 +336,7 @@ try {
         assert.equal((await state()).projection, source);
         // The first line's style, chosen among the named styles: one the line cannot take (Body,
         // which sets the paragraph's box) is refused, Lead is written on the paragraph.
-        // Undo leaves no caret on the page: it is placed in the paragraph again.
+        // Undo left the caret where its last change was: it is placed in this paragraph.
         await first();
         const plain = await state();
         await b.reveal(own('first-line-style', 'select'));
@@ -441,8 +441,8 @@ try {
             await b.click(p.x, p.y);
             await b.wait(async () => b.evaluate(shown));
         };
-        // Undo restores the source and its selection, not the preview caret: the controls wait
-        // for the next click.
+        // A change made in the controls shows its paragraph again once it lands (`caret`); after
+        // Undo the controls show wherever the restored caret stands, so the check waits for none.
         const changed = async (from, expected, caret = true) => {
             await b.wait(async () => (await state()).revision !== from.revision);
             await ready();

@@ -6196,6 +6196,13 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             {
                 receipt.has_selection = true;
             }
+            if (receipt.update.committed)
+            {
+                /* The page's caret too, at the restored text's end, as the Source pane's selection
+                 * covers it: both views show the same place (EDITING "Undo and Redo"). */
+                litryn_live_restored_caret(s->live, receipt.update.revision, restore_start,
+                                           restore_start + restore_length);
+            }
         }
     }
     if (receipt.update.committed)
