@@ -43,6 +43,8 @@ export interface Ui {
     showSource(open: boolean, focus?: boolean | 'source'): void;
     applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
     setZoom(value: ZoomChoice): void;
+    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
+    stepPage(by: -1 | 1): void;
     showLineFacts(): void;
     shortcut(event: KeyboardEvent): boolean;
     switchPane(): void;
@@ -180,7 +182,7 @@ export function createUi(
                     ? unplaced === 1
                         ? say('editor.unplaced-story')
                         : say('editor.unplaced-stories', { count: unplaced })
-                    : ports.current?.compositionView || 'Publication',
+                    : '',
         );
         if (!ports.current) return;
         if (
@@ -582,6 +584,20 @@ export function createUi(
         if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
         applyZoom(ports.frame, true);
     }
+    // The page shown is the first whose foot is in the window: Previous goes to its top when it
+    // is scrolled into, else to the page before; Next to the page after.
+    function stepPage(by: -1 | 1) {
+        const pages = [...(ports.frame.contentDocument?.querySelectorAll('svg.page') ?? [])];
+        const boxes = pages.map((page) => page.getBoundingClientRect());
+        const shown = Math.max(
+            0,
+            boxes.findIndex((box) => box.bottom > 1),
+        );
+        const into = by < 0 && (boxes[shown]?.top ?? 0) < -1;
+        pages[Math.max(0, Math.min(pages.length - 1, into ? shown : shown + by))]?.scrollIntoView({
+            block: 'start',
+        });
+    }
     // The page takes the keyboard; in a narrow window the open pane closes to show it.
     function showPage() {
         if (narrow()) showSource(false, false);
@@ -660,6 +676,7 @@ export function createUi(
         showSource,
         applyZoom,
         setZoom,
+        stepPage,
         showLineFacts,
         shortcut,
         switchPane,
