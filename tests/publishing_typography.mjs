@@ -57,7 +57,7 @@ try {
             ['letter-spacing.max', '0%'],
             ['protrusion', 1],
             ['scoring.line-penalty', 10],
-            ['scoring.auto-hyphen-penalty', 50],
+            ['scoring.auto-hyphen-penalty', 100],
         ],
     });
     assert(!preset.trusted);

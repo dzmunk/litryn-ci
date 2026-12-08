@@ -954,9 +954,8 @@ static bool automatic(void)
 typedef struct oracle_score
 {
     /* The tolerance passes (PARAGRAPH_OPTIMIZATION "Tolerance passes"): over each mandatory
-     * segment (a flow's paragraph is one), the first pass that admits it, 0 (with
-     * unhyphenated_first, every line WITHIN and no automatic hyphen) to 3 (a line BEYOND), summed.
-     * The least sum is each segment at its least, as the passes select. */
+     * segment (a flow's paragraph is one), the furthest any of its lines is from tolerance, 0 to
+     * 2, summed. The least sum is each segment at its least, as the passes select. */
     unsigned tolerance;
     uint64_t score, overflow;
     size_t automatic, discretionary, lines;
@@ -1267,7 +1266,6 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         int fitness = 1;
         bool previous = false;
         unsigned segment_tolerance = 0;
-        bool segment_automatic = false;
         for (size_t i = 0; i < count; ++i)
         {
             bool terminal = lines[i].end == LITRYN_LINEFLOW_PARAGRAPH_END;
@@ -1349,20 +1347,12 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                                       : (uint64_t)(target > 0 ? target : 0) / 4;
                     level = wanted <= allowed ? 0 : wanted - allowed <= allowed ? 1 : 2;
                 }
-                /* With unhyphenated_first, a first pass takes WITHIN lines and no automatic
-                 * hyphen. */
-                ++level;
                 segment_tolerance = level > segment_tolerance ? level : segment_tolerance;
-                segment_automatic = segment_automatic || auto_break;
                 if (!q->line_oriented && (lines[i].end != LITRYN_LINEFLOW_SOFT_WRAP) &&
                     (!(q->flow || q->line_measure_count) || i + 1 == count))
                 {
-                    if (q->scoring.unhyphenated_first && segment_tolerance == 1 &&
-                        !segment_automatic)
-                        segment_tolerance = 0;
                     score.tolerance += segment_tolerance;
                     segment_tolerance = 0;
-                    segment_automatic = false;
                 }
             }
             if (q->start_aligned && demand >= 0)

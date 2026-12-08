@@ -888,17 +888,17 @@ static bool style_create_composes(void)
         "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
         "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
         "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
-        "penalty:10,auto-hyphen-penalty:50))",
+        "penalty:10,auto-hyphen-penalty:100))",
         "\\style(BookBody,font-size:11pt,language:\"en-us\",font-weight:400,italic:false,leading:"
         "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
         "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
         "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
-        "penalty:10,auto-hyphen-penalty:50))",
+        "penalty:10,auto-hyphen-penalty:100))",
         "\\style(BookBody,font-size:10pt,language:\"en-us\",font-weight:400,italic:false,leading:"
         "13pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
         "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:175%),glyph-"
         "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
-        "penalty:10,auto-hyphen-penalty:25))",
+        "penalty:10,auto-hyphen-penalty:50))",
         "\\style(BookBody,font-size:24pt,language:\"en-us\",font-weight:700,italic:false,leading:"
         "28pt,space-before:0pt,space-after:12pt,break-before:none,keep-with-next:1,orphans:0,"
         "widows:0,align:start,hyphenate:false,word-spacing:(min:75%,max:150%),"
@@ -944,8 +944,8 @@ static bool style_create_composes(void)
                                 !display,
                                 10,
                                 display  ? 0
-                                : narrow ? 25
-                                         : 50};
+                                : narrow ? 50
+                                         : 100};
         test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
