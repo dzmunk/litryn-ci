@@ -23,7 +23,6 @@ import type {
 } from './protocol';
 import { declaredArtwork } from './protocol';
 import { placeForm } from './layers_place';
-import { eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
 import type { Events, ObjectAction } from './state/events';
 import { say, shown } from './messages/say';
 
@@ -766,23 +765,36 @@ export function createLayersPanel(ports: {
                 );
             render(true);
         });
-        const eye = eyeButton(hidden.has(key), pick.textContent, () => {
-            if (!hidden.delete(key)) hidden.add(key);
+        const eye = document.createElement('button');
+        eye.className = 'layer-eye';
+        eye.dataset.test = 'layers.visibility';
+        eye.textContent = hidden.has(key) ? 'Show' : 'Hide';
+        eye.setAttribute('aria-pressed', String(hidden.has(key)));
+        eye.setAttribute('aria-label', `${hidden.has(key) ? 'Show' : 'Hide'} ${pick.textContent}`);
+        eye.addEventListener('click', () => {
+            if (hidden.has(key)) hidden.delete(key);
+            else hidden.add(key);
             paintDirty = true;
             render(true);
         });
-        const lock = lockButton(locked.has(key), pick.textContent, () => {
-            if (!locked.delete(key)) locked.add(key);
+        const lock = document.createElement('button');
+        lock.className = 'layer-lock';
+        lock.dataset.test = 'layers.lock';
+        lock.textContent = locked.has(key) ? 'Unlock' : 'Lock';
+        lock.setAttribute('aria-pressed', String(locked.has(key)));
+        lock.setAttribute(
+            'aria-label',
+            `${locked.has(key) ? 'Unlock' : 'Lock'} ${pick.textContent}`,
+        );
+        lock.addEventListener('click', () => {
+            if (locked.has(key)) locked.delete(key);
+            else locked.add(key);
             render(true);
         });
         li.classList.toggle('layer-off', isOff(graph, layer));
         // Locked by its own Lock, an ancestor's or its document layer's: the canvas skips it.
         li.toggleAttribute('data-locked', isLocked(graph, layer));
         li.append(grip(graph, layer, key), pick, ...badges(graph, layer), eye, lock);
-        layerRowMenu(pick, (verb) => {
-            if (!chosen.has(key) || chosen.size > 1) pick.click();
-            rowVerbs[verb]();
-        });
         return li;
     }
     /* Front at the top: reverse sibling order at every level, keeping each subtree together. */
@@ -879,7 +891,7 @@ export function createLayersPanel(ports: {
         const graph = ports.graph();
         return graph ? { graph, page: pageIndex(graph) } : null;
     };
-    const revealLayer = () => {
+    onClick('layers-reveal', () => {
         const at = page();
         if (!at) return;
         const rows = selectionLayers(at.graph, at.page);
@@ -891,7 +903,7 @@ export function createLayersPanel(ports: {
                 ? at.graph.owners[layer.owner].reveal
                 : at.graph.nodes[layer.node].reveal;
         ports.reveal(span.start, span.length);
-    };
+    });
     // The arrange, group and isolate verbs: this panel's buttons and the Object menu.
     const subjectsHere =
         (act: (at: { graph: PublishingState; page: number }) => void | Promise<unknown>) => () => {
@@ -914,15 +926,11 @@ export function createLayersPanel(ports: {
             render(true);
         }),
     };
-    const rowVerbs = {
-        ...verbs,
-        reveal: revealLayer,
-        rename: () => name.focus(),
-        into: () => target.focus(),
-    };
     for (const [id, verb] of [
         ['layers-forward', 'forward'],
         ['layers-backward', 'backward'],
+        ['layers-front', 'front'],
+        ['layers-back', 'back'],
         ['layers-group', 'group'],
         ['layers-ungroup', 'ungroup'],
         ['layers-isolate', 'isolate'],
@@ -1016,22 +1024,37 @@ export function createLayersPanel(ports: {
                     across.textContent = count
                         ? ` ${count} on page${pages.size === 1 ? '' : 's'} ${[...pages].join(', ')}`
                         : ' empty';
-                    const toggle = (set: Set<string>, control: typeof eyeButton) =>
-                        control(
-                            set.has(layer.name),
-                            `layer ${layer.name}`,
-                            () => {
-                                if (!set.delete(layer.name)) set.add(layer.name);
-                                paintDirty = true;
-                                render(true);
-                            },
-                            'On every page, in this workspace only: no source changes',
+                    const toggle = (
+                        set: Set<string>,
+                        on: string,
+                        off: string,
+                        cls: string,
+                        test: string,
+                    ) => {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = cls;
+                        button.dataset.test = test;
+                        button.textContent = set.has(layer.name) ? off : on;
+                        button.setAttribute('aria-pressed', String(set.has(layer.name)));
+                        button.setAttribute(
+                            'aria-label',
+                            `${button.textContent} layer ${layer.name}`,
                         );
+                        button.title = 'On every page, in this workspace only: no source changes.';
+                        button.addEventListener('click', () => {
+                            if (set.has(layer.name)) set.delete(layer.name);
+                            else set.add(layer.name);
+                            paintDirty = true;
+                            render(true);
+                        });
+                        return button;
+                    };
                     li.append(
                         label,
                         across,
-                        toggle(hiddenLayers, eyeButton),
-                        toggle(lockedLayers, lockButton),
+                        toggle(hiddenLayers, 'Hide', 'Show', 'layer-eye', 'layers.visibility'),
+                        toggle(lockedLayers, 'Lock', 'Unlock', 'layer-lock', 'layers.lock'),
                     );
                     return li;
                 })
@@ -1168,6 +1191,7 @@ export function createLayersPanel(ports: {
                 { artwork: owner.id },
             ),
         );
+        $('layers-instance-help').hidden = !inputs.length;
         /* Its size (LANGUAGE §5 "Placed pictures size alike"): the box its artwork is scaled to, in points;
          * a length typed in either field is written as in Source, replacing the other. */
         const sizes = $<HTMLFormElement>('layers-instance-size');

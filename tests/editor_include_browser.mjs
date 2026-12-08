@@ -68,7 +68,7 @@ try {
             );
         const outline = () =>
             b.evaluate(
-                `[...document.querySelectorAll(${jsHook('outline.entry')})].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
+                `[...document.querySelectorAll((${jsHook('outline.list', ' button:not(')}+${jsHook('outline.reference', ')')}))].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
             );
         const click = async (selector) => {
             await b.reveal(selector);
@@ -331,7 +331,7 @@ try {
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === book);
         await ready();
-        await click(hook('pages.toggle'));
+        await click(hook('pages.close'));
 
         stage = "a frame drawn and a shape moved on the main file's own page";
         // A page of the main file's own, pasted before the opening (one Undo step): Draw text
@@ -645,7 +645,7 @@ try {
         };
         const entry = (label) =>
             b.evaluate(
-                `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
+                `(()=>{const e=[...document.querySelectorAll((${jsHook('outline.list', ' button:not(')}+${jsHook('outline.reference', ')')}))].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
             );
         await openSourcePane(b);
         await b.wait(async () => !!(await entry('The weir')));
