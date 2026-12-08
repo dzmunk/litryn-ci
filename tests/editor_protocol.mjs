@@ -390,7 +390,11 @@ try {
     let r = await worker.request(1, 1, 0, 0, a);
     assert.equal(r.status, 0);
     assert.equal(r.document, '1');
+    // Where the page looks is outside replay identity: the same Open, stated from another
+    // viewport, is the same request.
+    worker.viewport = 7;
     r = await worker.request(1, 1, 0, 0, a);
+    worker.viewport = 0;
     assert(r.replayed);
     assert.equal(r.revision, '1');
     r = await worker.request(2, 1, 1, 1, encodeChanges([{ from: hello, to: hello, text: 'X' }]), 1);
@@ -533,8 +537,6 @@ try {
         r.problems.map((p) => [p.code, bad.slice(p.from, p.to)]),
         [[3035, '201%']],
     );
-    // With what the option takes, as `litryn compile` says it.
-    assert.match(r.problems[0].note, /^`max` in `word-spacing` takes /);
     assert.equal(r.source, retained);
     const steps = r.steps;
     r = await worker.request(6, 3, 0, 7);

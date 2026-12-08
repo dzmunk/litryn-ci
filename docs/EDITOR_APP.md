@@ -69,7 +69,7 @@ supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, 
 mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
 C; the packet carries no source positions, plans or handles
 ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
-selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
+selected story, 5 for a complete publication and 3 its flat same-build control; other versions are
 rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
 `owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
 the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
@@ -88,7 +88,7 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (177), operation
 IDs, word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
@@ -96,8 +96,12 @@ the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
-bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
+Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
+bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
+looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
+a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
+request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
+follow), and it is outside every replay identity. Every request names a closed operation and a document
 capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
@@ -138,11 +142,8 @@ reads them.
 A response holds the source, its projection, paint, diagnostics (a call's message whole, within
 the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
 language name is the document's tag, of any length, and line diagnostics at most 16; a problem
-record is a listed problem's code, UTF-16 range, where the page marks it with no text standing
-in, its page, frame and box, and its note's length; the notes follow the records, each padded to
-eight bytes (`problem_notes_length` in all). A note is what `litryn compile` says after the
-problem's text where the source before it decides it (`litryn_editor_session_problem_note`): for a
-value its option refuses, what the option takes, from its value matrix row. Other sections are bounded only by the frame's length, checked without
+record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
+in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
@@ -170,7 +171,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | --- | --- |
 | 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
-| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
@@ -724,21 +725,8 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
-Litryn…* while the new worker fetches its files, and starts again from the new release, never from
-the held one: one reload after a deploy is enough, whether or not the host kept the old release.
-With other pages open (a window another opened counts; frames do not) it starts the held release,
-which they keep. The old worker answers or ends every request it routes: a request whose page has
-gone (reloaded or closed) ends, and a page whose engine could not start answers 503, so no open
-request keeps the old worker busy and the new one waiting (Chrome activates a worker that skipped
-waiting only once the old one is idle). A page the worker does not
-control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
-only from its own release's manifest, served by its worker or fetched with it from the host, listing
-every hashed file the page names; a page and manifest of two releases (a first visit racing a
-deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
-releases.
+all its files first and takes over when no page of the old one is open, or when the one starting
+page asks; a page never mixes releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and
@@ -802,7 +790,8 @@ be imported by edits, core, commands and ui. A top-level module other than the w
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
+`publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
 `apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;
@@ -980,9 +969,9 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
 module runs; on the browser-engine route the app loads while the engine starts. A part a first view
 does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
-Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes, with the name
-tables they read, fetched once a source first has a problem: until then its Problems row offers
-none; a value's note comes with its problem from the worker); its styles come with
+Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes and notes, with
+the name tables and the value matrix's Expected texts they read, fetched once a source first has a
+problem: until then its Problems row and marks say the problem alone); its styles come with
 `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow

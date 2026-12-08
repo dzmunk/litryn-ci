@@ -57,10 +57,20 @@ export async function textPlace(context: CommandContext): Promise<Place | string
 }
 
 /** The page's caret or selection moved to the source range `from`–`to`, once the page shows it;
- * whether the page has a place for it (generated text and syntax have none). */
+ * whether the page has a place for it (generated text and syntax have none). A place on a page
+ * still pending (PUBLISHING "Pending pages") is shown once every page is complete. */
 export async function showOnPage(context: CommandContext, from: number, to: number) {
     const { services } = context;
     if (await settle(services, 'page')) return false;
+    const shown = await placeOnPage(context, from, to);
+    if (shown !== 'pending') return shown;
+    if (await settle(services, 'whole')) return false;
+    return (await placeOnPage(context, from, to)) === true;
+}
+
+/** Moves the page's selection to the range, or says the page holding it is still pending. */
+async function placeOnPage(context: CommandContext, from: number, to: number) {
+    const { services } = context;
     const { session } = services;
     const revision = session.current!.revision;
     const result = await session.ask(() =>
@@ -71,7 +81,8 @@ export async function showOnPage(context: CommandContext, from: number, to: numb
         return false;
     if (p.identity.publication !== result.reveal[4]) return false;
     const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
-    if (!p.revealSelection(p.publication, story, anchor, focus)) return false;
+    if (!p.revealSelection(p.publication, story, anchor, focus))
+        return p.pendingPages?.() ? 'pending' : false;
     services.usePane('document');
     p.focusInput(p.publication);
     return true;

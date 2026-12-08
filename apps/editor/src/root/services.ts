@@ -267,6 +267,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
     parts.transport = createTransport({
         stageTiming: root.stageTiming,
         lost: (cause) => new ConnectionLost(cause),
+        viewport: () => parts.publication?.frame.contentWindow?.litrynViewportEnd?.() ?? 0,
     });
     parts.session = createSession(root, parts);
     parts.queries = createQueriesService({
