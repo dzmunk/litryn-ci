@@ -232,7 +232,8 @@ static bool project_with_allocator(const profile_fixture *fixture, litryn_author
                                    litryn_authored_profile_projection **out)
 {
     const litryn_authored_profile_request request = profile_request(fixture, root);
-    CHECK(litryn_authored_profile_project(allocator, &request, out) == LITRYN_OK);
+    CHECK(litryn_authored_profile_project_content(allocator, litryn_authored_handle_null(),
+                                                  &request, out) == LITRYN_OK);
     return true;
 }
 
@@ -331,8 +332,6 @@ static bool basic_profile_variant(bool configured_root, bool reusable)
     CHECK(find_construct_at(&fixture, base, &root));
     litryn_authored_profile_projection *projection = NULL;
     CHECK(project(&fixture, root, &projection));
-    CHECK(litryn_authored_profile_projection_version(projection) ==
-          LITRYN_AUTHORED_PROFILE_VERSION);
     CHECK(litryn_authored_profile_projection_disposition(projection) ==
           LITRYN_AUTHORED_PROFILE_VALID);
     CHECK(litryn_authored_profile_projection_block_count(projection) == 1 &&
@@ -466,6 +465,18 @@ static bool nested_mark_cases(void)
     CHECK(formatting_override_case(
         "\\strong{a \\format(font-weight: 400){b} c}\n", 3, LITRYN_AUTHORED_PROFILE_MARK_TRUE,
         LITRYN_AUTHORED_PROFILE_MARK_FALSE, LITRYN_AUTHORED_PROFILE_MARK_TRUE));
+    /* Any weight from 1 to 1000 (LANGUAGE §6): strong from 700, the weight \\strong sets. */
+    CHECK(formatting_override_case(
+        "\\format(font-weight: 620){a \\strong{b} c}\n", 3, LITRYN_AUTHORED_PROFILE_MARK_FALSE,
+        LITRYN_AUTHORED_PROFILE_MARK_TRUE, LITRYN_AUTHORED_PROFILE_MARK_FALSE));
+    CHECK(formatting_override_case("\\format(font-weight: 900){a \\format(font-weight: 1){b} c}\n",
+                                   3, LITRYN_AUTHORED_PROFILE_MARK_TRUE,
+                                   LITRYN_AUTHORED_PROFILE_MARK_FALSE,
+                                   LITRYN_AUTHORED_PROFILE_MARK_TRUE));
+    CHECK(formatting_override_case(
+        "\\format(font-weight: 699){a \\format(font-weight: 1000){b} c}\n", 3,
+        LITRYN_AUTHORED_PROFILE_MARK_FALSE, LITRYN_AUTHORED_PROFILE_MARK_TRUE,
+        LITRYN_AUTHORED_PROFILE_MARK_FALSE));
 
     const char independent[] = "\\format(font-weight: 700){a \\format(italic: true){b} c}\n";
     profile_fixture fixture;
@@ -529,6 +540,27 @@ static bool nested_mark_cases(void)
           context.local_strike.origin.start == context.whole_origin.start &&
           context.local_strike.origin.length == context.whole_origin.length &&
           context.local_strike.origin.role == context.whole_origin.role);
+    litryn_authored_profile_projection_destroy(projection);
+    fixture_destroy(&fixture);
+
+    /* An underline inside a strike: its own mark, the strike's inherited, neither the other. */
+    const char underline[] = "a \\strike{\\underline{b}} c\n";
+    CHECK(fixture_build(&fixture, underline, sizeof(underline) - 1, false));
+    CHECK(active_child(&fixture, 0, &root));
+    CHECK(project(&fixture, root, &projection));
+    CHECK(context_at(projection, 2, &context));
+    CHECK(context.kind == LITRYN_AUTHORED_PROFILE_CONTEXT_UNDERLINE &&
+          context.local_underline.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE &&
+          context.effective_underline.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE &&
+          context.local_strike.value == LITRYN_AUTHORED_PROFILE_MARK_UNSPECIFIED &&
+          context.effective_strike.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE &&
+          context.local_underline.has_supplier && context.has_whole_origin &&
+          context.local_underline.origin.start == context.whole_origin.start &&
+          context.local_underline.origin.length == context.whole_origin.length &&
+          context.whole_origin.start == substring(underline, "\\underline"));
+    CHECK(context_at(projection, 1, &context));
+    CHECK(context.kind == LITRYN_AUTHORED_PROFILE_CONTEXT_STRIKE &&
+          context.effective_underline.value == LITRYN_AUTHORED_PROFILE_MARK_UNSPECIFIED);
     litryn_authored_profile_projection_destroy(projection);
     fixture_destroy(&fixture);
 
@@ -637,7 +669,7 @@ static bool whitespace_and_empty_cases(void)
         size_t blocks;
         size_t fragments;
     } style_cases[] = {{"\\format{}\n", 0, 0},
-                       {"\\format{\n\n}\n", 0, 1},
+                       {"\\format{\n}\n", 0, 1},
                        {"\\format{\n-- comment\n}\n", 0, 2},
                        {"\\format{   }\n", 0, 1}};
 
@@ -653,7 +685,7 @@ static bool whitespace_and_empty_cases(void)
               style_cases[i].fragments);
         CHECK(litryn_authored_profile_projection_context_count(projection) == 1);
         CHECK(litryn_authored_profile_projection_event_count(projection) ==
-              style_cases[i].fragments + 2 + (i == 1 ? 1u : 0u));
+              style_cases[i].fragments + 2);
         litryn_authored_profile_projection_destroy(projection);
         fixture_destroy(&fixture);
     }
@@ -710,12 +742,7 @@ static bool expect_rejection(const rejection_case *test)
           litryn_authored_profile_projection_reason(projection) == test->reason &&
           litryn_authored_profile_projection_block_count(projection) == 0 &&
           litryn_authored_profile_projection_context_count(projection) == 0 &&
-          litryn_authored_profile_projection_event_count(projection) == 0 &&
-          litryn_authored_profile_projection_diagnostic_count(projection) == 1);
-    litryn_authored_profile_diagnostic diagnostic;
-    CHECK(litryn_authored_profile_projection_diagnostic(projection, 0, &diagnostic) == LITRYN_OK &&
-          diagnostic.reason == test->reason && litryn_authored_handle_is_valid(diagnostic.owner) &&
-          diagnostic.has_origin);
+          litryn_authored_profile_projection_event_count(projection) == 0);
     litryn_authored_profile_projection_destroy(projection);
     fixture_destroy(&fixture);
     return true;
@@ -730,7 +757,13 @@ static bool rejection_cases(void)
          LITRYN_AUTHORED_PROFILE_REASON_DUPLICATE_PROPERTY},
         {"\\format(font-weight: true){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
          LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
-        {"\\format(font-weight: 500){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
+        {"\\format(font-weight: 1001){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
+         LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
+        {"\\format(font-weight: 0){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
+         LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
+        {"\\format(font-weight: 0700){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
+         LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
+        {"\\format(font-weight: 600.5){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
          LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
         {"\\format(italic: 1){x}\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
          LITRYN_AUTHORED_PROFILE_REASON_PROPERTY_TYPE},
@@ -742,7 +775,7 @@ static bool rejection_cases(void)
          LITRYN_AUTHORED_PROFILE_REASON_UNKNOWN_PROPERTY},
         {"\\paragraph(style: body){x}\n", 0, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
          LITRYN_AUTHORED_PROFILE_REASON_ROOT_KIND},
-        /* One body: {B} is text beside the format in the root paragraph (LANGUAGE_12 §12). */
+        /* One body: {B} is text beside the format in the root paragraph (LANGUAGE §12). */
         {"\\format{A}{B}\n", 0, LITRYN_AUTHORED_PROFILE_NOT_APPLICABLE,
          LITRYN_AUTHORED_PROFILE_REASON_ROOT_CONTENT},
         {"\\format\n", 0, LITRYN_AUTHORED_PROFILE_REJECTED,
@@ -951,8 +984,9 @@ static bool failure_atomicity(void)
     const litryn_authored_profile_request request = profile_request(&fixture, root);
     test_allocator_state successful = {0};
     litryn_authored_profile_projection *projection = NULL;
-    CHECK(litryn_authored_profile_project(test_allocator_make(&successful), &request,
-                                          &projection) == LITRYN_OK);
+    CHECK(litryn_authored_profile_project_content(test_allocator_make(&successful),
+                                                  litryn_authored_handle_null(), &request,
+                                                  &projection) == LITRYN_OK);
     const size_t attempts = successful.attempts;
     litryn_authored_profile_projection_destroy(projection);
     CHECK(attempts >= 4 && successful.live_count == 0 &&
@@ -961,14 +995,16 @@ static bool failure_atomicity(void)
     {
         test_allocator_state state = {.fail_on_attempt = fail};
         projection = (litryn_authored_profile_projection *)(uintptr_t)1;
-        CHECK(litryn_authored_profile_project(test_allocator_make(&state), &request, &projection) ==
-              LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_authored_profile_project_content(test_allocator_make(&state),
+                                                      litryn_authored_handle_null(), &request,
+                                                      &projection) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(projection == (litryn_authored_profile_projection *)(uintptr_t)1 &&
               state.live_count == 0 && state.allocations == state.deallocations &&
               !state.metadata_error);
         state.fail_on_attempt = 0;
-        CHECK(litryn_authored_profile_project(test_allocator_make(&state), &request, &projection) ==
-              LITRYN_OK);
+        CHECK(litryn_authored_profile_project_content(test_allocator_make(&state),
+                                                      litryn_authored_handle_null(), &request,
+                                                      &projection) == LITRYN_OK);
         litryn_authored_profile_projection_destroy(projection);
         CHECK(state.live_count == 0 && state.allocations == state.deallocations &&
               !state.metadata_error);
@@ -986,8 +1022,9 @@ static bool association_and_compaction(void)
     CHECK(find_construct_at(&fixture, 0, &root));
     litryn_authored_profile_request request = profile_request(&fixture, root);
     litryn_authored_profile_projection *projection = NULL;
-    CHECK(litryn_authored_profile_project(litryn_allocator_system(), &request, &projection) ==
-          LITRYN_OK);
+    CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
+                                                  litryn_authored_handle_null(), &request,
+                                                  &projection) == LITRYN_OK);
     CHECK(litryn_source_compact(fixture.source, 1) == LITRYN_OK);
     litryn_authored_profile_block block;
     CHECK(litryn_authored_profile_projection_block(projection, 0, &block) == LITRYN_OK &&
@@ -996,18 +1033,21 @@ static bool association_and_compaction(void)
 
     projection = (litryn_authored_profile_projection *)(uintptr_t)1;
     request.expected_revision = 2;
-    CHECK(litryn_authored_profile_project(litryn_allocator_system(), &request, &projection) ==
-              LITRYN_ERROR_REVISION_MISMATCH &&
+    CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
+                                                  litryn_authored_handle_null(), &request,
+                                                  &projection) == LITRYN_ERROR_REVISION_MISMATCH &&
           projection == (litryn_authored_profile_projection *)(uintptr_t)1);
     request = profile_request(&fixture, root);
     ++request.expected_length;
-    CHECK(litryn_authored_profile_project(litryn_allocator_system(), &request, &projection) ==
-              LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
+                                                  litryn_authored_handle_null(), &request,
+                                                  &projection) == LITRYN_ERROR_INVALID_ARGUMENT &&
           projection == (litryn_authored_profile_projection *)(uintptr_t)1);
     request = profile_request(&fixture, root);
     ++request.source_id.value;
-    CHECK(litryn_authored_profile_project(litryn_allocator_system(), &request, &projection) ==
-              LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
+                                                  litryn_authored_handle_null(), &request,
+                                                  &projection) == LITRYN_ERROR_INVALID_ARGUMENT &&
           projection == (litryn_authored_profile_projection *)(uintptr_t)1);
     fixture_destroy(&fixture);
 
@@ -1314,7 +1354,9 @@ static bool opaque_structure_window(void)
         /* What is no text container still refuses where the window reaches it. */
         {"\\block(b){ab\n\n\\verbatim{x y}\n\ncd}", "x y", "x y", false, true},
         {"\\block(b){ab\\footnote{n}\n\ncd}", "cd", "cd", true, false},
-        {"\\block(b){ab\\footnote{n}\n\ncd}", "ab", "ab", false, true},
+        /* A note's mark or a \\ref beside the window: one atom of its paragraph's flow. */
+        {"\\block(b){ab\\footnote{n}\n\ncd}", "ab", "ab", true, false},
+        {"\\block(b){ab\\ref(t) c\n\ncd}", "ab", "ab", true, false},
     };
 
     for (size_t i = 0; i < COUNT(cases); ++i)
@@ -1333,8 +1375,9 @@ static bool opaque_structure_window(void)
                 (size_t)(strstr(source, cases[i].to) - source) + strlen(cases[i].to);
         }
         litryn_authored_profile_projection *p = NULL;
-        CHECK(litryn_authored_profile_project(litryn_allocator_system(), &request, &p) ==
-              LITRYN_OK);
+        CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
+                                                      litryn_authored_handle_null(), &request,
+                                                      &p) == LITRYN_OK);
         if ((litryn_authored_profile_projection_disposition(p) == LITRYN_AUTHORED_PROFILE_VALID) !=
             cases[i].valid)
             fprintf(stderr, "opaque_structure_window: case %zu\n", i);

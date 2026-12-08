@@ -248,8 +248,8 @@ static bool frame_thread(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f); /* Placement does not dereference the former source/authored owners. */
     setup s = {0};
@@ -452,7 +452,7 @@ static bool frame_thread(void)
                   LITRYN_ERROR_INVALID_ARGUMENT &&
               invalid == r && memory.attempts == before_invalid);
         q.story = 0;
-        /* A before-space at the first column's top is dropped (LANGUAGE_12 §7), however large:
+        /* A before-space at the first column's top is dropped (LANGUAGE §7), however large:
          * every line stands where it does without it. */
         litryn_publishing_flow_view plain;
         CHECK(litryn_publishing_flow_get(r, &plain) == LITRYN_OK);
@@ -524,7 +524,7 @@ static bool frame_thread(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing thread: real native lines, exact columns, width mismatch, overset and failure "
          "atomicity");
     return true;
@@ -561,8 +561,8 @@ static bool frame_transitions(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -668,7 +668,7 @@ static bool frame_transitions(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing transitions: exact column/frame/page destinations, spacing and overset");
     return true;
 }
@@ -687,7 +687,7 @@ static litryn_result column_spacing(void *user, const litryn_block_layout_spacin
     return LITRYN_OK;
 }
 
-/* LANGUAGE_12 §7, checked independently of the optimizer on literal plans: a column's top drops
+/* LANGUAGE §7, checked independently of the optimizer on literal plans: a column's top drops
  * a before-space but its kept part, except after an explicit page break; spacing never crosses a
  * column's end. Without a plan, placement agrees where there are no breaks and no kept parts. */
 static bool column_top_spacing(void)
@@ -709,8 +709,8 @@ static bool column_top_spacing(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -815,7 +815,7 @@ static bool column_top_spacing(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing spacing: column tops drop before-space except after a page break, kept "
          "parts stay, spacing is cut at a column's end");
     return true;
@@ -844,8 +844,8 @@ static bool balanced_columns(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     litryn_publishing_view graph;
@@ -918,18 +918,19 @@ static bool balanced_columns(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing balance: a balanced frame's extent holds for fit and tops; a limit the "
          "lines exceed, or on another frame, is refused");
     return true;
 }
 
-/* A plan's split paragraph (`split`, LANGUAGE_12 §4), checked independently of the optimizer: its
+/* A plan's split paragraph (`split`, LANGUAGE §4), checked independently of the optimizer: its
  * lines run down each lane from the band's top in order, the lanes the narrowest column's width
  * less the gutters over their count, from the column's left or, right to left, its right; each
- * line's box is its lane from the band's top to its bottom, and the column has used the band.
- * Lanes out of order, a line off its lane's place, a measure not the lane's, a lane on a paragraph
- * that is not split or in the overset suffix, and lanes with no width are refused. */
+ * line's box is its lane from the band's top to its bottom, and the column has used the band; in
+ * a table's cell, the lanes stand likewise in the cell's content. Lanes out of order, a line off
+ * its lane's place, a measure not the lane's, a lane on a paragraph that is not split or in the
+ * overset suffix, and lanes with no width are refused. */
 static bool split_plans(void)
 {
     static const char document[] =
@@ -941,8 +942,8 @@ static bool split_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -974,9 +975,23 @@ static bool split_plans(void)
             .positions = positions, .line_count = 4, .splits = splits, .split_count = 1};
         litryn_publishing_flow_request q = {
             .publishing = model.result, .layout = br.result, .plan = &plan};
-        for (unsigned right = 0; measure == 45 && right < 2; ++right)
+        /* In a table's cell, its lanes stand in the cell's content: 98 wide from 2, 8 apart. */
+        const unsigned char cells[1] = {LITRYN_PUBLISHING_CELL_OPENS | LITRYN_PUBLISHING_CELL_TOP |
+                                        LITRYN_PUBLISHING_CELL_CLOSES |
+                                        LITRYN_PUBLISHING_ROW_OPENS | LITRYN_PUBLISHING_ROW_CLOSES |
+                                        LITRYN_PUBLISHING_TABLE_OPENS |
+                                        LITRYN_PUBLISHING_TABLE_CLOSES};
+        const litryn_layout_unit row_heights[1] = {0};
+        const litryn_publishing_flow_keep cell_keeps[1] = {{0}};
+        for (unsigned variant = 0; measure == 45 && variant < 4; ++variant)
         {
-            splits[0].from_right = right != 0;
+            const unsigned right = variant & 1u, cell = variant >> 1;
+            splits[0] = cell ? (litryn_publishing_flow_split){2, right != 0, 8, 2, 98}
+                             : (litryn_publishing_flow_split){2, right != 0, 10, 0, 0};
+            plan.cells = cell ? cells : NULL;
+            plan.row_heights = cell ? row_heights : NULL;
+            plan.keeps = cell ? cell_keeps : NULL;
+            plan.keep_count = cell;
             litryn_publishing_flow_result *result;
             CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) ==
                   LITRYN_OK);
@@ -985,7 +1000,7 @@ static bool split_plans(void)
                   v.columns[0].used == band);
             for (size_t i = 0; i < 4; ++i)
             {
-                const litryn_layout_unit left = (i < 2) != (right != 0) ? 0 : 55;
+                const litryn_layout_unit left = (i < 2) != (right != 0) ? (cell ? 2 : 0) : 55;
                 CHECK(v.lines[i].column == 0 && v.lines[i].lane == i / 2 &&
                       v.lines[i].left == left && v.lines[i].right == left + 45 &&
                       v.lines[i].top == 0 && v.lines[i].bottom == band &&
@@ -995,6 +1010,11 @@ static bool split_plans(void)
             litryn_publishing_flow_destroy(result);
         }
 
+        plan.cells = NULL;
+        plan.row_heights = NULL;
+        plan.keeps = NULL;
+        plan.keep_count = 0;
+
         /* Refused: a measure not the lane's; then, at the lane's, tampered plans. */
         const struct
         {
@@ -1002,15 +1022,16 @@ static bool split_plans(void)
             litryn_publishing_flow_position at;
             litryn_publishing_flow_split split;
         } tampered[] = {
-            {0, {0, 0, 0}, {2, false, 10}},    /* At 50 wide: the lane is 45. */
-            {2, {0, 0, 2}, {2, false, 10}},    /* A third lane of two. */
-            {3, {0, 0, 1}, {2, false, 10}},    /* Not below the lane's line before it. */
-            {2, {0, h[1], 1}, {2, false, 10}}, /* Not at the band's top. */
-            {3, {0, 0, 0}, {2, false, 10}},    /* Lane one, then lane zero again. */
-            {0, {0, 0, 0}, {2, false, 100}},   /* Gutters leave the lanes no width. */
-            {0, {0, 0, 0}, {17, false, 1}},    /* Seventeen lanes. */
-            {2, {0, 0, 1}, {0, false, 0}},     /* A lane on a paragraph that is not split. */
-            {0, {1, 0, 1}, {2, false, 10}},    /* A lane in the overset suffix. */
+            {0, {0, 0, 0}, {2, false, 10, 0, 0}},    /* At 50 wide: the lane is 45. */
+            {2, {0, 0, 2}, {2, false, 10, 0, 0}},    /* A third lane of two. */
+            {3, {0, 0, 1}, {2, false, 10, 0, 0}},    /* Not below the lane's line before it. */
+            {2, {0, h[1], 1}, {2, false, 10, 0, 0}}, /* Not at the band's top. */
+            {3, {0, 0, 0}, {2, false, 10, 0, 0}},    /* Lane one, then lane zero again. */
+            {0, {0, 0, 0}, {2, false, 100, 0, 0}},   /* Gutters leave the lanes no width. */
+            {0, {0, 0, 0}, {17, false, 1, 0, 0}},    /* Seventeen lanes. */
+            {2, {0, 0, 1}, {0, false, 0, 0, 0}},     /* A lane on a paragraph that is not split. */
+            {0, {1, 0, 1}, {2, false, 10, 0, 0}},    /* A lane in the overset suffix. */
+            {0, {0, 0, 0}, {2, false, 8, 2, 98}},    /* A cell's lanes in no cell. */
         };
 
         for (size_t k = measure == 45; k < sizeof(tampered) / sizeof(*tampered); ++k)
@@ -1037,13 +1058,14 @@ static bool split_plans(void)
         litryn_line_compose_destroy(cr.result);
     }
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
-    puts("publishing split: lanes from the band's top, left or right, boxed per lane; out of "
-         "order, off place, mismeasured or widthless lanes refused");
+    litryn_publishing_report_destroy(&model);
+    puts("publishing split: lanes from the band's top, left or right, in a column or a cell's "
+         "content, boxed per lane; out of order, off place, mismeasured, widthless or cell lanes "
+         "outside a cell refused");
     return true;
 }
 
-/* A plan's regions with spans (`span`, LANGUAGE_12 §4), checked independently of the optimizer:
+/* A plan's regions with spans (`span`, LANGUAGE §4), checked independently of the optimizer:
  * a two-column frame 110 wide, its columns 50 wide 10 apart, 100 high, holds a band of columns at
  * its top and a span band of both columns below it; the regions' boxes are the one region box,
  * and the spanning line keeps its before-space below the band. Bands that overlap, a span not at
@@ -1063,8 +1085,8 @@ static bool span_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -1091,7 +1113,7 @@ static bool span_plans(void)
     litryn_publishing_flow_region regions[3] = {{0, 0, 1, false, 50, 0, top},
                                                 {0, 1, 1, false, 50, 0, top},
                                                 {0, 0, 2, false, 110, top, 100 - top}};
-    const unsigned char spans[2] = {0, 2};
+    const unsigned spans[2] = {0, 2};
     /* Composed at a column's width: an indent of the gutter and a column sets the span's line at
      * it too. */
     const litryn_layout_unit indents[2] = {0, 60}, hanging[2] = {0, 0};
@@ -1172,13 +1194,13 @@ static bool span_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing span: band regions boxed and tiled, a span's before-space kept below a band; "
          "overlaps, edges, short bands, overruns, widths, classes and frames refused");
     return true;
 }
 
-/* The baseline grid (`baseline-grid`, LANGUAGE_12 §4) in a plan, checked independently of the
+/* The baseline grid (`baseline-grid`, LANGUAGE §4) in a plan, checked independently of the
  * optimizer: a one-column frame 200 high under \document(baseline-grid:, baseline-grid-start:) of
  * 30 and 5 units; an aligned paragraph's lines stand where each baseline meets the first grid line
  * at most the plan's tolerance (one unit) above where it would stand, found here by stepping the
@@ -1202,8 +1224,8 @@ static bool grid_plans(void)
         fixture f;
         CHECK(create(&f, document, 0));
         litryn_publishing_report model;
-        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                      &model) == LITRYN_OK &&
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                                f.authored, NULL, NULL, &model) == LITRYN_OK &&
               model.result);
         destroy(&f);
         setup s = {0};
@@ -1302,14 +1324,14 @@ static bool grid_plans(void)
         release(&c);
         litryn_line_compose_destroy(cr.result);
         cleanup(&s);
-        litryn_publishing_destroy(model.result);
+        litryn_publishing_report_destroy(&model);
     }
     puts("publishing grid: aligned lines on the model's grid, unaligned ones where the column "
          "reached; off-grid, one unit off, misaligned, short and gridless plans refused");
     return true;
 }
 
-/* A table's rows on literal plans (LANGUAGE_12 §8), checked independently of the optimizer: four
+/* A table's rows on literal plans (LANGUAGE §8), checked independently of the optimizer: four
  * one-line paragraphs are two rows of two cells in a two-column frame 100 high, the first row in
  * the first column and the second, moved by its floor, in the second, each cell at its row's top.
  * Refused: a row's cell in another column or below its row's top, a row moved without its floor,
@@ -1326,8 +1348,8 @@ static bool table_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -1423,7 +1445,7 @@ static bool table_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing tables: rows break between columns at their floors, cells at their row's "
          "top; cells apart, off their row, unfloored, overrunning or kept rows refused");
     return true;
@@ -1439,7 +1461,7 @@ static litryn_result no_spacing(void *user, const litryn_block_layout_spacing_re
     return LITRYN_OK;
 }
 
-/* Repeated header and footer rows on literal plans (LANGUAGE_12 §8): a header row, two body rows
+/* Repeated header and footer rows on literal plans (LANGUAGE §8): a header row, two body rows
  * and a footer row of two one-line cells each in a two-column frame 200 high. The first
  * part holds the header and the first body row; the second body row continues in the second
  * column below the header's extent left for it, and the footer row follows it. Refused: the
@@ -1457,8 +1479,8 @@ static bool table_repeat_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -1564,7 +1586,7 @@ static bool table_repeat_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts(
         "publishing repeated rows: a part continues below its header's extent and holds its "
         "footer's below its last row; rows at the top, unexplained room or no footer room refused");
@@ -1577,6 +1599,15 @@ static bool table_repeat_plans(void)
  * columns' feet; the text overset with no note placed; and refused, an area that leaves out a line
  * that fits, a first line not in its mark's column, a note placed with the text overset, a note
  * line in the text's column, a text line in an area, and an area of the wrong height. */
+/* The last paragraph's after-space, *user; none before or between. */
+static litryn_result last_after(void *user, const litryn_block_layout_spacing_request *q,
+                                litryn_block_layout_spacing *out)
+{
+    *out =
+        (litryn_block_layout_spacing){0, q->input_paragraph == 4 ? *(litryn_layout_unit *)user : 0};
+    return LITRYN_OK;
+}
+
 static bool footnote_plans(void)
 {
     setup s = {0};
@@ -1597,6 +1628,12 @@ static bool footnote_plans(void)
         h[i] = bv.lines[i].block_end - bv.lines[i].block_start;
     const litryn_layout_unit height = h[0] + h[1] + h[3] + h[4];
     CHECK(h[2] + h[4] + h[5] <= height);
+    /* "m" shorter than a cap two lines deep: text layout grows its after-space by a pitch. */
+    litryn_layout_unit pitch = h[4];
+    litryn_block_layout_request capped_q = {
+        .geometry = c.g.result, .spacing = last_after, .spacing_user = &pitch};
+    litryn_block_layout_report capped;
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &capped_q, &capped) == LITRYN_OK);
     char document[512];
     CHECK(snprintf(document, sizeof(document),
                    "\\page(p,width:1in,height:1in,bleed:0in){\n"
@@ -1606,12 +1643,12 @@ static bool footnote_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     const size_t marks[2] = {0, 2}, starts[2] = {3, 5};
-    for (unsigned k = 0; k < 9; ++k)
+    for (unsigned k = 0; k < 12; ++k)
     {
         /* Columns 0 and 1 are the frame's; 2 and 3 their areas; 4 the virtual suffix. */
         litryn_publishing_flow_position positions[6] = {{0, 0, 0}, {0, h[0], 0}, {1, 0, 0},
@@ -1619,7 +1656,10 @@ static bool footnote_plans(void)
         litryn_publishing_flow_area areas[2] = {{0, h[3] + h[4]}, {1, h[5]}};
         size_t area_count = 2;
         size_t mark_lines[2] = {marks[0], marks[1]};
-        bool valid = k < 2;
+        bool valid = k < 2 || k == 9 || k == 11;
+        /* Drop caps (LANGUAGE §4), two lines deep, of no width: the vertical rule alone. */
+        unsigned char cap_lines[5] = {0};
+        const litryn_layout_unit cap_widths[5] = {0}, cap_pitches[5] = {1, 1, 1, h[4], h[4]};
         if (k == 1)
         {
             /* The text overset: no note is placed, the first column's area stays (the virtual
@@ -1658,6 +1698,15 @@ static bool footnote_plans(void)
             ++areas[1].height; /* An area taller than its lines. */
         if (k == 8)
             mark_lines[0] = 3; /* A mark in a note's line. */
+        if (k == 9 || k == 10)
+        {
+            /* "m" a line shorter than its cap: its area holds the missing line, and is refused
+             * without it. */
+            cap_lines[4] = 2;
+            areas[1].height = h[5] + (k == 9 ? h[4] : 0);
+        }
+        if (k == 11)
+            cap_lines[3] = 2; /* "n" and "o" together in one area. */
         litryn_publishing_flow_plan plan = {.positions = positions,
                                             .line_count = 6,
                                             .areas = areas,
@@ -1665,9 +1714,14 @@ static bool footnote_plans(void)
                                             .note_mark_lines = mark_lines,
                                             .note_starts = starts,
                                             .note_count = 2,
-                                            .note_paragraph = 3};
-        litryn_publishing_flow_request q = {
-            .publishing = model.result, .layout = br.result, .plan = &plan};
+                                            .note_paragraph = 3,
+                                            .cap_lines = cap_lines,
+                                            .cap_widths = cap_widths,
+                                            .cap_pitches = cap_pitches,
+                                            .cap_count = 5};
+        litryn_publishing_flow_request q = {.publishing = model.result,
+                                            .layout = k == 9 || k == 10 ? capped.result : br.result,
+                                            .plan = &plan};
         test_allocator_state memory = {0};
         litryn_publishing_flow_result *result = NULL;
         const litryn_result built =
@@ -1682,15 +1736,16 @@ static bool footnote_plans(void)
         litryn_publishing_flow_view v;
         CHECK(litryn_publishing_flow_get(result, &v) == LITRYN_OK &&
               v.column_count == 2 + area_count && v.overset == (k == 1));
+        const bool overset = k == 1;
         /* An area is its column's foot, the notes' lines in it in order. */
         for (size_t a = 0; a < area_count; ++a)
             CHECK(v.columns[2 + a].box.bottom == v.columns[a].box.bottom &&
                   v.columns[2 + a].box.top == v.columns[a].box.bottom - areas[a].height &&
-                  v.columns[2 + a].line_count == (k   ? 0u
-                                                  : a ? 1u
-                                                      : 2u));
+                  v.columns[2 + a].line_count == (overset ? 0u
+                                                  : a     ? 1u
+                                                          : 2u));
         for (size_t i = 3; i < 6; ++i)
-            CHECK(v.lines[i].column == (k ? SIZE_MAX : i < 5 ? 2u : 3u));
+            CHECK(v.lines[i].column == (overset ? SIZE_MAX : i < 5 ? 2u : 3u));
         const size_t attempts = memory.attempts;
         for (size_t fail = 1; fail <= attempts; ++fail)
         {
@@ -1704,17 +1759,18 @@ static bool footnote_plans(void)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     litryn_block_layout_destroy(br.result);
+    litryn_block_layout_destroy(capped.result);
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing footnotes: areas at their columns' feet; a non-maximal area, a first line "
          "away from its mark, a note with the text overset, notes and text out of their columns "
-         "and a wrong height refused");
+         "and a wrong height refused; a note's drop cap holds its missing lines");
     return true;
 }
 
-/* A cell spanning rows on literal plans (LANGUAGE_12 §8), checked apart from the optimizer: a first
+/* A cell spanning rows on literal plans (LANGUAGE §8), checked apart from the optimizer: a first
  * row of a two-line cell spanning two rows and a one-line cell, then a row of one one-line cell.
  * The second row starts at the first row's foot, the one-line cell's, beside the spanning cell's
  * second line, and ends no higher than the spanning cell. Refused: the second row at the first's
@@ -1732,8 +1788,8 @@ static bool table_row_span_plans(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -1767,7 +1823,7 @@ static bool table_row_span_plans(void)
     const unsigned char cells[3] = {OPENS | ROW | CLOSES | LITRYN_PUBLISHING_TABLE_OPENS,
                                     OPENS | CLOSES | END,
                                     OPENS | ROW | CLOSES | END | LITRYN_PUBLISHING_TABLE_CLOSES};
-    const unsigned char spans[3] = {2, 0, 0};
+    const unsigned spans[3] = {2, 0, 0};
     litryn_layout_unit heights[3] = {0};
     litryn_publishing_flow_keep keeps[3] = {{.with_next = true}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[4] = {
@@ -1819,7 +1875,7 @@ static bool table_row_span_plans(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_destroy(model.result);
+    litryn_publishing_report_destroy(&model);
     puts("publishing row spans: the next row at the first's foot beside the spanning cell, ending "
          "no higher than it; a row at the first's top, the span counted in its first row, or the "
          "next row in another column with the span open, refused");

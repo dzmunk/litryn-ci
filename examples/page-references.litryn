@@ -3,12 +3,14 @@
 -- reference reads where its target landed, at most four times, and the same source always gives
 -- the same pages, however it was edited. \page-number and \page-count in the text, and the
 -- contents' page numbers, settle the same way; the contents' style puts a dotted leader before
--- them.
+-- them. A page, a frame, a story or a paginate is a target too, and \ref to one shows its page:
+-- the map's page, the key's frame and the guide's own first page. A \link to one leads there in
+-- the PDF: "the map" below goes to the map's page.
 \document(size: a6, margin: (top: 14mm, bottom: 16mm, left: 12mm, right: 12mm))
 \style(for: \heading(level: 1), numbering: "{n}", break-before: page)
 \style(for: \figure, numbering: "Figure {n}")
 \style(for: \contents, tab-stops: [(at: end, align: end, leader: ". ")])
-\artwork(mark){\rectangle(x: 0in, y: 0in, width: 1in, height: 0.5in, fill: (r: 120, g: 150, b: 170))}
+\artwork(mark){\rectangle(width: 1in, height: 0.5in, fill: (r: 120, g: 150, b: 170))}
 
 \paginate(guide){
 \heading(contents, level: 1){Along the river}
@@ -16,7 +18,8 @@
 This guide walks the river from the weir to the sea. The weir is described on page
 \ref(weir, show: page), the ford on page \ref(ford, show: page) and the estuary on page
 \ref(estuary, show: page). The survey post is drawn in \ref(post) on page \ref(post, show: page).
-The guide has \page-count pages.
+The guide has \page-count pages, from page \ref(guide) to \link(map){the map} on page \ref(map), whose
+key is on page \ref(key-text).
 
 \contents(depth: 1, page-numbers: true)
 
@@ -57,3 +60,9 @@ The path ends at a gate by the sea wall. From there the way back is the way you 
 ford on page \ref(ford, show: page) and the weir on page \ref(weir, show: page). This sentence is
 on page \page-number.
 }
+
+\page(map){
+\frame(key, x: 12mm, y: 14mm, width: 81mm, height: 40mm)
+}
+\story(key-text, through: [key]){Key to the map: the weir is on page \ref(weir, show: page), the
+ford on page \ref(ford, show: page). This key's frame is on page \ref(key).}

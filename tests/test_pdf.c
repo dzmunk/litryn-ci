@@ -800,9 +800,11 @@ static void corruptions(void)
                     state ^= state >> 7;
                     state ^= state << 17;
                     const size_t at = (size_t)(state >> 16) % f->size;
-                    e[at] = kind == 1   ? (unsigned char)(state >> 8)
-                            : kind == 2 ? (unsigned char)(e[at] ^ (1u << (state % 8)))
-                                        : delimiters[(state >> 8) % (sizeof(delimiters) - 1)];
+                    e[at] =
+                        (unsigned char)(kind == 1 ? state >> 8
+                                        : kind == 2
+                                            ? e[at] ^ (1u << (state % 8))
+                                            : delimiters[(state >> 8) % (sizeof(delimiters) - 1)]);
                 }
             }
             test_allocator_state memory = {0};

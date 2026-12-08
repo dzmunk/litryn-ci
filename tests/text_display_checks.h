@@ -48,6 +48,29 @@ static litryn_result record_glyph(void *user, const litryn_text_draw *d)
     return LITRYN_OK;
 }
 
+/* A display's pages and draws in order, from its view: a display of another resource namespace
+ * refuses, and the first failing record stops the walk with its status. */
+static litryn_result replay(const litryn_text_display *display, litryn_u64 identity,
+                            display_sink_state *state)
+{
+    litryn_text_display_view v;
+    if (litryn_text_display_get(display, &v) != LITRYN_OK || identity != v.resource_namespace)
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < v.page_count; ++i)
+    {
+        const litryn_glyph_geometry_page *p = &v.pages[i];
+        litryn_result r = record_page(state, i, p, &v.page_boxes[i]);
+        for (size_t j = 0; r == LITRYN_OK && j < p->glyph_count; ++j)
+        {
+            const litryn_text_draw draw = litryn_text_display_page_draw(&v.page_records[i], j);
+            r = record_glyph(state, &draw);
+        }
+        if (r != LITRYN_OK)
+            return r;
+    }
+    return LITRYN_OK;
+}
+
 static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
                                 const litryn_glyph_geometry_view *g,
                                 const litryn_line_compose_view *c, litryn_text_display **detached)
@@ -97,9 +120,7 @@ static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
           v.page_boxes[1].paper_height == INT64_C(8589934592) &&
           v.page_boxes[2].paper_width == INT64_C(8589934592) && v.page_boxes[2].blank);
     display_sink_state state = {.g = g};
-    litryn_text_display_sink sink = {&state, record_page, record_glyph};
-    CHECK(litryn_text_display_replay(result, 77, &sink) == LITRYN_OK && state.glyphs == 6 &&
-          state.pages == 3);
+    CHECK(replay(result, 77, &state) == LITRYN_OK && state.glyphs == 6 && state.pages == 3);
     for (size_t i = 0; i < v.cluster_count; ++i)
     {
         CHECK(litryn_text_display_cluster_at(&v, i).geometry.inline_start ==
@@ -232,11 +253,14 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
                                      NULL,
                                      0,
                                      NULL,
+                                     NULL,
                                      0,
                                      NULL,
                                      NULL,
                                      {0},
-                                     false};
+                                     false,
+                                     0,
+                                     NULL};
     litryn_text_display *result = NULL;
     CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &result) == LITRYN_OK);
     litryn_text_display_view v;
@@ -275,14 +299,13 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
         display_hash(style->units_per_em);
     }
     display_sink_state state = {.g = g};
-    litryn_text_display_sink sink = {&state, record_page, record_glyph};
-    CHECK(litryn_text_display_replay(result, 78, &sink) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_text_display_replay(result, 77, &sink) == LITRYN_OK &&
-          state.glyphs == g->glyph_count && state.pages == g->page_count);
+    CHECK(replay(result, 78, &state) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(replay(result, 77, &state) == LITRYN_OK && state.glyphs == g->glyph_count &&
+          state.pages == g->page_count);
     if (g->glyph_count)
     {
         state = (display_sink_state){.g = g, .fail = true};
-        CHECK(litryn_text_display_replay(result, 77, &sink) == LITRYN_ERROR_LIMIT);
+        CHECK(replay(result, 77, &state) == LITRYN_ERROR_LIMIT);
     }
     if (g->glyph_count)
     {
@@ -542,11 +565,14 @@ static bool detached_display(void)
                                      NULL,
                                      0,
                                      NULL,
+                                     NULL,
                                      0,
                                      NULL,
                                      NULL,
                                      {0},
-                                     false};
+                                     false,
+                                     0,
+                                     NULL};
     /* Strike intervals must be sorted, nonempty, nonoverlapping and nonadjacent. */
     const litryn_text_display_strike bad[][2] = {
         {{0, 2}, {1, 2}}, {{0, 2}, {2, 1}}, {{3, 1}, {0, 1}}, {{0, 0}, {4, 1}}};
@@ -575,9 +601,7 @@ static bool detached_display(void)
     byte = 0;
     litryn_glyph_geometry_view expected = {.pages = &expected_page, .glyphs = expected_glyphs};
     display_sink_state state = {.g = &expected};
-    litryn_text_display_sink sink = {&state, record_page, record_glyph};
-    CHECK(litryn_text_display_replay(display, 9, &sink) == LITRYN_OK && state.glyphs == 3 &&
-          state.pages == 1);
+    CHECK(replay(display, 9, &state) == LITRYN_OK && state.glyphs == 3 && state.pages == 1);
     litryn_text_display_destroy(display);
     puts("PASS detached recording replay after destroying every upstream owner");
     return true;

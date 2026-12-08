@@ -17,7 +17,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 
-NUMBER = r"-?[0-9]+(?:\.[0-9]+)?"
+# PDF writes each number in its shortest form: "-.5", "12", ".000976563".
+NUMBER = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
 
 
 def objects(data):
@@ -54,6 +55,16 @@ def objects(data):
 
 
 def stream(record):
+    """A stream's bytes; one the writer compressed (/FlateDecode with no /DecodeParms, never an
+    image's samples) inflated by Python's zlib."""
+    header, body = record.split(b"\nstream\n", 1)
+    body = body[:-10]
+    if b"/Filter /FlateDecode " in header and b"/DecodeParms" not in header:
+        return zlib.decompress(body)
+    return body
+
+
+def raw_stream(record):
     return record.split(b"\nstream\n", 1)[1][:-10]
 
 
@@ -64,7 +75,7 @@ def samples(record):
     colours = int(re.search(rb"/Colors (\d+)", record).group(1))
     columns = int(re.search(rb"/Columns (\d+)", record).group(1))
     assert b"/BitsPerComponent 8 " in record
-    raw = zlib.decompress(stream(record))
+    raw = zlib.decompress(raw_stream(record))
     length = columns * colours
     assert len(raw) % (length + 1) == 0
     out = bytearray()
@@ -170,7 +181,7 @@ def stroke_ops(node, outline):
     return ops + ["S"]
 
 
-# Print colour (LANGUAGE_12 §5): what the SVG previews and what the PDF paints, from the SVG's
+# Print colour (LANGUAGE §5): what the SVG previews and what the PDF paints, from the SVG's
 # data-ink alone. The resources say what each spot ink is; the preview is checked against a
 # conversion written here from the colour science, not the producer's.
 def half_up(value):
@@ -265,7 +276,7 @@ def painted_only(content):
 
 def compare_paint(content, paper, graphic_index, spots):
     view = [Fraction(x) for x in paper.attrib["viewBox"].split()]
-    # The page's black is the built-in one, K100 (LANGUAGE_12 §5).
+    # The page's black is the built-in one, K100 (LANGUAGE §5).
     expected = [
         "q",
         Fraction(72),
@@ -346,26 +357,37 @@ def compare_paint(content, paper, graphic_index, spots):
                 graphic_index += 1
             elif tag == "path" and "data-rule" in node.attrib:
                 drawing = paths(node.attrib["d"], True)
-                assert [op for op, _ in drawing] == ["M", "L", "L", "L", "Z"]
-                start, (right, bottom) = drawing[0][1], drawing[2][1]
+                ops = [op for op, _ in drawing]
                 fill = node.attrib.get("fill", "")
                 color = (
                     ink_ops(node.attrib.get("data-ink"), fill[1:], False, spots)
                     if fill.startswith("#")
                     else []
                 )
-                expected += (
-                    ["q"]
-                    + color
-                    + list(start)
-                    + [right - start[0], bottom - start[1], "re", "f", "Q"]
-                )
+                if ops == ["M", "L", "L", "L", "Z"] and (
+                    drawing[0][1][1] == drawing[1][1][1] and drawing[1][1][0] == drawing[2][1][0]
+                ):
+                    start, (right, bottom) = drawing[0][1], drawing[2][1]
+                    expected += (
+                        ["q"]
+                        + color
+                        + list(start)
+                        + [right - start[0], bottom - start[1], "re", "f", "Q"]
+                    )
+                else:
+                    # A rule on text bent onto a path: its outline, at least four points.
+                    assert ops[0] == "M" and ops[-1] == "Z" and len(ops) >= 5
+                    assert set(ops[1:-1]) == {"L"}
+                    expected += ["q"] + color
+                    for op, values in drawing:
+                        expected += list(values) + [{"M": "m", "L": "l", "Z": "h"}[op]]
+                    expected += ["f", "Q"]
             elif tag == "path" and "data-graphic" in node.attrib:
                 drawing = paths(node.attrib["d"], True)
                 # Kind 0 fills a rectangle, 1 strokes a line, 2 fills an outline (an ellipse's
                 # cubics, a shape's rings or a path's outlines), 3 strokes an outline: a
                 # rectangle's or an ellipse's closed one, or a path's, open or closed, and 4
-                # fills an arrowhead (LANGUAGE_12 §5).
+                # fills an arrowhead (LANGUAGE §5).
                 kind = int(node.attrib["data-graphic"].split()[2])
                 line = "stroke" in node.attrib
                 assert line == (kind in (1, 3))
@@ -383,7 +405,7 @@ def compare_paint(content, paper, graphic_index, spots):
                     outlines_well_formed(drawing)
                     clip = node.attrib.get("clip-path")
                     if clip:
-                        # A stroke aligned inside or outside its closed outline (LANGUAGE_12 §5):
+                        # A stroke aligned inside or outside its closed outline (LANGUAGE §5):
                         # twice its width, clipped to the outline (non-zero) or to the room
                         # around it with the outline taken out (even-odd).
                         assert kind == 3
@@ -472,7 +494,7 @@ def compare_paint(content, paper, graphic_index, spots):
     return graphic_index, "/ov" in expected
 
 
-# The rounded rectangles each scene draws (LANGUAGE_12 §5), as its source writes them: a box in
+# The rounded rectangles each scene draws (LANGUAGE §5), as its source writes them: a box in
 # inches, left, top, right, bottom, and the corners' radii, top-left, top-right, bottom-right,
 # bottom-left. A clip's is in its group's coordinates.
 ROUNDED = {
@@ -557,7 +579,7 @@ def check_rounded(root, label):
     return curved
 
 
-# The boxes each scene strokes by edge (LANGUAGE_12 §5, §12), as its source writes them: a box in
+# The boxes each scene strokes by edge (LANGUAGE §5, §12), as its source writes them: a box in
 # inches, left, top, right, bottom, and its edges, top, right, bottom and left, each None or its
 # line: paint, width in points, alignment, cap, join and dash in points.
 def edge_line(rgb, width=1, align="center", cap="butt", join="miter", dash=()):
@@ -783,7 +805,7 @@ def check_edges(root, label):
     return len(seen)
 
 
-# The paragraph boxes each scene draws (LANGUAGE_12 §6), from its source's numbers: lines exactly
+# The paragraph boxes each scene draws (LANGUAGE §6), from its source's numbers: lines exactly
 # 18pt (a quarter inch), frames a at (0.25in, 0.25in) 1.75in wide and b at (2.25in, 0.25in) 1.5in
 # wide, each an inch deep. A box spans its column, from its first line's top less its top inset to
 # its last line's bottom plus its bottom inset; where it breaks between frames it is open: no edge
@@ -877,9 +899,33 @@ def check_paragraph_boxes(root, label):
     return len(drawn)
 
 
+# A number as PDF output writes it (OUTPUT "PDF output size"): its shortest form, with no
+# trailing zero, no bare point, no zero before the point and no negative zero.
+TOKEN = re.compile(rb"(?<![A-Za-z0-9_#/.])-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?![A-Za-z0-9_#.])")
+CANONICAL = re.compile(rb"-?(?:0|[1-9][0-9]*(?:\.[0-9]*[1-9])?|\.[0-9]*[1-9])")
+
+
+def numbers_shortest(entries):
+    """Every number in every object's dictionary and every text stream, read back: written
+    shortest. Image samples and ICC profiles are bytes, not text."""
+    count = 0
+    for record in entries.values():
+        header = record.split(b"\nstream\n", 1)[0]
+        texts = [header]
+        if b"\nstream\n" in record and not re.search(rb"/Subtype /Image |/N [134] ", header):
+            texts.append(stream(record))
+        for text in texts:
+            text = re.sub(rb"<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\)", b" ", text)
+            for token in TOKEN.findall(text):
+                assert CANONICAL.fullmatch(token) and token != b"-0", token
+                count += 1
+    assert count > 0
+
+
 def verify(prefix, label):
     data = Path(f"{prefix}-{label}.pdf").read_bytes()
     entries = objects(data)
+    numbers_shortest(entries)
     root = ET.fromstring("<root>" + Path(f"{prefix}-{label}.html").read_text() + "</root>")
     definitions = {p.attrib["id"]: p.attrib["d"] for p in root.find("svg/defs")}
     # Screen outline ids are stable across edits; proofs number the same outlines in order.
@@ -963,6 +1009,7 @@ def verify(prefix, label):
         "strike": 0,
         "shapes": 0,
         "lines": 0,
+        "dashes": 0,
         "boxes": 0,
         "edges": 0,
         "rounded-edges": 0,
@@ -1003,8 +1050,7 @@ def verify(prefix, label):
         )
     if "/lab " in resources:
         assert (
-            "/lab [/Lab << /WhitePoint [0.9642 1 0.8249] /Range [-128 127 -128 127] >>]"
-            in resources
+            "/lab [/Lab << /WhitePoint [.9642 1 .8249] /Range [-128 127 -128 127] >>]" in resources
         )
     rounded = check_rounded(root, label)
     edges = check_edges(root, label)
@@ -1088,7 +1134,7 @@ def render(prefix, label):
                         {"pixel": at, "svg": svg_image.getpixel(at), "pdf": pdf_image.getpixel(at)}
                     )
         elif label == "colours":
-            # Print colour's preview is the naive conversion (LIVE_PUBLISHING, Print colour);
+            # Print colour's preview is the naive conversion (OUTPUT, Print colour);
             # Poppler converts CMYK as a press profile would, so its large CMYK and spot fills
             # differ in colour, not in geometry. The paint itself is checked exactly above.
             assert mean < 6, (label, index, mean)
@@ -1129,6 +1175,7 @@ def main():
             "strike",
             "shapes",
             "lines",
+            "dashes",
             "boxes",
             "edges",
             "rounded-edges",

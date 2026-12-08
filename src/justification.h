@@ -153,7 +153,17 @@ typedef struct litryn_justification_request
      * bypasses adjustment callbacks; optical enablement is independent. */
     const bool *paragraph_start_aligned, *paragraph_fitting;
     size_t paragraph_count;
+    /* `full-justify` (LANGUAGE §6): a nonempty last or forced line of a justified paragraph is
+     * justified too. Per paragraph beside the inventory above; NULL there is none. */
+    bool justify_last;
+    const bool *paragraph_justify_last;
     const litryn_justification_reuse *reuse; /* Optional. */
+    /* Optional, by composed line: the part of a justified line's adjustment that glyph scaling
+     * takes before word spacing (TEXT_COMPOSITION "Justification ranges"), signed as the
+     * adjustment; word spacing takes what remains, within its capacity, and leaves the rest as
+     * the line's residual. Lines past the count, and every line without one, take none. */
+    const litryn_layout_unit *scaled_first;
+    size_t scaled_first_count;
     /* The result may be kept by a store: its records go to a shared chunk sized exactly. */
     bool keep;
 } litryn_justification_request;
@@ -217,7 +227,7 @@ typedef struct litryn_justification_report
     litryn_justification_work work;
 } litryn_justification_report;
 
-/* Records kept by reference between results (LIVE_PUBLISHING, edit-proportional layout). */
+/* Records kept by reference between results (PUBLISHING "Proportionate updates"). */
 typedef struct litryn_justification_chunk litryn_justification_chunk;
 
 /* One paragraph's lines and their opportunities and adjustments: records of a chunk as the build
@@ -374,7 +384,8 @@ litryn_result litryn_math_glue_shift(const litryn_typesetting_glyph *glyphs, siz
 
 /* Owns only derived records; borrows composition and its lower immutable chain.
  * Nonempty SOFT_WRAP lines participate in requested/residual accounting (even
- * with NULL policy). Empty/final/forced lines are ragged, residual=0. Overfull
+ * with NULL policy). Empty/final/forced lines are ragged, residual=0, except a nonempty one of a
+ * justify_last paragraph, which is justified as a soft line is. Overfull
  * still records final width > measure; composition_overfull is preserved separately.
  * Fixed suppression records aggregate whole suffix ranges per measurement fragment.
  * Operational failure preserves *out; semantic refusal publishes no result. */
@@ -384,7 +395,8 @@ litryn_result litryn_justification_build(litryn_allocator allocator,
 void litryn_justification_destroy(litryn_justification_result *result);
 litryn_result litryn_justification_get(const litryn_justification_result *result,
                                        litryn_justification_view *out);
-/* What a request asks of paragraph p beyond its policies: 1 start aligned, 2 optically fitted. */
+/* What a request asks of paragraph p beyond its policies: 1 start aligned, 2 optically fitted,
+ * 4 its last and forced lines justified. */
 unsigned char litryn_justification_flags(const litryn_justification_request *, size_t paragraph);
 /* How many of the result's lines it keeps from an earlier result. */
 size_t litryn_justification_kept_lines(const litryn_justification_result *);

@@ -11,7 +11,7 @@ const options = {
     worker,
     assets,
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${n}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
     ),
 };
 const source = await fs.readFile('examples/typography-styles.litryn');
@@ -30,16 +30,42 @@ try {
     assert.equal(state.result.status, 0);
     assert(!state.trusted);
     const preset = await mutation(engine, state, {
-        kind: 'style-preset',
+        kind: 'style-create',
         style: 'BookBody',
-        preset: 0,
+        // The editor's Book body shortcut, as ordinary values.
+        settings: {
+            'font-size': { numerator: '11', denominator: '72' },
+            language: 'en-us',
+            'font-weight': 400,
+            italic: false,
+            leading: { numerator: '7', denominator: '36' },
+            'space-before': { numerator: '0', denominator: '1' },
+            'space-after': { numerator: '1', denominator: '12' },
+            'break-before': 'none',
+            'keep-with-next': 0,
+            orphans: 2,
+            widows: 2,
+        },
+        composition: [
+            ['align', 1],
+            ['hyphenate', 1],
+            ['word-spacing.min', '75%'],
+            ['word-spacing.max', '150%'],
+            ['glyph-scaling.min', '99%'],
+            ['glyph-scaling.max', '101%'],
+            ['letter-spacing.min', '0%'],
+            ['letter-spacing.max', '0%'],
+            ['protrusion', 1],
+            ['scoring.line-penalty', 10],
+            ['scoring.auto-hyphen-penalty', 50],
+        ],
     });
     assert(!preset.trusted);
     const presetDifference = sourceDifference(state.source, preset.source);
     assert.equal(presetDifference.remove, 0);
     const presetSettings = await engine.typography(expected(preset), { style: 'BookBody' });
-    assert.equal(presetSettings.settings.objective, 2);
-    assert.equal(presetSettings.settings.scopes[18], 3);
+    assert.equal(presetSettings.settings.justify, true);
+    assert.equal(presetSettings.settings.scopes[17], 3);
     state = await mutation(engine, preset, { kind: 'undo' });
     assert.deepEqual(state.source, source);
     const association = nextCommand(state);
@@ -116,7 +142,7 @@ try {
     assert(edited.result.committed);
     assert(!edited.trusted);
     const wanted = Buffer.from(
-        source.toString().replace('auto-hyphen-penalty:0', 'auto-hyphen-penalty:20000'),
+        source.toString().replace('auto-hyphen-penalty: 0', 'auto-hyphen-penalty: 20000'),
     );
     assert.deepEqual(edited.source, wanted);
     const replay = await engine.mutate(undone, command);

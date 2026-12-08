@@ -1,9 +1,11 @@
 import { Buffer } from 'buffer';
 // LITRYNU2: native body + snapshot + packet sections and their reuse directory; no HTML
 // parsing at the host. Views borrow the one bounded response buffer.
-// What the representation holds (ROADMAP D11): no artificial ceiling on a publication's size.
+// What the representation holds (DEVELOPMENT "No artificial limits"): no artificial ceiling on a publication's size.
 export const sectionLimit = Number.MAX_SAFE_INTEGER;
 const HEADER = 48;
+// A wire directory entry's kind for a run of the last sections' units.
+const RUN = 0xffff;
 // A publication's sections as the ordered byte ranges that carry them: the header, each unit's
 // own bytes and the directory. A unit the worker referenced keeps the earlier publication's
 // bytes, so resolving a response copies nothing (a complete copy cost 13 ms a keystroke at 50
@@ -237,117 +239,204 @@ function partsDone(parts) {
             p.bytes = Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.length);
     return parts;
 }
-// LITRYNR1 from the worker (see editor_response.h): the identical complete sections, each
-// referenced unit the last sections' bytes for it. `hash` makes units carry their digests.
-// Returns the sections as a view (SectionView), its units (each with its own bytes) and the
-// referenced byte count.
+// A publication's sections as the host holds them: their view, and their units as columns (kind,
+// start, digest), with the runs of units equal to the units of the sections they were resolved
+// against (`against`), so that work per keystroke follows the runs and the units that arrived,
+// not the publication's units. `units` lists them as objects, made once when asked (a delta whose
+// base is not `against`, and tests).
+export class ResolvedSections {
+    constructor(view, kinds, starts, digests, runs, against, reused) {
+        this.view = view;
+        this.count = kinds.length;
+        this.kinds = kinds;
+        // Unit k is [starts[k], starts[k + 1]).
+        this.starts = starts;
+        // Each unit's SHA-256, 32 bytes a unit in order, when they were asked for.
+        this.digests = digests;
+        // [first unit here, count, first unit in `against`] in unit order.
+        this.runs = runs;
+        this.against = against;
+        this.reused = reused;
+        this.listed = null;
+    }
+    // The units as objects: `referenced` when copied from `against`, `index` the place in it.
+    get units() {
+        if (this.listed) return this.listed;
+        const list = new Array(this.count),
+            joined = this.view.joined;
+        for (let k = 0; k < this.count; k++) {
+            const start = this.starts[k],
+                end = this.starts[k + 1];
+            list[k] = {
+                kind: this.kinds[k],
+                start,
+                end,
+                bytes: joined ? joined.subarray(start, end) : this.view.slice(start, end),
+                index: k,
+                referenced: false,
+            };
+            if (this.digests) list[k].digest = this.digests.subarray(k * 32, k * 32 + 32);
+        }
+        for (const [at, n, from] of this.runs)
+            for (let k = at; k < at + n; k++) {
+                list[k].referenced = true;
+                list[k].from = from + k - at;
+            }
+        return (this.listed = list);
+    }
+    // The directory, as the complete sections hold it.
+    get directory() {
+        return sectionHead(this.view).directory;
+    }
+    // The input of the artifact digest (sectionRootInput).
+    rootInput() {
+        const view = this.view,
+            directory = this.directory;
+        return Buffer.concat([view.slice(0, HEADER), directory, this.digests]);
+    }
+}
+// The view's parts within [start, end), pushed in order (pushPart).
+function pushRange(parts, write, view, start, end) {
+    if (view.joined) return pushPart(parts, write, view.joined.subarray(start, end));
+    for (let i = view.part(start); start < end; i++) {
+        const p = view.parts[i],
+            to = Math.min(end, p.at + p.bytes.length);
+        pushPart(parts, write, p.bytes.subarray(start - p.at, to - p.at));
+        write += to - start;
+        start = to;
+    }
+}
+const EMPTY = Buffer.alloc(0);
+// LITRYNR1 from the worker (see editor_response.h): the identical complete sections, each run of
+// referenced units the last sections' bytes for them. `hash` makes units carry their digests.
+// Returns the sections (ResolvedSections), their view and the referenced byte count. A run is
+// copied whole: its bytes as the last sections' parts, its directory entries and its digests as
+// one copy each.
 export function resolveSections(bytes, previous, hash) {
-    let view,
-        units,
-        references = null;
-    if (bytes.subarray(0, 8).equals(Buffer.from('LITRYNR1'))) {
-        if (!previous) throw Error('Native sections reference without a base');
-        if (bytes.length < HEADER) throw Error('Invalid native sections reference');
-        const directoryLength = Number(bytes.readBigUInt64BE(40)),
-            contentEnd = bytes.length - directoryLength;
-        if (directoryLength % 16 || directoryLength > bytes.length - HEADER)
-            throw Error('Invalid native sections reference');
-        const lengths = [8, 16, 24].map((at) => Number(bytes.readBigUInt64BE(at))),
-            total = HEADER + lengths[0] + lengths[1] + lengths[2] + directoryLength;
-        if (total > sectionLimit) throw Error('Native section limit');
-        const head = Buffer.allocUnsafe(HEADER);
-        head.write('LITRYNU2');
-        bytes.copy(head, 8, 8, HEADER);
-        const directory = Buffer.from(bytes.subarray(contentEnd));
-        const parts = [{ at: 0, bytes: head, length: HEADER }];
-        units = [];
-        references = [];
-        let read = HEADER,
-            write = HEADER;
-        for (let i = 0; i < directoryLength; i += 16) {
-            // 48 bits of reference and 16 of kind, then a u64 length; read as 32-bit words.
-            const high = directory.readUInt32BE(i),
-                reference = high * 65536 + (directory.readUInt32BE(i + 4) >>> 16),
-                kind = directory.readUInt16BE(i + 6),
-                length =
-                    directory.readUInt32BE(i + 8) * 4294967296 + directory.readUInt32BE(i + 12);
-            if (length > total - directoryLength - write)
-                throw Error('Invalid native sections reference');
-            let unit, source;
-            if (reference) {
-                source = previous.units[reference - 1];
-                if (!source || source.end - source.start !== length)
-                    throw Error('Invalid native sections reference');
-                // Only the newest units need their source (a delta from the sections they came
-                // from): an older link would keep every earlier publication's units reachable.
-                source.source = undefined;
-                unit = source.bytes;
-                references.push(source);
-            } else {
-                if (length > contentEnd - read) throw Error('Invalid native sections reference');
-                unit = bytes.subarray(read, read + length);
-                read += length;
-                references.push(null);
-            }
-            if (reference) (directory.writeUInt32BE(0, i), directory.writeUInt16BE(0, i + 4));
-            if (kind > SNAPSHOT) throw Error('Invalid native directory');
-            if (length) pushPart(parts, write, unit);
-            // `referenced`: copied from the last sections, not received again; `source` that unit,
-            // and `index` this one's place, so a delta from those sections finds it directly.
-            units.push({
-                kind,
-                start: write,
-                end: write + length,
-                bytes: unit,
-                referenced: !!reference,
-                source,
-                index: units.length,
-            });
-            write += length;
+    if (!bytes.subarray(0, 8).equals(Buffer.from('LITRYNR1'))) {
+        const view = SectionView.of(bytes),
+            list = sectionUnits(view),
+            kinds = new Uint8Array(list.length),
+            starts = new Float64Array(list.length + 1);
+        let digests = null;
+        if (hash) {
+            digests = Buffer.allocUnsafe(list.length * 32);
+            // Most units of a large publication are empty (about 18 a page): they share one digest.
+            const empty = hash(EMPTY);
+            list.forEach((unit, k) =>
+                (unit.end > unit.start ? hash(bytes.subarray(unit.start, unit.end)) : empty).copy(
+                    digests,
+                    k * 32,
+                ),
+            );
         }
-        if (read !== contentEnd || write !== total - directoryLength)
-            throw Error('Invalid native sections reference');
-        pushPart(parts, write, directory);
-        view = new SectionView(partsDone(parts), total);
-        // The joined header must read as complete sections; the units partition them, checked
-        // above unit by unit.
-        sectionHead(view);
-        // A unit keeps the whole buffer that carried it alive, so units referenced across many
-        // publications can hold many earlier responses: when the buffers held reach twice the
-        // sections (or the parts get many), the sections are joined once into their own buffer
-        // and every unit reads from it, as the browser's sections do (publication.ts).
-        const buffers = new Set();
-        let held = 0;
-        for (const p of parts)
-            if (!buffers.has(p.bytes.buffer)) {
-                buffers.add(p.bytes.buffer);
-                held += p.bytes.buffer.byteLength;
-            }
-        if (held > 2 * total + (1 << 20) || parts.length > 4096) {
-            const joined = view.buffer();
-            view = SectionView.of(joined);
-            for (const unit of units) unit.bytes = joined.subarray(unit.start, unit.end);
-        }
-    } else {
-        view = SectionView.of(bytes);
-        units = sectionUnits(view).map((unit, index) => ({
-            ...unit,
-            bytes: bytes.subarray(unit.start, unit.end),
-            index,
-        }));
-    }
-    if (hash) {
-        // Most units of a large publication are empty (about 18 a page): they share one digest.
-        const empty = hash(Buffer.alloc(0));
-        units.forEach((unit, i) => {
-            const source = references?.[i];
-            unit.digest = source?.digest ?? (unit.end > unit.start ? hash(unit.bytes) : empty);
-            // A referenced unit keeps the delta key its source was given (unitKey).
-            if (source?.key) unit.key = source.key;
+        list.forEach((unit, k) => {
+            kinds[k] = unit.kind;
+            starts[k] = unit.start;
         });
+        starts[list.length] = list.length ? list[list.length - 1].end : HEADER;
+        return new ResolvedSections(view, kinds, starts, digests, [], null, 0);
     }
-    const reused = references?.reduce((n, r) => n + (r ? r.end - r.start : 0), 0) ?? 0;
-    return { view, units, reused };
+    if (!previous) throw Error('Native sections reference without a base');
+    if (bytes.length < HEADER) throw Error('Invalid native sections reference');
+    if (hash && !previous.digests) throw Error('Native sections reference without digests');
+    const wireLength = Number(bytes.readBigUInt64BE(40)),
+        contentEnd = bytes.length - wireLength;
+    if (wireLength % 16 || wireLength > bytes.length - HEADER)
+        throw Error('Invalid native sections reference');
+    const wire = bytes.subarray(contentEnd);
+    // Each entry a literal unit, or a run of consecutive units of the last sections (kind RUN,
+    // its first unit's index + 1 and its unit count): the complete directory's units.
+    let count = 0;
+    for (let i = 0; i < wireLength; i += 16) {
+        const reference = wire.readUInt32BE(i) * 65536 + (wire.readUInt32BE(i + 4) >>> 16);
+        if (wire.readUInt16BE(i + 6) !== RUN) {
+            if (reference) throw Error('Invalid native sections reference');
+            ++count;
+            continue;
+        }
+        const n = wire.readBigUInt64BE(i + 8);
+        if (!reference || !n || n > BigInt(previous.count - reference + 1))
+            throw Error('Invalid native sections reference');
+        count += Number(n);
+    }
+    const directoryLength = count * 16;
+    const lengths = [8, 16, 24].map((at) => Number(bytes.readBigUInt64BE(at))),
+        total = HEADER + lengths[0] + lengths[1] + lengths[2] + directoryLength;
+    if (total > sectionLimit) throw Error('Native section limit');
+    const head = Buffer.allocUnsafe(HEADER);
+    head.write('LITRYNU2');
+    bytes.copy(head, 8, 8, HEADER);
+    head.writeBigUInt64BE(BigInt(directoryLength), 40);
+    const directory = Buffer.alloc(directoryLength),
+        was = previous.directory,
+        parts = [{ at: 0, bytes: head, length: HEADER }],
+        kinds = new Uint8Array(count),
+        starts = new Float64Array(count + 1),
+        digests = hash ? Buffer.allocUnsafe(count * 32) : null,
+        empty = hash?.(EMPTY),
+        runs = [];
+    let read = HEADER,
+        write = HEADER,
+        k = 0,
+        reused = 0;
+    for (let i = 0; i < wireLength; i += 16) {
+        const kind = wire.readUInt16BE(i + 6);
+        if (kind !== RUN) {
+            const length = wire.readUInt32BE(i + 8) * 4294967296 + wire.readUInt32BE(i + 12);
+            if (kind > SNAPSHOT) throw Error('Invalid native directory');
+            if (length > total - directoryLength - write || length > contentEnd - read)
+                throw Error('Invalid native sections reference');
+            const unit = bytes.subarray(read, read + length);
+            read += length;
+            wire.copy(directory, k * 16, i, i + 16);
+            if (length) pushPart(parts, write, unit);
+            if (digests) (length ? hash(unit) : empty).copy(digests, k * 32);
+            kinds[k] = kind;
+            starts[k++] = write;
+            write += length;
+            continue;
+        }
+        const first = wire.readUInt32BE(i) * 65536 + (wire.readUInt32BE(i + 4) >>> 16) - 1,
+            n = Number(wire.readBigUInt64BE(i + 8)),
+            from = previous.starts[first],
+            length = previous.starts[first + n] - from;
+        if (length > total - directoryLength - write)
+            throw Error('Invalid native sections reference');
+        if (length) pushRange(parts, write, previous.view, from, from + length);
+        was.copy(directory, k * 16, first * 16, (first + n) * 16);
+        if (digests) previous.digests.copy(digests, k * 32, first * 32, (first + n) * 32);
+        kinds.set(previous.kinds.subarray(first, first + n), k);
+        for (let j = 0; j < n; j++) starts[k + j] = previous.starts[first + j] - from + write;
+        runs.push([k, n, first]);
+        k += n;
+        write += length;
+        reused += length;
+    }
+    starts[count] = write;
+    if (read !== contentEnd || write !== total - directoryLength)
+        throw Error('Invalid native sections reference');
+    pushPart(parts, write, directory);
+    let view = new SectionView(partsDone(parts), total);
+    // The joined header must read as complete sections; the units partition them, checked above
+    // unit by unit.
+    sectionHead(view);
+    // A part keeps the whole buffer that carried it alive, so units referenced across many
+    // publications can hold many earlier responses: when the buffers held reach twice the
+    // sections (or the parts get many), the sections are joined once into their own buffer, as
+    // the browser's sections are (publication.ts).
+    const buffers = new Set();
+    let held = 0;
+    for (const p of parts)
+        if (!buffers.has(p.bytes.buffer)) {
+            buffers.add(p.bytes.buffer);
+            held += p.bytes.buffer.byteLength;
+        }
+    if (held > 2 * total + (1 << 20) || parts.length > 4096) view = SectionView.of(view.buffer());
+    // Only the newest sections need the ones they were resolved against (a delta from them): an
+    // older link would keep every earlier publication reachable.
+    previous.against = null;
+    return new ResolvedSections(view, kinds, starts, digests, runs, previous, reused);
 }
 // LITRYND1: an update relative to a base artifact the browser already installed.
 // Page paint, packet page units and snapshot units are the reuse units: their bytes are
@@ -384,46 +473,96 @@ function known(from, base, packet) {
     }
     return map;
 }
-// Units with digests compare by digest, so nothing here touches unchanged bytes. Units copied in
-// order from consecutive base units are one copy: the operations grow with the changed ranges,
-// not with the units (one per unit cost the host 51 ms and 750 KB a keystroke at 550 pages).
+// Sections resolved against the base (ResolvedSections `against`) copy its runs: each run's bytes
+// are one copy, and so are its directory entries, joined across units between runs whose entries
+// are the base's in their places, when there are at least 16 of them (fewer travel literally, as
+// an operation costs about an entry). Otherwise units with digests compare
+// by digest, so nothing here touches unchanged bytes, and units copied in order from consecutive
+// base units are one copy: the operations grow with the changed ranges, not with the units (one
+// per unit cost the host 51 ms and 750 KB a keystroke at 550 pages).
 export function sectionsDelta(
     base,
     basePublication,
     current,
-    { packet = true, baseUnits, currentUnits } = {},
+    { packet = true, baseSections, currentSections } = {},
 ) {
     base = SectionView.of(base);
     current = SectionView.of(current);
-    const from = baseUnits ?? sectionUnits(base),
-        to = currentUnits ?? sectionUnits(current),
-        ops = [];
-    // Units the worker referenced from the base itself are that base unit: no key is needed then,
-    // and when every referenced one is, a unit that arrived is taken as new without a lookup.
-    // Units that arrived are still looked up when many bytes did (an edit that moves pages):
-    // the worker refers to what it can prove, and other units may equal one of the base's.
-    let arrived = 0;
-    for (const u of to) if (u.kind && !u.source) arrived += u.end - u.start;
-    const aligned =
-        arrived < 1 << 20 &&
-        to.some((u) => u.source) &&
-        to.every((u) => !u.source || from[u.source.index] === u.source);
-    let byKey = null;
+    const ops = [],
+        was = sectionHead(base).directory,
+        now = sectionHead(current).directory,
+        dirStart = current.length - now.length,
+        baseDir = base.length - was.length;
     let at = 0,
-        copied = 0,
-        last = -1; // The base unit copied last.
+        copied = 0;
     const literal = (end) => {
         if (end > at) ops.push([0, current.slice(at, end)]);
     };
-    for (const unit of to) {
-        if (!unit.kind || unit.end === unit.start) continue;
-        let i;
-        if (aligned) {
-            if (!unit.source || (!packet && unit.kind === PACKET)) continue;
-            i = unit.source.index;
-        } else {
+    // A copy of [start, end) of the current sections from `from` in the base, joined to the last
+    // copy when both continue it.
+    const copy = (start, end, from) => {
+        const op = ops[ops.length - 1];
+        if (op && op[0] === 1 && at === start && op[1] + op[2] === from) op[2] += end - start;
+        else {
+            literal(start);
+            ops.push([1, from, end - start]);
+        }
+        copied += end - start;
+        at = end;
+    };
+    // The worker refers to what it can prove; when many bytes arrived (an edit that moves pages)
+    // the units that arrived may still equal some of the base's, and are looked up by digest.
+    const runs =
+        packet &&
+        baseSections &&
+        currentSections?.against === baseSections &&
+        currentSections.runs.length &&
+        current.length - now.length - HEADER - currentSections.reused < 1 << 20
+            ? currentSections.runs
+            : null;
+    if (runs) {
+        for (const [first, n, from] of runs) {
+            const start = currentSections.starts[first],
+                end = currentSections.starts[first + n];
+            if (end > start) copy(start, end, baseSections.starts[from]);
+        }
+        // Runs whose units between them have the base's entries in their places (a unit changed in
+        // place keeps its kind and length) copy their entries as one range.
+        let entries = null;
+        const entryCopy = () => {
+            if (entries && entries[1] - entries[0] >= 16)
+                copy(
+                    dirStart + entries[0] * 16,
+                    dirStart + entries[1] * 16,
+                    baseDir + entries[2] * 16,
+                );
+        };
+        for (const [first, n, from] of runs) {
+            const gap = entries ? first - entries[1] : -1;
+            if (
+                entries &&
+                from - (entries[2] + entries[1] - entries[0]) === gap &&
+                (!gap ||
+                    now.compare(was, (from - gap) * 16, from * 16, entries[1] * 16, first * 16) ===
+                        0)
+            )
+                entries[1] = first + n;
+            else {
+                entryCopy();
+                entries = [first, first + n, from];
+            }
+        }
+        entryCopy();
+        literal(current.length);
+    } else {
+        const from = baseSections?.units ?? sectionUnits(base),
+            to = currentSections?.units ?? sectionUnits(current),
+            byKey = known(from, base, packet);
+        let last = -1; // The base unit copied last.
+        for (const unit of to) {
+            if (!unit.kind || unit.end === unit.start) continue;
             const k = unitKey(unit, current);
-            i = (byKey ??= known(from, base, packet)).get(k);
+            let i = byKey.get(k);
             if (i === undefined) continue;
             // Equal units: the one after the last copied keeps the copy going.
             let next = last + 1;
@@ -431,64 +570,47 @@ export function sectionsDelta(
             if (next !== i && next < from.length && from[next].kind === unit.kind) {
                 if (unitKey(from[next], base) === k) i = next;
             }
+            copy(unit.start, unit.end, from[i].start);
+            last = i;
         }
-        const old = from[i],
-            length = unit.end - unit.start,
-            op = ops[ops.length - 1];
-        if (op && op[0] === 1 && at === unit.start && op[1] + op[2] === old.start) op[2] += length;
-        else {
-            literal(unit.start);
-            ops.push([1, old.start, length]);
-        }
-        copied += length;
-        at = unit.end;
-        last = i;
-    }
-    // The directory changes only where units did: runs of entries equal to the base's in the same
-    // place are copied (at 550 pages it is 487 KB, most of a keystroke's delta); with another
-    // number of entries, the common prefix and suffix.
-    const was = sectionHead(base).directory,
-        now = sectionHead(current).directory,
-        dirStart = current.length - now.length,
-        baseDir = base.length - was.length,
-        runs = [];
-    if (was.length === now.length) {
-        for (let e = 0; e < now.length; ) {
-            let f = e;
+        // The directory changes only where units did: runs of entries equal to the base's in the
+        // same place are copied (at 550 pages it is 487 KB, most of a keystroke's delta); with
+        // another number of entries, the common prefix and suffix.
+        const same = [];
+        if (was.length === now.length) {
+            for (let e = 0; e < now.length; ) {
+                let f = e;
+                while (
+                    f < now.length &&
+                    now.readUInt32BE(f) === was.readUInt32BE(f) &&
+                    now.readUInt32BE(f + 4) === was.readUInt32BE(f + 4) &&
+                    now.readUInt32BE(f + 8) === was.readUInt32BE(f + 8) &&
+                    now.readUInt32BE(f + 12) === was.readUInt32BE(f + 12)
+                )
+                    f += 16;
+                if (f - e >= 256) same.push([e, baseDir + e, f - e]);
+                e = f + 16;
+            }
+        } else {
+            let prefix = 0,
+                suffix = 0;
+            const most = Math.min(was.length, now.length);
+            while (prefix < most && was[prefix] === now[prefix]) prefix++;
+            prefix -= prefix % 16;
             while (
-                f < now.length &&
-                now.readUInt32BE(f) === was.readUInt32BE(f) &&
-                now.readUInt32BE(f + 4) === was.readUInt32BE(f + 4) &&
-                now.readUInt32BE(f + 8) === was.readUInt32BE(f + 8) &&
-                now.readUInt32BE(f + 12) === was.readUInt32BE(f + 12)
+                suffix < most - prefix &&
+                was[was.length - 1 - suffix] === now[now.length - 1 - suffix]
             )
-                f += 16;
-            if (f - e >= 256) runs.push([e, baseDir + e, f - e]);
-            e = f + 16;
+                suffix++;
+            suffix -= suffix % 16;
+            if (prefix >= 256) same.push([0, baseDir, prefix]);
+            if (suffix >= 256) same.push([now.length - suffix, base.length - suffix, suffix]);
         }
-    } else {
-        let prefix = 0,
-            suffix = 0;
-        const most = Math.min(was.length, now.length);
-        while (prefix < most && was[prefix] === now[prefix]) prefix++;
-        prefix -= prefix % 16;
-        while (
-            suffix < most - prefix &&
-            was[was.length - 1 - suffix] === now[now.length - 1 - suffix]
-        )
-            suffix++;
-        suffix -= suffix % 16;
-        if (prefix >= 256) runs.push([0, baseDir, prefix]);
-        if (suffix >= 256) runs.push([now.length - suffix, base.length - suffix, suffix]);
+        if (at <= dirStart)
+            for (const [offset, from, length] of same)
+                copy(dirStart + offset, dirStart + offset + length, from);
+        literal(current.length);
     }
-    if (at <= dirStart)
-        for (const [offset, from, length] of runs) {
-            literal(dirStart + offset);
-            ops.push([1, from, length]);
-            copied += length;
-            at = dirStart + offset + length;
-        }
-    literal(current.length);
     const size = ops.reduce((n, op) => n + 9 + (op[0] ? 8 : op[1].length), 32);
     const out = Buffer.alloc(size);
     deltaMagic.copy(out);

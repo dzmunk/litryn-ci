@@ -9,13 +9,14 @@ import { decodeProject } from '../apps/editor/host/project.mjs';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
+import { pdfText } from './pdf_streams.mjs';
+import { portableAssets } from './portable_assets.mjs';
 
 const executable = path.resolve(process.argv[2]);
 const worker = new EditorWorker(executable, [
-    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -23,39 +24,19 @@ const library = await fs.readFile('examples/house-style/styles/house.litryn');
 const report = await fs.readFile('examples/house-style/report.litryn');
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
 try {
-    const projectFonts = await Promise.all(
-        ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(async (face) => {
-            const name = `Tinos-${face}.ttf`,
-                bytes = await fs.readFile(`tests/fonts/tinos/${name}`);
-            return { name, sha256: sha(bytes), bytes: bytes.toString('base64') };
-        }),
-    );
-    const license = await fs.readFile('tests/fonts/tinos/OFL.txt');
+    const portable = await portableAssets();
     const manifest = {
+        ...portable.manifest,
         workerProtocol: VERSION,
         nativeBuild: JSON.parse(await fs.readFile(executable + '.build.json', 'utf8'))
             .configuration,
-        policies: {
-            hyphenation: await Promise.all(
-                ['en-us', 'da'].map(async (language) => ({
-                    language,
-                    generatedSha256: sha(
-                        await fs.readFile(`dependencies/hyphenation/${language}/generated.inc`),
-                    ),
-                })),
-            ),
-        },
     };
     const host = await createEditorHost({
         worker,
         starter: await fs.readFile('examples/authoring-blank.litryn'),
         manifest,
-        fontIdentities: projectFonts.map(({ name, sha256 }) => ({ name, sha256 })),
-        projectAssets: {
-            version: 1,
-            fonts: projectFonts,
-            license: { sha256: sha(license), bytes: license.toString('base64') },
-        },
+        fontIdentities: portable.fontIdentities,
+        projectAssets: portable.projectAssets,
     });
     const writer = 'library-writer-aaaaaaaaaaaaa',
         page = 'library-page-aaaaaaaaaaaaaaa';
@@ -80,9 +61,10 @@ try {
     let state = await dependencies();
     assert.equal(state.uses[0].status, 'missing');
     assert.equal(state.uses[0].path, 'styles/house.litryn');
-    assert.equal((await post('publishing-state')).publishing.outcome, 7);
     current = await post('render', { sections: true });
-    assert.notEqual(current.renderStatus, 0, 'a missing library refuses the publication');
+    // A missing library stands in: its \use is left out, each name it would give is a problem
+    // of its own, and the rest publishes.
+    assert.equal(current.renderStatus, 0, JSON.stringify(current.problems));
     assert(
         current.problems.some((p) => p.code === 3000 + 2),
         'located at the \\use',
@@ -102,20 +84,40 @@ try {
         'house.body',
         'house.lead',
         'house.aside',
-        'house.label',
+        'house.lead-in',
         'house.kicker',
         'house.banner',
+        'house.callout',
+        'house.tab',
+        'house.lift',
     ]);
     // Declared commands complete while untrusted, qualified and with nothing executed.
     const schema = JSON.parse((await post('command-schema')).commandSchema);
     assert.deepEqual(
         schema.commands.map((c) => c.name),
-        ['house.note', 'house.flag', 'house.outline', 'house.signoff', 'house.tally'],
+        [
+            'house.note',
+            'house.flag',
+            'house.outline',
+            'house.signoff',
+            'house.rule-mark',
+            'house.stamp',
+            'house.passage',
+            'house.tally',
+        ],
     );
+    // Untrusted, it composes too, each Lua call a stand-in: current until Trust is acknowledged,
+    // which keeps the revision; then outdated until the trusted publication is composed.
+    current = await post('render', { sections: true });
+    assert.equal(current.preview, 'current');
+    assert.equal(current.authorized, false);
     current = await post('command', { kind: 'trust', sequence: nextSequence() });
     assert.equal(current.authorized, true);
+    assert.equal(current.revision, revision);
+    assert.equal(current.preview, 'outdated', 'the stand-in publication is not current');
     current = await post('render', { sections: true });
     assert.equal(current.renderStatus, 0, current.diagnostic);
+    assert.equal(current.preview, 'current');
 
     // The session's graph reports library styles as read-only qualified names.
     const graph = await post('publishing-state');
@@ -187,7 +189,7 @@ try {
         'reopen composes the same output',
     );
 
-    // A CMYK profile (LANGUAGE_12 §5): supplied as a project file, named in \document through the
+    // A CMYK profile (LANGUAGE §5): supplied as a project file, named in \document through the
     // identity planner, listed as used, embedded as the PDF's output intent; a project carries it
     // and reopens to the same output.
     const profile = Buffer.alloc(160);
@@ -218,8 +220,9 @@ try {
         'base64',
     );
     assert(printed.includes('/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX'));
-    assert(printed.includes(profile));
-    // PDF/X-4 (protocol 128) refuses this profile, which is no output profile (class prtr), at
+    // The profile is a stream the writer compresses: its bytes are there once inflated.
+    assert(Buffer.from(pdfText(printed), 'latin1').includes(profile));
+    // PDF/X-4 refuses this profile, which is no output profile (class prtr), at
     // the option naming it, and the missing title at the \document: codes over the wire.
     const pdfx = await post('proof-export', {
         publication: current.artifact.publication,
@@ -229,12 +232,12 @@ try {
     assert.equal(pdfx.status, 0);
     assert.equal(pdfx.proof, null);
     assert.deepEqual(
-        pdfx.pdfxRefusal.map((reason) => reason.code),
+        pdfx.proofRefusal.map((reason) => reason.code),
         [3226, 3227],
     );
-    const option = pdfx.pdfxRefusal[0];
+    const option = pdfx.proofRefusal[0];
     assert(named.slice(option.from, option.to).includes('profiles/press.icc'), named);
-    const untitled = pdfx.pdfxRefusal[1];
+    const untitled = pdfx.proofRefusal[1];
     assert(named.slice(untitled.from, untitled.to).startsWith('\\document('), named);
     assert(named.slice(untitled.from, untitled.to).includes('profiles/press.icc'), named);
     const profiled = (await post('layout-facts', { publication: current.publication })).facts;
@@ -294,10 +297,13 @@ try {
         time: 1764547200,
     });
     assert.equal(warned.status, 0);
-    assert.equal(warned.pdfxRefusal, null);
+    assert.equal(warned.proofRefusal, null);
     const written = Buffer.from(warned.proof, 'base64');
     assert.equal(written.subarray(0, 8).toString(), '%PDF-1.6');
-    assert(written.includes(newer), 'the 4.3 profile is the output intent');
+    assert(
+        Buffer.from(pdfText(written), 'latin1').includes(newer),
+        'the 4.3 profile is the output intent',
+    );
     assert.equal(warned.pdfxWarnings.length, 1);
     const [warning] = warned.pdfxWarnings;
     assert.equal(warning.code, 4020);
@@ -315,7 +321,7 @@ try {
     });
     assert.equal(refused.proof, null);
     assert.deepEqual(
-        refused.pdfxRefusal.map((reason) => reason.code),
+        refused.proofRefusal.map((reason) => reason.code),
         [3226],
     );
     assert.equal(refused.pdfxWarnings, null);
@@ -375,6 +381,60 @@ try {
     current = await post('open', { ...within, sequence: nextSequence() });
     assert.equal(current.status, 0);
     assert.equal(current.book, null);
+
+    // A licence to embed a restricted font is the person's, by its file's SHA-256 (LANGUAGE
+    // "Fonts", operation 108): PDF export refuses the face (3360) until the host says it is
+    // licensed, keeps it for every document opened after, and refuses again once withdrawn.
+    const restricted = await fs.readFile('dependencies/fonts/tinos/Tinos-Regular.ttf');
+    for (let i = 0, tables = restricted.readUInt16BE(4); i < tables; ++i)
+        if (restricted.toString('latin1', 12 + 16 * i, 16 + 16 * i) === 'OS/2')
+            restricted.writeUInt16BE(2, restricted.readUInt32BE(12 + 16 * i + 8) + 8);
+    const licensedSource = Buffer.from(
+        '\\font("Licensed", file: "fonts/Licensed.ttf")\n' +
+            '\\style(body, font-family: "Licensed")\n\\document(style: body)\n' +
+            '\\paginate(text){\nLicensed text.\n}\n',
+    );
+    const openRestricted = async () => {
+        current = await post('open', {
+            sequence: nextSequence(),
+            bytes: base64(licensedSource),
+            name: 'licensed.litryn',
+            assets: [{ path: 'fonts/Licensed.ttf', bytes: base64(restricted) }],
+        });
+        assert.equal(current.status, 0);
+        current = await post('render', { sections: true });
+        return post('proof-export', { publication: current.artifact.publication, format: 'pdf' });
+    };
+    let exported = await openRestricted();
+    assert.equal(exported.proof, null);
+    assert.deepEqual(
+        exported.proofRefusal.map((reason) => reason.code),
+        [3360],
+    );
+    current = await post('embedding-licensed', { digests: [sha(restricted)] });
+    current = await post('render', { sections: true });
+    exported = await post('proof-export', {
+        publication: current.artifact.publication,
+        format: 'pdf',
+    });
+    assert.equal(exported.proofRefusal, null);
+    assert.equal(Buffer.from(exported.proof, 'base64').subarray(0, 5).toString(), '%PDF-');
+    exported = await openRestricted();
+    assert.equal(exported.proofRefusal, null, 'a document opened after keeps the licence');
+    current = await post('embedding-licensed', { digests: [] });
+    current = await post('render', { sections: true });
+    exported = await post('proof-export', {
+        publication: current.artifact.publication,
+        format: 'pdf',
+    });
+    assert.deepEqual(
+        exported.proofRefusal.map((reason) => reason.code),
+        [3360],
+    );
+    await assert.rejects(
+        post('embedding-licensed', { digests: ['ABC'] }),
+        /Invalid embedding licences/,
+    );
     await host.close?.();
 } finally {
     await worker.close?.();

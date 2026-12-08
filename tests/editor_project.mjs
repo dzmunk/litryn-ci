@@ -11,6 +11,7 @@ import {
     PROJECT_LIMIT,
     base64Text,
 } from '../apps/editor/host/project.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 const json = (x) => Buffer.from(JSON.stringify(x, null, 2) + '\n');
 // Canonical base64 is told without backtracking: 64 MiB of text (a large TIFF's bytes) reads,
 // where a pattern repeating per quantum overflows the expression stack; padding only at the end.
@@ -29,7 +30,7 @@ const literal = header.match(/test_png_bytes\[\] = \{([\s\S]*?)\}/);
 assert(literal);
 const png = Buffer.from(literal[1].match(/\d+/g).map(Number));
 assert(png.length > 8);
-const font = await fs.readFile('tests/fonts/tinos/Tinos-Regular.ttf');
+const font = await fs.readFile('dependencies/fonts/tinos/Tinos-Regular.ttf');
 const license = Buffer.from('Literal license witness.\n');
 const profile = json({
     format: 'litryn-layout-profile',
@@ -125,7 +126,7 @@ for (const name of [
 await badEntries((e) => e.set('source.litryn', Buffer.from('changed')), /identity mismatch/);
 await badEntries((e) => e.set(`assets/${'0'.repeat(64)}.png`, png), /unlisted/);
 await badEntries((e) => e.delete('source.litryn'), /source\/profile absent/);
-// No entry size ceiling (ROADMAP D11): a large entry is refused only for not being its pinned bytes.
+// No entry size ceiling (DEVELOPMENT "No artificial limits"): a large entry is refused only for not being its pinned bytes.
 await badEntries((e) => e.set('source.litryn', Buffer.alloc(1048577)), /identity mismatch/);
 await badEntries(
     (e) => e.set('project.json', Buffer.from('{"version":1,"version":1}')),
@@ -139,7 +140,7 @@ await badEntries(
                 e
                     .get('project.json')
                     .toString()
-                    .replace('"version": 4', '"version": 4, "version": 4'),
+                    .replace('"version": 5', '"version": 5, "version": 5'),
             ),
         ),
     /duplicate/,
@@ -188,7 +189,7 @@ await badTransfer((t) => (t.entries[0].path = '../outside'), /transfer entry/);
 await badTransfer((t) => (t.entries[0].link = 'source.litryn'), /unexpected fields/);
 await badTransfer((t) => (t.entries[0].bytes += '!'), /transfer entry/);
 await badTransfer((t) => (t.entries[0].bytes = 'Zh=='), /noncanonical base64/);
-// A large entry is refused only for not being its pinned bytes (ROADMAP D11: no size ceiling).
+// A large entry is refused only for not being its pinned bytes (DEVELOPMENT "No artificial limits": no size ceiling).
 await badTransfer((t) => (t.entries[0].bytes = 'A'.repeat(1398108)), /identity mismatch/);
 await assert.rejects(decodeProject(Buffer.from([255])), /encoded data/);
 for (const end of [0, 1, 20, transfer.length - 1])
@@ -206,19 +207,19 @@ console.log(
 const { projectProfile } = await import('../apps/editor/host/project_profile.mjs');
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'];
 const fontFiles = await Promise.all(
-    faces.map((f) => fs.readFile(`tests/fonts/tinos/Tinos-${f}.ttf`)),
+    faces.map((f) => fs.readFile(`dependencies/fonts/tinos/Tinos-${f}.ttf`)),
 );
-const ofl = await fs.readFile('tests/fonts/tinos/OFL.txt');
-const assets = {
-    version: 1,
-    fonts: fontFiles.map((bytes, i) => ({
-        name: `Tinos-${faces[i]}.ttf`,
-        sha256: hash(bytes),
-        bytes: bytes.toString('base64'),
-    })),
-    license: { sha256: hash(ofl), bytes: ofl.toString('base64') },
-};
-const identities = assets.fonts.map(({ name, sha256 }) => ({ name, sha256 }));
+const ofl = await fs.readFile('dependencies/fonts/tinos/OFL.txt');
+// The build's served files a project carries, read by name when a project is first written.
+const served = new Map([
+    ...fontFiles.map((bytes, i) => [`Tinos-${faces[i]}.ttf`, bytes]),
+    ['Tinos-OFL.txt', ofl],
+]);
+const read = async (name) => served.get(name);
+const identities = fontFiles.map((bytes, i) => ({
+    name: `Tinos-${faces[i]}.ttf`,
+    sha256: hash(bytes),
+}));
 const manifest = {
     nativeBuild: {
         layoutInputs: 'a'.repeat(64),
@@ -232,69 +233,84 @@ const manifest = {
         },
     },
     policies: {
-        hyphenation: ['en-us', 'da'].map((language) => ({
+        hyphenation: ['da', 'en-us'].map((language) => ({
             language,
-            generatedSha256: 'b'.repeat(64),
+            sha256: 'b'.repeat(64),
         })),
+        words: ['khmr', 'thai'].map((script) => ({ script, sha256: 'd'.repeat(64) })),
     },
+    fonts: identities,
+    fontLicense: { name: 'Tinos-OFL.txt', sha256: hash(ofl) },
 };
-const native = await projectProfile(manifest, identities, 'Tinos', assets);
+const native = await projectProfile(manifest, identities, 'Tinos', read);
 const wasmManifest = structuredClone(manifest);
 wasmManifest.nativeBuild.providers.luaProvider = 'lua51';
 wasmManifest.nativeBuild.compiler = { id: 'Clang' };
 wasmManifest.workerSha256 = 'c'.repeat(64);
 assert.deepEqual(
-    (await projectProfile(wasmManifest, identities, 'Tinos', assets)).profile,
+    (await projectProfile(wasmManifest, identities, 'Tinos', read)).profile,
     native.profile,
 );
-assert.deepEqual(native.fonts, fontFiles);
-assert.deepEqual(native.licenses, [ofl]);
-await assert.rejects(projectProfile({}, identities, 'Tinos', assets), /layout identity/);
-await assert.rejects(projectProfile(manifest, identities, 'Custom', assets), /pinned Tinos/);
+assert.deepEqual(await native.files(), { fonts: fontFiles, licenses: [ofl] });
+await assert.rejects(projectProfile({}, identities, 'Tinos', read), /layout identity/);
+await assert.rejects(projectProfile(manifest, identities, 'Custom', read), /pinned Tinos/);
+await assert.rejects(projectProfile(manifest, identities, 'Tinos', undefined), /pinned Tinos/);
 for (const field of ['harfbuzz', 'harfbuzzEnabled', 'luajit', 'luaProvider', 'liang', 'png']) {
     const changed = structuredClone(manifest);
     changed.nativeBuild.providers[field] = 'unknown';
     await assert.rejects(
-        projectProfile(changed, identities, 'Tinos', assets),
+        projectProfile(changed, identities, 'Tinos', read),
         /pinned editor providers/,
     );
 }
 const otherFont = structuredClone(identities);
 otherFont[0].sha256 = 'd'.repeat(64);
-await assert.rejects(projectProfile(manifest, otherFont, 'Tinos', assets), /font mismatch/);
-const corrupted = structuredClone(assets);
-corrupted.fonts[0].bytes = corrupted.fonts[0].bytes.slice(0, -4) + 'AAAA';
+await assert.rejects(projectProfile(manifest, otherFont, 'Tinos', read), /font mismatch/);
+// Bytes are checked when a project is written; a failed read is tried again then.
+let corrupt = true;
+const corrupted = await projectProfile(manifest, identities, 'Tinos', async (name) => {
+    const bytes = Buffer.from(served.get(name));
+    if (corrupt && name === 'Tinos-Regular.ttf') bytes[bytes.length - 1] ^= 1;
+    return bytes;
+});
+await assert.rejects(corrupted.files(), /font bytes mismatch/);
+corrupt = false;
+assert.deepEqual(await corrupted.files(), { fonts: fontFiles, licenses: [ofl] });
+const absentLicense = structuredClone(manifest);
+delete absentLicense.fontLicense;
 await assert.rejects(
-    projectProfile(manifest, identities, 'Tinos', corrupted),
-    /font bytes mismatch/,
-);
-const absentLicense = structuredClone(assets);
-delete absentLicense.license;
-await assert.rejects(
-    projectProfile(manifest, identities, 'Tinos', absentLicense),
+    projectProfile(absentLicense, identities, 'Tinos', read),
     /license unavailable/,
 );
-const mismatchedLicense = structuredClone(assets);
-mismatchedLicense.license.sha256 = 'd'.repeat(64);
+const mismatchedLicense = structuredClone(manifest);
+mismatchedLicense.fontLicense.sha256 = 'd'.repeat(64);
 await assert.rejects(
-    projectProfile(manifest, identities, 'Tinos', mismatchedLicense),
+    (await projectProfile(mismatchedLicense, identities, 'Tinos', read)).files(),
     /license mismatch/,
 );
 const layoutChanged = structuredClone(manifest);
 layoutChanged.nativeBuild.layoutInputs = 'e'.repeat(64);
 assert.notDeepEqual(
-    (await projectProfile(layoutChanged, identities, 'Tinos', assets)).profile,
+    (await projectProfile(layoutChanged, identities, 'Tinos', read)).profile,
     native.profile,
 );
 const hyphenChanged = structuredClone(manifest);
-hyphenChanged.policies.hyphenation[0].generatedSha256 = 'e'.repeat(64);
+hyphenChanged.policies.hyphenation[0].sha256 = 'e'.repeat(64);
 assert.notDeepEqual(
-    (await projectProfile(hyphenChanged, identities, 'Tinos', assets)).profile,
+    (await projectProfile(hyphenChanged, identities, 'Tinos', read)).profile,
+    native.profile,
+);
+// A word list is a resource identity too: another list breaks Thai elsewhere.
+const wordsChanged = structuredClone(manifest);
+wordsChanged.policies.words[1].sha256 = 'e'.repeat(64);
+assert.notDeepEqual(
+    (await projectProfile(wordsChanged, identities, 'Tinos', read)).profile,
     native.profile,
 );
 const portable = await writeProjectEntries({
     source,
-    ...native,
+    profile: native.profile,
+    ...(await native.files()),
     assets: [{ path: image, bytes: png }],
 });
 requireProjectProfile(portable, native.profile);
@@ -302,19 +318,57 @@ console.log(
     'project profile pinned fonts/providers, independent host/runtime identity and refusal PASS',
 );
 
-// Execute the actual file owner with deferred file/native adapters. Admission,
-// barriers and late-save acknowledgement remain production code.
+// Execute the actual files service, with its typed dependencies over a fake session and deferred
+// file/native adapters. Admission, barriers and late-save acknowledgement remain production code.
 const { buildSync } = await import('../apps/editor/node_modules/esbuild/lib/main.js');
 const bundle = buildSync({
-    entryPoints: ['apps/editor/src/file_operations.ts'],
+    stdin: {
+        contents: `export { createFilesService } from './core/files';`,
+        resolveDir: 'apps/editor/src',
+        loader: 'ts',
+    },
     bundle: true,
     platform: 'node',
     format: 'esm',
     write: false,
+    // The app's stylesheets are the browser's; a module test bundles none.
+    loader: { '.css': 'empty' },
 });
-const { createFileOperations } = await import(
+const { createFilesService } = await import(
     'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
+// The files service's dependencies over a fake of the session and its neighbours, as the root
+// composes them over the real ones (root/services.ts).
+const filesDeps = (fake) => ({
+    hosts: fake.hosts,
+    session: {
+        current: () => fake.current,
+        busy: () => fake.busy,
+        setBusy: (busy) => (fake.busy = busy),
+        pending: () => fake.pending,
+        composing: () => fake.sourceComposition,
+        discardPending() {
+            fake.pending = [];
+            fake.pendingBytes = 0;
+        },
+        post: (route, body) => fake.post(route, body),
+        adopt: (next, replaceSource) => fake.adopt(next, replaceSource),
+        command: (kind, extra) => fake.command(kind, extra),
+        sourceBarrier: () => fake.sourceBarrier(),
+        captureProject: (document, revision, snapshot) =>
+            fake.captureProject(document, revision, snapshot),
+        scheduleRender: () => fake.scheduleRender(),
+        pump: () => fake.pump(),
+    },
+    get continuation() {
+        return fake.continuation;
+    },
+    draft: () => fake.view.state.doc.toString(),
+    retire: () => fake.retire(),
+    checkpoint: (snapshot) => fake.checkpoint(snapshot),
+    message: (text) => fake.message(text),
+    status: () => fake.status(),
+});
 class Element extends EventTarget {
     constructor() {
         super();
@@ -380,6 +434,18 @@ let barriers = 0,
     fileOutcome,
     refuseFile = null;
 const ports = {
+    // The root's host elements (main.ts).
+    hosts: {
+        get name() {
+            return element('document-name');
+        },
+        get openFile() {
+            return element('open-file');
+        },
+        get extractSource() {
+            return element('project-extract-source');
+        },
+    },
     current: fresh(),
     busy: false,
     pending: [],
@@ -398,7 +464,6 @@ const ports = {
     },
     pendingBytes: 0,
     scheduleRender() {},
-    compositionStart: null,
     view: { state: { doc: { toString: () => '' } } },
     captureProject: async (document, revision, snapshot) => {
         ports.busy = true;
@@ -439,7 +504,7 @@ const ports = {
         throw Error(route);
     },
 };
-const owner = createFileOperations(ports);
+const owner = createFilesService(filesDeps(ports));
 try {
     const packageBytes = await encodeProject(portable);
     query = deferred();
@@ -459,7 +524,7 @@ try {
         ['export', 'mark'],
     );
     assert.equal(barriers, 2);
-    assert(messages.at(-1).includes('Project download requested'));
+    assert(messages.at(-1).includes('Downloaded the project'));
     // A late old-document copy may finish, but it must never mark the new document.
     commands = [];
     posts = [];
@@ -475,7 +540,7 @@ try {
         commands.map((c) => c.kind),
         ['export'],
     );
-    assert(messages.at(-1).includes('Earlier document copy completed'));
+    assert(messages.at(-1).includes('written for the document open before this one'));
     // Failed capture does not download, mark, retain busy or suppress source input.
     ports.current = fresh();
     commands = [];
@@ -493,7 +558,7 @@ try {
     );
     assert(!ports.busy);
     assert(!owner.saving);
-    assert(messages.at(-1).includes('Fixture missing resource'));
+    assert(messages.at(-1).includes('The document was not saved'));
     const open = (name, bytes) => {
         fileOutcome = deferred();
         fileRead = deferred();
@@ -536,7 +601,7 @@ try {
         assert.equal(ports.current.source, source.toString('base64'));
         assert.equal(ports.current.revision, '3');
         assert(
-            messages.some((m) => m.includes(image) && m.includes('unchanged')),
+            messages.some((m) => m.includes(image) && m.startsWith('Open refused')),
             messages,
         );
         assert(!messages.some((m) => m.startsWith('Opened')));
@@ -548,7 +613,7 @@ try {
     delayed.resolve(packageBytes);
     await settle();
     assert.equal(posts.length, 0);
-    assert(messages.at(-1).includes('Document changed'));
+    assert(messages.at(-1).includes('changed meanwhile'));
     ports.current = fresh();
     posts = [];
     messages = [];
@@ -630,15 +695,17 @@ if (!process.argv.includes('--capture-interleaving')) {
 }
 if (!process.argv.includes('--profile-inventory')) {
     const sessionBundle = buildSync({
-        entryPoints: ['apps/editor/src/session.ts'],
+        entryPoints: ['apps/editor/src/core/session.ts'],
         bundle: true,
         platform: 'node',
         format: 'esm',
         write: false,
+        // The app's stylesheets are the browser's; a module test bundles none.
+        loader: { '.css': 'empty' },
     });
     const fileDocument = globalThis.document;
     delete globalThis.document;
-    const { createSession } = await import(
+    const { createSessionService } = await import(
         'data:text/javascript;base64,' +
             Buffer.from(sessionBundle.outputFiles[0].contents).toString('base64')
     );
@@ -669,6 +736,19 @@ if (!process.argv.includes('--profile-inventory')) {
         exported: false,
     };
     const sessionPorts = {
+        // The root's host elements (main.ts).
+        hosts: {
+            get name() {
+                return element('document-name');
+            },
+            get openFile() {
+                return element('open-file');
+            },
+            get extractSource() {
+                return element('project-extract-source');
+            },
+        },
+        events: { on: () => () => {}, emit: () => false },
         checkpoint() {},
         stageTiming: {},
         sourceComposition: false,
@@ -687,10 +767,43 @@ if (!process.argv.includes('--profile-inventory')) {
             throw Error('native owner occupied');
         },
     };
-    const session = createSession(sessionPorts);
+    // The session service over the fake ports, as the root composes it.
+    const session = createSessionService({
+        source: {
+            ready: false,
+            get composing() {
+                return sessionPorts.sourceComposition;
+            },
+            position() {},
+        },
+        publication: { ...sessionPorts, base: () => null, retire: () => sessionPorts.retire() },
+        input: {
+            active: false,
+            holding: false,
+            onPage: false,
+            interrupt() {},
+            watchInput() {},
+            refreshFormats: () => sessionPorts.refreshFormats(),
+        },
+        writer: 'w',
+        page: 'p',
+        stageTiming: sessionPorts.stageTiming,
+        events: sessionPorts.events,
+        post: (route, body) => sessionPorts.post(route, body),
+        // A host that renders only on request: a command's exchange holds its reply alone.
+        exchange: async (body) => ({
+            reply: await sessionPorts.post('command', body),
+            rendered: Promise.resolve(null),
+        }),
+        checkpoint() {},
+        declarations: () => 'readable',
+        showSource() {},
+        message: (text) => sessionPorts.message(text),
+        status: () => sessionPorts.status(),
+    });
     Object.defineProperties(sessionPorts, Object.getOwnPropertyDescriptors(session));
     session.current = s;
-    const files = createFileOperations(sessionPorts);
+    const files = createFilesService(filesDeps(sessionPorts));
     const pendingSave = files.save(true, true);
     for (let n = 0; n < 12; n++) await Promise.resolve();
     assert.equal(requests[0].body.kind, 'export');
@@ -733,14 +846,14 @@ if (!process.argv.includes('--profile-inventory')) {
     for (const blocked of ['busy', 'composition']) {
         if (blocked === 'composition') sessionPorts.sourceComposition = true;
         else session[blocked] = true;
-        await assert.rejects(session.captureProject('1', '2', '4'), /source work is pending/);
+        await assert.rejects(session.captureProject('1', '2', '4'), /changed meanwhile/);
         if (blocked === 'composition') sessionPorts.sourceComposition = false;
         else {
             assert(session[blocked]);
             session[blocked] = false;
         }
     }
-    await assert.rejects(session.captureProject('1', '1', '4'), /checkpoint changed/);
+    await assert.rejects(session.captureProject('1', '1', '4'), /changed meanwhile/);
     // Export adoption can immediately refresh formats. Capture waits for that
     // existing query, but cannot take a source slot that starts as it finishes.
     session.querying = true;
@@ -750,7 +863,7 @@ if (!process.argv.includes('--profile-inventory')) {
     session.querying = false;
     session.busy = true;
     session.queryWaiters.splice(0).forEach((resolve) => resolve());
-    await assert.rejects(supersededQuery, /source work is pending/);
+    await assert.rejects(supersededQuery, /changed meanwhile/);
     assert(session.busy);
     session.busy = false;
     const queryCaptureGate = deferred();
@@ -791,16 +904,22 @@ if (!process.argv.includes('--profile-inventory')) {
     const lateCapture = session.captureProject('1', '2', '4');
     session.current = { ...session.current, document: '2' };
     lateGate.resolve(result);
-    await assert.rejects(lateCapture, /Document changed/);
+    await assert.rejects(lateCapture, /changed meanwhile/);
     assert(!session.busy);
     assert.equal(session.current.document, '2');
     // Reading the recovery files is a read-only operation under the same session slot.
     // It cannot release someone else's work or install a publication from its reply.
+    // It waits out an exchange in flight (an edit's snapshots are adopted while its exchange
+    // holds the session, and no later one need follow), and reads only the revision it was asked.
     session.current = { ...s, filesGeneration: 1 };
     session.busy = true;
-    await assert.rejects(session.queryRecoveryFiles('1', '1'), /idle source/);
-    assert(session.busy);
+    const movedOn = session.queryRecoveryFiles('1', '1');
+    session.current = { ...s, revision: '2', filesGeneration: 1 };
     session.busy = false;
+    session.barrierWaiters.splice(0).forEach((resolve) => resolve());
+    await assert.rejects(movedOn, /idle source/);
+    assert(!session.busy);
+    session.current = { ...s, filesGeneration: 1 };
     session.querying = true;
     const inventoryGate = deferred();
     let inventoryCalls = 0;
@@ -826,12 +945,26 @@ if (!process.argv.includes('--profile-inventory')) {
     assert(!session.busy);
     assert.equal(session.current.artifact, null);
     assert(!session.current.recoveryFiles);
+    session.busy = true;
+    sessionPorts.post = async (route) => {
+        assert.equal(route, 'recovery-files');
+        inventoryCalls++;
+        return inventoryResult;
+    };
+    const afterExchange = session.queryRecoveryFiles('1', '1');
+    await Promise.resolve();
+    assert.equal(inventoryCalls, 1, 'no read while the exchange holds the session');
+    session.busy = false;
+    session.barrierWaiters.splice(0).forEach((resolve) => resolve());
+    assert.equal(await afterExchange, inventoryResult);
+    assert.equal(inventoryCalls, 2);
+    assert(!session.busy);
     const obsoleteInventory = deferred();
     sessionPorts.post = async () => obsoleteInventory.promise;
     const obsolete = session.queryRecoveryFiles('1', '1');
     session.current = { ...s, document: '2' };
     obsoleteInventory.resolve(inventoryResult);
-    await assert.rejects(obsolete, /source changed/);
+    await assert.rejects(obsolete, /changed meanwhile/);
     assert.equal(session.current.document, '2');
     assert(!session.busy);
     const failedInventory = deferred();
@@ -841,8 +974,26 @@ if (!process.argv.includes('--profile-inventory')) {
     await assert.rejects(failedRead, /inventory unavailable/);
     assert(!session.busy);
     assert(!session.disconnected);
+    // A library read (Repair image…, Dependencies) waits out a render however long it runs:
+    // it once polled 200 times 25 ms and refused a press made during a slow render.
+    session.current = { ...s };
+    session.busy = true;
+    let reads = 0;
+    sessionPorts.post = async (route) => {
+        assert.equal(route, 'library-read');
+        reads++;
+        return { resource: { bytes: Buffer.from('jpeg').toString('base64') } };
+    };
+    const slowRender = session.readLibrary('resources/harbour.jpg');
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    assert.equal(reads, 0, 'no read while the render runs');
+    session.busy = false;
+    session.barrierWaiters.splice(0).forEach((resolve) => resolve());
+    assert.equal(Buffer.from(await slowRender).toString(), 'jpeg');
+    assert.equal(reads, 1);
+    assert(!session.querying);
     console.log(
-        'session recovery inventory ownership, existing-query ordering, failure and obsolete completion PASS',
+        'session recovery inventory ownership, existing-query ordering, failure and obsolete completion, library reads after a slow render PASS',
     );
 }
 
@@ -859,7 +1010,7 @@ if (!process.argv.includes('--profile-inventory')) {
         writeProjectFile,
         writeOutputFile,
     } = await import('../tools/project.mjs');
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-project-test-'));
+    const root = temporaryDirectory('litryn-project-test-');
     try {
         const platform = Object.getOwnPropertyDescriptor(process, 'platform');
         try {
@@ -981,10 +1132,12 @@ if (!process.argv.includes('--profile-inventory')) {
             fs.link = realLink;
         }
         assert.equal(await fs.readFile(competing, 'utf8'), 'other writer');
-        await assert.rejects(
-            writeOutputFile(path.join(root, 'too-large'), new Uint8Array(16777217)),
-            /output bytes limit/,
-        );
+        // An output of any size: past 16 MiB, written whole.
+        const large = path.join(root, 'large-proof');
+        await writeOutputFile(large, new Uint8Array(16777217).fill(7));
+        const written = await fs.readFile(large);
+        assert(written.length === 16777217 && written.every((b) => b === 7));
+        await fs.unlink(large);
         const imagePath = portable.manifest.assets[0].path;
         await fs.rename(path.join(folder, 'assets'), path.join(root, 'saved-assets'));
         await fs.symlink(outside, path.join(folder, 'assets'));
@@ -1129,8 +1282,8 @@ for (const language of [0, reader.language.version + 1]) {
     );
 }
 assert.deepEqual(JSON.parse(native.profile).layout.defaults.flowBody, {
-    measure: '324pt',
-    extent: '540pt',
+    measure: '171.9mm',
+    extent: '258.9mm',
 });
 assert.deepEqual(await encodeProject(prior), priorBytes);
 console.log('project identities: language refuses, layout, resources and build are stated PASS');

@@ -17,9 +17,9 @@ static bool html_publication(void)
     CHECK(document_text(document.result, expected, 1));
     CHECK(realization_text(litryn_document_realization(document.result), expected[0], NULL));
     litryn_evaluated_report preview;
-    const litryn_evaluated_limits limits = {1000000, 100000, 100000, 1000, 16000000, 100000, 100};
-    CHECK(litryn_document_preview(litryn_allocator_system(), document.result, UINT64_MAX, limits,
-                                  &preview) == LITRYN_OK &&
+    const litryn_evaluated_limits limits = {1000000, 100000, 100000, 1000, 16000000};
+    CHECK(litryn_document_preview(litryn_allocator_system(), document.result, NULL, UINT64_MAX,
+                                  limits, &preview) == LITRYN_OK &&
           preview.outcome == LITRYN_EVALUATED_PROJECTED);
     const size_t source_length = litryn_source_length(f.source);
     unsigned char source[256];
@@ -169,7 +169,8 @@ static bool html_publication(void)
         }
     }
     litryn_vector_destroy(&sections);
-    /* No fixed packet ceiling (ROADMAP D11): only the caller's own output allowance refuses. */
+    /* No fixed packet ceiling (DEVELOPMENT "No artificial limits"): only the caller's own output
+     * allowance refuses. */
     static unsigned char filled[1000001];
     memset(filled, 0xab, sizeof(filled));
     litryn_native_html_parts oversized = parts;

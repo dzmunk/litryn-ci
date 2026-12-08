@@ -2,8 +2,9 @@
 // on a canvas and saved as a new project file under images/ by its digest. The engine never
 // repairs or converts (a JPEG whose data ends early stays refused); this is the editor's offer.
 // The original file stays in the project; the document's \image names the copy (one Undo step).
+import { refusal, shown } from './messages/say';
 
-export type PictureCopy = {
+type PictureCopy = {
     bytes: Uint8Array;
     path: string; // images/<first 16 hex digits of its sha256>.jpg or .png
     digest: string;
@@ -12,14 +13,14 @@ export type PictureCopy = {
     ppi: number; // The copy's own resolution as the engine reads it: its JFIF density, else 72.
 };
 
-export const sha256 = async (bytes: Uint8Array) =>
+const sha256 = async (bytes: Uint8Array) =>
     [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource))]
         .map((n) => n.toString(16).padStart(2, '0'))
         .join('');
 
 // Decoded by an <img> element, which shows what a cut-short JPEG holds (createImageBitmap
 // refuses one in Chrome). Resolves to null when the browser cannot show the file either.
-export function decodePicture(bytes: Uint8Array, type: string): Promise<HTMLImageElement | null> {
+function decodePicture(bytes: Uint8Array, type: string): Promise<HTMLImageElement | null> {
     const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
     const image = new Image();
     return new Promise<HTMLImageElement | null>((resolve) => {
@@ -31,13 +32,12 @@ export function decodePicture(bytes: Uint8Array, type: string): Promise<HTMLImag
 
 // The picture as the browser shows it (EXIF's orientation applied) on white: what a cut-short
 // file lacks is filled white in both browsers (Chrome leaves it transparent, Firefox paints it).
-export function paintPicture(image: HTMLImageElement) {
+function paintPicture(image: HTMLImageElement) {
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth;
     canvas.height = image.naturalHeight;
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context || canvas.width !== image.naturalWidth)
-        throw Error('This browser cannot hold a picture this large on a canvas.');
+    if (!context || canvas.width !== image.naturalWidth) throw refusal('files.picture-too-large');
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0);
@@ -46,7 +46,7 @@ export function paintPicture(image: HTMLImageElement) {
 
 // Rows at the bottom that are exactly white, where a cut-short file's missing data is. A picture
 // whose own last rows are pure white offers them too; the trim is the person's choice.
-export function missingRows(canvas: HTMLCanvasElement) {
+function missingRows(canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d', { willReadFrequently: true })!;
     let rows = 0;
     for (let y = canvas.height - 1; y > 0; --y) {
@@ -60,7 +60,7 @@ export function missingRows(canvas: HTMLCanvasElement) {
 
 // A JPEG's JFIF density in pixels per inch when it states a unit, else 72 (no EXIF or XMP in a
 // canvas's file): the engine's natural-size rule for what a canvas writes.
-export function copyPpi(bytes: Uint8Array) {
+function copyPpi(bytes: Uint8Array) {
     const jfif =
         bytes[0] === 0xff &&
         bytes[1] === 0xd8 &&
@@ -72,7 +72,7 @@ export function copyPpi(bytes: Uint8Array) {
     return unit === 1 && density ? density : unit === 2 && density ? density * 2.54 : 72;
 }
 
-export async function savePicture(
+async function savePicture(
     canvas: HTMLCanvasElement,
     trim: number,
     type: 'image/jpeg' | 'image/png',
@@ -87,7 +87,7 @@ export async function savePicture(
     const blob = await new Promise<Blob | null>((resolve) =>
         source.toBlob(resolve, type, type === 'image/jpeg' ? 0.95 : undefined),
     );
-    if (!blob) throw Error('This browser could not encode the copy: nothing was saved.');
+    if (!blob) throw refusal('files.copy-unmade');
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const digest = await sha256(bytes);
     return {
@@ -143,7 +143,7 @@ export function repointChanges(
     return changes;
 }
 
-export type CopyOffer = {
+type CopyOffer = {
     title: string;
     explanation: string;
     bytes: Uint8Array;
@@ -156,14 +156,12 @@ export type CopyOffer = {
 // Save copy. Resolves to the saved copy, or null when cancelled.
 export async function offerCopy(offer: CopyOffer): Promise<PictureCopy | null> {
     const image = await decodePicture(offer.bytes, offer.type);
-    if (!image)
-        throw Error(
-            'This browser cannot decode this file either, so there is nothing to make a copy from: supply the file again from where it came.',
-        );
+    if (!image) throw refusal('files.undecodable');
     const canvas = paintPicture(image);
     const missing = offer.offerTrim ? missingRows(canvas) : 0;
     const dialog = document.createElement('dialog');
     dialog.id = 'image-copy-dialog';
+    dialog.dataset.test = 'image-copy.dialog';
     dialog.setAttribute('aria-labelledby', 'image-copy-title');
     const title = document.createElement('h2');
     title.id = 'image-copy-title';
@@ -179,9 +177,11 @@ export async function offerCopy(offer: CopyOffer): Promise<PictureCopy | null> {
     preview.getContext('2d')!.drawImage(canvas, 0, 0);
     const size = document.createElement('p');
     size.id = 'image-copy-size';
+    size.dataset.test = 'image-copy.size';
     const trim = document.createElement('input');
     trim.type = 'checkbox';
     trim.id = 'image-copy-trim';
+    trim.dataset.test = 'image-copy.trim';
     trim.checked = missing > 0;
     const trimLabel = document.createElement('label');
     trimLabel.append(trim, ` Trim the missing part: ${missing} white row(s) at the bottom`);
@@ -201,6 +201,7 @@ export async function offerCopy(offer: CopyOffer): Promise<PictureCopy | null> {
     const save = document.createElement('button');
     save.type = 'button';
     save.id = 'image-copy-save';
+    save.dataset.test = 'image-copy.save';
     save.textContent = 'Save copy';
     const cancel = document.createElement('button');
     cancel.type = 'button';
@@ -219,7 +220,7 @@ export async function offerCopy(offer: CopyOffer): Promise<PictureCopy | null> {
                 savePicture(canvas, trim.checked ? missing : 0, offer.output)
                     .then(resolve)
                     .catch((reason) => {
-                        error.textContent = String(reason);
+                        error.textContent = shown(reason);
                         save.disabled = false;
                     });
             });

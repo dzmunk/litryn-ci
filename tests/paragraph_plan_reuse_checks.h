@@ -33,33 +33,28 @@ static bool plan_reuse_bounds(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
     const litryn_allocator system = litryn_allocator_system();
-    litryn_typesetting_harfbuzz_context hb = {system};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = system};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
-    policy.objective = 2;
     q.composition = &policy;
     litryn_paragraph_reuse *reuse = NULL;
     /* The bounds this store is created with, so saturation is reached within a fixture. */
     CHECK(litryn_paragraph_reuse_create_bounded(system, PLAN_REUSE_KEY_CAP, 4096, &reuse) ==
           LITRYN_OK);
     q.reuse = reuse;
-    /* This lower-owner storage-bound oracle is independent of product admission.
-     * No application allowance is changed; only this fixture's display output
-     * limits grow with its paragraph count. */
+    /* This storage-bound oracle is independent of product admission: only this fixture's
+     * display output limits grow with its paragraph count. */
     q.limits.clusters = q.limits.glyphs = q.limits.mappings = 400000;
     q.limits.bytes = 16000000;
     q.limits.storage_bytes *= 2;
-    litryn_paragraph_work_budget budget = {.remaining = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX}};
-    q.search_budget = &budget;
     litryn_text_layout_report cold = {0};
     litryn_result status = litryn_text_layout(system, &q, &cold);
     CHECK(status == LITRYN_OK && cold.display);
     CHECK(cold.reuse_hits == 0 && cold.reuse_misses == PLAN_REUSE_PARAGRAPHS);
     const size_t lines = cold.selected_lines;
     litryn_text_display_destroy(cold.display);
-    budget = (litryn_paragraph_work_budget){.remaining = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX}};
     litryn_text_layout_report warm = {0};
     CHECK(litryn_text_layout(system, &q, &warm) == LITRYN_OK && warm.display);
     CHECK(warm.reuse_hits > 0 && warm.reuse_misses > 0 &&
@@ -109,7 +104,7 @@ static bool plan_reuse_pipeline(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
     test_allocator_state a = {0};
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
@@ -118,7 +113,6 @@ static bool plan_reuse_pipeline(void)
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
     policy.letter_spacing[LITRYN_RANGE_MIN] = -40;
-    policy.objective = 2;
 #ifdef LITRYN_TEXT_LIANG
     policy.hyphenation = true;
 #endif
@@ -127,30 +121,23 @@ static bool plan_reuse_pipeline(void)
     litryn_paragraph_reuse *reuse = NULL;
     CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &reuse) == LITRYN_OK);
     q.reuse = reuse;
-    litryn_paragraph_work_budget budget;
-    litryn_text_layout_search_budget_init(&budget, 0);
-    q.search_budget = &budget;
     litryn_text_layout_report cold = {0};
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
     CHECK(cold.reuse_hits == 0 && cold.reuse_misses == 2);
-    const litryn_paragraph_work_budget remainder = budget;
     litryn_text_display_view cv;
     CHECK(litryn_text_display_get(cold.display, &cv) == LITRYN_OK);
     litryn_vector cold_svg = {0};
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment(test_allocator_make(&a), cold.display, svg_limits(), &cold_svg,
-                                   &work) == LITRYN_OK);
-    litryn_text_layout_search_budget_init(&budget, 0);
+    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a), cold.display, svg_limits(),
+                                           &cold_svg, &work, NULL, NULL) == LITRYN_OK);
     litryn_text_layout_report warm = {0};
     const size_t before = a.attempts;
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
     const size_t sites = a.attempts - before;
     CHECK(warm.reuse_hits == 2 && warm.reuse_misses == 0 && warm.optimizer_edges == 0);
-    for (size_t k = 0; k < 4; ++k)
-        CHECK(budget.remaining[k] == remainder.remaining[k]);
     litryn_vector warm_svg = {0};
-    CHECK(litryn_text_svg_fragment(test_allocator_make(&a), warm.display, svg_limits(), &warm_svg,
-                                   &work) == LITRYN_OK);
+    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a), warm.display, svg_limits(),
+                                           &warm_svg, &work, NULL, NULL) == LITRYN_OK);
     CHECK(cold_svg.length == warm_svg.length &&
           !memcmp(cold_svg.data, warm_svg.data, cold_svg.length));
     litryn_vector_destroy(&warm_svg);
@@ -163,26 +150,15 @@ static bool plan_reuse_pipeline(void)
     for (size_t site = 1; site <= sites; ++site)
     {
         a.fail_on_attempt = a.attempts + site;
-        litryn_text_layout_search_budget_init(&budget, 0);
         litryn_text_layout_report sentinel = {.selected_lines = 9876};
         litryn_result result = litryn_text_layout(test_allocator_make(&a), &q, &sentinel);
         CHECK(result != LITRYN_OK && sentinel.selected_lines == 9876 && !sentinel.display);
         a.fail_on_attempt = 0;
         CHECK(a.live_count == retained && !a.metadata_error);
     }
-    litryn_text_layout_search_budget_init(&budget, 0);
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
           warm.reuse_hits == 2);
     litryn_text_display_destroy(warm.display);
-    /* A one-short cold logical allowance refuses even on a fully warm hit. */
-    litryn_text_layout_search_budget_init(&budget, 0);
-    const size_t used = budget.remaining[3] - remainder.remaining[3];
-    CHECK(used > 0);
-    budget.remaining[3] = used - 1;
-    warm = (litryn_text_layout_report){.selected_lines = 9876};
-    CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_ERROR_LIMIT &&
-          !warm.display && warm.selected_lines == 9876);
-    q.search_budget = NULL;
     q.measure += LITRYN_LAYOUT_ONE_INCH / 4;
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
           warm.reuse_hits == 0);
@@ -207,16 +183,11 @@ static bool plan_reuse_pipeline(void)
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
           warm.reuse_hits == 2);
     litryn_text_display_destroy(warm.display);
-    policy.objective = 1;
-    CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
-          warm.reuse_hits == 0);
-    litryn_text_display_destroy(warm.display);
     litryn_document_destroy(document.result);
     destroy(&f);
     CHECK(create(&f, "\\blankline{}", 0));
     CHECK(document_success(&f, &document));
     q.items = litryn_content_realization_items(litryn_document_realization(document.result));
-    policy.objective = 2;
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
           warm.reuse_hits == 0 && warm.selected_lines == 1);
     litryn_text_display_destroy(warm.display);
@@ -285,14 +256,13 @@ static bool plan_reuse_partner(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
     test_allocator_state a = {0};
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = policy.protrusion = true;
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
-    policy.objective = 2;
     q.composition = &policy;
     q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
     litryn_paragraph_reuse *sizing = NULL;
@@ -312,16 +282,16 @@ static bool plan_reuse_partner(void)
     CHECK(cold.reuse_hits == 0 && cold.reuse_misses == 2 && cold.reuse_partner_hits == 0);
     litryn_vector cold_svg = {0};
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment(test_allocator_make(&a), cold.display, svg_limits(), &cold_svg,
-                                   &work) == LITRYN_OK);
+    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a), cold.display, svg_limits(),
+                                           &cold_svg, &work, NULL, NULL) == LITRYN_OK);
     /* The final store is empty: both plans come from its partner, searched by no edge. */
     q.reuse = final;
     litryn_text_layout_report warm = {0};
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
     CHECK(warm.reuse_hits == 2 && warm.reuse_partner_hits == 2 && warm.optimizer_edges == 0);
     litryn_vector warm_svg = {0};
-    CHECK(litryn_text_svg_fragment(test_allocator_make(&a), warm.display, svg_limits(), &warm_svg,
-                                   &work) == LITRYN_OK);
+    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a), warm.display, svg_limits(),
+                                           &warm_svg, &work, NULL, NULL) == LITRYN_OK);
     CHECK(cold_svg.length == warm_svg.length &&
           !memcmp(cold_svg.data, warm_svg.data, cold_svg.length));
     litryn_vector_destroy(&warm_svg);
@@ -365,12 +335,11 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
     CHECK(create(&f, text, 0));
     litryn_document_report document;
     CHECK(document_success(&f, &document));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
-    policy.objective = 2;
     q.composition = &policy;
     q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
     q.reuse = store;
@@ -514,14 +483,13 @@ static bool plan_reuse_composition(void)
     policy.present = policy.optimized = policy.justify = policy.protrusion = true;
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
-    policy.objective = 2;
     for (size_t t = 0; t < sizeof(texts) / sizeof(*texts); ++t)
     {
         fixture f;
         CHECK(create(&f, texts[t], 0));
         litryn_document_report document;
         CHECK(document_success(&f, &document));
-        litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+        litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
         litryn_text_layout_request q = layout_input(
             litryn_content_realization_items(litryn_document_realization(document.result)), fonts,
             &hb);
@@ -553,6 +521,111 @@ static bool plan_reuse_composition(void)
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     printf("PASS composition by plan: copied paragraphs equal a cold layout of edited text\n");
+    return true;
+}
+
+/* The paragraph-local fast path (PUBLISHING "The paragraph-local edit"): told that only
+ * one paragraph changed, the composition restores every other one from the store's last
+ * generation and composes that one alone when its lines keep their count and places; a changed
+ * line count composes every paragraph, as does a caller's claim the store cannot confirm: its
+ * last generation followed a text whose other paragraphs differ. Each layout equals a cold one. */
+static bool plan_reuse_splice(void)
+{
+#define DOCUMENT_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:" \
+    "basic)\n\n"
+#define FIRST "A first paragraph that stays as it is while the middle one is typed into.\n\n"
+#define LAST "A last paragraph that stays as it is too, with words enough for two lines."
+
+    static const struct
+    {
+        const char *text;
+        bool local;
+        litryn_paragraph_splice splice;
+    } edits[] = {
+        {DOCUMENT_HEAD FIRST
+         "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
+         false, LITRYN_PARAGRAPH_SPLICE_NONE},
+        {DOCUMENT_HEAD FIRST
+         "A middle paragraph that is typed into, one letter at a times.\n\n" LAST,
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
+        {DOCUMENT_HEAD FIRST
+         "A middle paragraph that is typed into, one letter at a time.\n\n" LAST,
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
+        /* Words enough for more lines than it had. */
+        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
+                             "then a whole clause more, which needs lines of its own.\n\n" LAST,
+         true, LITRYN_PARAGRAPH_SPLICE_PLACEMENT},
+        {DOCUMENT_HEAD FIRST "A middle paragraph that is typed into, one letter at a time, and "
+                             "then a whole clause more, which needs lines of its owns.\n\n" LAST,
+         true, LITRYN_PARAGRAPH_SPLICE_TAKEN},
+    };
+
+#undef LAST
+#undef FIRST
+#undef DOCUMENT_HEAD
+    test_allocator_state fa = {0};
+    litryn_font_opentype *fonts = NULL;
+    CHECK(open_fonts(&fa, &fonts, 0));
+    test_allocator_state a = {0};
+    litryn_paragraph_reuse *store = NULL;
+    litryn_paragraph_reuse *other = NULL;
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &store) == LITRYN_OK);
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&a), &other) == LITRYN_OK);
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.present = policy.optimized = policy.justify = true;
+    const size_t count = sizeof(edits) / sizeof(*edits);
+    /* Last, a text whose first paragraph differs too, with a store that last followed the
+     * fourth's. */
+    static const char stale_text[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document("
+        "style:basic)\n\nA first paragraph that changed while the middle one was typed into.\n\n"
+        "A middle paragraph that is typed into, one letter at a time.\n\n"
+        "A last paragraph that stays as it is too, with words enough for two lines.";
+    for (size_t t = 0; t <= count; ++t)
+    {
+        const bool stale = t == count;
+        fixture f;
+        CHECK(create(&f, stale ? stale_text : edits[t].text, 0));
+        litryn_document_report document;
+        CHECK(document_success(&f, &document));
+        litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+        litryn_text_layout_request q = layout_input(
+            litryn_content_realization_items(litryn_document_realization(document.result)), fonts,
+            &hb);
+        q.composition = &policy;
+        q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
+        q.reuse = stale ? other : store;
+        q.verify_reuse = t % 2;
+        q.local_edit = stale || edits[t].local;
+        q.local_paragraph = 1;
+        litryn_text_layout_report warm = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
+        CHECK(warm.splice == (stale ? LITRYN_PARAGRAPH_SPLICE_STORE : edits[t].splice));
+        q.reuse = NULL;
+        q.local_edit = false;
+        litryn_text_layout_report cold = {0};
+        CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
+        CHECK(cold.splice == LITRYN_PARAGRAPH_SPLICE_NONE);
+        bool equal = false;
+        CHECK(litryn_text_display_equal(warm.display, cold.display, &equal) == LITRYN_OK && equal);
+        litryn_text_display_destroy(warm.display);
+        litryn_text_display_destroy(cold.display);
+        if (t == 3)
+        {
+            /* The other store follows this text. */
+            q.reuse = other;
+            CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK);
+            litryn_text_display_destroy(cold.display);
+        }
+        litryn_document_destroy(document.result);
+        destroy(&f);
+    }
+    litryn_paragraph_reuse_destroy(other);
+    litryn_paragraph_reuse_destroy(store);
+    litryn_font_opentype_destroy(fonts);
+    CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
+    printf("PASS paragraph splice: one edited paragraph composed alone equals a cold layout\n");
     return true;
 }
 #endif

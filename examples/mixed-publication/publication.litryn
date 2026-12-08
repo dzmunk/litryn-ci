@@ -8,16 +8,15 @@
 \let(measure: paper-width - 2 * margin)
 
 \font("Tinos", file: "fonts/Tinos-Regular.ttf")
-\font("Tinos", file: "fonts/Tinos-Bold.ttf", weight: 700)
+\font("Tinos", file: "fonts/Tinos-Bold.ttf", font-weight: 700)
 \font("Tinos", file: "fonts/Tinos-Italic.ttf", italic: true)
 \font("Source Serif", file: "fonts/SourceSerif4-Regular.ttf")
 
-\style(basic, font-size: house.body-size)
-\document(style: basic, reading-order: [cover, article, colophon])
+\document(font-size: house.body-size, reading-order: [cover, article, colophon])
 
 \page(front, width: paper-width, height: paper-height){
   \group(width: paper-width, height: paper-height / 2, fit: cover, clip: bounds){
-    \image("images/river.png", x: 0in, y: 0in)
+    \image("images/river.png")
   }
   \rectangle(x: margin, y: paper-height / 2 + margin / 2, width: measure,
              height: house.rule, fill: (r: 40, g: 60, b: 80))
@@ -27,11 +26,11 @@
 
 \artwork(page-tint){
   \group(width: paper-width, height: margin / 2, fit: stretch){
-    \image("images/tint.png", x: 0in, y: 0in, height: margin / 2)
+    \image("images/tint.png", height: margin / 2)
   }
 }
 \paginate(article, width: paper-width, height: paper-height, margin: margin,
-      decorations: [page-tint]){\block(house.body){
+      decorations: [page-tint], text-style: house.body){
 \heading(opening, level: 1){What the shingle shows}
 
 A river in a dry year shows what it usually hides. The shingle bars come up first, then the old
@@ -44,7 +43,7 @@ mooring posts, then the line of the channel it used before anyone wrote it down.
 
 Everything on these pages comes from this directory or the file beside it. See \ref(fig-river)
 for the bend; its size is the shared measure, so it follows the margin wherever that goes.
-}}
+}
 
 \page(back, width: paper-width, height: paper-height){
   \frame(colophon-text, x: margin, y: paper-height - 2 * margin, width: measure,

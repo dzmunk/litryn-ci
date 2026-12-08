@@ -511,14 +511,6 @@ litryn_result litryn_token_stream_get(const litryn_token_stream *stream, size_t 
     return LITRYN_OK;
 }
 
-void litryn_token_stream_test_fail_retain(litryn_token_stream *stream, size_t retain_ordinal)
-{
-    if (stream != NULL)
-    {
-        stream->test_retain_failure = retain_ordinal;
-    }
-}
-
 typedef struct mapped_change
 {
     size_t old_start, old_end, new_start, new_end, restart;

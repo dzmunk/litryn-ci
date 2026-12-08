@@ -14,7 +14,7 @@
 typedef struct capture
 {
     litryn_allocator allocator;
-    litryn_allocator records; /* The chunks' (litryn_inspection_capture). */
+    litryn_allocator records; /* The chunks' (litryn_inspection_capture_bands). */
     bool share;               /* A matched page references its chunk. */
     litryn_inspection_limits limits;
     /* The regions and contributors of the page being built; earlier pages are chunks. */
@@ -26,7 +26,7 @@ typedef struct capture
     litryn_vector built; /* The chunks this capture made: one reference each, released at end. */
     size_t region_base, contributor_base; /* Records in the segments so far. */
     size_t storage, visits;
-    size_t construction; /* This capture's own visit budget: see litryn_inspection_capture. */
+    size_t construction; /* This capture's own visit budget: see litryn_inspection_capture_bands. */
     const litryn_forward_targets *targets;
     const litryn_native_gap_placements *gaps;
     const litryn_inspection_band *bands; /* In line order; band_next the next to place. */
@@ -35,6 +35,7 @@ typedef struct capture
     size_t edit_target;
     size_t item;   /* The last cluster's first item: where the next one's search starts. */
     bool too_wide; /* A region index past its 32-bit width: refused when the capture ends. */
+    size_t staged_cluster; /* The largest cluster of the regions staged, SIZE_MAX none. */
     /* Moved lines' regions waiting to become one segment: regions [run_first, run_end) of the
      * last inspection's segment run_source, placed by the differences below on page run_page. */
     bool pending;
@@ -103,6 +104,16 @@ static litryn_result append(capture *b, litryn_vector *v, const void *p, size_t 
         b->storage += v->capacity * v->element_size - old;
     }
     return litryn_vector_append(v, p, n);
+}
+
+/* A region of the page being built, after those staged. */
+static litryn_result stage(capture *b, const litryn_inspection_region *r)
+{
+    if (r->cluster != SIZE_MAX && (b->staged_cluster == SIZE_MAX || r->cluster > b->staged_cluster))
+    {
+        b->staged_cluster = r->cluster;
+    }
+    return append(b, &b->regions, r, 1);
 }
 
 static litryn_result charge(capture *b)
@@ -329,7 +340,7 @@ static litryn_result emit_run(capture *b)
     {
         litryn_inspection_region r = litryn_inspection_segment_region(&g, i);
         r.first_contributor = narrow(b, first + r.first_contributor);
-        TRY(append(b, &b->regions, &r, 1));
+        TRY(stage(b, &r));
     }
     return LITRYN_OK;
 }
@@ -368,6 +379,7 @@ static litryn_result flush(capture *b)
     b->region_base += b->regions.length;
     b->contributor_base += b->contributors.length;
     b->regions.length = b->contributors.length = 0;
+    b->staged_cluster = SIZE_MAX;
     return LITRYN_OK;
 }
 
@@ -378,10 +390,13 @@ static litryn_i64 boxed_top(const litryn_text_display_view *d, size_t line, litr
     return d->framed && top < d->line_boxes[line].top ? d->line_boxes[line].top : top;
 }
 
-static litryn_result region(capture *b, litryn_inspection_region r)
+/* A region, dropped when it has no area unless `kept`: an object in its line that shows nothing
+ * there (a margin note, litryn_text_object.margin) keeps its cell, its edit authority, at one
+ * place; hit tests pass over it (litryn_native_inspection_point). */
+static litryn_result region_kept(capture *b, litryn_inspection_region r, bool kept)
 {
     TRY(emit_run(b));
-    if (r.left == r.right || r.top == r.bottom)
+    if ((r.left == r.right && !kept) || r.top == r.bottom)
     {
         return LITRYN_OK;
     }
@@ -389,14 +404,95 @@ static litryn_result region(capture *b, litryn_inspection_region r)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (b->regions.length && ((const litryn_inspection_region *)b->regions.data)->page != r.page)
+    /* A page's regions so far become a chunk at the page's end, and at a part's
+     * (litryn_inspection_limits.part_regions) before a cluster past every one it holds: regions
+     * come in cluster order, and a page's later chunk starts past its earlier chunks' clusters. */
+    if (b->regions.length &&
+        (((const litryn_inspection_region *)b->regions.data)->page != r.page ||
+         (b->regions.length >= (b->limits.part_regions ? b->limits.part_regions : 65536) &&
+          r.cluster != SIZE_MAX &&
+          (b->staged_cluster == SIZE_MAX || r.cluster > b->staged_cluster))))
     {
         TRY(flush(b));
     }
     r.first_contributor = narrow(b, b->contributor_base + b->contributors.length);
     r.contributor_count = narrow(b, b->scratch.length);
     TRY(append(b, &b->contributors, b->scratch.data, b->scratch.length));
-    return append(b, &b->regions, &r, 1);
+    return stage(b, &r);
+}
+
+static litryn_result region(capture *b, litryn_inspection_region r)
+{
+    return region_kept(b, r, false);
+}
+
+/* A grapheme across texts shaped as one cluster (a combining mark opening a span after a base with
+ * a precomposed form, EDITING "Unicode boundaries"): a region per text, each its part of the
+ * cluster's box (litryn_text_piece_box), turned as the cluster is where `turn` is given, with no
+ * glyph outlines, so a point on it is one text's. `whole` is the cluster's region, made from
+ * contributors over the whole cluster. *done false (nothing added) where the cluster is no such
+ * grapheme. */
+static litryn_result piece_regions(capture *b, const litryn_evaluated_snapshot *s,
+                                   const litryn_text_display_cluster *c,
+                                   litryn_inspection_region whole, const litryn_glyph_turn *turn,
+                                   litryn_i64 top, litryn_i64 bottom, bool *done)
+{
+    *done = false;
+    if (b->edit_state != LITRYN_INSPECTION_EDIT_MIXED || !b->targets || whole.layout_generated)
+    {
+        return LITRYN_OK;
+    }
+    const size_t start = c->logical_start;
+    const size_t end = start + c->logical_length;
+    size_t n = 0;
+    TRY(litryn_forward_text_pieces(s, b->targets, start, end, &b->visits, b->construction, &n));
+    const litryn_glyph_geometry_cluster *g = &c->geometry;
+    const litryn_i64 left = g->inline_start < g->inline_end ? g->inline_start : g->inline_end;
+    const litryn_i64 right = g->inline_start < g->inline_end ? g->inline_end : g->inline_start;
+    const bool rtl = c->direction == LITRYN_TYPESETTING_RTL;
+    litryn_i64 l, r;
+    if (n < 2 || !litryn_text_piece_box(left, right, 0, n, rtl, &l, &r))
+    {
+        return LITRYN_OK;
+    }
+    size_t at = start;
+    for (size_t k = 0; k < n; ++k)
+    {
+        size_t target, piece_end;
+        TRY(litryn_forward_text_piece(s, b->targets, at, end, &b->visits, b->construction, &target,
+                                      &piece_end));
+        bool ordinary = false;
+        TRY(contributors(b, s, at, piece_end - at, &ordinary));
+        if (target == SIZE_MAX || b->edit_state != LITRYN_INSPECTION_EDIT_TARGET ||
+            b->edit_target != target || !litryn_text_piece_box(left, right, k, n, rtl, &l, &r))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        litryn_inspection_region piece = whole;
+        piece.ordinary = ordinary;
+        piece.direct_source = direct_source(b, b->edit_state, b->edit_target);
+        piece.edit_state = b->edit_state;
+        piece.edit_target = b->edit_target;
+        if (turn)
+        {
+            int64_t axes[4], box[4];
+            memcpy(axes, turn->axes, sizeof(axes));
+            TRY(litryn_turn_bounds(axes, turn->place, turn->anchor, l, top, r, bottom, box));
+            piece.left = box[0];
+            piece.top = box[1];
+            piece.right = box[2];
+            piece.bottom = box[3];
+        }
+        else
+        {
+            piece.left = l;
+            piece.right = r;
+        }
+        TRY(region(b, piece));
+        at = piece_end;
+    }
+    *done = true;
+    return LITRYN_OK;
 }
 
 /* Line li, proved moved from line m.from of the last display (litryn_line_move): its regions are
@@ -447,7 +543,8 @@ static litryn_result pass_regions(capture *b, const litryn_text_display_view *d,
     size_t at = 0;
     size_t end = 0;
     bool found = false;
-    for (size_t k = lo; k < in.segment_count && !found; ++k)
+    size_t k = lo;
+    for (; k < in.segment_count && !found; ++k)
     {
         TRY(litryn_native_inspection_segment(u->inspection, k, &g));
         if (g.page != was->page)
@@ -479,6 +576,17 @@ static litryn_result pass_regions(capture *b, const litryn_text_display_view *d,
     if (!found)
     {
         return LITRYN_OK;
+    }
+    if (end == g.region_count && k < in.segment_count)
+    {
+        /* A line across two parts of its page (litryn_inspection_limits.part_regions) is built. */
+        litryn_inspection_segment next;
+        TRY(litryn_native_inspection_segment(u->inspection, k, &next));
+        if (next.page == was->page && next.region_count &&
+            litryn_inspection_segment_region(&next, 0).line == ml)
+        {
+            return LITRYN_OK;
+        }
     }
     for (size_t i = at; i < end; ++i)
     {
@@ -589,7 +697,7 @@ static litryn_result pass_segment(capture *b, const litryn_inspection_reuse *u,
             }
             r.first_contributor =
                 narrow(b, (size_t)r.first_contributor - g->first_contributor + b->contributor_base);
-            TRY(append(b, &b->regions, &r, 1));
+            TRY(stage(b, &r));
         }
         return flush(b);
     }
@@ -748,7 +856,7 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         }
         if (physical->turned)
         {
-            /* A line on a path or in a turned table cell (STATUS "Text on a path"): its regions
+            /* A line on a path or in a turned table cell: its regions
              * are outlines, each cluster's first its unturned cell turned with its glyphs
              * (litryn_glyph_turn) and bounded outward by a unit past its four corners, then its
              * glyphs' turned outlines, all with the contributors and edit target an upright
@@ -810,6 +918,22 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 const bool more =
                     object && piece_continues(records, physical, i, &c,
                                               object->logical_start + object->logical_length);
+                bool pieces = false;
+                TRY(piece_regions(b, s, &c,
+                                  (litryn_inspection_region){
+                                      .page = g->page,
+                                      .line = g->line,
+                                      .cluster = i,
+                                      .kind = LITRYN_INSPECTION_OUTLINE,
+                                      .ordinary = ordinary,
+                                      .layout_generated = generated,
+                                  },
+                                  &turn, physical->block_start, physical->block_end, &pieces));
+                if (pieces)
+                {
+                    ++regions;
+                    continue;
+                }
                 const bool merged = turned_piece(b, &c, g->line, left, more, &turned_line,
                                                  &turned_target, &turned_left);
                 TRY(litryn_turn_bounds(axes, turn.place, turn.anchor,
@@ -1006,14 +1130,24 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 .direct_source = direct_source(b, b->edit_state, b->edit_target),
                 .edit_state = b->edit_state,
                 .edit_target = b->edit_target};
+            bool pieces = false;
+            TRY(piece_regions(b, s, c, r, NULL, r.top, r.bottom, &pieces));
+            if (pieces)
+            {
+                continue;
+            }
             /* Inline maths with breaks (math_parse.h): its clusters on each line are one cell
              * from the first of them there, its own cell where it ends and a continuation cell
              * on an earlier line (native_edit_capture.c), and so is its region. */
+            bool whole_object = false;
             if (b->edit_state == LITRYN_INSPECTION_EDIT_TARGET && b->targets &&
                 b->edit_target < b->targets->targets.length)
             {
                 const litryn_forward_target *t =
                     &((const litryn_forward_target *)b->targets->targets.data)[b->edit_target];
+                whole_object = t->kind == LITRYN_FORWARD_TARGET_OBJECT &&
+                               c->logical_start == t->logical_start &&
+                               c->logical_length == t->logical_length;
                 if (t->kind == LITRYN_FORWARD_TARGET_OBJECT &&
                     c->logical_length < t->logical_length)
                 {
@@ -1031,7 +1165,7 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                     }
                 }
             }
-            TRY(region(b, r));
+            TRY(region_kept(b, r, whole_object));
             r.left = g->inline_start < g->inline_end ? g->inline_start : g->inline_end;
             for (size_t j = g->first_glyph; j < g->first_glyph + g->glyph_count; ++j)
             {
@@ -1115,16 +1249,6 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                                              b->from.data, b->segments.length, limits, out);
 }
 
-litryn_result litryn_inspection_capture(
-    litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
-    const litryn_inspection_outline *outlines, size_t count, const litryn_forward_targets *targets,
-    const litryn_native_gap_placements *gaps, const litryn_inspection_reuse *reuse,
-    litryn_inspection_limits limits, litryn_native_inspection **out, size_t *capture_visits)
-{
-    return litryn_inspection_capture_bands(a, records, frame, outlines, count, targets, gaps, reuse,
-                                           NULL, 0, limits, out, capture_visits);
-}
-
 litryn_result litryn_inspection_capture_bands(
     litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
     const litryn_inspection_outline *outlines, size_t count, const litryn_forward_targets *targets,
@@ -1159,9 +1283,11 @@ litryn_result litryn_inspection_capture_bands(
                  .targets = targets,
                  .gaps = gaps,
                  .bands = bands,
-                 .band_count = band_count};
+                 .band_count = band_count,
+                 .staged_cluster = SIZE_MAX};
     /* Building visits each cluster, draw, mapping and component a bounded number of times, so its
-     * budget grows with them (ROADMAP D11); one query's bound alone would refuse a large story. */
+     * budget grows with them (DEVELOPMENT "No artificial limits"); one query's bound alone would
+     * refuse a large story. */
     size_t inputs = 1;
     const size_t counts[] = {d.cluster_count, d.draw_count, s.mapping_count, s.component_count};
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i)

@@ -17,54 +17,38 @@ import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
 import { decodeProject } from '../apps/editor/host/project.mjs';
 import { connectPublishing, nextCommand } from '../apps/publishing/client.mjs';
+import { portableAssets } from './portable_assets.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [executable, cli] = process.argv.slice(2).map((p) => path.resolve(p));
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'];
-const fontDir = path.resolve('tests/fonts/tinos');
-const mathFont = ['--math-font', path.resolve('tests/fonts/stix-two-math/STIXTwoMath-Regular.otf')];
+const fontDir = path.resolve('dependencies/fonts/tinos');
+const mathFont = [
+    '--math-font',
+    path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'),
+];
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-acceptance-'));
+const root = temporaryDirectory('litryn-acceptance-');
 let counter = 0;
 
 // One editor session: its own worker process, a portable profile and a lease.
 const sessionAssets = async () => {
-    const fonts = await Promise.all(
-        faces.map(async (face) => {
-            const name = `Tinos-${face}.ttf`,
-                bytes = await fs.readFile(path.join(fontDir, name));
-            return { name, sha256: sha(bytes), bytes: bytes.toString('base64') };
-        }),
-    );
-    const license = await fs.readFile(path.join(fontDir, 'OFL.txt'));
+    const portable = await portableAssets(fontDir);
     return {
-        fontIdentities: fonts.map(({ name, sha256 }) => ({ name, sha256 })),
-        projectAssets: {
-            version: 1,
-            fonts,
-            license: { sha256: sha(license), bytes: license.toString('base64') },
-        },
+        fontIdentities: portable.fontIdentities,
+        projectAssets: portable.projectAssets,
         manifest: {
+            ...portable.manifest,
             workerProtocol: VERSION,
             nativeBuild: JSON.parse(await fs.readFile(executable + '.build.json', 'utf8'))
                 .configuration,
-            policies: {
-                hyphenation: await Promise.all(
-                    ['en-us', 'da'].map(async (language) => ({
-                        language,
-                        generatedSha256: sha(
-                            await fs.readFile(`dependencies/hyphenation/${language}/generated.inc`),
-                        ),
-                    })),
-                ),
-            },
         },
     };
 };
 const assets = await sessionAssets();
 const startHost = async () => {
     const worker = new EditorWorker(executable, [
-        '--evaluate',
         'Tinos',
         ...faces.map((f) => path.join(fontDir, `Tinos-${f}.ttf`)),
         // The release's maths face, which the generated report's Lua sets maths in.
@@ -427,7 +411,7 @@ async function editorialDocument() {
         await session.command('undo');
         assert.deepEqual(session.source, source);
 
-        // A story the order omits keeps its page order after the listed ones (LANGUAGE_12 §12).
+        // A story the order omits keeps its page order after the listed ones (LANGUAGE §12).
         await session.replace(
             'reading-order: [cover-line, feature, sidebar, dispatch, colophon]',
             'reading-order: [cover-line, feature, sidebar, colophon]',
@@ -540,7 +524,7 @@ async function editorialDocument() {
 
         // Shrink: the feature fits on one page, and the page written in it follows that page.
         const featureOpen = session.text.indexOf('\\heading(feature-head, level: 1');
-        const featureEnd = session.text.indexOf('\n}}\n\n\\paginate(dispatch', featureOpen);
+        const featureEnd = session.text.indexOf('\n}\n\n\\paginate(dispatch', featureOpen);
         const written = session.text.slice(
             session.text.indexOf('\\page(sidebar-page)'),
             session.text.indexOf('\n}\n', session.text.indexOf('\\page(sidebar-page)')) + 2,
@@ -690,24 +674,28 @@ async function editorialDocument() {
         assert.deepEqual(session.source, source);
         assert.notDeepEqual(held, source);
 
-        // Malformed input stays open and exact, reports where, and recovers.
+        // Malformed input stays open and exact, reports where, stands in and recovers.
         const closing = '}\n\n\\story(colophon';
         await session.replace(closing, '\n\n\\story(colophon');
         const broken = session.source;
         await session.render();
-        assert.notEqual(session.current.renderStatus, 0, 'an unterminated story refuses');
+        assert.equal(session.current.renderStatus, 0, 'an unterminated story stands in');
         assert(session.current.problems.length > 0, 'located');
         assert.deepEqual(session.source, broken);
-        assert.notEqual((await compile(broken, closure)).status, 0);
+        assert.equal((await compile(broken, closure)).status, 3);
         await session.replace('\n\n\\story(colophon', closing);
         assert.deepEqual(session.source, source, 'typing the brace back restores the bytes');
         assert((await session.facts()).equals(before));
 
-        // Missing dependencies diagnose in every host, and supplying them recovers.
+        // Missing dependencies are problems in every host, standing in, and supplying them
+        // recovers.
         await session.open(source, { libraries: images });
         await session.render();
-        assert.notEqual(session.current.renderStatus, 0, 'a missing library refuses');
-        assert.equal((await compile(source, { files: images })).status, 5);
+        assert(
+            session.current.problems.some((p) => p.code === 3000 + 2),
+            'a missing library is a problem at its \\use',
+        );
+        assert.equal((await compile(source, { files: images })).status, 3);
         session.current = await session.post('library-supply', {
             path: 'styles/press.litryn',
             bytes: base64(library),
@@ -715,8 +703,8 @@ async function editorialDocument() {
         assert((await session.facts()).equals(before), 'supplying the library recovers');
         assert.deepEqual(session.source, source);
         const noImage = await compile(source, { files: libraries.slice(0, 1) });
-        assert.equal(noImage.status, 5, 'a missing image file refuses');
-        assert.match(noImage.stderr, /:\d+:\d+: missing file: cannot read images\/river\.png/);
+        assert.equal(noImage.status, 3, 'a missing image file is a problem');
+        assert.match(noImage.stderr, /:\d+:\d+: .*no file is at this path/);
     } finally {
         await session.close();
     }
@@ -760,7 +748,7 @@ async function extensionAuthority() {
     try {
         await session.open(source);
         // Explicit trust: nothing runs on Open; the page renders with each Lua call a Needs trust
-        // stand-in (LANGUAGE_12 §9a), and the schemas are readable anyway. Facts wait for trust.
+        // stand-in (LANGUAGE §9), and the schemas are readable anyway. Facts wait for trust.
         assert.equal(session.current.authorized, false);
         await session.render();
         assert.equal(session.current.preview, 'current');
@@ -839,19 +827,28 @@ async function extensionAuthority() {
         await session.command('undo');
         assert.deepEqual(session.source, source);
 
-        // Omitted Content is not evaluated: the same input, reached, refuses at the call inside it.
+        // Omitted Content is not evaluated: the same input, reached, stands in at the call inside
+        // it, forwarded with its body, and is a problem located there (LANGUAGE "Problems and their
+        // stand-ins").
         await session.replace('\\only-if{This omitted', '\\only-if(shown: true){This omitted');
         const reached = session.source;
         await session.render();
-        assert.notEqual(session.current.renderStatus, 0, 'reached, it refuses');
+        const call = reached.toString();
+        const at = call.indexOf('\\never-registered');
+        assert.equal(session.current.renderStatus, 0, 'reached, it composes');
+        assert(
+            session.current.problems.some((p) => p.code === 2005 && p.from === at),
+            JSON.stringify(session.current.problems),
+        );
         const reachedCompile = await compile(reached, { flags: ['--evaluate'], format: 'check' });
         assert.notEqual(reachedCompile.status, 0);
-        const call = reached.toString();
-        const before = call.slice(0, call.indexOf('\\never-registered'));
+        const before = call.slice(0, at);
         const line = before.split('\n').length,
             column = before.length - before.lastIndexOf('\n');
         assert(
-            reachedCompile.stderr.includes(`saved.litryn:${line}:${column}:`),
+            reachedCompile.stderr.includes(
+                `saved.litryn:${line}:${column}: no command has this name`,
+            ),
             `located at the call: ${reachedCompile.stderr}`,
         );
         await session.command('undo');
@@ -904,9 +901,22 @@ const generatedReportWithoutLua = String.raw`\style(basic,font-family:"Tinos",fo
 \style(finding,space-after:6pt,composer:line)
 \let(river: (c: 75%, m: 35%, y: 0%, k: 10%))
 \style(summary-head,font-weight:700,stroke:(bottom:(paint:(r:60,g:110,b:160),width:0.5pt)))
+\style(for: \cell, color: river)
 
-\artwork(chart){
-\rectangle(x:0in,y:0in,width:2in,height:0.5in,fill:(r:60,g:110,b:160))
+\artwork(chart, inputs: (legend: string)){
+\group{
+\rectangle(x: 0pt, y: 12pt, width: 43pt, height: 24pt, fill: river)
+\rectangle(x: 50pt, y: 24pt, width: 43pt, height: 12pt, fill: river)
+\rectangle(x: 100pt, y: 0pt, width: 43pt, height: 36pt, fill: river)
+} \frame(x: 0pt, y: 0pt, width: 100pt, height: 12pt){\block(font-size: 7pt, leading: 8pt){\legend}}
+}
+
+\artwork(all-bars){
+\group{
+\rectangle(x: 0pt, y: 12pt, width: 43pt, height: 24pt, fill: river)
+\rectangle(x: 50pt, y: 24pt, width: 43pt, height: 12pt, fill: river)
+\rectangle(x: 100pt, y: 0pt, width: 43pt, height: 36pt, fill: river)
+}
 }
 
 \paginate(report){
@@ -920,27 +930,27 @@ Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach
 
 \list(kind: numbered, numbering: "({n:a})"){\item{Channel holds}\item{Banks stable}}
 
-\block(finding){\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{reach}}\strong{: }\link("https://example.org/survey/reach"){\underline{\nobreak{the survey}}}. Next: \ref(sec-bars,show:title), section \ref(sec-bars)}
+\block(finding){\rectangle(fill: river, height: 7pt, width: 8pt)\space(thin)\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{reach}}\strong{: }\link("https://example.org/survey/reach"){\underline{\nobreak{the survey}}}\footnote{Survey sheet R-12.}. Next: \ref(sec-bars,show:title), section \ref(sec-bars)}
 
-\figure(fig-reach){\group(width:2in,height:0.5in,alt:"The lower reach"){\chart}\caption{The lower reach}}
+\figure(fig-reach){\group(width:2in,height:0.5in,alt:"The lower reach"){\chart(legend: "2 notes")}\caption{The lower reach}}
 
 \heading(sec-bars,level:2,numbering: arabic){The bars}
 \block(finding){Generated numbers, lists and captions take no caret, and nothing renames their labels.}
 
 \list(kind: numbered, numbering: "({n:a})"){\item{Two new shoals}}
 
-\block(finding){\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{bars}}\strong{: }\link("https://example.org/survey/bars"){\underline{\nobreak{the survey}}}. Next: \ref(sec-quay,show:title), section \ref(sec-quay)}
+\block(finding){\rectangle(fill: river, height: 7pt, width: 4pt)\space(thin)\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{bars}}\strong{: }\link("https://example.org/survey/bars"){\underline{\nobreak{the survey}}}\footnote{Survey sheet B-4.}. Next: \ref(sec-quay,show:title), section \ref(sec-quay)}
 
-\figure(fig-bars){\group(width:2in,height:0.5in,alt:"The bars"){\chart}\caption{The bars}}
+\figure(fig-bars){\group(width:2in,height:0.5in,alt:"The bars"){\chart(legend: "1 note")}\caption{The bars}}
 
 \heading(sec-quay,level:2,numbering: arabic){On the quay}
 \block(finding){Reorder these calls in Source and every number, reference and outline line follows.}
 
 \list(kind: numbered, numbering: "({n:a})"){\item{Repairs finished}\item{Lights replaced}\item{Crane removed}}
 
-\block(finding){\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{quay}}\strong{: }\link("https://example.org/survey/quay"){\underline{\nobreak{the survey}}}. Mean depth \(\bar{d} = 2.4\)}
+\block(finding){\rectangle(fill: river, height: 7pt, width: 12pt)\space(thin)\format(caps: small, tracking: 0.05em){\strong{Source}}\space(thin)\color(river){\verb{quay}}\strong{: }\link("https://example.org/survey/quay"){\underline{\nobreak{the survey}}}\footnote{Survey sheet Q-7.}. Mean depth \(\bar{d} = 2.4\)}
 
-\figure(fig-quay){\group(width:2in,height:0.5in,alt:"On the quay"){\chart}\caption{On the quay}}
+\figure(fig-quay){\group(width:2in,height:0.5in,alt:"On the quay"){\chart(legend: "3 notes")}\caption{On the quay}}
 
 \table(summary, column-widths: [18mm, 2fr, 1fr], header-rows: 1, header-style: summary-head){
 \row{Section | Finding | Notes}
@@ -951,6 +961,10 @@ Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach
 }
 
 \equation(mean-depth, numbering: arabic){\bar{d} = \frac{1}{n}\sum_{i=1}^{n} d_i}
+
+\quote{The whole report runs to \page-count{} pages; this line is on page \page-number{}.}
+
+\figure(overview){\all-bars\caption{All three findings, one bar each}}
 
 \heading(after,level:1,numbering: arabic){After the survey}
 Numbers keep counting across what was generated: this heading is written by hand.
@@ -967,12 +981,25 @@ async function generatedReport() {
         assert.equal(session.current.authorized, false);
         await session.render();
         assert.equal(session.current.preview, 'current');
+        // The chart's \bars, read with its artwork though no figure shows it yet, and the
+        // overview's, its figure's picture, are warned 4010 at each call; each \section and
+        // \summary stands in as its Needs trust block.
+        const chart = source.indexOf('{\n  \\bars ') + 4,
+            overview = source.indexOf('{\\bars\\caption') + 1;
+        assert.deepEqual(
+            session.current.problems.filter((p) => p.code === 4010),
+            [
+                { code: 4010, from: chart, to: chart + 5 },
+                { code: 4010, from: overview, to: overview + 5 },
+            ],
+        );
         const schema = JSON.parse((await session.post('command-schema')).commandSchema);
         const section = schema.commands.find((c) => c.name === 'section');
         assert.deepEqual(section.inputs[0].choices, ['reach', 'bars', 'quay']);
         assert.equal(section.inputs[0].type, 'symbol');
         assert.deepEqual(headings(await session.outline()), [
             ['heading', '1', 'The river survey', 'report', 'survey'],
+            ['figure', 'Figure 1', 'All three findings, one bar each', 'report', 'overview'],
             ['heading', '2', 'After the survey', 'report', 'after'],
         ]);
         assert.notEqual((await compile(source, { format: 'check' })).status, 0, 'no flag, no run');
@@ -988,8 +1015,11 @@ async function generatedReport() {
             await reading.render();
             assert.equal(reading.current.preview, 'current', 'rendered without running it');
             const read = JSON.parse((await reading.post('command-schema')).commandSchema);
-            assert.equal(read.commands[0].name, 'section');
-            assert.equal((await reading.outline()).entries.length, 2);
+            assert.deepEqual(
+                read.commands.map((c) => c.name),
+                ['bars', 'section', 'summary'],
+            );
+            assert.equal((await reading.outline()).entries.length, 3);
         } finally {
             await reading.close();
         }
@@ -1009,16 +1039,17 @@ async function generatedReport() {
             ['heading', '1.3', 'On the quay', 'report', 'sec-quay'],
             ['figure', 'Figure 3', 'On the quay', 'report', 'fig-quay'],
             ['table', 'Table 1', 'The findings, one row each.', 'report', 'summary'],
+            ['figure', 'Figure 4', 'All three findings, one bar each', 'report', 'overview'],
             ['heading', '2', 'After the survey', 'report', 'after'],
         ]);
         const outline = await session.outline();
         assert.deepEqual(
             outline.entries.map((e) => e.generated),
-            [false, true, true, true, true, true, true, true, false],
+            [false, true, true, true, true, true, true, true, false, false],
         );
         // A generated entry's only source is its call.
         const call = outline.entries[1];
-        const callStart = source.indexOf('\\section(key:reach)');
+        const callStart = source.indexOf('\\section(key: reach)');
         assert.equal(call.source[0], callStart);
 
         // Hosts agree, and the Lua output paints as the same page written out by hand.
@@ -1057,13 +1088,16 @@ async function generatedReport() {
             'Banks stable',
             'Notes',
             'one row each',
+            'Survey sheet ',
+            'R-12',
+            'The whole report runs to ',
         ]) {
             assert.equal(await session.target(generated), null, `${generated} is not editable`);
         }
 
         // Reordering calls renumbers everything, with one Undo back to exact bytes and facts.
-        const reach = '\\section(key:reach){',
-            bars = '\\section(key:bars){';
+        const reach = '\\section(key: reach){',
+            bars = '\\section(key: bars){';
         const text = source.toString();
         const swapped = text.replace(reach, '@@').replace(bars, reach).replace('@@', bars);
         await session.replace(text, swapped);
@@ -1090,9 +1124,12 @@ async function generatedReport() {
             format: 'check',
         });
         assert.equal(twice.status, 7, twice.stderr);
-        assert.match(twice.stderr, /duplicate id same/);
+        assert.match(
+            twice.stderr,
+            /another element already has this id; rename one of them \(same\)/,
+        );
         const line = duplicate
-            .slice(0, duplicate.indexOf('\\section(key:bars)'))
+            .slice(0, duplicate.indexOf('\\section(key: bars)'))
             .split('\n').length;
         assert(twice.stderr.includes(`:${line}:`), twice.stderr);
         const dangling = text.replace(
@@ -1104,7 +1141,10 @@ async function generatedReport() {
             format: 'check',
         });
         assert.equal(missing.status, 7, missing.stderr);
-        assert.match(missing.stderr, /no heading or figure has the id nowhere/);
+        assert.match(
+            missing.stderr,
+            /no heading, figure, table, equation, page, frame, story or paginate has this id: give the target this id, or name an existing one \(nowhere\)/,
+        );
         // A reference to a label only an omitted input declared is missing too: that input is
         // never reached, and only evaluation can know.
         const unreached = String.raw`\command(skip, takes: inline){ return doc.text('kept') }
@@ -1117,7 +1157,10 @@ async function generatedReport() {
             format: 'check',
         });
         assert.equal(omitted.status, 7, omitted.stderr);
-        assert.match(omitted.stderr, /no heading or figure has the id gone/);
+        assert.match(
+            omitted.stderr,
+            /no heading, figure, table, equation, page, frame, story or paginate has this id: give the target this id, or name an existing one \(gone\)/,
+        );
     } finally {
         await session.close();
     }
@@ -1189,12 +1232,12 @@ Back to \ref(later).}
     // A library's Lua table names its own id, style and header style; the qualifier applies.
     const tableLibrary = String.raw`\style(head,font-weight:700)
 \style(box,italic:true)
-\command(tab, returns: blocks){ return doc.table({id = 't', style = 'box', header_rows = 1, header_style = 'head', body = {doc.row({body = {'A', 'B'}}), doc.row({body = {'c', 'd'}}), doc.caption({body = 'Lib table.'})}}) }
+\command(tide-table, returns: blocks){ return doc.table({id = 't', style = 'box', header_rows = 1, header_style = 'head', body = {doc.row({body = {'A', 'B'}}), doc.row({body = {'c', 'd'}}), doc.caption({body = 'Lib table.'})}}) }
 `;
     const usesTable = String.raw`\use(house,file:"styles/house.litryn")
 \style(basic,font-family:"Tinos",font-size:11pt)
 \document(style:basic)
-\paginate(s){\house.tab
+\paginate(s){\house.tide-table
 
 \ref(house.t)}
 `;
@@ -1375,17 +1418,18 @@ async function fixedCapacity() {
         assert.equal(await overset(session, 'brief-text'), true);
         assert.equal((await compile(source)).status, 7, 'overset blocks output outside the GUI');
 
-        // Fit writes one numerical height. Undo restores the bytes and the overset.
+        // Fit writes one numerical height, worked out and so in points. Undo restores the bytes
+        // and the overset.
         await session.command('frame-fit', { frame: 'brief-frame', action: 'fit' });
         assert.equal(session.current.fit.outcome, 'ready');
         const fitted = session.source;
-        const height = /x:0\.75in,y:0\.75in,width:4\.5in,height:([0-9.]+)in\)/.exec(
+        const height = /x: 0\.75in, y: 0\.75in, width: 4\.5in, height: ([0-9.]+)pt\)/.exec(
             fitted.toString(),
         );
         assert(height, 'one plain value');
         assert.deepEqual(
             fitted,
-            Buffer.from(source.toString().replace('height:2in)', `height:${height[1]}in)`)),
+            Buffer.from(source.toString().replace('height: 2in)', `height: ${height[1]}pt)`)),
         );
         assert.equal(await overset(session, 'brief-text'), false);
         assert(
@@ -1412,8 +1456,11 @@ async function fixedCapacity() {
             added,
             'explicit',
         );
-        assert(extended.includes('\\page(notes,width:6in,height:9in)'), 'the blank page stays');
-        assert(extended.includes('\\line(x:0.75in,y:8.4in,to:(x:4.5in,y:0in),'), 'the rule stays');
+        assert(extended.includes('\\page(notes, width: 6in, height: 9in)'), 'the blank page stays');
+        assert(
+            extended.includes('\\line(x: 0.75in, y: 8.4in, to: (x: 4.5in, y: 0in),'),
+            'the rule stays',
+        );
         assert(extended.includes('The harbour board meets'), 'the story stays');
         assert(
             extended
@@ -1440,7 +1487,7 @@ async function fixedCapacity() {
         // A later edit is simply overset again: the helper never reruns.
         await session.replace(
             'The harbour board meets',
-            'More words. '.repeat(40) + 'The harbour board meets',
+            'More words. '.repeat(200) + 'The harbour board meets',
         );
         assert.equal(await overset(session, 'brief-text'), true, 'nothing reran');
         assert(session.source.includes('\\page(width:'));
@@ -1485,13 +1532,16 @@ async function fixedCapacity() {
         await session.command('undo');
         assert.deepEqual(session.source, source);
         // Every frame has one text owner: a frame no story lists is a located refusal.
-        await session.replace('through:[brief-frame]', 'through:[]');
+        await session.replace('through: [brief-frame]', 'through: []');
         await session.render();
         assert(session.current.problems.some((p) => p.code === 3047));
         await session.command('undo');
         assert.deepEqual(session.source, source);
-        // Options are omitted, never written empty (LANGUAGE_12): a located syntax problem.
-        await session.replace('{\\block(brief-body){', '{\\block(brief-body){\\page-number()');
+        // Options are omitted, never written empty (LANGUAGE): a located syntax problem.
+        await session.replace(
+            'text-style: brief-body){',
+            'text-style: brief-body){\\page-number()',
+        );
         await session.render();
         const empty = session.current.problems.find((p) => p.code === 20);
         assert(empty, JSON.stringify(session.current.problems));
@@ -1514,7 +1564,7 @@ async function fixedCapacity() {
         const editedStarter = Buffer.from(
             starter
                 .toString()
-                .replace('font-size:40pt', 'font-size:20pt')
+                .replace('font-size: 40pt', 'font-size: 20pt')
                 .replace('Event title', 'Another title'),
         );
         await fs.writeFile(starterPath, editedStarter);
@@ -1555,7 +1605,7 @@ async function conciseExamples() {
     const before = written.toString().slice(0, detached);
     assert.match(
         diagnosed.stderr,
-        new RegExp(`saved\\.litryn:${before.split('\n').length}:[0-9]+: incomplete syntax`),
+        new RegExp(`saved\\.litryn:${before.split('\n').length}:[0-9]+: this is incomplete`),
     );
     assert.match(
         diagnosed.stderr,
@@ -1643,7 +1693,7 @@ async function writtenPages() {
     console.log('PASS written pages: a moved page is placed by its layout, as a cold compile');
 }
 
-// \page-count is the last page's label (LANGUAGE_12 §7): an edit that adds a page changes every
+// \page-count is the last page's label (LANGUAGE §7): an edit that adds a page changes every
 // folio's count, live as in a cold compile.
 async function pageCount() {
     const paragraph = (i) => `Paragraph ${i} keeps the measure full with ordinary words in it.`;
@@ -1678,7 +1728,7 @@ async function pageCount() {
     console.log('PASS page count: an added page changes every folio, as a cold compile');
 }
 
-// Running heads (LANGUAGE_12 §8) are read after layout: renaming a heading and adding text that
+// Running heads (LANGUAGE §8) are read after layout: renaming a heading and adding text that
 // moves the sections to other pages change every head, live as in a cold compile.
 async function runningHeads() {
     const paragraph = (i) => `Paragraph ${i} keeps the measure full with ordinary words in it.`;
@@ -1728,7 +1778,7 @@ async function runningHeads() {
     console.log('PASS running heads: a renamed heading and moved sections, as a cold compile');
 }
 
-// OpenType properties (LANGUAGE_12 §6) are shaping inputs: turning kerning off live re-shapes the
+// OpenType properties (LANGUAGE §6) are shaping inputs: turning kerning off live re-shapes the
 // paragraph exactly as a cold compile does, and back again.
 async function openTypeLive() {
     const text = Array.from({ length: 4 }, () => 'AVATAR Toward WAVE Yawning LT AV.').join(' ');
@@ -1761,7 +1811,7 @@ async function openTypeLive() {
     console.log('PASS OpenType live: kerning off re-shapes as a cold compile, and back');
 }
 
-// Prose scripts (LANGUAGE_12 §12) are set when shaped: typing into a synthesized superscript, making
+// Prose scripts (LANGUAGE §12) are set when shaped: typing into a synthesized superscript, making
 // a word a subscript and removing it live each set the paragraph as a cold compile does, and Undo
 // returns each step's pages.
 async function scriptsLive() {
@@ -1867,7 +1917,7 @@ async function scriptsLiveOpenType() {
     );
 }
 
-// Tracking (LANGUAGE_12 §6) is in every line's width: changing it live moves the middle
+// Tracking (LANGUAGE §6) is in every line's width: changing it live moves the middle
 // paragraph's glyphs and breaks exactly as a cold compile does, and back again.
 async function trackingLive() {
     const text = Array.from(

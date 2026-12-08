@@ -329,6 +329,23 @@ static litryn_result fixed_quotient(int64_t numerator, int64_t denominator, int6
     return LITRYN_OK;
 }
 
+litryn_result litryn_affine_tangent(litryn_u64 numerator, litryn_u64 denominator, bool negative,
+                                    int64_t *out)
+{
+    if (out == NULL || denominator == 0 || numerator / denominator >= 90)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    int64_t sine;
+    int64_t cosine;
+    litryn_result status = litryn_affine_sincos(numerator, denominator, negative, &sine, &cosine);
+    if (status == LITRYN_OK && cosine <= 0)
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    return status == LITRYN_OK ? fixed_quotient(sine, cosine, out) : status;
+}
+
 litryn_result litryn_affine_invert(const litryn_affine *m, litryn_affine *out)
 {
     if (!m || !out)

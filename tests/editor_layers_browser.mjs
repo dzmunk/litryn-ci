@@ -10,6 +10,8 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native', cli] = process.argv.slice(2);
 const app =
@@ -21,10 +23,10 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
-// A drawn shape has no id (LANGUAGE_12 §3): each rectangle here carries a label in a comment,
+// A drawn shape has no id (LANGUAGE §3): each rectangle here carries a label in a comment,
 // which `labels` below reads back from the source.
 const rect = (label, r) =>
     `\\rectangle(-- [${label}]\nx:1in,y:1in,width:1in,height:1in,fill:(r:${r},g:0,b:0))`;
@@ -39,7 +41,7 @@ const document_ = [
     '}',
     '',
 ].join('\n');
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-layers-'));
+const directory = temporaryDirectory('litryn-layers-');
 let stage = 'startup';
 try {
     await withEditorBrowser(browser, async (b) => {
@@ -51,7 +53,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector) => {
@@ -85,14 +87,14 @@ try {
             const names = await labels();
             return Object.keys(names).find((k) => names[k] === name) ?? name;
         };
-        const row = (key) => `#layers-list [data-layer=${JSON.stringify(key)}]`;
-        const pick = async (name) => click(`${row(await key(name))} .layer-name`);
+        const row = (key) => `${hook('layers.list')} [data-layer=${JSON.stringify(key)}]`;
+        const pick = async (name) => click(`${row(await key(name))} ${hook('layers.select')}`);
         // Rows read front first, as the panel shows them.
         const rows = async () => {
             const names = await labels();
             return (
                 await b.evaluate(
-                    `[...document.querySelectorAll('#layers-list li')].map(e=>e.dataset.layer)`,
+                    `[...document.querySelectorAll(${jsHook('layers.list', ' li')})].map(e=>e.dataset.layer)`,
                 )
             ).map((k) => names[k] ?? k);
         };
@@ -101,7 +103,7 @@ try {
                 await b.wait(async () => JSON.stringify(await rows()) === JSON.stringify(expected));
             } catch (error) {
                 const said = await b.evaluate(
-                    `[document.querySelector('#publishing-canvas-error').textContent,document.querySelector('#layers-status').textContent]`,
+                    `[document.querySelector(${jsHook('canvas.error')}).textContent,document.querySelector(${jsHook('layers.status')}).textContent]`,
                 );
                 throw Error(
                     `${error.message}: rows ${JSON.stringify(await rows())}, expected ${JSON.stringify(expected)}, said ${JSON.stringify(said)}`,
@@ -111,11 +113,11 @@ try {
         // The page's own paint: shapes in document order, read from the installed native page.
         const painted = () =>
             b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.style.visibility!=='hidden').map(e=>e.getAttribute('fill'))`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.style.visibility!=='hidden').map(e=>e.getAttribute('fill'))`,
             );
         const glyphs = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector('#native-frame').contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).length})()`,
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).length})()`,
             );
         const until = async (expected) => {
             try {
@@ -130,20 +132,20 @@ try {
         const open = async (bytes) => {
             const at = path.join(directory, 'layers.litryn');
             await fs.writeFile(at, bytes);
-            await b.files('#open-file', [at]);
+            await b.files(hook('file.open-input'), [at]);
             await b.wait(async () => (await source()) === bytes);
             await ready();
         };
         const undo = async (expected) => {
             const before = (await state()).cursor;
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).cursor !== before);
             await until(expected);
         };
         const message = (expected) =>
             b.wait(() =>
                 b.evaluate(
-                    `document.querySelector('#publishing-canvas-error').textContent.includes(${JSON.stringify(expected)})`,
+                    `document.querySelector(${jsHook('canvas.error')}).textContent.includes(${JSON.stringify(expected)})`,
                 ),
             );
 
@@ -152,7 +154,7 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')`,
+                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})`,
                 );
             } catch {
                 return false;
@@ -163,12 +165,12 @@ try {
         // service worker answers `state` only once its engine is up.
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
             ),
         );
         await open(document_);
-        await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
-        await click('#page-list button');
+        await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        await click(`${hook('pages.list')} button`);
 
         stage = 'rows are the tree, front first';
         await hasRows('c', 't', 'b', 'a');
@@ -179,7 +181,7 @@ try {
         const original = await source();
         await pick('a');
         const steps = (await state()).cursor;
-        await click('#layers-forward');
+        await click(hook('arrange.forward'));
         await hasRows('c', 't', 'a', 'b');
         await ready();
         assert.equal((await state()).cursor, steps + 1, 'one Undo step');
@@ -198,18 +200,18 @@ try {
         stage = 'noncontiguous Group refuses and changes nothing';
         await pick('a');
         await b.evaluate(
-            `document.querySelector(${JSON.stringify(row(await key('c')) + ' .layer-name')}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
+            `document.querySelector(${JSON.stringify(row(await key('c')) + ` ${hook('layers.select')}`)}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
         );
-        await click('#layers-group');
+        await click(hook('object.group'));
         await message('Something paints between');
         assert.equal(await source(), original);
 
         stage = 'contiguous Group keeps leaf paint; Ungroup restores the bytes';
         await pick('a');
         await b.evaluate(
-            `document.querySelector(${JSON.stringify(row(await key('b')) + ' .layer-name')}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
+            `document.querySelector(${JSON.stringify(row(await key('b')) + ` ${hook('layers.select')}`)}).dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))`,
         );
-        await click('#layers-group');
+        await click(hook('object.group'));
         // The new group has no id: it is `#0`, the first node of this revision.
         await hasRows('c', 't', '#0', 'b', 'a');
         await ready();
@@ -217,20 +219,24 @@ try {
         assert((await source()).includes('\\group{'));
         await pick('#0');
         // It has no name for Rename to change.
-        await b.wait(() => b.evaluate(`document.querySelector('#layers-rename').disabled`));
-        await click('#layers-ungroup');
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('object.rename')}).disabled`),
+        );
+        await click(hook('object.ungroup'));
         await until(original);
         await hasRows('c', 't', 'b', 'a');
 
         stage = 'rename keeps paint';
         // A drawn shape has no name to change; a frame has.
         await pick('c');
-        await b.wait(() => b.evaluate(`document.querySelector('#layers-rename').disabled`));
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('object.rename')}).disabled`),
+        );
         await pick('t');
         await b.evaluate(
-            `(()=>{const n=document.querySelector('#layers-name');n.value='top';n.dispatchEvent(new Event('input',{bubbles:true}))})()`,
+            `(()=>{const n=document.querySelector(${jsHook('object.name')});n.value='top';n.dispatchEvent(new Event('input',{bubbles:true}))})()`,
         );
-        await click('#layers-rename');
+        await click(hook('object.rename'));
         await hasRows('c', 'top', 'b', 'a');
         await ready();
         assert((await source()).includes('\\story(s,through:[top])'));
@@ -239,21 +245,21 @@ try {
 
         stage = 'move translates by one exact delta';
         await pick('a');
-        await b.evaluate(`document.querySelector('#layers-dx').value='1/2'`);
-        await click('#layers-move');
-        await b.wait(async () => (await source()).includes('\\rectangle(-- [a]\nx:1.5in'));
+        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='1/2'`);
+        await click(hook('object.move'));
+        await b.wait(async () => (await source()).includes('\\rectangle(-- [a]\nx:108pt'));
         await ready();
         // A graphic may leave the page; a frame stays nonnegative, so this moves nothing.
-        await b.evaluate(`document.querySelector('#layers-dx').value='-2'`);
+        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='-2'`);
         await pick('t');
-        await click('#layers-move');
-        await message('nothing moved');
+        await click(hook('object.move'));
+        await message('off its page');
         await undo(original);
-        await b.evaluate(`document.querySelector('#layers-dx').value='0'`);
+        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='0'`);
 
         stage = 'delete a frame keeps its story';
         await pick('t');
-        await click('#layers-delete');
+        await click(hook('object.delete-selection'));
         await b.wait(async () => !(await source()).includes('\\frame('));
         assert((await source()).includes('\\story(s,through:[]){Words on the page.}'));
         await ready();
@@ -262,7 +268,7 @@ try {
 
         stage = 'reveal selects the declaration in source';
         await pick('b');
-        await click('#layers-reveal');
+        await click(hook('object.reveal-source'));
         await b.wait(() =>
             b.evaluate(
                 `document.querySelector('.cm-content')?.ownerDocument.getSelection()?.toString().includes('-- [b]')`,
@@ -272,7 +278,7 @@ try {
         stage = 'hide, isolate and lock change no source or publication';
         const publication = () =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview.publication`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.publication`,
             );
         const proof = await publication();
         assert(proof);
@@ -280,57 +286,59 @@ try {
         const glyphCount = await glyphs();
         assert(glyphCount > 0);
         // Hide takes a frame's own paint with its text: its fill goes too.
-        await click(`${row('t')} .layer-eye`);
+        await click(`${row('t')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await glyphs()) === 0);
         await b.wait(
             async () =>
                 JSON.stringify(await painted()) === JSON.stringify([paint[0], paint[1], paint[3]]),
         );
         assert.equal(await source(), original);
-        await click(`${row('t')} .layer-eye`);
+        await click(`${row('t')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await glyphs()) === glyphCount);
         await b.wait(async () => (await painted()).length === 4);
-        await click(`${row(await key('b'))} .layer-eye`);
+        await click(`${row(await key('b'))} ${hook('layers.visibility')}`);
         await b.wait(async () => (await painted()).length === 3);
-        await click(`${row(await key('b'))} .layer-eye`);
+        await click(`${row(await key('b'))} ${hook('layers.visibility')}`);
         await pick('c');
-        await click('#layers-isolate');
+        await click(hook('object.isolate'));
         await b.wait(async () => (await painted()).length === 1 && (await glyphs()) === 0);
-        await click('#layers-isolate');
+        await click(hook('object.isolate'));
         await b.wait(async () => (await painted()).length === 4 && (await glyphs()) === glyphCount);
         const locked = await key('a');
-        await click(`${row(locked)} .layer-lock`);
+        await click(`${row(locked)} ${hook('layers.lock')}`);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${JSON.stringify(row(locked) + ' .layer-lock')}).getAttribute('aria-pressed')==='true'`,
+                `document.querySelector(${JSON.stringify(row(locked) + ` ${hook('layers.lock')}`)}).getAttribute('aria-pressed')==='true'`,
             ),
         );
         await pick('a');
-        await click('#layers-delete');
+        await click(hook('object.delete-selection'));
         await b.wait(() =>
-            b.evaluate(`document.querySelector('#layers-status').textContent.includes('locked')`),
+            b.evaluate(
+                `document.querySelector(${jsHook('layers.status')}).textContent.includes('locked')`,
+            ),
         );
-        await click(`${row(locked)} .layer-lock`);
+        await click(`${row(locked)} ${hook('layers.lock')}`);
         assert.equal(await source(), original, 'workspace state wrote nothing');
         assert.equal(await publication(), proof, 'nor recomposed');
         assert.equal((await state()).cursor, cursor, 'nor took an Undo step');
 
         stage = 'a hidden current target is safely retired';
         await b.evaluate(
-            `(()=>{const p=document.querySelector('#native-frame').contentWindow.litrynPreview;return p.focusStory(p.publication,'s')})()`,
+            `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p.focusStory(p.publication,'s')})()`,
         );
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().story==='s'`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().story==='s'`,
             ),
         );
-        await click(`${row('t')} .layer-eye`);
+        await click(`${row('t')} ${hook('layers.visibility')}`);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().nativeSelection===null`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection===null`,
             ),
         );
-        await click(`${row('t')} .layer-eye`);
+        await click(`${row('t')} ${hook('layers.visibility')}`);
         assert.equal(await source(), original);
 
         stage = 'restacking text repaints it, with reuse on';
@@ -344,15 +352,17 @@ try {
             '',
         ].join('\n');
         await open(frames);
-        await click('#page-list button');
+        await click(`${hook('pages.list')} button`);
         const firstGlyph = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector('#native-frame').contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)[0].matrix[4]})()`,
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)[0].matrix[4]})()`,
             );
         assert((await firstGlyph()) < 3, 'l paints first');
         await hasRows('r', 'l');
         await pick('l');
-        await click('#layers-front');
+        // Object › Bring to Front acts as the panel's own button does.
+        await click(hook('menu.object'));
+        await click(hook('object-menu.front'));
         await hasRows('l', 'r');
         await ready();
         await b.wait(async () => (await firstGlyph()) >= 3);
@@ -374,25 +384,25 @@ try {
             '',
         ].join('\n');
         await open(carded);
-        await click('#page-list button');
+        await click(`${hook('pages.list')} button`);
         const cardPaint = ['#3c0000', '#00005a', '#005a00'];
         await b.wait(async () => JSON.stringify(await painted()) === JSON.stringify(cardPaint));
         const cardGlyphs = await glyphs();
-        await click(`${row('@item:t')} .layer-eye`);
+        await click(`${row('@item:t')} ${hook('layers.visibility')}`);
         await b.wait(
             async () =>
                 JSON.stringify(await painted()) === JSON.stringify([cardPaint[0], cardPaint[2]]),
         );
         const left = await glyphs();
         assert(left > 0 && left < cardGlyphs, "only t's text is hidden");
-        await click(`${row('@item:t')} .layer-eye`);
+        await click(`${row('@item:t')} ${hook('layers.visibility')}`);
         await b.wait(async () => JSON.stringify(await painted()) === JSON.stringify(cardPaint));
         await b.wait(async () => (await glyphs()) === cardGlyphs);
         assert.equal(await source(), carded, 'Hide wrote nothing');
 
         stage = 'an unknown field stays open, byte-exact, with its located hint';
         const refused = `\\page(p,width:6in,height:9in){\n  ${rect('a', 10).slice(0, -1)},nonsense:1)\n}\n`;
-        await b.files('#open-file', [
+        await b.files(hook('file.open-input'), [
             await (async () => {
                 const at = path.join(directory, 'refused.litryn');
                 await fs.writeFile(at, refused);
@@ -422,29 +432,31 @@ try {
         ].join('\n');
         await open(shared);
         // The page written in the text paints the paginate's decoration under its own body.
-        await click('#page-list li:nth-child(2) button');
+        await click(`${hook('pages.list')} li:nth-child(2) button`);
         await hasRows('pin', '@decoration:wash');
         await pick('pin');
-        await click('#layers-backward');
+        await click(hook('arrange.backward'));
         await ready();
         assert.equal(await source(), shared, 'pin is first in its page: no edit');
         // A decoration is its flow's list entry: no tree action takes its row.
         await pick('@decoration:wash');
-        await b.evaluate(`document.querySelector('#layers-dx').value='1/2'`);
-        await click('#layers-move');
+        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='1/2'`);
+        await click(hook('object.move'));
         await ready();
         assert.equal(await source(), shared, 'a decoration does not move as an object');
         // Local into a shared group is not a thing a row can do: the panel offers its own body.
         await pick('pin');
         await b.wait(() =>
-            b.evaluate(`[...document.querySelector('#layers-target').options].length===1`),
+            b.evaluate(
+                `[...document.querySelector(${jsHook('object.reparent-target')}).options].length===1`,
+            ),
         );
         if (cli) {
             const at = path.join(directory, 'saved.litryn');
             await fs.writeFile(at, await source());
             const done = spawnSync(
                 cli,
-                ['compile', at, '--check', '--font-dir', 'tests/fonts/tinos'],
+                ['compile', at, '--check', '--font-dir', 'dependencies/fonts/tinos'],
                 { encoding: 'utf8' },
             );
             assert.equal(done.status, 0, done.stderr);
@@ -454,7 +466,7 @@ try {
         // Independent oracle: the same frame alone on the page paints these draws.
         const ink = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector('#native-frame').contentWindow;return [...w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).map(g=>g.outline+' '+g.matrix.join(' ')),...[...w.document.querySelectorAll('svg.page path[data-rule]')].filter(e=>e.style.visibility!=='hidden').map(e=>e.getAttribute('d'))].sort()})()`,
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return [...w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).map(g=>g.outline+' '+g.matrix.join(' ')),...[...w.document.querySelectorAll('svg.page path[data-rule]')].filter(e=>e.style.visibility!=='hidden').map(e=>e.getAttribute('d'))].sort()})()`,
             );
         const pageWith = (...frames) =>
             [
@@ -480,35 +492,35 @@ try {
         assert.notDeepEqual(underAlone, overAlone);
         const overlapping = pageWith('u', 'o');
         await open(overlapping);
-        await click('#page-list button');
+        await click(`${hook('pages.list')} button`);
         await hasRows('o', 'u');
         const both = await ink();
         assert.equal(both.length, underAlone.length + overAlone.length);
-        await click(`${row('u')} .layer-eye`);
+        await click(`${row('u')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await ink()).length === overAlone.length);
         assert.deepEqual(await ink(), overAlone, 'the other frame keeps every draw and rule');
         // A click in the overlap never reaches the hidden frame's story. The visible frame keeps
         // its own clicks there, unless the native hit refuses the ambiguous overlap.
         const visibleGlyph = await b.evaluate(
-            `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).find(g=>g.ink),svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=(g.ink[0]+g.ink[2])/2;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),q=f.getBoundingClientRect();return{x:q.x+s.x,y:q.y+s.y}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).find(g=>g.ink),svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=(g.ink[0]+g.ink[2])/2;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),q=f.getBoundingClientRect();return{x:q.x+s.x,y:q.y+s.y}})()`,
         );
         await b.click(visibleGlyph.x, visibleGlyph.y);
         await new Promise((resolve) => setTimeout(resolve, 300));
         assert.notEqual(
             await b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().story`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().story`,
             ),
             'under',
         );
-        await click(`${row('u')} .layer-eye`);
+        await click(`${row('u')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await ink()).length === both.length);
-        await click(`${row('o')} .layer-eye`);
+        await click(`${row('o')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await ink()).length === underAlone.length);
         assert.deepEqual(await ink(), underAlone);
 
         stage = 'the hide follows its frame through a restack';
         await pick('o');
-        await click('#layers-back');
+        await click(hook('arrange.back'));
         await hasRows('u', 'o');
         await ready();
         await b.wait(async () => (await ink()).length === underAlone.length);
@@ -517,7 +529,7 @@ try {
         await hasRows('o', 'u');
         await b.wait(async () => (await ink()).length === underAlone.length);
         assert.deepEqual(await ink(), underAlone);
-        await click(`${row('o')} .layer-eye`);
+        await click(`${row('o')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await ink()).length === both.length);
 
         stage = 'restacking around retained paint still reaches the right frame';
@@ -525,20 +537,20 @@ try {
         // then Hide must read the runs of the publication now installed, not older bytes.
         const shapeFirst = pageWith('blank', 'u', 'o');
         await open(shapeFirst);
-        await click('#page-list button');
+        await click(`${hook('pages.list')} button`);
         await pick('blank');
-        await click('#layers-front');
+        await click(hook('arrange.front'));
         await hasRows('blank', 'o', 'u');
         await ready();
-        await click(`${row('o')} .layer-eye`);
+        await click(`${row('o')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await ink()).length === underAlone.length);
         assert.deepEqual(await ink(), underAlone);
-        await click(`${row('o')} .layer-eye`);
+        await click(`${row('o')} ${hook('layers.visibility')}`);
         await undo(shapeFirst);
         await b.wait(async () => (await ink()).length === both.length);
         assert.equal(
             await b.evaluate(
-                `document.querySelector('#native-frame').contentDocument.querySelector('svg.page [style*="visibility: hidden"]')`,
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg.page [style*="visibility: hidden"]')`,
             ),
             null,
             'showing everything again leaves no hidden element',

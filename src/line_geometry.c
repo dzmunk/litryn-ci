@@ -48,9 +48,10 @@ static bool same_identity(const litryn_line_compose_run *a, const litryn_line_co
            a->key.family.length == b->key.family.length &&
            a->key.language.offset == b->key.language.offset &&
            a->key.language.length == b->key.language.length && a->key.weight == b->key.weight &&
-           a->key.features_on == b->key.features_on && a->key.features_off == b->key.features_off &&
+           a->key.width == b->key.width && litryn_typesetting_same_features(&a->key, &b->key) &&
            litryn_typesetting_same_tracking(&a->key, &b->key) &&
-           litryn_typesetting_same_position(&a->key, &b->key) && a->key.style == b->key.style &&
+           litryn_typesetting_same_position(&a->key, &b->key) &&
+           litryn_typesetting_same_transform(&a->key, &b->key) && a->key.style == b->key.style &&
            a->key.size.absolute.numerator == b->key.size.absolute.numerator &&
            a->key.size.absolute.denominator == b->key.size.absolute.denominator &&
            a->key.size.absolute.negative == b->key.size.absolute.negative &&
@@ -66,10 +67,14 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
                           litryn_layout_unit *cursor, litryn_line_geometry_line *measured)
 {
     const litryn_line_compose_line *in = &b->composed.lines[li];
-    const litryn_margin_protrusion_line *horizontal = b->result ? &b->protrusion.lines[li] : NULL;
+    const litryn_margin_protrusion_line hv =
+        b->result ? litryn_margin_protrusion_line_at(&b->protrusion, li)
+                  : (litryn_margin_protrusion_line){0};
+    const litryn_margin_protrusion_line *horizontal = b->result ? &hv : NULL;
     if (in->first_run > b->composed.run_count ||
         in->run_count > b->composed.run_count - in->first_run ||
-        (in->run_count && !b->composed.runs) || (horizontal && horizontal->input_line != li))
+        (in->run_count && !b->composed.runs && !b->composed.piece_count) ||
+        (horizontal && horizontal->input_line != li))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -90,18 +95,20 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
      * Final L1 subdivisions stay within their group; no visual-order traversal. */
     for (size_t ri = in->first_run; ri < in->first_run + in->run_count;)
     {
-        const litryn_line_compose_run *r = &b->composed.runs[ri];
-        if (have_previous && r->measurement_fragment <= previous)
+        const litryn_line_compose_run_ref rr = litryn_line_compose_run_at(&b->composed, ri);
+        const litryn_line_compose_run *r = rr.record;
+        if (have_previous && rr.measurement_fragment <= previous)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        previous = r->measurement_fragment;
+        previous = rr.measurement_fragment;
         have_previous = true;
         size_t end = ri + 1;
         while (end < in->first_run + in->run_count &&
-               b->composed.runs[end].measurement_fragment == r->measurement_fragment)
+               litryn_line_compose_run_at(&b->composed, end).measurement_fragment ==
+                   rr.measurement_fragment)
         {
-            if (!same_identity(r, &b->composed.runs[end]))
+            if (!same_identity(r, litryn_line_compose_run_at(&b->composed, end).record))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -116,12 +123,12 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         }
         if (r->object)
         {
-            /* An inline object (LANGUAGE_12 §5) stands on the baseline: its height is its extent
+            /* An inline object (LANGUAGE §5) stands on the baseline: its height is its extent
              * above it (maths' depth its extent below), and its line grows to hold it. No font
              * sets it. */
             const litryn_line_geometry_fragment f = {.line = li,
                                                      .measurement_fragment =
-                                                         r->measurement_fragment,
+                                                         rr.measurement_fragment,
                                                      .key = r->key,
                                                      .face = r->face,
                                                      .script = r->script,
@@ -135,7 +142,7 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             l.content_ascent = f.ascent > l.content_ascent ? f.ascent : l.content_ascent;
-            /* Maths stands below it by its depth, too (LANGUAGE_12 §12). */
+            /* Maths stands below it by its depth, too (LANGUAGE §12). */
             l.content_descent = f.descent > l.content_descent ? f.descent : l.content_descent;
             if (b->result)
             {
@@ -160,11 +167,11 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
             b->report.outcome = LITRYN_LINE_GEOMETRY_INVALID_METRICS;
             b->report.paragraph = pi;
             b->report.line = li;
-            b->report.measurement_fragment = r->measurement_fragment;
+            b->report.measurement_fragment = rr.measurement_fragment;
             return LITRYN_OK;
         }
         litryn_line_geometry_fragment f = {.line = li,
-                                           .measurement_fragment = r->measurement_fragment,
+                                           .measurement_fragment = rr.measurement_fragment,
                                            .key = r->key,
                                            .face = r->face,
                                            .script = r->script,
@@ -176,11 +183,14 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         TRY(litryn_layout_from_length(r->key.size, &size));
         TRY(litryn_layout_scale_design(m.ascent, size, r->units_per_em, &f.ascent));
         TRY(litryn_layout_scale_design(m.descent, size, r->units_per_em, &f.descent));
-        if (f.ascent > l.content_ascent)
+        /* A face standing in for its text's first family sets no line's height: line spacing is
+         * its paragraph's (LANGUAGE "Selection"). */
+        const bool stands_in = (r->face.value & LITRYN_TYPESETTING_FACE_STANDS_IN) != 0;
+        if (!stands_in && f.ascent > l.content_ascent)
         {
             l.content_ascent = f.ascent;
         }
-        if (f.descent > l.content_descent)
+        if (!stands_in && f.descent > l.content_descent)
         {
             l.content_descent = f.descent;
         }

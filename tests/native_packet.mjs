@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { canonicalSvg, decodeDraw, renderedSvg } from './native_svg_oracle.mjs';
 import { packetOracle, base64Packet, flatPacket } from './native_packet_oracle.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
 // Literal independent markup witnesses: script strings are not paint, and a
 // nested clipped image cannot truncate the containing page or its following ink.
 const literalPage =
@@ -139,6 +141,7 @@ async function geometryCase(kind) {
         events = [],
         seen = [];
     let retired = 0,
+        valueReads = 0,
         mallocs = 0,
         loads = 0,
         oldHeap;
@@ -148,7 +151,12 @@ async function geometryCase(kind) {
         HEAPU8: new Uint8Array(memory.buffer),
         _litryn_edit_pointer: () => 0,
         _litryn_edit_frame_pointer: () => 0,
-        _litryn_inspection_abi_version: () => (kind === 'abi' ? 13 : 14),
+        _litryn_edit_range: () => 0,
+        _litryn_edit_cell_field: () => 0n,
+        _litryn_inspection_visits: () => 0,
+        _litryn_inspection_count: () => 250000,
+        _litryn_inspection_value: (i) => (++valueReads, i),
+        _litryn_inspection_abi_version: () => inspectionAbi() - (kind === 'abi' ? 1 : 0),
         _litryn_inspection_generation: () => 1,
         _malloc(size) {
             mallocs++;
@@ -223,7 +231,9 @@ async function geometryCase(kind) {
             },
         },
         ownerWindow = { parent };
+    // The worker writes the reader's interface version in when it embeds the adapter.
     vm.runInNewContext(source, {
+        LITRYN_INSPECTION_ABI: inspectionAbi(),
         window: ownerWindow,
         document: { documentElement: { dataset: { litrynEditor: 'true' } } },
         performance: { mark: (name) => events.push(name) },
@@ -279,6 +289,9 @@ async function geometryCase(kind) {
             [0.5, 1],
         ])
             assert.equal(owner.firstEditable(...args), null);
+        // A query's output is read whole, however many values: 250,000 cells of one range.
+        assert.throws(() => owner.findRanges([[0, 1]]));
+        assert.equal(valueReads, 250000);
         owner.retire();
         assert.equal(owner.firstEditable(3, 1), null);
         owner.retire();
@@ -307,7 +320,7 @@ for (const kind of [
 console.log(
     'PASS offset bytes, complete preflight and actual geometry growth/allocation/import/retirement',
 );
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-packet-'));
+const directory = temporaryDirectory('litryn-packet-');
 try {
     const [raw, answers, html] = ['raw', 'answers', 'html'].map((n) => path.join(directory, n));
     execFileSync(

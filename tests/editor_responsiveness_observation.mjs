@@ -85,8 +85,10 @@ export function armUsableFrame(armed) {
     m.usable = null;
     m.usableArmed = armed;
     m.usableTicks = 0;
-    const tick = () => {
-        const a = m.usableArmed;
+    m.usableDoc = undefined;
+    const tick = (frameTime) => {
+        const a = m.usableArmed,
+            callbackAt = performance.now();
         if (a !== armed) return;
         if (++m.usableTicks > 4096) {
             m.usableArmed = null;
@@ -95,10 +97,16 @@ export function armUsableFrame(armed) {
         }
         const f = document.querySelector('#native-frame'),
             p = f?.contentWindow?.litrynPreview,
-            model = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc.toString();
+            doc = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc;
+        // A frame's probe stays cheap: the source is compared once per document state (states
+        // are immutable), and only when its length matches.
+        if (doc !== m.usableDoc) {
+            m.usableDoc = doc;
+            m.usableModel = !!doc && doc.length === a.source.length && doc.toString() === a.source;
+        }
         const revealed =
             !a.reveal || m.secondary.some((r) => r.route === 'reveal' && r.start >= a.after);
-        if (p?.isActive() === true && model === a.source && revealed) {
+        if (p?.isActive() === true && m.usableModel && revealed) {
             const id = p.identity,
                 c = p.commandSelection(p.publication),
                 caret = f.contentDocument?.querySelector('[data-native-edit=caret]');
@@ -110,10 +118,23 @@ export function armUsableFrame(armed) {
                 c[5] === id.generation &&
                 p.selectionState().nativeSelection &&
                 caret &&
-                caret.getBoundingClientRect().height > 0
+                caret.getBoundingClientRect().height > 0 &&
+                // After typing, the typed character is painted too: the caret's page shows this
+                // publication's glyph runs, drawn, so the caret never counts ahead of its text.
+                (a.reveal ||
+                    f.contentWindow.litrynPreviewInstallation?.painted(
+                        p.publication,
+                        Number(caret.closest('section[data-page]')?.dataset.page),
+                        caret.getBoundingClientRect(),
+                    ) === true)
             ) {
-                m.usable = {
+                const usable = {
                     at: performance.now(),
+                    // The frame's own time, this callback's start, and (nested, after the
+                    // endpoint) when the frame's style, layout and paint let the next task run.
+                    frameTime,
+                    callbackAt,
+                    painted: null,
                     identity: {
                         document: c[0],
                         revision: id.revision,
@@ -121,6 +142,13 @@ export function armUsableFrame(armed) {
                         generation: id.generation,
                     },
                 };
+                m.usable = usable;
+                const after = new MessageChannel();
+                after.port1.onmessage = () => {
+                    usable.painted = performance.now();
+                    after.port1.close();
+                };
+                after.port2.postMessage(0);
                 m.usableArmed = null;
                 return;
             }
@@ -183,12 +211,50 @@ export function visualPartition(sample, installations, usable, owner) {
         nested: {
             commandCpuUs: c.commandCpuUs,
             renderCpuUs: r.usage?.cpuUs,
+            renderServerTiming: r.serverTiming,
+            phases: installationPhases(sample, usable),
             commitStartedAfterStagedMs: i.commitStarted - i.staged,
             secondary: sample.telemetry.secondary.filter(
                 (s) => s.end >= sample.start && s.start <= usable.at,
             ),
         },
     };
+}
+
+// Where an installation's time goes, nested in the partition (never added to it), in ms: the
+// host's account of the render and the transfer (`Server-Timing`), the transfer's own steps, the
+// reader's marks from the installation's start, and the usable frame's layout and paint.
+function installationPhases(sample, usable) {
+    const frame = sample.observation?.timing?.frame,
+        transfer = frame?.transfer,
+        phases = {};
+    const server = (text, prefix) => {
+        for (const [, name, ms] of (text ?? '').matchAll(/([a-z]+);dur=([0-9.]+)/g))
+            phases[prefix + name] = Number(ms);
+    };
+    server(sample.telemetry.requests.find((r) => r.route === 'render')?.serverTiming, 'render.');
+    if (transfer) {
+        server(transfer.serverTiming, 'transfer.');
+        for (const key of ['headersMs', 'deltaMs', 'verificationMs', 'textDecodeMs'])
+            if (Number.isFinite(transfer[key]))
+                phases['transfer.' + key.slice(0, -2)] = transfer[key];
+        phases['transfer.body'] = transfer.transferMs - transfer.headersMs - transfer.deltaMs;
+    }
+    const marks = frame?.readerMarks ?? [];
+    const start = marks.find((m) => m.name === 'litryn-install-start')?.ms;
+    let previous = start;
+    if (start !== undefined)
+        for (const mark of marks)
+            if (mark.ms >= start && mark.name !== 'litryn-install-start') {
+                phases['reader.' + mark.name.slice(7)] = mark.ms - previous;
+                previous = mark.ms;
+            }
+    if (usable) {
+        phases['frame.wait'] = usable.callbackAt - usable.frameTime;
+        phases['frame.probe'] = usable.at - usable.callbackAt;
+        if (Number.isFinite(usable.painted)) phases['frame.paint'] = usable.painted - usable.at;
+    }
+    return phases;
 }
 
 export function validateFrameEndpoints(sample, settled) {
@@ -249,7 +315,7 @@ export function nativeReflow(snapshot, bytes) {
         if (x > BigInt(Number.MAX_SAFE_INTEGER)) fail('Reflow index');
         return Number(x);
     };
-    if (!bytes.subarray(0, 8).every((x, i) => x === [76, 78, 73, 15, 76, 69, 0, 0][i]))
+    if (!bytes.subarray(0, 8).every((x, i) => x === [76, 78, 73, 16, 76, 69, 0, 0][i]))
         fail('Reflow packet version');
     const lines = n(72),
         boxes = 136 + n(64) * 64;

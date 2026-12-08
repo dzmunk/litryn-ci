@@ -8,18 +8,22 @@ import {
     footnoteChanges,
     imageFiles,
     inlineArtworkChanges,
+    inlineShapeChanges,
     inlineImageChanges,
     linkChanges,
     listChanges,
     quoteChanges,
-    referenceChanges,
-    targetReferenceChanges,
     tabChanges,
     tableChanges,
     cellRotationChanges,
     contentsChanges,
     discretionaryHyphenChanges,
-} from '../apps/editor/src/vocabulary_source.ts';
+} from '../apps/editor/src/edits/vocabulary_source.ts';
+import {
+    referenceChanges,
+    referenceTargets,
+    targetReferenceChanges,
+} from '../apps/editor/src/edits/references.ts';
 const apply = (text, changes) =>
     changes
         .slice()
@@ -41,24 +45,43 @@ assert.throws(() => listChanges('-- note', 0, 7, false));
 // A link wraps exactly its selection and quotes the address as a value.
 const link = apply('See this page.', linkChanges('See this page.', 4, 13, 'https://a.b/"x"'));
 assert.equal(link, 'See \\link("https://a.b/\\"x\\""){this page}.');
+assert.equal(
+    apply('See the map.', linkChanges('See the map.', 8, 11, 'map')),
+    'See the \\link(map){map}.',
+);
 assert.throws(() => linkChanges('a\nb', 0, 3, 'u'));
 assert.throws(() => linkChanges('abc', 0, 3, ''));
 
 assert.equal(apply('See .', referenceChanges('See .', 4, 4, 'steps')), 'See \\ref(steps).');
 
-// Contents and a list of tables stand on their own empty line.
+// Contents and a list of tables are written in place of an empty line: they end the paragraph
+// before them and start a new one after them (LANGUAGE §12 "Paragraphs"), so no blank line is
+// written beside them, in the line endings the source uses.
 assert.equal(apply('a\n\nb', contentsChanges('a\n\nb', 2, 2)), 'a\n\\contents(depth: 3)\nb');
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'tables')),
     'a\n\\contents(\\table, page-numbers: true)\nb',
 );
-assert.throws(() => contentsChanges('text', 1, 1, 'tables'));
+// The caret in text, as the page's always is: the block follows its paragraph.
+assert.equal(
+    apply('text\n}', contentsChanges('text\n}', 1, 1, 'tables')),
+    'text\n\\contents(\\table, page-numbers: true)\n}',
+);
 assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'figures')),
     'a\n\\contents(\\figure, page-numbers: true)\nb',
 );
+for (const [doc, at, expected] of [
+    ['a\n\n\n\nb', 3, 'a\n\n\\contents(depth: 3)\n\nb'],
+    ['\\block{\n\n}', 8, '\\block{\n\\contents(depth: 3)\n}'],
+    ['\\block{\n  \n  b}', 9, '\\block{\n\\contents(depth: 3)\n  b}'],
+    ['a\r\n\r\nb', 3, 'a\r\n\\contents(depth: 3)\r\nb'],
+    ['a\n', 2, 'a\n\\contents(depth: 3)'],
+    ['\nb', 0, '\\contents(depth: 3)\nb'],
+])
+    assert.equal(apply(doc, contentsChanges(doc, at, at)), expected, JSON.stringify(doc));
 assert.equal(
-    apply('See page .', referenceChanges('See page .', 9, 9, 'steps', true)),
+    apply('See page .', referenceChanges('See page .', 9, 9, 'steps', 'page')),
     'See page \\ref(steps, show: page).',
 );
 assert.throws(() => referenceChanges('See', 0, 3, 'x'));
@@ -75,7 +98,19 @@ assert.equal(
     apply('a\r\n\r\nb', tableChanges('a\r\n\r\nb', 3, 3, '1x2')),
     'a\r\n\\table(header-rows: 1){\r\n  \\row{Heading}\r\n  \\row{Text}\r\n}\r\nb',
 );
-assert.throws(() => tableChanges('Name', 0, 0, '3 x 3'));
+assert.equal(
+    apply('Name\nmore\n\nnext', tableChanges('Name\nmore\n\nnext', 0, 0, '1 x 1')),
+    'Name\nmore\n\n\\table{\n  \\row{Text}\n}\n\nnext',
+);
+// The caret's paragraph, as the page gives it, becomes one item; a quote takes it whole.
+assert.equal(
+    apply('a\nOne line\nand more\n\nb', listChanges('a\nOne line\nand more\n\nb', 4, 4, false)),
+    '\\list{\n\\item{a One line and more}\n}\n\nb',
+);
+assert.equal(
+    apply('{\nWords here\n}', quoteChanges('{\nWords here\n}', 4, 4)),
+    '{\n\\quote{Words here}\n}',
+);
 assert.throws(() => tableChanges('', 0, 0, '0 x 3'));
 assert.throws(() => tableChanges('', 0, 0, '21 x 3'));
 assert.throws(() => tableChanges('', 0, 0, 'three'));
@@ -149,6 +184,12 @@ assert.equal(
 assert.equal(apply('A mark.', inlineArtworkChanges('A mark.', 6, 6, 'buoy')), 'A mark\\buoy{}.');
 assert.throws(() => inlineArtworkChanges('A mark', 0, 2, 'buoy'));
 assert.throws(() => inlineArtworkChanges('A mark', 1, 1, ''));
+// A drawn shape in its line at the caret, painted so it shows; never over a selection.
+assert.equal(
+    apply('A mark here.', inlineShapeChanges('A mark here.', 7, 7)),
+    'A mark \\rectangle(width: 3mm, height: 3mm, fill: black)here.',
+);
+assert.throws(() => inlineShapeChanges('A mark', 0, 2));
 // An image in its line, at the caret, at its natural size.
 assert.equal(
     apply('A mark here.', inlineImageChanges('A mark here.', 7, 7, 'images/star.png')),
@@ -189,10 +230,11 @@ assert.equal(
     apply(essay, endnotesChanges(essay, essay.length, essay.length)),
     'The mill ground corn.\n\n\\endnotes',
 );
-assert.throws(() => endnotesChanges(essay, 3, 3));
+assert.equal(apply(essay, endnotesChanges(essay, 3, 3)), 'The mill ground corn.\n\\endnotes\n\n');
+assert.equal(apply('Corn.\n\n}', endnotesChanges('Corn.\n\n}', 6, 6)), 'Corn.\n\\endnotes\n}');
 console.log('PASS native vocabulary source insertion without setup');
 
-// A reference to an Outline target writes an id on it first when it has none (LANGUAGE_12 §3), in
+// A reference to an Outline target writes an id on it first when it has none (LANGUAGE §3), in
 // one change list: as the subject of its options, or in options of its own; a taken name or one
 // the source already spells takes a number. With an id, only the reference is written.
 {
@@ -217,6 +259,19 @@ console.log('PASS native vocabulary source insertion without setup');
         'See \\ref(steps).' + doc.slice(5),
     );
     assert.throws(() => targetReferenceChanges(doc, one + 3, range(one), '', 'x', new Set()));
+    // What the reference shows, and an equation, which has no title, named by its kind and number.
+    assert.equal(
+        apply(doc, targetReferenceChanges(doc, 4, range(one), 'steps', '', new Set(), 'number')),
+        'See \\ref(steps, show: number).' + doc.slice(5),
+    );
+    const maths = 'See .\n\\equation{x}\n';
+    assert.equal(
+        apply(
+            maths,
+            targetReferenceChanges(maths, 4, [6, 18], '', 'equation (1)', new Set(), 'page'),
+        ),
+        'See \\ref(equation-1, show: page).\n\\equation(equation-1){x}\n',
+    );
     assert.equal(
         apply(doc, targetReferenceChanges(doc, 4, range(one), '', 'None', new Set())),
         doc.replace('See .', 'See \\ref(none-2).').replace('\\heading{', '\\heading(none-2){'),
@@ -226,3 +281,65 @@ console.log('PASS native vocabulary source insertion without setup');
     );
 }
 console.log('PASS a reference to an Outline target writes its id on demand');
+
+// What the Reference dialog lists: the index's targets with an id, or one that can take one, then
+// the placed elements with an id; a generated target with no id, or a name no reference reads, is
+// left out, and each kind shows what it can.
+{
+    const listed = referenceTargets(
+        [
+            {
+                kind: 'heading',
+                label: '',
+                number: '1',
+                title: 'Tides',
+                generated: false,
+                source: [0, 9],
+            },
+            {
+                kind: 'equation',
+                label: 'mean',
+                number: '(1)',
+                title: '',
+                generated: false,
+                source: [10, 20],
+            },
+            {
+                kind: 'heading',
+                label: '',
+                number: '2',
+                title: 'Made',
+                generated: true,
+                source: [0, 0],
+            },
+            {
+                kind: 'item',
+                label: '',
+                number: '3.',
+                title: '',
+                generated: false,
+                source: [21, 30],
+            },
+        ],
+        {
+            pages: [{ id: 'map' }, { id: '@@page1' }],
+            frames: [
+                { id: 'side', generated: false },
+                { id: 'body2', generated: true },
+            ],
+            stories: [{ id: 'main' }],
+            flows: [{ id: 'book' }],
+        },
+    );
+    assert.deepEqual(
+        listed.map((t) => [t.kind, t.label, t.shows.join(' ')]),
+        [
+            ['heading', '', 'label number title label-title page'],
+            ['equation', 'mean', 'label number page'],
+            ['page', 'map', 'page'],
+            ['frame', 'side', 'page'],
+            ['story', 'main', 'page'],
+            ['paginate', 'book', 'page'],
+        ],
+    );
+}

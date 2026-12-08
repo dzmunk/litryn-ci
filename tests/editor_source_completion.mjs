@@ -4,7 +4,7 @@ import {
     emptySchema,
     parseCommandSchema,
     retainedSelection,
-} from '../apps/editor/src/source_completion.ts';
+} from '../apps/editor/src/edits/completion.ts';
 
 // The same canonical shape the native query publishes; see tests/editor_protocol.mjs.
 const schema = parseCommandSchema(

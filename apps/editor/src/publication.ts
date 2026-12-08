@@ -1,6 +1,13 @@
 // Checked complete-publication transfer. This grants no source or edit authority.
-// What the representation holds (ROADMAP D11): no artificial ceiling on a publication's size.
-export const publicationLimit = Number.MAX_SAFE_INTEGER;
+import type { CarriedUpdate } from './exchange.ts';
+import {
+    applySectionsDelta,
+    publicationLimit,
+    sectionBytes,
+    sectionSlice,
+    type SectionBytes,
+} from './section_bytes.ts';
+export { publicationLimit, type SectionBytes } from './section_bytes.ts';
 export type PublicationIdentity = {
     document: string;
     revision: string;
@@ -13,8 +20,13 @@ export type PublicationTransfer = {
     reusedBytes: number; // Base bytes copied into the complete artifact.
     completeBytes?: number;
     transferMs: number;
+    // Of transferMs: until the response's headers, and rebuilding a delta's sections.
+    headersMs: number;
+    deltaMs: number;
     verificationMs: number;
     textDecodeMs: number;
+    // The host's own account of its part (its `Server-Timing` header).
+    serverTiming: string;
 };
 export async function loadPublication(
     url: string,
@@ -33,48 +45,84 @@ export async function loadPublication(
     // Given the complete sections once verified, even when the installation was cancelled while
     // they drained: they can be the next update's base.
     verified?: (complete: { sections: SectionBytes; units: Map<number, Uint8Array> }) => void,
+    // The update a command's exchange carried for this publication: taken instead of asking
+    // `url` when it is against the base given (or complete), else asked for.
+    carried?: Promise<CarriedUpdate | null>,
 ) {
     const started = performance.now();
     signal.throwIfAborted();
-    // Cancellation retires installation authority immediately. Let the bounded
-    // immutable transfer drain: aborting a service-worker fetch produces
-    // browser-level interception errors for ordinary superseded publications.
-    // The installation owner bounds draining transfers (see publication_controller).
-    // An independent deadline still refuses an unresponsive transport.
+    const update = sections && carried ? await carried : null;
+    const { headers, payload, length, hash, delta, wire } =
+        update && fits(update, base)
+            ? {
+                  headers: update.headers,
+                  payload: update.bytes,
+                  ...envelope(update, identity, !!base),
+              }
+            : await fetched(url, identity, fetcher, sections, base);
+    const headed = performance.now();
+    if (!(sections && verified)) signal.throwIfAborted();
+    const read = performance.now();
+    const reconstructed = delta ? applySectionsDelta(base!, payload, length) : null,
+        bytes = reconstructed ? reconstructed.sections : sectionBytes(payload);
+    const received = performance.now();
+    const units = sections ? await verifiedUnits(bytes, reconstructed?.copies, base?.units) : null;
+    const digest = hex(
+        await crypto.subtle.digest('SHA-256', (units ? units.root : payload) as BufferSource),
+    );
+    if (digest !== hash) throw Error('Native publication digest mismatch');
+    const checked = performance.now();
+    if (sections && !delta && headers.get('Content-Type') !== 'application/vnd.litryn.sections-v1')
+        throw Error('Invalid native sections content type');
+    if (units) verified?.({ sections: bytes, units: units.digests });
+    signal.throwIfAborted();
+    const html = sections
+        ? decodePublicationSections(bytes, units!.digests, base?.decoded)
+        : new TextDecoder('utf-8', { fatal: true }).decode(payload);
+    observe?.({
+        bytes: length,
+        wireBytes: wire,
+        reusedBytes: reconstructed?.reused ?? 0,
+        completeBytes: typeof html === 'string' ? length : html.completeBytes,
+        transferMs: received - started,
+        headersMs: headed - started,
+        deltaMs: received - read,
+        verificationMs: checked - received,
+        textDecodeMs: performance.now() - checked,
+        serverTiming: (headers.get('Server-Timing') ?? '').slice(0, 256),
+    });
+    return html;
+}
+
+// The publication asked of `url`: its headers checked, and its bytes. Cancellation retires
+// installation authority immediately. Let the bounded immutable transfer drain: aborting a
+// service-worker fetch produces browser-level interception errors for ordinary superseded
+// publications. The installation owner bounds draining transfers (core/publication_install.ts).
+// An independent deadline still refuses an unresponsive transport.
+async function fetched(
+    url: string,
+    identity: PublicationIdentity,
+    fetcher: typeof fetch,
+    sections: boolean,
+    base?: { publication: string },
+) {
     const response = await fetcher(url, {
         signal: AbortSignal.timeout(15000),
         redirect: 'error',
         ...(sections && base ? { headers: { 'X-Litryn-Base': base.publication } } : {}),
     });
-    const length = Number(response.headers.get('X-Litryn-Artifact-Length')),
-        hash = response.headers.get('X-Litryn-Artifact-Sha256'),
-        delta =
-            sections &&
-            !!base &&
-            response.headers.get('Content-Type') === 'application/vnd.litryn.sections-delta-v1',
-        wire = delta ? Number(response.headers.get('X-Litryn-Transfer-Length')) : length;
-    if (
-        !response.ok ||
-        response.url !== url ||
-        response.headers.get('X-Litryn-Document') !== identity.document ||
-        response.headers.get('X-Litryn-Revision') !== identity.revision ||
-        response.headers.get('X-Litryn-Publication') !== identity.publication ||
-        (identity.generation !== undefined &&
-            response.headers.get('X-Litryn-Generation') !== identity.generation) ||
-        !Number.isSafeInteger(length) ||
-        length <= 0 ||
-        length > publicationLimit ||
-        !hash ||
-        !/^[a-f0-9]{64}$/.test(hash) ||
-        !Number.isSafeInteger(wire) ||
-        wire <= 0 ||
-        wire > publicationLimit ||
-        !response.body
-    ) {
+    const headers = response.headers;
+    let checked;
+    try {
+        if (!response.ok || response.url !== url || !response.body)
+            throw Error('Invalid native publication envelope');
+        checked = envelope({ headers }, identity, sections && !!base);
+    } catch (error) {
         await response.body?.cancel();
-        throw Error('Invalid native publication envelope');
+        throw error;
     }
-    const payload = new Uint8Array(wire),
+    const { wire } = checked,
+        payload = new Uint8Array(wire),
         reader = response.body.getReader();
     let offset = 0;
     try {
@@ -91,37 +139,59 @@ export async function loadPublication(
         reader.releaseLock();
     }
     if (offset !== wire) throw Error('Truncated native publication');
-    if (!(sections && verified)) signal.throwIfAborted();
-    const reconstructed = delta ? applySectionsDelta(base!, payload, length) : null,
-        bytes = reconstructed ? reconstructed.sections : sectionBytes(payload);
-    const received = performance.now();
-    const units = sections ? await verifiedUnits(bytes, reconstructed?.copies, base?.units) : null;
-    const digest = hex(await crypto.subtle.digest('SHA-256', units ? units.root : payload));
-    if (digest !== hash) throw Error('Native publication digest mismatch');
-    const checked = performance.now();
-    if (
-        sections &&
-        !delta &&
-        response.headers.get('Content-Type') !== 'application/vnd.litryn.sections-v1'
-    )
-        throw Error('Invalid native sections content type');
-    if (units) verified?.({ sections: bytes, units: units.digests });
-    signal.throwIfAborted();
-    const html = sections
-        ? decodePublicationSections(bytes, units!.digests, base?.decoded)
-        : new TextDecoder('utf-8', { fatal: true }).decode(payload);
-    observe?.({
-        bytes: length,
-        wireBytes: wire,
-        reusedBytes: reconstructed?.reused ?? 0,
-        completeBytes: typeof html === 'string' ? length : html.completeBytes,
-        transferMs: received - started,
-        verificationMs: checked - received,
-        textDecodeMs: performance.now() - checked,
-    });
-    return html;
+    return { headers, payload, ...checked };
 }
 
+const DELTA_TYPE = 'application/vnd.litryn.sections-delta-v1';
+
+// A carried update serves when it is complete sections, or a delta against the base given.
+function fits(update: CarriedUpdate, base?: { publication: string }) {
+    if (update.headers.get('Content-Type') !== DELTA_TYPE) return true;
+    const bytes = update.bytes;
+    return (
+        !!base &&
+        bytes.length >= 16 &&
+        String(new DataView(bytes.buffer, bytes.byteOffset, 16).getBigUint64(8)) ===
+            base.publication
+    );
+}
+
+// An update's headers checked against the publication asked for: its complete length and
+// digest, whether it is a delta, and the bytes it carries (all of them, when they are given).
+// Anything else refuses.
+function envelope(
+    { headers, bytes }: { headers: Headers; bytes?: Uint8Array },
+    identity: PublicationIdentity,
+    deltaAllowed: boolean,
+) {
+    const length = Number(headers.get('X-Litryn-Artifact-Length')),
+        hash = headers.get('X-Litryn-Artifact-Sha256'),
+        delta = deltaAllowed && headers.get('Content-Type') === DELTA_TYPE,
+        wire = delta ? Number(headers.get('X-Litryn-Transfer-Length')) : length;
+    if (
+        headers.get('X-Litryn-Document') !== identity.document ||
+        headers.get('X-Litryn-Revision') !== identity.revision ||
+        headers.get('X-Litryn-Publication') !== identity.publication ||
+        (identity.generation !== undefined &&
+            headers.get('X-Litryn-Generation') !== identity.generation) ||
+        !Number.isSafeInteger(length) ||
+        length <= 0 ||
+        length > publicationLimit ||
+        !hash ||
+        !/^[a-f0-9]{64}$/.test(hash) ||
+        !Number.isSafeInteger(wire) ||
+        wire <= 0 ||
+        wire > publicationLimit
+    )
+        throw Error('Invalid native publication envelope');
+    if (bytes && bytes.length !== wire) throw Error('Truncated native publication');
+    return { length, hash, delta, wire };
+}
+// A directory entry's length, its second u64, read as two words: thousands of entries a publication
+// are read twice, and a BigInt each cost more than the rest of their reading. A length past the safe
+// integers loses nothing here: the directory's sum is checked against the sections' length.
+const unitLength = (view: DataView, entry: number) =>
+    view.getUint32(entry + 8) * 4294967296 + view.getUint32(entry + 12);
 const hex = (digest: ArrayBuffer) =>
     [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
 // SHA-256 of no bytes: most units of a large publication are empty.
@@ -166,7 +236,7 @@ async function verifiedUnits(
         copy = 0,
         synchronous = 0;
     for (let i = 0; i < directory; i += 16) {
-        const length = Number(view.getBigUint64(i + 8));
+        const length = unitLength(view, i);
         if (length > end - at) throw Error('Invalid native directory');
         // A unit wholly inside a copy was that copy's base unit at the same distance; an empty
         // unit shares its start with the next one and is simply hashed.
@@ -205,41 +275,14 @@ async function verifiedUnits(
     await Promise.all(pending);
     return { root, digests };
 }
-// Complete sections held as views of the bytes that carried them, in order: the payload's literal
-// ranges and the base's units a delta copies, so a publication is not rebuilt as one buffer. A
-// unit always lies within one view (a delta copies whole units; a literal range is contiguous).
-export type SectionBytes = { length: number; parts: { at: number; bytes: Uint8Array }[] };
-export const sectionBytes = (bytes: Uint8Array): SectionBytes => ({
-    length: bytes.length,
-    parts: bytes.length ? [{ at: 0, bytes }] : [],
-});
-// Bytes [start, end): a view when one part holds them, else a copy.
-export function sectionSlice(s: SectionBytes, start: number, end: number): Uint8Array {
-    if (start < 0 || end < start || end > s.length) throw Error('Native section range');
-    let lo = 0,
-        hi = s.parts.length;
-    while (hi - lo > 1) {
-        const mid = (lo + hi) >> 1;
-        if (s.parts[mid].at <= start) lo = mid;
-        else hi = mid;
-    }
-    const part = s.parts[lo];
-    if (start === end) return new Uint8Array(0);
-    if (part && end <= part.at + part.bytes.length)
-        return part.bytes.subarray(start - part.at, end - part.at);
-    const out = new Uint8Array(end - start);
-    for (let k = lo, at = start; at < end; ++k) {
-        const p = s.parts[k],
-            from = at - p.at,
-            n = Math.min(p.bytes.length - from, end - at);
-        out.set(p.bytes.subarray(from, from + n), at - start);
-        at += n;
-    }
-    return out;
-}
+// A body unit as its key (its digest) and text: a page's paint is one unit, so the page reader
+// takes an unchanged page by its key without reading or joining its text.
+type BodyUnit = { key: string; text: string };
 export type PublicationSections = {
     version: 1;
+    // The body as one text; with digests it is joined from bodyUnits only when read.
     body: string;
+    bodyUnits?: BodyUnit[];
     // The snapshot as one text when its units carry no digests, else as its directory's units in
     // order (`unit`: a producer unit, one whole JSON value with its separating comma).
     snapshot?: string;
@@ -254,92 +297,18 @@ export type PublicationSections = {
     // Packed packet units, with digest keys the reader uses to keep decoded pages.
     packetUnits?: { key: string; bytes: Uint8Array }[];
 };
-// A part that continues the last one's bytes in the same buffer extends it: the base's units a
-// delta copies in order stay one part, so the parts count grows with the changed ranges.
-function pushPart(parts: SectionBytes['parts'], at: number, bytes: Uint8Array) {
-    const last = parts[parts.length - 1];
-    if (
-        last &&
-        last.at + last.bytes.length === at &&
-        last.bytes.buffer === bytes.buffer &&
-        last.bytes.byteOffset + last.bytes.length === bytes.byteOffset
-    )
-        last.bytes = new Uint8Array(
-            bytes.buffer,
-            last.bytes.byteOffset,
-            last.bytes.length + bytes.length,
-        );
-    else parts.push({ at, bytes });
-}
-// LITRYND1 (see host/sections.mjs): copy ranges of the installed base plus
-// literal bytes. The result is accepted only through the complete digest check.
-export function applySectionsDelta(
-    base: { publication: string; sections: SectionBytes },
-    delta: Uint8Array,
-    length: number,
-) {
-    const view = new DataView(delta.buffer, delta.byteOffset, delta.byteLength),
-        u64 = (at: number) => {
-            if (at + 8 > delta.length) throw Error('Truncated native delta');
-            const n = view.getBigUint64(at);
-            if (n > BigInt(publicationLimit)) throw Error('Native delta limit');
-            return Number(n);
-        };
-    if (
-        delta.length < 32 ||
-        new TextDecoder().decode(delta.subarray(0, 8)) !== 'LITRYND1' ||
-        String(view.getBigUint64(8)) !== base.publication ||
-        u64(16) !== length
-    )
-        throw Error('Invalid native delta base');
-    // Copies in order: where each starts in the sections, where in the base, and its length.
-    const count = u64(24),
-        parts: SectionBytes['parts'] = [],
-        copies: [number, number, number][] = [];
-    let at = 32,
-        written = 0,
-        reused = 0;
-    for (let i = 0; i < count; i++) {
-        if (at >= delta.length) throw Error('Truncated native delta');
-        const kind = delta[at++],
-            size = u64(at);
-        at += 8;
-        if (size > length - written) throw Error('Native delta overflow');
-        if (kind === 1) {
-            const from = u64(at);
-            at += 8;
-            if (from > base.sections.length || size > base.sections.length - from)
-                throw Error('Native delta base range');
-            if (size) {
-                pushPart(parts, written, sectionSlice(base.sections, from, from + size));
-                copies.push([written, from, size]);
-            }
-            reused += size;
-        } else if (kind === 0) {
-            if (size > delta.length - at) throw Error('Truncated native delta');
-            if (size) pushPart(parts, written, delta.subarray(at, at + size));
-            at += size;
-        } else throw Error('Unknown native delta operation');
-        written += size;
+// A unit's key is its digest as a string. A unit a delta copied keeps its base unit's digest, the
+// same array, so its key is made once, when the unit first arrives, not again for every
+// publication that keeps it (a keystroke's sections hold thousands of units).
+const keys = new WeakMap<Uint8Array, string>();
+const keyOf = (digest: Uint8Array) => {
+    let key = keys.get(digest);
+    if (key === undefined) {
+        key = String.fromCharCode.apply(null, digest as unknown as number[]);
+        keys.set(digest, key);
     }
-    if (written !== length || at !== delta.length) throw Error('Incomplete native delta');
-    return { sections: compacted({ length, parts }), reused, copies };
-}
-// Views keep their whole buffers alive: when the buffers held reach twice the sections (or the
-// views get many), the sections are copied once into their own buffer.
-function compacted(s: SectionBytes): SectionBytes {
-    const buffers = new Set<ArrayBufferLike>();
-    let held = 0;
-    for (const p of s.parts)
-        if (!buffers.has(p.bytes.buffer)) {
-            buffers.add(p.bytes.buffer);
-            held += p.bytes.buffer.byteLength;
-        }
-    if (held <= 2 * s.length + (1 << 20) && s.parts.length <= 4096) return s;
-    return sectionBytes(sectionSlice(s, 0, s.length).slice());
-}
-const keyOf = (digest: Uint8Array) =>
-    String.fromCharCode.apply(null, digest as unknown as number[]);
+    return key;
+};
 export function decodePublicationSections(
     input: Uint8Array | SectionBytes,
     digests?: Map<number, Uint8Array>,
@@ -377,6 +346,7 @@ export function decodePublicationSections(
         entries = sectionSlice(bytes, end, bytes.length),
         entry = new DataView(entries.buffer, entries.byteOffset, entries.byteLength);
     let bodyText = '',
+        bodyUnits: BodyUnit[] | undefined,
         snapshotText = '',
         decoded: Map<string, string> | undefined,
         packetUnits: PublicationSections['packetUnits'],
@@ -387,10 +357,10 @@ export function decodePublicationSections(
         decoded = new Map();
         packetUnits = [];
         snapshotParts = [];
-        const bodyPieces: string[] = [];
+        bodyUnits = [];
         let at = 48;
         for (let i = 0; i < directory; i += 16) {
-            const length = Number(entry.getBigUint64(i + 8)),
+            const length = unitLength(entry, i),
                 digest = length ? digests.get(at) : undefined;
             // An empty unit shares its start with the next one: its kind says whose it is.
             if (length ? at < packetAt : entries[i + 7] !== 2) {
@@ -399,7 +369,7 @@ export function decodePublicationSections(
                         (key && previous?.get(key)) ??
                         decoder.decode(sectionSlice(bytes, at, at + length));
                 if (key) decoded.set(key, text);
-                if (at < 48 + body) bodyPieces.push(text);
+                if (at < 48 + body) bodyUnits.push({ key: key ?? '', text });
                 else if (length) snapshotParts.push({ text, unit: entries[i + 7] === 3 });
             } else {
                 // Every packet unit, an empty one too (a publication without components has an
@@ -414,12 +384,11 @@ export function decodePublicationSections(
             at += length;
         }
         if (at !== end) throw Error('Incomplete native directory');
-        bodyText = bodyPieces.join('');
     } else {
         bodyText = decoder.decode(sectionSlice(bytes, 48, 48 + body));
         snapshotText = decoder.decode(sectionSlice(bytes, 48 + body, packetAt));
     }
-    return {
+    const result: PublicationSections = {
         version: 1,
         body: bodyText,
         ...(snapshotParts ? { snapshotParts } : { snapshot: snapshotText }),
@@ -430,6 +399,16 @@ export function decodePublicationSections(
             ? { units: digests, decoded, packetUnits }
             : { packet: sectionSlice(bytes, packetAt, end) }),
     };
+    if (bodyUnits) {
+        const units = bodyUnits;
+        result.bodyUnits = units;
+        // Not a spread or copy target: reading it joins the units.
+        Object.defineProperty(result, 'body', {
+            get: () => (bodyText ||= units.map((u) => u.text).join('')),
+            enumerable: false,
+        });
+    }
+    return result;
 }
 
 // SHA-256 (FIPS 180-4) in plain JavaScript, synchronous. WebCrypto's digest costs a round trip to

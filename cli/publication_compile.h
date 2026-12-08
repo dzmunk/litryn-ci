@@ -15,8 +15,8 @@
 #define LITRYN_PUBLICATION_BASELINE_FAMILY "Tinos"
 
 /* Shared by every host so a composed publication does not depend on which host ran. */
-/* No fixed allowance for a publication (ROADMAP D11): it is bounded by memory, which refuses
- * cleanly when an allocation really fails. */
+/* No fixed allowance for a publication (DEVELOPMENT "No artificial limits"): it is bounded by
+ * memory, which refuses cleanly when an allocation really fails. */
 #define LITRYN_PUBLICATION_STORAGE_BYTES SIZE_MAX
 /* Nor for source: an open or edit only must not wrap a size. */
 #define LITRYN_PUBLICATION_SOURCE_BYTES (SIZE_MAX - 1)
@@ -28,6 +28,12 @@ litryn_raster_limits litryn_publication_resource_limits(void);
  * for the limits or a failed allocation, and NONE for a PDF's or an SVG's, whose readers give
  * their own reasons. */
 litryn_publishing_hint litryn_publication_image_hint(litryn_raster_refusal why, litryn_result r);
+/* The problem a project's font file is, read when it is opened or supplied, as composition reads
+ * it (litryn_font_opentype_refusal): FONT_REFUSED where it holds no OpenType face with outlines,
+ * FONT_COLOUR where its glyphs are colour or bitmaps, NONE where it can be used (a declared weight
+ * or width outside a variable face's axes is the declaration's, located at composition). */
+litryn_result litryn_publication_font_hint(const void *bytes, size_t length,
+                                           litryn_publishing_hint *out);
 /* The alpha outline a decode traced and its rows, for the bank (litryn_library_bank_supply_image,
  * _outline), where `wrap: outline` reads it; NULL and 0 for a picture with no alpha. Every host
  * that decodes a project's images supplies it with the file. */
@@ -41,10 +47,17 @@ litryn_result litryn_publication_fonts(litryn_allocator, const char *family,
                                        size_t *failed, litryn_font_opentype **out);
 
 /* A provider of a graph's declared faces, in declaration order, from the bytes its bank located.
- * The face that cannot be opened is reported through failed. Identity is caller-issued. */
+ * A face standing in (litryn_publishing_font.stand_in) takes the bytes of `standing`'s face
+ * nearest its weight and slant, the release's default family, and yields to a later family of the
+ * text's list with a usable face (LANGUAGE "Problems and their stand-ins"); none refuses it. The
+ * face that cannot be opened is reported through failed, and why through reason (a file that is no
+ * usable font, a colour font, or a weight or width outside a variable face's axis). Identity is
+ * caller-issued. */
 litryn_result litryn_publication_declared_fonts(litryn_allocator, litryn_u64 identity,
                                                 const litryn_publishing_view *,
-                                                const litryn_library_bank *, size_t *failed,
+                                                const litryn_library_bank *,
+                                                const litryn_font_opentype *standing,
+                                                size_t *failed, litryn_font_opentype_reason *reason,
                                                 litryn_font_opentype **out);
 
 /* Optional plan reuse. acquire fills one store per graph story, for the sizing pass
@@ -64,6 +77,8 @@ typedef struct litryn_publication_compile_request
     const litryn_syntax_tree *syntax;
     litryn_u64 publication;
     litryn_font_opentype *fonts;
+    struct litryn_typesetting_harfbuzz_cache *shaping;     /* litryn_live_native_policy.shaping */
+    struct litryn_hyphenation_liang_registry *hyphenation; /* ...native_policy.hyphenation */
     litryn_evaluated_limits projection;
     size_t storage_bytes;
     litryn_raster_image *const *resources;
@@ -72,9 +87,14 @@ typedef struct litryn_publication_compile_request
     litryn_story_store *stories; /* Optional retained story results; NULL computes every story. */
     /* Optional kept shadows and glows; NULL computes every effect (native_scene.h). */
     litryn_effect_cache *effects;
-    litryn_publication_reuse pages;       /* See litryn_native_publication_request.pages. */
-    litryn_u64 authored_lineage;          /* See litryn_live_native_policy.authored_lineage. */
-    bool queries_elsewhere;               /* See litryn_live_native_policy.queries_elsewhere. */
+    litryn_publication_reuse pages;   /* See litryn_native_publication_request.pages. */
+    bool paragraph_edits_full;        /* See litryn_live_native_policy.paragraph_edits_full. */
+    litryn_u64 authored_lineage;      /* See litryn_live_native_policy.authored_lineage. */
+    litryn_document_local_edit local; /* See litryn_native_publication_request.local. */
+    bool faces_kept;                  /* See litryn_native_publication_request.faces_kept. */
+    bool queries_elsewhere;           /* See litryn_live_native_policy.queries_elsewhere. */
+    /* Control: litryn_inspection_limits.part_regions of every story's capture; zero the default. */
+    size_t inspection_part_regions;
     const litryn_library_bank *libraries; /* Optional: the bytes each \\use resolves to. */
     /* Optional occurrence counts of the caller's last ready composition. They are tried
      * first and kept only if that complete composition places every line with no spare
@@ -96,6 +116,21 @@ typedef struct litryn_publication_compile_request
      */
     const int64_t *expected_grown;
     size_t expected_grown_count;
+    /* With them, where each copy of a use of an artwork holding text written in text stood
+     * (litryn_publishing_occurrences.places), when `expected_placed`: kept only if the composition
+     * finds the same places. Without them a document with such uses is not speculated on unless
+     * its counts or areas are. */
+    const litryn_publishing_text_place *expected_places;
+    size_t expected_place_count;
+    bool expected_placed;
+    /* Whether the caller's last ready composition stood objects written in text with a wrap
+     * (litryn_native_flow_report.anchor_wraps): the first composition of each settling, beside
+     * none, is then kept beside the settled one for the next (LANGUAGE "Text wrap"). Only reuse
+     * reads it. */
+    bool expected_wraps;
+    /* The compile's own, for each composition of a settling; a caller leaves them false
+     * (litryn_native_publication_request.wraps_settling, wraps_provisional). */
+    bool wraps_settling, wraps_provisional;
     /* Optional: this exact source's graph as litryn_publishing_build_libraries gives it with no
      * occurrence counts, already built by the caller. The compile takes its result and zeroes
      * *minimum; NULL builds it. */
@@ -121,26 +156,57 @@ typedef enum litryn_publication_speculation
     LITRYN_PUBLICATION_SPECULATION_ESTIMATED
 } litryn_publication_speculation;
 
+/* An owned copy of pictures (litryn_publishing_pictures), `bytes` holding their spellings. */
+typedef struct litryn_publication_pictures
+{
+    litryn_publishing_picture *items;
+    size_t count, length;
+    unsigned char *bytes;
+    litryn_allocator allocator;
+} litryn_publication_pictures;
+
+/* Replaces `out` with a copy of `pictures` (released first; empty when there are none). */
+litryn_result litryn_publication_pictures_copy(litryn_allocator, const litryn_publishing_pictures *,
+                                               litryn_publication_pictures *out);
+
+/* Frees them; idempotent. */
+void litryn_publication_pictures_release(litryn_publication_pictures *);
+
 typedef struct litryn_publication_compile_report
 {
     litryn_publication_compile_stage stage;
     litryn_publication_speculation speculation;
     litryn_publishing_outcome graph;
     litryn_authored_origin origin;           /* Refused declaration when graph is not READY. */
-    litryn_publishing_hint hint;             /* Removed spelling behind that refusal, if any. */
-    litryn_publishing_dependency dependency; /* Set when graph is DEPENDENCY. */
+    litryn_publishing_hint hint;             /* The problem that refusal names, or none. */
+    litryn_publishing_dependency dependency; /* Set when graph is DEPENDENCY; texts in `text`. */
+    litryn_held_text text;
     size_t semantic_calls; /* Calls run to learn what the document finally holds. */
     /* Sized: some story grows through generated pages, or some frame grows with its text. */
     bool continuing;
-    bool sized; /* flow.counts resolved a graph. */
-    /* Compositions run until every page reference read where its target was set (LANGUAGE_12
+    bool sized; /* flow.counts resolved a graph, or settled places or wraps did. */
+    /* Compositions run until every page reference read where its target was set (LANGUAGE
      * §12): 1 when the text reads none, at most LITRYN_SEMANTIC_PAGE_PASSES. */
     unsigned page_passes;
+    /* Each page number read in text of a page whose numbering gives it none, found once the
+     * references settle (LITRYN_SEMANTIC_UNLABELLED_PAGE): the first eight, and how many. */
+    litryn_semantic_issue unlabelled[8];
+    size_t unlabelled_count;
+    /* Objects written in text with a wrap whose places did not settle in
+     * LITRYN_PUBLISHING_WRAP_PASSES compositions (warning 4061): the last composition is kept;
+     * `unsettled` is where the first that moved writes its wrap. */
+    bool wraps_unsettled;
+    litryn_authored_origin unsettled;
+    /* Compositions run until those places held: 1 when nothing in text wraps. */
+    unsigned wrap_passes;
     litryn_native_flow_report flow;
     litryn_native_publication_report produced;
+    /* What Lua in text made, as the resolved graph drew it (LANGUAGE §5, §9): a host building
+     * this revision's graph again draws them too. None when the text made none. */
+    litryn_publication_pictures pictures;
 } litryn_publication_compile_report;
 
-/* Frees what a compile report owns (its flow counts); idempotent. */
+/* Frees what a compile report owns (its flow counts, pictures and texts); idempotent. */
 void litryn_publication_compile_report_release(litryn_publication_compile_report *);
 
 typedef struct litryn_publication_compiled
@@ -163,41 +229,52 @@ litryn_result litryn_publication_compile(litryn_allocator,
                                          litryn_publication_compile_report *);
 void litryn_publication_compiled_destroy(litryn_publication_compiled *);
 
-/* A composed scene's low-resolution warnings (LANGUAGE_12 §12): one for each PNG or JPEG file that
+/* A composed scene's low-resolution warnings (LANGUAGE §12): one for each PNG or JPEG file that
  * a placement on a printing page shows at fewer than LITRYN_PUBLISHING_LOW_PPI pixels per inch
  * along an axis, in first-placement order, located at the \image of its lowest placement (a file
  * only a figure shows has a zero-length origin). `lowest[i]`, when given, is warning i's lowest
- * resolution, and `paths[i]` (optional, LITRYN_PUBLISHING_PATH_BYTES each) its file. At most `cap`
- * are written; *count is how many there are. */
+ * resolution, and `paths[i]` (optional) its file, the graph's, whole. At most `cap` are written;
+ * *count is how many there are. */
 litryn_result litryn_publication_resolution_warnings(const litryn_native_scene *,
                                                      const litryn_publishing *, litryn_allocator,
                                                      litryn_publishing_warning *warnings,
-                                                     uint32_t *lowest,
-                                                     char (*paths)[LITRYN_PUBLISHING_PATH_BYTES],
+                                                     uint32_t *lowest, const char **paths,
                                                      size_t cap, size_t *count);
 
 /* Preflight and, when output is non-NULL, proof bytes from the same bound scene.
  * A blocking preflight refuses proof rather than omitting content. pdf exports every
  * page and requires page == SIZE_MAX; otherwise page selects one standalone SVG page.
  * Failure preserves *report and *output. cap narrows the painter's output allowance. */
-/* PDF/X-4 export (LIVE_PUBLISHING "PDF/X-4"), a tool setting: when the file is made (seconds since
- * 1970 UTC), and where its refusals go: with output, a scene X-4 cannot take refuses
- * (INVALID_ARGUMENT) with the first `cap` reasons in problems[] and their number in `count`
- * (litryn_native_scene_pdfx); zero after a proof. Its warnings, which never refuse, likewise in
- * warnings[] and `warning_count`, also after a proof. */
-typedef struct litryn_publication_pdfx
+/* What an output is and where its refusals go. With output, a scene it cannot take refuses
+ * (INVALID_ARGUMENT) with the first `cap` located reasons in problems[] and their number in
+ * `count`, zero after a proof: for every format a drawn face whose licence lets no output carry its
+ * outlines (litryn_native_scene_embedding), and for PDF/X-4 (`x4`, with pdf: OUTPUT
+ * "PDF/X-4", a tool setting, made at `time`, seconds since 1970 UTC) also what X-4 cannot take
+ * (litryn_native_scene_pdfx). X-4's warnings, which never refuse, go in warnings[] and
+ * `warning_count`, also after a proof. */
+typedef struct litryn_publication_output
 {
+    bool x4;
     int64_t time;
-    litryn_native_pdfx_problem *problems;
+    /* The restricted faces the person holds a licence to embed, by their files' SHA-256s
+     * (litryn_native_scene_embedding): `licensed_count` digests of 32 bytes. */
+    const unsigned char *licensed;
+    size_t licensed_count;
+    litryn_native_output_problem *problems;
     size_t cap, count;
     litryn_native_pdfx_warning *warnings;
     size_t warning_cap, warning_count;
-} litryn_publication_pdfx;
+} litryn_publication_output;
 
-/* pdfx, with pdf, makes the PDF PDF/X-4; NULL the ordinary PDF. */
+/* `form` NULL is an ordinary PDF or SVG whose refusal records no reasons. uncompressed, with pdf,
+ * writes its generated streams without compression (litryn_text_svg_limits.uncompressed), for
+ * reading. problems writes a document with problems as it composes, each standing in (LANGUAGE
+ * "Problems and their stand-ins"); without it its meaning's issues block it as preflight reports
+ * them. */
 litryn_result litryn_publication_proof(const litryn_native_scene *, const litryn_source *,
                                        const litryn_authored_result *, const litryn_publishing *,
                                        litryn_allocator, bool pdf, size_t page, size_t cap,
-                                       litryn_publication_pdfx *pdfx,
-                                       litryn_native_preflight *report, litryn_vector *output);
+                                       litryn_publication_output *form, bool uncompressed,
+                                       bool problems, litryn_native_preflight *report,
+                                       litryn_vector *output);
 #endif

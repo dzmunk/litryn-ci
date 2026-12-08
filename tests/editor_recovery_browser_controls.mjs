@@ -3,11 +3,18 @@ import assert from 'node:assert/strict';
 import { build } from '../apps/editor/node_modules/esbuild/lib/main.js';
 export async function recoveryStorageControls(browser) {
     const bundle = await build({
-        entryPoints: ['apps/editor/src/recovery_store.ts'],
+        stdin: {
+            contents:
+                "export * from './core/recovery_store';\nexport * from './core/recovery_records';",
+            resolveDir: 'apps/editor/src',
+            loader: 'ts',
+        },
         bundle: true,
         format: 'iife',
         globalName: 'RecoveryTest',
         write: false,
+        // The app's stylesheets are the browser's; a module test bundles none.
+        loader: { '.css': 'empty' },
     });
     const result = await browser.evaluate(`(async()=>{${bundle.outputFiles[0].text}
  const {openRecoveryStore,sourceDigest,checkedRecovery}=RecoveryTest;

@@ -1,0 +1,10 @@
+.kit-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-3);
+    font-size: var(--fs-sm);
+}
+.kit-checkbox__box {
+    margin: 0;
+    accent-color: var(--c-accent);
+}

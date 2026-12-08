@@ -11,10 +11,9 @@ import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
 import { storySource } from './story_fixture.mjs';
 
 const worker = new EditorWorker(path.resolve(process.argv[2]), [
-    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
 const starter = await fs.readFile('examples/starters/blank.litryn');
@@ -121,7 +120,7 @@ try {
     assert.equal(text(), '');
     assert.equal(current.flow.unplaced, 0);
 
-    // A story grows its flow; the body is 4.5in x 7.5in.
+    // A story grows its flow; the body is 171.9mm x 258.9mm, A4 less 0.75in margins.
     const report = long(40)
         .split('\n\n')
         .map((p) => p + ' ' + p + ' ' + p)
@@ -142,7 +141,7 @@ try {
     // \paginate(text) with no other field is exactly the language defaults.
     await open(
         storySource('', report, {
-            pages: 'width:6in,height:9in,margin:0.75in',
+            pages: 'size:a4,margin:0.75in,gutter:4mm',
         }),
     );
     state = await graph();
@@ -203,14 +202,14 @@ try {
         negative: false,
     });
     await assert.rejects(
-        command('flow-set', { flow: 'text', field: 'columns', columns: 17 }),
+        command('flow-set', { flow: 'text', field: 'columns', columns: 0 }),
         /Invalid flow change/,
     );
     await assert.rejects(
         command('flow-set', { flow: 'text', field: 'width', columns: 2 }),
         /Invalid flow change/,
     );
-    // A named paper (`size:`, protocol 129): 1 to 8 in a3 … tabloid order, 0 removes it; the
+    // A named paper (`size:`): 1 to 8 in a3 … tabloid order, 0 removes it; the
     // pages take that paper exactly.
     await command('flow-set', { flow: 'text', field: 'size', columns: 3 });
     assert.equal(current.status, 0);
@@ -295,10 +294,10 @@ try {
         body.map((_, i) => `@body/${i + 1}`),
     );
 
-    // Every frame has one text owner: a frame no story lists is refused, located at the
-    // frame, and the source stays exactly as written.
+    // Every frame has one text owner: a frame no story lists is left out, its problem located
+    // at the frame, the rest composing, and the source stays exactly as written.
     const framed = [
-        '\\page(cover,width:6in,height:9in){',
+        '\\page(cover, width: 6in, height: 9in){',
         '  \\frame(lead,x:0.75in,y:1in,width:4.5in,height:2in)',
         '}',
         '\\paginate(article){' + long(20) + '}',
@@ -311,7 +310,7 @@ try {
     });
     await command('trust');
     current = await post('render', { story: null, sections: true });
-    assert.notEqual(current.preview, 'current');
+    assert.equal(current.preview, 'current');
     const refusedFlow = (current.problems ?? []).find((p) => p.code === 3047);
     assert(refusedFlow, JSON.stringify(current.problems));
     assert(framed.slice(refusedFlow.from).startsWith('(lead'));
@@ -349,7 +348,8 @@ try {
     await render();
     assert.deepEqual(counts(await graph()), [a0, b0]);
 
-    // Refused source: located, explained through the problem list, source kept.
+    // A problem outside text: left out and located, explained through the problem list, the
+    // rest composing and the source kept.
     for (const [source, code, spelled] of [
         ['\\story(s,through:[],nonsense:t){A}\n', 3018, 'nonsense:t'],
         // Root content has no owner: located, and the bytes stay exactly as written.
@@ -364,7 +364,7 @@ try {
         });
         await command('trust');
         current = await post('render', { story: null, sections: true });
-        assert.notEqual(current.preview, 'current');
+        assert.equal(current.preview, 'current');
         const problems = current.problems ?? [];
         const problem = problems.find((p) => p.code === code);
         assert(problem, `${code}: ${JSON.stringify(problems)}`);

@@ -4,6 +4,7 @@
 #include "resource_digest.h"
 #include "test.h"
 #include "test_live_native.h"
+#include "test_output_whole.h"
 #include "test_png_fixture.h"
 #include <string.h>
 
@@ -21,6 +22,14 @@ static const char new_short[] = STORY("New.");
 static const char plain_text[] = STORY("Text.");
 /* A setup that refuses, with a story to evaluate. */
 static const char invalid[] = "\\lua{return nil}\n" STORY("x");
+
+/* The whole source replaced by bytes, in one edit. */
+static litryn_result replace_source(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
+                                    const void *bytes, size_t length, litryn_live_update *out)
+{
+    const litryn_source_edit edit = {0, litryn_live_get(s).source_length, bytes, length};
+    return litryn_live_apply(s, epoch, revision, &edit, 1, out);
+}
 
 static bool text_is(const litryn_live_snapshot *s, const char *expected)
 {
@@ -46,7 +55,7 @@ static bool report_ready(litryn_live_session *s, litryn_u64 generation,
     return true;
 }
 
-/* A session whose Lua the caller trusts (LANGUAGE_12 §9a): its calls run. */
+/* A session whose Lua the caller trusts (LANGUAGE §9): its calls run. */
 static litryn_result create_trusted(litryn_allocator allocator, litryn_u64 epoch,
                                     const litryn_live_policy *policy, const char *bytes,
                                     size_t length, litryn_live_session **out)
@@ -87,6 +96,31 @@ static bool ready_complete(litryn_live_session *s, litryn_u64 generation,
     return report_ready(s, generation, &report, snapshot);
 }
 
+/* Typing into a paragraph keeps a grant, every Lua body's bytes being as they were, though the
+ * session digests no Lua for it; editing a Lua body after it lapses the grant. */
+static bool grant_across_typing(void)
+{
+    static const char bytes[] = "\\lua{n=0;}\n\n" STORY("Alpha.\n\nBeta.");
+    litryn_live_policy policy = session_policy();
+    test_allocator_state memory = {0};
+    litryn_live_session *s = NULL;
+    CHECK(litryn_live_create(test_allocator_make(&memory), 1, &policy, bytes, sizeof(bytes) - 1,
+                             &s) == LITRYN_OK);
+    litryn_live_snapshot snapshot;
+    CHECK(ready_complete(s, 1, &snapshot));
+    CHECK(!litryn_live_trusted(s) && litryn_live_trust(s) == LITRYN_OK && litryn_live_trusted(s));
+    litryn_source_edit edit = {(size_t)(strstr(bytes, "Beta") - bytes) + 2, 0, "x", 1};
+    litryn_live_update update = {0};
+    CHECK(litryn_live_apply(s, 1, 1, &edit, 1, &update) == LITRYN_OK && update.committed);
+    CHECK(litryn_live_get(s).authored_spliced == 1 && litryn_live_trusted(s));
+    edit = (litryn_source_edit){(size_t)(strstr(bytes, "n=0") - bytes) + 2, 1, "1", 1};
+    CHECK(litryn_live_apply(s, 1, 2, &edit, 1, &update) == LITRYN_OK && update.committed);
+    CHECK(!litryn_live_trusted(s));
+    litryn_live_destroy(s);
+    CHECK(memory.live_count == 0 && !memory.metadata_error);
+    return true;
+}
+
 /* A local edit inside a story splices its declaration, and the session says so. The counter names
  * the work done rather than the route taken, so a full lowering cannot pass for an incremental one.
  */
@@ -121,6 +155,200 @@ static bool story_edit_work_is_reported(void)
     return true;
 }
 
+static bool source_is(const litryn_live_session *s, const char *expected)
+{
+    const litryn_source *source = litryn_live_source(s);
+    const size_t length = litryn_source_length(source);
+    char bytes[256];
+    CHECK(length == strlen(expected) && length < sizeof(bytes) &&
+          litryn_source_copy(source, litryn_live_get(s).revision, 0, length, bytes) == LITRYN_OK);
+    return !memcmp(bytes, expected, length);
+}
+
+/* A planned commitment never writes source that does not parse: emphasis edits with its closing
+ * brace misplaced after the blank line, so the inline body runs past its paragraph (incomplete
+ * there, LANGUAGE §12), are refused before anything commits, with the bytes, the
+ * revision and the update untouched, through the planned and the structural entries alike; the same
+ * edits typed in Source commit as written, and the writer's own edits commit through the planned
+ * entry. A document already holding a problem takes a plan that adds none. */
+static bool planned_commitments_parse(void)
+{
+    static const char bytes[] = "\\style(b,leading:15pt)\n\\paginate(s){More.\n\n\\endnotes}\n";
+    const size_t at = (size_t)(strstr(bytes, "More.") - bytes);
+    static const char opening[] = "\\block(b){";
+    static const char emphasis[] = "\\emph{";
+    const litryn_source_edit misplaced[] = {{at, 0, emphasis, sizeof(emphasis) - 1},
+                                            {at + 7, 0, "}", 1}};
+    const litryn_source_edit writer[] = {{at, 0, opening, sizeof(opening) - 1},
+                                         {at + 5, 0, "}", 1}};
+    for (int entry = 0; entry < 2; ++entry)
+    {
+        litryn_live_policy policy = session_policy();
+        litryn_live_session *s = NULL;
+        CHECK(litryn_live_create(litryn_allocator_system(), 1, &policy, bytes, sizeof(bytes) - 1,
+                                 &s) == LITRYN_OK);
+        litryn_live_snapshot snapshot;
+        CHECK(ready_complete(s, 1, &snapshot));
+        litryn_live_update update = {.revision = 77};
+        CHECK((entry ? litryn_live_apply_structural(s, 1, 1, misplaced, 2, &update)
+                     : litryn_live_apply_planned(s, 1, 1, misplaced, 2, &update)) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(update.revision == 77 && !update.committed);
+        CHECK(litryn_live_get(s).revision == 1 && litryn_live_get(s).derived);
+        CHECK(source_is(s, bytes));
+        CHECK(litryn_live_apply_planned(s, 1, 1, writer, 2, &update) == LITRYN_OK &&
+              update.committed);
+        CHECK(source_is(s, "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){More.}\n\n"
+                           "\\endnotes}\n"));
+        litryn_live_destroy(s);
+        /* Typed in Source, the same bytes are written as typed. */
+        CHECK(litryn_live_create(litryn_allocator_system(), 1, &policy, bytes, sizeof(bytes) - 1,
+                                 &s) == LITRYN_OK);
+        CHECK(ready_complete(s, 1, &snapshot));
+        CHECK(litryn_live_apply(s, 1, 1, misplaced, 2, &update) == LITRYN_OK && update.committed);
+        CHECK(source_is(s, "\\style(b,leading:15pt)\n\\paginate(s){\\emph{More.\n\n}"
+                           "\\endnotes}\n"));
+        /* Its problem stands; a plan adding none commits beside it, one adding one does not. */
+        const litryn_source_edit word = {at + 7, 0, "W", 1};
+        CHECK(litryn_live_apply_planned(s, 1, 2, &word, 1, &update) == LITRYN_OK &&
+              update.committed);
+        static const char heading[] = "\\emph{\\heading{H}} ";
+        const litryn_source_edit second = {at, 0, heading, sizeof(heading) - 1};
+        CHECK(litryn_live_apply_planned(s, 1, 3, &second, 1, &update) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_live_get(s).revision == 3);
+        litryn_live_destroy(s);
+    }
+    /* Every allocation the check and the commitment make, failed in turn: out of memory with the
+     * bytes, the revision and the update untouched and nothing live, or committed. */
+    size_t sites = 0;
+    for (size_t fail = 0; fail <= sites; ++fail)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_live_session *s = NULL;
+        CHECK(litryn_live_create(test_allocator_make(&memory), 1, &policy, bytes, sizeof(bytes) - 1,
+                                 &s) == LITRYN_OK);
+        litryn_live_snapshot snapshot;
+        CHECK(ready_complete(s, 1, &snapshot));
+        const size_t before = memory.attempts;
+        memory.fail_on_attempt = fail ? before + fail : 0;
+        litryn_live_update update = {.revision = 77};
+        const litryn_result r = litryn_live_apply_planned(s, 1, 1, writer, 2, &update);
+        if (!fail)
+        {
+            sites = memory.attempts - before;
+        }
+        memory.fail_on_attempt = 0;
+        if (r != LITRYN_OK)
+        {
+            CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && update.revision == 77 && !update.committed &&
+                  litryn_live_get(s).revision == 1 && source_is(s, bytes));
+        }
+        else
+        {
+            CHECK(update.committed && litryn_live_get(s).revision == 2);
+        }
+        litryn_live_destroy(s);
+        CHECK(memory.live_count == 0 && !memory.metadata_error);
+    }
+    printf("PASS a planned commitment whose bytes would not parse is refused before it commits "
+           "(%zu allocation sites)\n",
+           sites);
+    return true;
+}
+
+/* The bytes the bank holds at `path`, and their digest. */
+static bool bank_file(const litryn_live_session *s, const char *path, char *out, size_t size,
+                      unsigned char digest[32])
+{
+    const litryn_library_module *module = litryn_library_bank_find(litryn_live_libraries(s), path);
+    CHECK(module);
+    const litryn_library_view view = litryn_library_module_view(module);
+    const size_t length = litryn_source_length(view.source);
+    CHECK(length < size && litryn_source_copy(view.source, litryn_source_revision(view.source), 0,
+                                              length, out) == LITRYN_OK);
+    out[length] = 0;
+    memcpy(digest, view.digest, 32);
+    return true;
+}
+
+/* A book transaction never writes a file that does not parse: its Source's new
+ * bytes, and each other file's, are lexed, parsed and lowered on their own before anything
+ * commits; a transaction adding a syntax diagnostic to the Source, or a lowering issue (a heading
+ * inside a formatting command, LANGUAGE §12) to the other file, is refused with every file, the
+ * revision and the update untouched, and the same transaction without them commits both files.
+ * An Undo or Redo (replay) restores bytes that were there and is not reparsed. */
+static bool book_transactions_parse(void)
+{
+    static const char book[] = "\\paginate(opening){Opening words.}\n"
+                               "\\include(\"ch/one.litryn\")\n";
+    static const char chapter[] = "\\paginate(river){The weir.}\n";
+    const size_t opening = (size_t)(strstr(book, "words") - book);
+    const size_t weir = (size_t)(strstr(chapter, "weir") - chapter);
+    const litryn_source_edit source_good = {opening, 0, "first ", 6};
+    const litryn_source_edit source_broken = {opening, 0, "\\emph{first ", 12};
+    const litryn_source_edit chapter_good = {weir, 0, "old ", 4};
+    static const char heading[] = "\\emph{\\heading{H}}";
+    const litryn_source_edit chapter_broken = {weir, 0, heading, sizeof(heading) - 1};
+    litryn_live_policy policy = session_policy();
+    litryn_live_session *s = NULL;
+    CHECK(litryn_live_create(litryn_allocator_system(), 1, &policy, book, sizeof(book) - 1, &s) ==
+          LITRYN_OK);
+    CHECK(litryn_live_library_supply(s, "ch/one.litryn", chapter, sizeof(chapter) - 1) ==
+          LITRYN_OK);
+    litryn_live_snapshot snapshot;
+    CHECK(ready_complete(s, 1, &snapshot));
+    char held[256];
+    unsigned char digest[32];
+    CHECK(bank_file(s, "ch/one.litryn", held, sizeof(held), digest));
+
+    const struct
+    {
+        const litryn_source_edit *source, *file;
+    } refused[] = {{&source_broken, &chapter_good}, {&source_good, &chapter_broken}};
+
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const litryn_live_file_edit file = {"ch/one.litryn", digest, refused[k].file, 1};
+        litryn_live_update update = {.revision = 77};
+        CHECK(litryn_live_apply_book(s, 1, 1, refused[k].source, 1, &file, 1, false, &update) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(update.revision == 77 && !update.committed && litryn_live_get(s).revision == 1);
+        CHECK(source_is(s, book));
+        char now[256];
+        unsigned char same[32];
+        CHECK(bank_file(s, "ch/one.litryn", now, sizeof(now), same));
+        CHECK(!strcmp(now, chapter) && !memcmp(same, digest, 32));
+    }
+    /* Replayed, the same broken chapter edit is not reparsed. */
+    {
+        const litryn_live_file_edit file = {"ch/one.litryn", digest, &chapter_broken, 1};
+        litryn_live_update update;
+        CHECK(litryn_live_apply_book(s, 1, 1, &source_good, 1, &file, 1, true, &update) ==
+                  LITRYN_OK &&
+              update.committed && litryn_live_get(s).revision == 2);
+        litryn_live_destroy(s);
+        CHECK(litryn_live_create(litryn_allocator_system(), 1, &policy, book, sizeof(book) - 1,
+                                 &s) == LITRYN_OK);
+        CHECK(litryn_live_library_supply(s, "ch/one.litryn", chapter, sizeof(chapter) - 1) ==
+              LITRYN_OK);
+        CHECK(ready_complete(s, 1, &snapshot));
+    }
+    const litryn_live_file_edit file = {"ch/one.litryn", digest, &chapter_good, 1};
+    litryn_live_update update;
+    CHECK(litryn_live_apply_book(s, 1, 1, &source_good, 1, &file, 1, false, &update) == LITRYN_OK &&
+          update.committed && litryn_live_get(s).revision == 2);
+    CHECK(source_is(s, "\\paginate(opening){Opening first words.}\n"
+                       "\\include(\"ch/one.litryn\")\n"));
+    CHECK(bank_file(s, "ch/one.litryn", held, sizeof(held), digest));
+    CHECK(!strcmp(held, "\\paginate(river){The old weir.}\n"));
+    litryn_live_destroy(s);
+    puts("PASS a book transaction whose Source or other file would not parse is refused before "
+         "anything commits; without them it commits both");
+    return true;
+}
+
 static bool history(void)
 {
     test_allocator_state memory = {0};
@@ -131,7 +359,7 @@ static bool history(void)
           LITRYN_OK);
     litryn_live_snapshot first;
     litryn_live_snapshot next;
-    /* Untrusted (LANGUAGE_12 §9a), the page composes with each call a needs-trust stand-in and
+    /* Untrusted (LANGUAGE §9), the page composes with each call a needs-trust stand-in and
      * nothing is output from it. */
     CHECK(ready_complete(s, 1, &first));
     CHECK(litryn_live_adopt(s, 73, 1, 1, first.publication) == LITRYN_OK);
@@ -159,19 +387,16 @@ static bool history(void)
     CHECK(ready(s, 1, &first) && text_is(&first, "first A / first B"));
     CHECK(litryn_live_adopt(s, 73, 1, 1, first.publication) == LITRYN_OK);
     litryn_live_update update = {.revision = 123};
-    CHECK(litryn_live_import(s, 74, 1, "Other", 5, &update) == LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(replace_source(s, 74, 1, "Other", 5, &update) == LITRYN_ERROR_INVALID_ARGUMENT &&
           update.revision == 123);
-    CHECK(litryn_live_import(s, 73, 2, "Other", 5, &update) == LITRYN_ERROR_REVISION_MISMATCH &&
+    CHECK(replace_source(s, 73, 2, "Other", 5, &update) == LITRYN_ERROR_REVISION_MISMATCH &&
           update.revision == 123);
-    CHECK(litryn_live_import(s, 73, 1, input, strlen(input), &update) == LITRYN_OK &&
-          !update.committed);
     CHECK(litryn_live_get(s).attempts == 1 && litryn_live_get(s).revision == 1);
     CHECK(ready(s, 2, &next) && text_is(&next, "first A / first B"));
     CHECK(next.publication > first.publication);
-    CHECK(litryn_live_import(s, 73, 1, invalid, strlen(invalid), &update) == LITRYN_OK &&
+    CHECK(replace_source(s, 73, 1, invalid, strlen(invalid), &update) == LITRYN_OK &&
           update.committed && update.derived_status == LITRYN_OK);
     CHECK(litryn_live_get(s).authored_spliced + litryn_live_get(s).authored_full_lowerings == 1);
-    CHECK(litryn_live_compact(s, 73, 2) == LITRYN_OK && litryn_live_get(s).revision == 2);
     CHECK(litryn_live_adopt(s, 73, 1, 2, next.publication) == LITRYN_ERROR_REVISION_MISMATCH);
     litryn_live_discard(s);
     litryn_live_report report;
@@ -189,8 +414,7 @@ static bool history(void)
           report.document.outcome == LITRYN_DOCUMENT_SETUP);
     CHECK(text_is(&first, "first A / first B") && first.source_length == strlen(input) &&
           memcmp(first.source, input, strlen(input)) == 0);
-    CHECK(litryn_live_import(s, 73, 2, repaired_text, strlen(repaired_text), &update) ==
-              LITRYN_OK &&
+    CHECK(replace_source(s, 73, 2, repaired_text, strlen(repaired_text), &update) == LITRYN_OK &&
           update.committed);
     CHECK(ready(s, 4, &next) && text_is(&next, "Repaired."));
     CHECK(litryn_live_adopt(s, 73, 3, 4, next.publication) == LITRYN_OK);
@@ -229,7 +453,7 @@ static bool failures(void)
             memory.fail_on_attempt = before + fail;
         }
         litryn_live_update update = {.revision = 123};
-        litryn_result r = litryn_live_import(s, 9, 1, new_text, strlen(new_text), &update);
+        litryn_result r = replace_source(s, 9, 1, new_text, strlen(new_text), &update);
         if (!fail)
         {
             sites = memory.attempts - before;
@@ -245,8 +469,8 @@ static bool failures(void)
         }
         CHECK(text_is(&old, "Old."));
         memory.fail_on_attempt = 0;
-        CHECK(litryn_live_import(s, 9, litryn_live_get(s).revision, new_text, strlen(new_text),
-                                 &update) == LITRYN_OK);
+        CHECK(replace_source(s, 9, litryn_live_get(s).revision, new_text, strlen(new_text),
+                             &update) == LITRYN_OK);
         CHECK(ready(s, 2, &candidate) && text_is(&candidate, "New text."));
         CHECK(text_is(&old, "Old."));
         litryn_live_destroy(s);
@@ -380,7 +604,7 @@ static bool semantic_retry(void)
         CHECK(ready(s, 1, &old) && text_is(&old, ""));
         CHECK(litryn_live_adopt(s, 17, 1, 1, old.publication) == LITRYN_OK);
         litryn_live_update update;
-        CHECK(litryn_live_import(s, 17, 1, invalid, strlen(invalid), &update) == LITRYN_OK &&
+        CHECK(replace_source(s, 17, 1, invalid, strlen(invalid), &update) == LITRYN_OK &&
               update.committed);
         CHECK(litryn_live_trust(s) == LITRYN_OK); /* Its setup runs, and refuses. */
         const size_t before = memory.attempts;
@@ -530,14 +754,10 @@ static bool bounds_and_work(void)
         CHECK(litryn_live_prepare_story(s, 1, 1, 1, "s", &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
         CHECK(report.document.work.callbacks == 1 && report.document.work.replays == 1);
-        litryn_live_update update;
-        CHECK(litryn_live_import(s, 1, 1, bytes, strlen(bytes), &update) == LITRYN_OK &&
-              !update.committed && update.compared_bytes == strlen(bytes));
-        printf("live work source=%zu sync=%zu callbacks=%zu replays=%zu projection-visits=%zu "
+        printf("live work source=%zu callbacks=%zu replays=%zu projection-visits=%zu "
                "projection-bytes=%zu peak=%zu\n",
-               strlen(bytes), update.compared_bytes, report.document.work.callbacks,
-               report.document.work.replays, report.projection.visits, report.projection.bytes,
-               litryn_live_get(s).peak_bytes);
+               strlen(bytes), report.document.work.callbacks, report.document.work.replays,
+               report.projection.visits, report.projection.bytes, litryn_live_get(s).peak_bytes);
         litryn_live_destroy(s);
     }
     puts("PASS live independent storage boundary and synchronization/work axes");
@@ -547,7 +767,7 @@ static bool bounds_and_work(void)
 static bool story_staging(void)
 {
     const char source[] =
-        "\\style(basic,objective:fit-first,align:justify)\n"
+        "\\style(basic,align:justify)\n"
         "\\document(style:basic)\n"
         "\\page(p,width:8in,height:10in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
@@ -619,8 +839,8 @@ static bool story_staging(void)
     CHECK(litryn_live_preflight(session, 1940, 2, staged.publication, &proof_state) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
           proof_state.blocked == 913);
-    CHECK(litryn_live_proof(session, 1940, 2, staged.publication, true, SIZE_MAX, 16000000,
-                            &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_live_proof_output(session, 1940, 2, staged.publication, true, SIZE_MAX, 16000000,
+                                   NULL, false, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !refused.data);
     CHECK(ready_complete(session, 5, &first));
     CHECK(litryn_live_facts(session, 1940, 2, first.publication, 16 * 1024 * 1024, &refused) ==
@@ -643,16 +863,16 @@ static bool story_staging(void)
     CHECK(litryn_live_preflight(session, 1940, 2, staged.publication, &proof_state) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     litryn_native_preflight_release(&proof_state);
-    CHECK(litryn_live_proof(session, 1941, 2, first.publication, true, SIZE_MAX, 16000000,
-                            &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_live_proof_output(session, 1941, 2, first.publication, true, SIZE_MAX, 16000000,
+                                   NULL, false, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !refused.data);
-    CHECK(litryn_live_proof(session, 1940, 2, first.publication, true, SIZE_MAX, 16000000,
-                            &facts) == LITRYN_OK &&
+    CHECK(litryn_live_proof_output(session, 1940, 2, first.publication, true, SIZE_MAX, 16000000,
+                                   NULL, false, &facts) == LITRYN_OK &&
           facts.length > 80);
     litryn_vector_destroy(&facts);
     CHECK(litryn_live_adopt(session, 1940, 2, 6, staged.publication) == LITRYN_OK);
-    CHECK(litryn_live_proof(session, 1940, 2, first.publication, true, SIZE_MAX, 16000000,
-                            &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_live_proof_output(session, 1940, 2, first.publication, true, SIZE_MAX, 16000000,
+                                   NULL, false, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !refused.data);
     CHECK(litryn_live_facts(session, 1940, 2, first.publication, 16 * 1024 * 1024, &refused) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -663,7 +883,7 @@ static bool story_staging(void)
 }
 
 /* Source length stays the caller's allowance; edit-target planning sets no ceiling of its own
- * (ROADMAP D11), so an 8 MB source prepares as a 1 MB one does. */
+ * (DEVELOPMENT "No artificial limits"), so an 8 MB source prepares as a 1 MB one does. */
 static bool editable_source_bound(void)
 {
     const char *suffixes[] = {
@@ -715,7 +935,7 @@ static bool editable_source_bound(void)
 }
 
 static const char image_document[] =
-    "\\style(basic,objective:fit-first,align:start)\n"
+    "\\style(basic,align:start)\n"
     "\\document(style:basic)\n"
     "\\page(p,width:8in,height:10in,bleed:0in){\n"
     "  \\frame(f,x:1in,y:1in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
@@ -725,7 +945,7 @@ static const char image_document[] =
 
 static litryn_publishing_image live_image_request(void)
 {
-    /* A new image is asked for with no key: an image has no id (LANGUAGE_12 §3). */
+    /* A new image is asked for with no key: an image has no id (LANGUAGE §3). */
     litryn_publishing_image image = {.page_id = "p",
                                      .specified = LITRYN_PUBLISHING_IMAGE_WIDTH_SET};
     memcpy(image.digest, test_png_digest, sizeof(image.digest));
@@ -748,9 +968,15 @@ static bool current_image(litryn_live_session *s, litryn_publishing_image *out)
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.image_count == 1);
     *out = view.images[0];
-    /* Edited by its node, `#N` of this revision. */
-    snprintf(out->id, sizeof(out->id), "#%zu", view.images[0].node);
-    litryn_publishing_destroy(graph.result);
+    /* Edited by its node, `#N` of this revision, on its page: held here, past the graph, until
+     * the next request this makes. */
+    static char id[24], page[256];
+    CHECK(strlen(view.images[0].page_id) < sizeof(page));
+    snprintf(id, sizeof(id), "#%zu", view.images[0].node);
+    snprintf(page, sizeof(page), "%s", view.images[0].page_id);
+    out->id = id;
+    out->page_id = page;
+    litryn_publishing_report_destroy(&graph);
     return true;
 }
 
@@ -852,10 +1078,10 @@ static bool image_acquisition(void)
                             "\\image(\"images/27f45f710ae1d156.png\",x:1in,y:1in,width:2in)\n"
                             "}\n"
                             "\n";
-    CHECK(litryn_live_import(s, 773, 1, declared, sizeof(declared) - 1, &update) == LITRYN_OK &&
+    CHECK(replace_source(s, 773, 1, declared, sizeof(declared) - 1, &update) == LITRYN_OK &&
           update.committed && update.revision == 2);
     const char undeclared[] = "\\page(p,width:8in,height:10in,bleed:0in){\n}\n";
-    CHECK(litryn_live_import(s, 773, 2, undeclared, sizeof(undeclared) - 1, &update) == LITRYN_OK &&
+    CHECK(replace_source(s, 773, 2, undeclared, sizeof(undeclared) - 1, &update) == LITRYN_OK &&
           update.committed && update.revision == 3);
 #else
     CHECK(litryn_live_image_apply(s, 773, 1, LITRYN_PUBLISHING_IMAGE_CREATE, &request,
@@ -868,12 +1094,10 @@ static bool image_acquisition(void)
     CHECK(candidate.source_length == litryn_source_length(litryn_live_source(s)) &&
           candidate.html_length > 0);
     CHECK(litryn_live_adopt(s, 773, 2, 1, candidate.publication) == LITRYN_OK);
-    bool image_painted = false;
-    const char marker[] = "data:image/png;base64,iVBORw0KGgo";
-    for (size_t i = 0; i + sizeof(marker) - 1 <= candidate.html_length; ++i)
-    {
-        image_painted |= !memcmp(candidate.html + i, marker, sizeof(marker) - 1);
-    }
+    litryn_vector whole;
+    CHECK(snapshot_whole(&candidate, &whole));
+    const bool image_painted = whole_count(&whole, "data:image/png;base64,iVBORw0KGgo") > 0;
+    litryn_vector_destroy(&whole);
     CHECK(image_painted);
     const size_t retained = litryn_live_get(s).live_bytes;
     CHECK(litryn_live_image_apply(s, 773, 2, LITRYN_PUBLISHING_IMAGE_UPDATE, &request,
@@ -887,27 +1111,28 @@ static bool image_acquisition(void)
     CHECK(length < sizeof(with_image) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, with_image) == LITRYN_OK);
     const char without_image[] = "\\page(p,width:8in,height:10in){\n}\n";
-    CHECK(litryn_live_import(s, 773, 2, without_image, sizeof(without_image) - 1, &update) ==
+    CHECK(replace_source(s, 773, 2, without_image, sizeof(without_image) - 1, &update) ==
               LITRYN_OK &&
           update.committed && update.revision == 3);
-    CHECK(litryn_live_import(s, 773, 3, with_image, length, &update) == LITRYN_OK &&
-          update.committed && update.revision == 4);
+    CHECK(replace_source(s, 773, 3, with_image, length, &update) == LITRYN_OK && update.committed &&
+          update.revision == 4);
     CHECK(ready_complete(s, 2, &candidate) && candidate.revision == 4);
     litryn_live_discard(s);
-    /* A clean session has exact source but lacks this resource. Its failed
-     * derivation preserves source, and explicit acquisition repairs at the same
+    /* A clean session has exact source but lacks this resource. The image stands in, left out
+     * and listed as missing, with the source kept, and explicit acquisition repairs at the same
      * revision without fabricating a source/history edit. */
     litryn_live_session *fresh = NULL;
     CHECK(litryn_live_create(test_allocator_make(&memory), 774, &policy, with_image, length,
                              &fresh) == LITRYN_OK);
     litryn_live_report report;
     const litryn_result missing = litryn_live_prepare(fresh, 774, 1, 1, &report);
-    fprintf(stderr, "missing resource prepare result=%d status=%d phase=%d revision=%llu\n",
-            missing, report.status, report.phase, (unsigned long long)report.revision);
-    CHECK(missing == LITRYN_OK && report.status == LITRYN_ERROR_INVALID_ARGUMENT &&
-          report.phase != LITRYN_LIVE_READY);
+    const litryn_publishing_dependency *listed = NULL;
+    CHECK(missing == LITRYN_OK && report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY &&
+          litryn_live_composed_missing(fresh, 1, &listed) == 1 &&
+          listed[0].kind == LITRYN_PUBLISHING_DEPENDENCY_MISSING);
+    litryn_live_discard(fresh);
     /* The source says where the bytes are; supplying that file is the repair. */
-    char located[LITRYN_PUBLISHING_PATH_BYTES];
+    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PNG, located,
                                     sizeof(located));
     CHECK(litryn_live_library_supply(fresh, located, test_png_bytes, sizeof(test_png_bytes)) ==
@@ -944,7 +1169,7 @@ static bool image_natural_acquisition(void)
     CHECK(length < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, text) == LITRYN_OK);
     text[length] = 0;
-    CHECK(strstr(text, ".png\",x:1in,y:1in)") != NULL);
+    CHECK(strstr(text, ".png\",x:72pt,y:72pt)") != NULL);
     CHECK(current_image(s, &request) && request.specified == 0);
     litryn_live_destroy(s);
     puts("PASS an image placed at its natural size writes no length and paints");
@@ -1000,11 +1225,11 @@ static bool image_jpeg_acquisition(void)
     CHECK(length < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, text) == LITRYN_OK);
     text[length] = 0;
-    char located[LITRYN_PUBLISHING_PATH_BYTES];
+    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_JPEG, located,
                                     sizeof(located));
     CHECK(strstr(located, ".jpg") && strstr(text, located) &&
-          strstr(text, ".jpg\",x:1in,y:1in") != NULL);
+          strstr(text, ".jpg\",x:72pt,y:72pt") != NULL);
     litryn_library_asset asset;
     CHECK(litryn_library_bank_asset(litryn_live_libraries(s), located, &asset) &&
           asset.length == sizeof(file) && !memcmp(asset.bytes, file, sizeof(file)));
@@ -1083,11 +1308,11 @@ static bool image_pdf_acquisition(void)
     CHECK(length < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, text) == LITRYN_OK);
     text[length] = 0;
-    char located[LITRYN_PUBLISHING_PATH_BYTES];
+    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_PDF, located,
                                     sizeof(located));
     CHECK(strstr(located, ".pdf") && strstr(text, located) &&
-          strstr(text, ".pdf\",x:1in,y:1in") != NULL);
+          strstr(text, ".pdf\",x:72pt,y:72pt") != NULL);
     litryn_library_asset asset;
     CHECK(litryn_library_bank_asset(litryn_live_libraries(s), located, &asset) &&
           asset.length == sizes[0] && !memcmp(asset.bytes, pdf, sizes[0]));
@@ -1121,7 +1346,7 @@ static bool image_pdf_acquisition(void)
         sizes[0] = (size_t)n;
     }
     static const char placed[] =
-        "\\style(basic,objective:fit-first,align:start)\n"
+        "\\style(basic,align:start)\n"
         "\\document(style:basic)\n"
         "\\page(p,width:8in,height:10in,bleed:0in){\n"
         "  \\image(\"art/two.pdf\",x:1in,y:1in,pdf-page:2)\n"
@@ -1141,7 +1366,7 @@ static bool image_pdf_acquisition(void)
     CHECK(moved < sizeof(text) &&
           litryn_source_copy(litryn_live_source(s), before + 1, 0, moved, text) == LITRYN_OK);
     text[moved] = 0;
-    CHECK(strstr(text, "\\image(\"art/two.pdf\",x:2in,y:1in,pdf-page:2)") != NULL);
+    CHECK(strstr(text, "\\image(\"art/two.pdf\",x:144pt,y:1in,pdf-page:2)") != NULL);
     litryn_live_destroy(s);
     puts("PASS a PDF is acquired at a .pdf path and places its first page; a damaged one, or one "
          "whose first page has annotations, is refused; one showing page 2 moves at its size");
@@ -1186,11 +1411,11 @@ static bool image_svg_acquisition(void)
     CHECK(length < sizeof(source) &&
           litryn_source_copy(litryn_live_source(s), 2, 0, length, source) == LITRYN_OK);
     source[length] = 0;
-    char located[LITRYN_PUBLISHING_PATH_BYTES];
+    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
     litryn_publishing_resource_path(request.digest, LITRYN_PUBLISHING_SVG, located,
                                     sizeof(located));
     CHECK(strstr(located, ".svg") && strstr(source, located) &&
-          strstr(source, ".svg\",x:1in,y:1in") != NULL);
+          strstr(source, ".svg\",x:72pt,y:72pt") != NULL);
     litryn_library_asset asset;
     CHECK(litryn_library_bank_asset(litryn_live_libraries(s), located, &asset) &&
           asset.length == sizeof(svg) - 1 && !memcmp(asset.bytes, svg, sizeof(svg) - 1));
@@ -1206,7 +1431,7 @@ static bool image_svg_acquisition(void)
     CHECK(resized < sizeof(source) &&
           litryn_source_copy(litryn_live_source(s), before + 1, 0, resized, source) == LITRYN_OK);
     source[resized] = 0;
-    CHECK(strstr(source, ".svg\",width:3in,x:1in,y:1in") != NULL);
+    CHECK(strstr(source, ".svg\",width:216pt,x:72pt,y:72pt") != NULL);
     litryn_live_destroy(s);
     puts("PASS an SVG is acquired at a .svg path, paints and is resized; one with text, or that "
          "does not read, is refused");
@@ -1316,20 +1541,58 @@ static bool files_by_path(void)
     return true;
 }
 
+/* A shape Lua makes in text is drawn on the selected-story route as on the complete one: the
+ * story's graph is read again with what its Lua made (litryn_document_semantics_pictures), so
+ * the story prepares, its text holding the object, and refuses nothing the complete route draws;
+ * an edit to the call's Lua prepares again. */
+static bool generated_objects_focused_story(void)
+{
+    static const char marked[] =
+        "\\let(rust: (r: 180, g: 80, b: 40))\n"
+        "\\command(mark, inputs: (w: 3mm)){\n"
+        "  return doc.content{'M', doc.rectangle{width = w, height = 3 * mm, fill = 'rust'}}\n"
+        "}\n"
+        "\\paginate(s){Lead \\mark(w: 4mm) tail.}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_live_session *s = NULL;
+    CHECK(create_trusted(test_allocator_make(&memory), 5, &policy, marked, strlen(marked), &s) ==
+          LITRYN_OK);
+    litryn_live_snapshot story, whole;
+    CHECK(ready(s, 1, &story) && text_is(&story, "Lead M\xEF\xBF\xBC tail."));
+    CHECK(litryn_live_adopt(s, 5, 1, 1, story.publication) == LITRYN_OK);
+    CHECK(ready_complete(s, 2, &whole));
+    CHECK(litryn_live_adopt(s, 5, 1, 2, whole.publication) == LITRYN_OK);
+    const size_t at = (size_t)(strstr(marked, "3 * mm") - marked);
+    litryn_source_edit edit = {at, 1, "5", 1};
+    litryn_live_update update = {0};
+    CHECK(litryn_live_apply(s, 5, 1, &edit, 1, &update) == LITRYN_OK && update.committed);
+    CHECK(litryn_live_trust(s) == LITRYN_OK);
+    CHECK(ready(s, 3, &story) && text_is(&story, "Lead M\xEF\xBF\xBC tail."));
+    litryn_live_destroy(s);
+    CHECK(memory.live_count == 0 && !memory.metadata_error);
+    puts(
+        "PASS a shape Lua makes in text is drawn on the selected-story route, before and after its "
+        "Lua is edited");
+    return true;
+}
+
 int main(void)
 {
     test_allocator_state fonts = {0};
     if (!session_fonts(&fonts))
         return 1;
-    const int result = files_by_path() && image_commit_failure() && image_acquisition() &&
-                               image_acquisition_failures() && image_natural_acquisition() &&
-                               image_jpeg_acquisition() && image_pdf_acquisition() &&
-                               image_svg_acquisition() && editable_source_bound() &&
-                               story_staging() && creation_failures() &&
-                               story_edit_work_is_reported() && history() && failures() &&
-                               unavailable_recovery() && semantic_retry() && bounds_and_work()
-                           ? 0
-                           : 1;
+    const int result =
+        files_by_path() && image_commit_failure() && image_acquisition() &&
+                image_acquisition_failures() && image_natural_acquisition() &&
+                image_jpeg_acquisition() && image_pdf_acquisition() && image_svg_acquisition() &&
+                editable_source_bound() && story_staging() && creation_failures() &&
+                story_edit_work_is_reported() && grant_across_typing() &&
+                planned_commitments_parse() && book_transactions_parse() && history() &&
+                failures() && unavailable_recovery() && semantic_retry() && bounds_and_work() &&
+                generated_objects_focused_story()
+            ? 0
+            : 1;
     litryn_font_opentype_destroy(session_native.fonts);
     return result || fonts.live_count || fonts.metadata_error;
 }

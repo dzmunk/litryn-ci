@@ -50,6 +50,9 @@ if(LITRYN_PROFILE MATCHES "^(native|release|editor|sanitizer)$")
         list(APPEND litryn_profile_enabled LUAJIT HARFBUZZ_ADAPTER
             NATIVE_PUBLICATION EDITOR RASTER_PNG)
     elseif(LITRYN_PROFILE STREQUAL "sanitizer")
+        # The PNG provider too, so that every image reader's fuzz (litryn.image_fuzz) and the
+        # provider's own tests run instrumented.
+        list(APPEND litryn_profile_enabled RASTER_PNG)
         set(litryn_profile_sanitizers ON)
     endif()
 elseif(LITRYN_PROFILE STREQUAL "editing")

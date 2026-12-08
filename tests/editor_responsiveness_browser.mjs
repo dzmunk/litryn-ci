@@ -10,7 +10,16 @@ import { createNativePublishing, nextCommand } from '../apps/publishing/native.m
 import { decodeProject, writeProjectEntries, encodeProject } from '../apps/editor/host/project.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { withEditorBrowser, pause, chooseSplit } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    pause,
+    openSourcePane,
+    closeSourcePane,
+    examplesShown,
+    openEditStyle,
+    setStyleField,
+    closeEditStyle,
+} from './editor_browser_driver.mjs';
 import { documentSource, fixtures, paragraph } from './editor_prose_fixtures.mjs';
 import {
     serializationPrefix,
@@ -28,6 +37,8 @@ import {
     visualPartition,
     validateFrameEndpoints,
 } from './editor_responsiveness_observation.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [
     route,
@@ -92,8 +103,8 @@ const editorial = caseName === 'field-notes',
     simpleLive = caseName === 'single-frame',
     mixedTypography = caseName === 'paragraph-typography',
     frozenFlow = ['uniform-report', 'long-paragraph'].includes(caseName),
-    // One story of N numbered corpus paragraphs, edited at its middle one: 218 is about 25
-    // pages and 436 about 50, the document sizes the browser's per-page costs are measured at.
+    // One story of N numbered corpus paragraphs, edited at its middle one: on A4, 872 is 57 pages
+    // and 1545 is 100, the document sizes the browser's per-page costs are measured at.
     numberedCount = Number(/^numbered-prose-([0-9]{1,4})$/.exec(caseName)?.[1] ?? 0),
     numbered = numberedCount > 0;
 const numberedAt = `Paragraph ${Math.floor(numberedCount / 2)}. `;
@@ -180,7 +191,7 @@ const coldOptions =
               worker: process.env.LITRYN_MEASURE_COLD_WORKER,
               assets: process.env.LITRYN_MEASURE_COLD_ASSETS,
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           }
         : null;
@@ -201,7 +212,7 @@ if (coldProject)
     );
 const log = await fs.open(output, 'wx');
 const write = (value) => log.write(JSON.stringify(value) + '\n');
-const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-responsiveness-'));
+const scratch = temporaryDirectory('litryn-responsiveness-');
 let app,
     stage = 'launch',
     lastObservation;
@@ -286,17 +297,28 @@ try {
                   inspectionAssets: inspection,
                   family: 'Tinos',
                   fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                      path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                      path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
                   ),
               });
     await withEditorBrowser(browser, async (b) => {
         let metricsEnabled = false;
-        const state = () =>
-            route === 'native'
-                ? app.snapshot()
-                : b.evaluate('(async()=>await(await fetch("state")).json())()');
+        // The browser engine answers state after the request ahead of it: opening a 100-page
+        // story in Firefox's Wasm engine outlasts one script evaluation's deadline, so the page
+        // gives up on a wait after ten seconds and asks again.
+        const state = async () => {
+            if (route === 'native') return app.snapshot();
+            for (const end = performance.now() + 600000; ; ) {
+                const s = await b.evaluate(
+                    '(async()=>await Promise.race([fetch("state").then((r)=>r.json()),new Promise((r)=>setTimeout(()=>r(null),10000))]))()',
+                );
+                if (s) return s;
+                if (performance.now() > end) throw Error('Browser engine state unavailable');
+            }
+        };
+        // Observing and the reflow check read the frame's whole packet: on a 100-page story in
+        // Firefox's Wasm route that outlasts one evaluation's usual deadline.
         const observation = async () =>
-            (lastObservation = await b.evaluate(`(${observe.toString()})()`));
+            (lastObservation = await b.evaluate(`(${observe.toString()})()`, 120000));
         const point = async (selector) => {
             await b.wait(() =>
                 b.evaluate(
@@ -304,7 +326,7 @@ try {
                 ),
             );
             return b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),clip=e.closest('.cm-scroller')?.getBoundingClientRect()||{left:0,top:0,right:innerWidth,bottom:innerHeight};const x=Math.max(0,r.left,clip.left)+Math.min(40,(Math.min(innerWidth,r.right,clip.right)-Math.max(0,r.left,clip.left))/2),y=Math.max(0,r.top,clip.top)+Math.min(15,(Math.min(innerHeight,r.bottom,clip.bottom)-Math.max(0,r.top,clip.top))/2);if(!e.contains(document.elementFromPoint(x,y)))throw Error('Covered measurement control '+${JSON.stringify(selector)}+' '+JSON.stringify({rect:r.toJSON(),x,y,hit:document.elementFromPoint(x,y)?.outerHTML.slice(0,300)}));return{x,y};})()`,
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),scroller=e.closest('.cm-scroller'),gutter=scroller?.querySelector('.cm-gutters')?.getBoundingClientRect(),box=scroller?.getBoundingClientRect(),clip=box?{left:Math.max(box.left,gutter?.right??box.left),top:box.top,right:box.right,bottom:box.bottom}:{left:0,top:0,right:innerWidth,bottom:innerHeight};const x=Math.max(0,r.left,clip.left)+Math.min(40,(Math.min(innerWidth,r.right,clip.right)-Math.max(0,r.left,clip.left))/2),y=Math.max(0,r.top,clip.top)+Math.min(15,(Math.min(innerHeight,r.bottom,clip.bottom)-Math.max(0,r.top,clip.top))/2);if(!e.contains(document.elementFromPoint(x,y)))throw Error('Covered measurement control '+${JSON.stringify(selector)}+' '+JSON.stringify({rect:r.toJSON(),x,y,hit:document.elementFromPoint(x,y)?.outerHTML.slice(0,300)}));return{x,y};})()`,
             );
         };
         const click = async (selector) => {
@@ -314,12 +336,14 @@ try {
         };
         // Exact frame/image records use the explicit Advanced publication route.
         const openProperties = async () => {
-            if (!(await b.evaluate('document.querySelector("#publishing-panel").hidden')))
-                await click('#publishing-toggle');
-            await click('#publishing-toggle');
+            if (!(await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`)))
+                await click(hook('properties.toggle'));
+            await click(hook('properties.toggle'));
             // Reveal would open this disclosure first and the click would close it again.
-            if (!(await b.evaluate('document.querySelector("#publication-advanced").open'))) {
-                const p = await point('#publication-advanced>summary');
+            if (
+                !(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`))
+            ) {
+                const p = await point(`${hook('properties.advanced')}>summary`);
                 await b.click(p.x, p.y);
             }
         };
@@ -354,7 +378,7 @@ try {
         const navigationStart = performance.now();
         await b.navigate(app.url + (enabled && route === 'wasm' ? '#serialization-profile=1' : ''));
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         await ready();
         await write({
             kind: 'cold-start',
@@ -377,9 +401,10 @@ try {
         await fs.writeFile(file, row.source);
         const openStart = performance.now();
         if (editorial) {
-            await click('[data-command=examples]');
+            await click(hook('file.examples'));
+            await examplesShown(b);
             const selector = await b.evaluate(
-                `(()=>{const rows=[...document.querySelectorAll('#example-list article')],i=rows.findIndex(r=>r.querySelector('button')?.textContent==='Field Notes — four pages');if(i<0)throw Error('Missing exact gallery fixture');return '#example-list article:nth-child('+(i+1)+') button';})()`,
+                `(()=>{const rows=[...document.querySelectorAll(${jsHook('examples.list', ' article')})],i=rows.findIndex(r=>r.querySelector('button')?.textContent==='Field Notes — four pages');if(i<0)throw Error('Missing exact gallery fixture');return ${jsHook('examples.list', ' article:nth-child(')}+(i+1)+') button';})()`,
             );
             await click(selector);
             await b.wait(async () => {
@@ -388,20 +413,14 @@ try {
             });
             await ready();
         } else {
-            await b.files('#open-file', [file]);
+            await b.files(hook('file.open-input'), [file]);
             await b.wait(async () => {
                 const s = await state();
                 return s.projection === row.source;
             });
             // A document with nothing to execute composes without an authorization grant.
-            if (!(await state()).authorized) await click('[data-command=trust]');
-            // The work-limited control is refused by the one composition on its first render.
-            if (caseName === 'repeated-words-512-auto')
-                await b.wait(async () => {
-                    const s = await state();
-                    return s.trusted && s.preview === 'outdated' && s.usage.exhausted > 0;
-                });
-            else await ready();
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await ready();
         }
         const initial = await state();
         assert.equal(initial.source, Buffer.from(row.source).toString('base64'));
@@ -414,20 +433,21 @@ try {
             liveBytes: initial.liveBytes,
             peakBytes: initial.peakBytes,
             effective: await b.evaluate(
-                '(()=>{const d=JSON.parse(document.querySelector("#diagnostics").textContent);return {fonts:d.fonts,policies:d.policies,protocols:d.protocols,worker:d.worker};})()',
+                `(()=>{const d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return {fonts:d.fonts,policies:d.policies,protocols:d.protocols,worker:d.worker};})()`,
             ),
         });
 
         if (adoption) await b.evaluate(`(${installAdoptionObservation.toString()})()`);
 
-        // Wrap only JSON consumption already performed by production. Retain bounded
-        // scalar associations, never clone a response, source or publication payload.
+        // The page's own record of each answer it read (`litrynExchangeObservations`, scalars only),
+        // a command's carried render among them, kept while armed; other POSTs are timed here, and
+        // the writer and page identity taken from the first command.
         await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.measurement={requests:[],events:[],armed:false};window.fetch=async(...args)=>{const m=window.measurement,route=String(args[0]),body=args[1]?.body&&['command','render'].includes(route)?JSON.parse(args[1].body):null,start=performance.now();if(body?.writer&&body?.page)m.owner={writer:body.writer,page:body.page};const r=await original(...args);if(!body&&m.armed&&m.secondary&&args[1]?.method==='POST'){if(m.secondary.length<256)m.secondary.push({route,start,end:performance.now(),status:r.status});else m.secondaryDropped=(m.secondaryDropped||0)+1;}if(!body||!m.armed)return r;const json=r.json.bind(r);r.json=async()=>{const s=await json();if(m.armed){if(m.requests.length>=(m.maximum||128))throw Error('Measurement request bound');m.requests.push({route,start,end:performance.now(),kind:body.kind,sequence:body.sequence,requestRevision:body.revision,document:s.document,revision:s.revision,highWater:s.highWater,cursor:s.cursor,steps:s.steps,artifact:s.artifact&&{publication:s.artifact.publication,generation:s.artifact.generation},sourceMatches:s.projection===m.expected,commandCpuUs:s.commandCpuUs,usage:s.usage});}return s;};return r;};const record=e=>{const m=window.measurement;if(m.armed){if(m.events.length>=(m.maximum||128)*2){m.droppedEvents=(m.droppedEvents||0)+1;return;}const row={type:e.type,trusted:e.isTrusted,at:performance.now(),inputType:e.inputType,data:e.data,key:e.key,target:e.target?.getAttribute?.('aria-label')||e.target?.id,notice:document.querySelector('#notice')?.textContent};m.events.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}};for(const d of [document,document.querySelector('#native-frame').contentDocument])for(const event of ['beforeinput','input','keydown','paste','focusin','focusout','pointerdown','pointermove','pointerup'])d.addEventListener(event,record,true);})()`,
+            `(()=>{const original=window.fetch.bind(window);let requests=[],armed=false;window.measurement={events:[],get requests(){return requests;},set requests(v){requests=v;if(armed)window.litrynExchangeObservations=v;},get armed(){return armed;},set armed(v){armed=v;window.litrynExchangeObservations=v?requests:undefined;}};window.fetch=async(...args)=>{const m=window.measurement,route=String(args[0]),body=args[1]?.body&&['command','render'].includes(route)?JSON.parse(args[1].body):null,start=performance.now();if(body?.writer&&body?.page)m.owner={writer:body.writer,page:body.page};const r=await original(...args);if(!body&&m.armed&&m.secondary&&args[1]?.method==='POST'){if(m.secondary.length<256)m.secondary.push({route,start,end:performance.now(),status:r.status});else m.secondaryDropped=(m.secondaryDropped||0)+1;}return r;};const record=e=>{const m=window.measurement;if(m.armed){if(m.events.length>=(m.maximum||128)*2){m.droppedEvents=(m.droppedEvents||0)+1;return;}const row={type:e.type,trusted:e.isTrusted,at:performance.now(),inputType:e.inputType,data:e.data,key:e.key,target:e.target?.getAttribute?.('aria-label')||e.target?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent};m.events.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}};for(const d of [document,document.querySelector(${jsHook('preview.frame')}).contentDocument])for(const event of ['beforeinput','input','keydown','paste','focusin','focusout','pointerdown','pointermove','pointerup'])d.addEventListener(event,record,true);})()`,
         );
 
         const position = async (paragraph, native) => {
-            await click('[data-mode=source]');
+            await openSourcePane(b);
             await click('.cm-content');
             if (live) {
                 assert(positions.has(paragraph));
@@ -447,12 +467,21 @@ try {
                 );
             } else {
                 await b.key('Home', ['Control']);
-                // Existing source-reveal route: semantic expected offset is only an oracle.
-                for (let i = 0; i < 2 + paragraph * 2; i++) await b.key('ArrowDown');
+                // Existing source-reveal route: semantic expected offset is only an oracle. Down to
+                // the paragraph's own line, counted in the fixture's source (its head included).
+                const line = row.source.slice(0, offsetFor(paragraph)).split('\n').length - 1;
+                for (let i = 0; i < line; i++) await b.key('ArrowDown');
                 await b.key('Home');
+                assert.deepEqual(
+                    await b.evaluate(
+                        `(()=>{const s=document.querySelector('.cm-content').cmTile.root.view.state.selection.main;return[s.from,s.to];})()`,
+                    ),
+                    [offsetFor(paragraph), offsetFor(paragraph)],
+                    'arrow keys reach the exact source position',
+                );
             }
             if (native) {
-                await click('[data-command=reveal-document]');
+                await click(hook('selection.reveal-document'));
                 await b.wait(async () => {
                     const s = await state();
                     return endpoints(await observation(), {
@@ -465,7 +494,7 @@ try {
         const undoTo = async (before, maximum = 16) => {
             let s = await state();
             for (let i = 0; s.cursor > before.cursor && i < maximum; i++) {
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).cursor === s.cursor - 1);
                 await ready();
                 s = await state();
@@ -477,6 +506,10 @@ try {
             const before = await state();
             // Source measurements explicitly reveal before this point; visual edits
             // must already have a current caret. Never replace it with guessed geometry.
+            // The caret steps away and back first, so Q is an Undo step of its own rather than
+            // continuing the word the measured edit typed (EDITOR_APP "Typing and Undo").
+            await b.key('ArrowLeft');
+            await b.key('ArrowRight');
             await b.type('Q');
             await b.wait(async () => (await state()).revision !== before.revision);
             await ready();
@@ -488,7 +521,8 @@ try {
         };
         const reflow = async () => {
             const rows = await b.evaluate(
-                `(async()=>{const w=document.querySelector('#native-frame').contentWindow,snapshot=await ${snapshotExpression('w')};return (${nativeReflow.toString()})(snapshot,w.litrynFlatPacket(snapshot.native));})()`,
+                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,snapshot=await ${snapshotExpression('w')};return (${nativeReflow.toString()})(snapshot,w.litrynFlatPacket(snapshot.native));})()`,
+                120000,
             );
             return rows.map((s) => ({
                 ...s,
@@ -588,8 +622,30 @@ try {
                 );
             };
             const metricsBefore = browserMetrics ? await metrics() : null;
+            // Opt-in Chrome CPU profile and trace of one visual keystroke through its usable
+            // caret, begun before its start: LITRYN_MEASURE_CPU_PROFILE and LITRYN_MEASURE_TRACE
+            // name output directories. The trace marks the start (`litryn-journey-start`).
+            const observed = operation === 'visual' && !b.firefox && !liveBurst;
+            profiling = !!process.env.LITRYN_MEASURE_CPU_PROFILE && observed;
+            const tracing = !!process.env.LITRYN_MEASURE_TRACE && observed;
+            if (profiling) {
+                await b.call('Profiler.enable');
+                await b.call('Profiler.setSamplingInterval', { interval: 100 });
+                await b.call('Profiler.start');
+            }
+            const trace = [];
+            let traced = null;
+            if (tracing) {
+                b.on('Tracing.dataCollected', (p) => trace.push(...p.value));
+                traced = new Promise((resolve) => b.on('Tracing.tracingComplete', resolve));
+                await b.call('Tracing.start', {
+                    categories:
+                        'devtools.timeline,disabled-by-default-devtools.timeline,blink.user_timing,v8.execute,toplevel',
+                    transferMode: 'ReportEvents',
+                });
+            }
             const start = await b.evaluate(
-                `(()=>{const m=window.measurement;m.requests=[];m.events=[];m.droppedEvents=0;if(${frameEndpoints}){m.secondary=[];m.secondaryDropped=0;window.litrynInstallationObservations=[];}m.maximum=${liveBurst ? 256 : 128};m.expected=${JSON.stringify(expectedSource)};m.armed=${detail !== 'low'};m.frames=[];if(${live}){let previous=performance.now();const tick=at=>{if(!m.armed)return;if(m.frames.length>=2048)throw Error('Frame observation bound');m.frames.push({at,gap:at-previous});previous=at;requestAnimationFrame(tick);};requestAnimationFrame(tick);}return performance.now();})()`,
+                `(()=>{${tracing ? "performance.mark('litryn-journey-start');" : ''}const m=window.measurement;m.requests=[];m.events=[];m.droppedEvents=0;if(${frameEndpoints}){m.secondary=[];m.secondaryDropped=0;window.litrynInstallationObservations=[];}m.maximum=${liveBurst ? 256 : 128};m.armed=${detail !== 'low'};m.frames=[];if(${live}){let previous=performance.now();const tick=at=>{if(!m.armed)return;if(m.frames.length>=2048)throw Error('Frame observation bound');m.frames.push({at,gap:at-previous});previous=at;requestAnimationFrame(tick);};requestAnimationFrame(tick);}return performance.now();})()`,
             );
             if (frameEndpoints && !sourceMode && !liveBurst)
                 await b.evaluate(
@@ -617,17 +673,6 @@ try {
                 }
                 await pause(Math.max(0, origin + 10000 - performance.now()));
             } else {
-                // Opt-in Chrome CPU profile of one visual keystroke through its usable
-                // caret: LITRYN_MEASURE_CPU_PROFILE names an output directory.
-                profiling =
-                    !!process.env.LITRYN_MEASURE_CPU_PROFILE &&
-                    operation === 'visual' &&
-                    !b.firefox;
-                if (profiling) {
-                    await b.call('Profiler.enable');
-                    await b.call('Profiler.setSamplingInterval', { interval: 100 });
-                    await b.call('Profiler.start');
-                }
                 for (const character of split ? ['Enter'] : text) {
                     const sent = performance.now();
                     if (split) await b.key(character);
@@ -694,7 +739,7 @@ try {
                     observation: lastObservation,
                     details: await b
                         .evaluate(
-                            `(()=>{const f=document.querySelector('#native-frame');return{measurement,notice:document.querySelector('#notice')?.textContent,active:document.activeElement?.outerHTML?.slice(0,512),focused:document.hasFocus(),innerActive:f.contentDocument?.activeElement?.outerHTML?.slice(0,512),preview:f.contentWindow?.litrynPreview?.observe()};})()`,
+                            `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return{measurement,notice:document.querySelector(${jsHook('status.notice')})?.textContent,active:document.activeElement?.outerHTML?.slice(0,512),focused:document.hasFocus(),innerActive:f.contentDocument?.activeElement?.outerHTML?.slice(0,512),preview:f.contentWindow?.litrynPreview?.observe()};})()`,
                         )
                         .catch(() => null),
                 });
@@ -709,7 +754,7 @@ try {
                     await b.evaluate(
                         `(${armUsableFrame.toString()})(${JSON.stringify({ reveal: true, after: revealStart, document: before.document, revision: expected.revision, source: expectedSource })})`,
                     );
-                await click('[data-command=reveal-document]');
+                await click(hook('selection.reveal-document'));
                 // The reveal's usable time is its first usable observation; the sample then
                 // waits for follow-up queries to drain, as its endpoints require.
                 let revealUsable;
@@ -757,8 +802,13 @@ try {
                 const installations = telemetry.installations || [],
                     usable = telemetry.usable;
                 assert(!usable?.overflow, 'Usable frame observation bound');
+                // The acknowledgement: the command whose reply is the settled revision, whose
+                // source is the expected one (checked below).
                 const ack = telemetry.requests.find(
-                    (r) => r.route === 'command' && r.sourceMatches,
+                    (r) =>
+                        r.route === 'command' &&
+                        r.document === settled.document &&
+                        r.revision === settled.revision,
                 );
                 const preview = installations.find(
                     (i) =>
@@ -787,7 +837,12 @@ try {
                     partition:
                         sourceMode || liveBurst
                             ? null
-                            : visualPartition({ start, telemetry }, installations, usable, settled),
+                            : visualPartition(
+                                  { start, telemetry, observation: final },
+                                  installations,
+                                  usable,
+                                  settled,
+                              ),
                 };
                 assert(liveBurst || !sourceMode || (ack && preview), 'Source endpoints observed');
             }
@@ -808,7 +863,7 @@ try {
             assert.equal(after.source, Buffer.from(expectedSource).toString('base64'));
             assert(after.cursor > before.cursor && after.cursor <= before.cursor + text.length);
             const resources = await b.evaluate(
-                'document.querySelector("#native-frame").contentWindow.litrynPreview.storage()',
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.storage()`,
             );
             let serialization;
             if (breakdown) {
@@ -874,6 +929,19 @@ try {
                         );
                 }
             }
+            if (tracing) {
+                await b.call('Tracing.end');
+                await traced;
+                b.on('Tracing.dataCollected');
+                b.on('Tracing.tracingComplete');
+                await fs.writeFile(
+                    path.join(
+                        process.env.LITRYN_MEASURE_TRACE,
+                        `${caseName}-${operation}-${sample}.trace.json`,
+                    ),
+                    JSON.stringify({ traceEvents: trace }),
+                );
+            }
             if (profiling) {
                 const { profile } = await b.call('Profiler.stop');
                 await fs.writeFile(
@@ -938,7 +1006,9 @@ try {
             assert.equal((await state()).source, Buffer.from(row.source).toString('base64'));
         };
         // Ten separately acknowledged visual characters, then ten Undo clicks, each
-        // at least 125 ms after the previous and once Undo is enabled (frozen schedule).
+        // at least 125 ms after the previous and once Undo is enabled (frozen schedule). The caret
+        // steps away and back before each key, so each is a typing run, an Undo step, of its own
+        // (EDITOR_APP "Typing and Undo").
         const rapidUndo = async () => {
             stage = 'rapid-undo';
             await position(8, true);
@@ -946,6 +1016,10 @@ try {
                 offset = offsetFor(8);
             for (let i = 0; i < 10; i++) {
                 const previous = await state();
+                if (i) {
+                    await b.key('ArrowLeft');
+                    await b.key('ArrowRight');
+                }
                 await b.type('u');
                 await b.wait(async () => (await state()).cursor === previous.cursor + 1);
                 await b.wait(async () => {
@@ -964,16 +1038,18 @@ try {
                 row.source.slice(0, offset) + 'u'.repeat(10) + row.source.slice(offset),
             );
             const armedAt = await b.evaluate(
-                `(()=>{const m=window.measurement;m.requests=[];m.events=[];m.droppedEvents=0;m.secondary=[];m.secondaryDropped=0;window.litrynInstallationObservations=[];m.maximum=128;m.expected=${JSON.stringify(row.source)};m.armed=true;return performance.now();})()`,
+                `(()=>{const m=window.measurement;m.requests=[];m.events=[];m.droppedEvents=0;m.secondary=[];m.secondaryDropped=0;window.litrynInstallationObservations=[];m.maximum=128;m.armed=true;return performance.now();})()`,
             );
             const clicks = [];
             let previousSend = -Infinity;
             for (let i = 0; i < 10; i++) {
                 await pause(Math.max(0, previousSend + 125 - performance.now()));
                 await b.wait(() =>
-                    b.evaluate(`!document.querySelector('[data-command=undo]').disabled`),
+                    b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`),
                 );
-                const target = await point('[data-command=undo]');
+                // Undo is an Edit menu item: open the menu, as a person would, then press it.
+                await b.reveal(hook('edit.undo'));
+                const target = await point(hook('edit.undo'));
                 const pageAt = await b.evaluate('performance.now()');
                 previousSend = performance.now();
                 await b.click(target.x, target.y);
@@ -995,14 +1071,14 @@ try {
                 return true;
             });
             const telemetry = await b.evaluate(
-                '(()=>{measurement.armed=false;return {requests:measurement.requests,secondary:measurement.secondary,secondaryDropped:measurement.secondaryDropped,installations:window.litrynInstallationObservations,notice:document.querySelector("#notice")?.textContent};})()',
+                `(()=>{measurement.armed=false;return {requests:measurement.requests,secondary:measurement.secondary,secondaryDropped:measurement.secondaryDropped,installations:window.litrynInstallationObservations,notice:document.querySelector(${jsHook('status.notice')})?.textContent};})()`,
             );
             const after = await state();
             assert.equal(after.source, before.source);
             assert.equal(after.cursor, before.cursor);
             const outcomes = telemetry.installations.map((i) => i.outcome);
             assert(!outcomes.includes('failed'), 'No failed installation during rapid Undo');
-            assert(!/could not load/i.test(telemetry.notice || ''), telemetry.notice);
+            assert(!/could not be shown/.test(telemetry.notice || ''), telemetry.notice);
             await write({
                 kind: 'rapid-undo',
                 status: 'passed',
@@ -1073,7 +1149,7 @@ try {
                 const before = await state(),
                     beforeReflow = await reflow();
                 const start = await b.evaluate(
-                    `(()=>{measurement.requests=[];measurement.events=[];measurement.droppedEvents=0;measurement.maximum=128;measurement.expected=${JSON.stringify(expectedSource)};measurement.armed=true;return performance.now();})()`,
+                    `(()=>{measurement.requests=[];measurement.events=[];measurement.droppedEvents=0;measurement.maximum=128;measurement.armed=true;return performance.now();})()`,
                 );
                 await gesture();
                 let final, acknowledgedAt, publicationAt, drainedAt;
@@ -1129,133 +1205,75 @@ try {
             // Actual numeric frame control, one native transaction; both history
             // directions are timed separately and retain their exact byte witnesses.
             await openProperties();
-            await choose('#publishing-story', 'article');
-            await choose('#publishing-frame', 'article-open');
-            await fill('#publishing-width', '6.5');
+            await choose(hook('story.choice'), 'article');
+            await choose(hook('frame.choice'), 'article-open');
+            await fill(hook('frame.width'), '6.5');
             const narrowed = row.source.replace(
-                'width:6.7in,height:3.6in',
-                'width:6.5in,height:3.6in',
+                'width: 6.7in, height: 3.6in',
+                'width: 6.5in, height: 3.6in',
             );
             assert.notEqual(narrowed, row.source);
-            await action('frame-width', narrowed, 1, () => click('#publishing-frame-apply'));
-            await click('#publishing-close');
-            await action('width-undo', row.source, -1, () => click('[data-command=undo]'));
-            await action('width-redo', narrowed, 1, () => click('[data-command=redo]'));
-            await action('width-restore', row.source, -1, () => click('[data-command=undo]'));
-            // One real named-style form submission is one native transaction. Raw
-            // multi-character typing may legitimately span several journal entries.
-            const oldStyle = '\\style(body,font-size:11pt,',
-                newStyle = '\\style(body,font-size:89in / 576,';
-            await click('#styles-open');
-            await choose('#publishing-declaration', 'body');
-            await choose('#publishing-declaration-field', 'font-size');
-            await fill('#publishing-declaration-length', '11.125');
+            await action('frame-width', narrowed, 1, () => click(hook('frame.apply')));
+            await click(hook('properties.toggle'));
+            await action('width-undo', row.source, -1, () => click(hook('edit.undo')));
+            await action('width-redo', narrowed, 1, () => click(hook('edit.redo')));
+            await action('width-restore', row.source, -1, () => click(hook('edit.undo')));
+            // One committed Edit Style field is one native transaction. Raw multi-character
+            // typing may legitimately span several journal entries.
+            const oldStyle = '\\style(body, font-size: 11pt,',
+                newStyle = '\\style(body, font-size: 11.125pt,';
+            await openEditStyle(b, 'body');
             await action('named-style', row.source.replace(oldStyle, newStyle), 1, () =>
-                click('#publishing-declaration-apply'),
+                setStyleField(b, 'font-size', '11.125pt'),
             );
-            await click('#styles-close');
-            await action('style-undo', row.source, -1, () => click('[data-command=undo]'));
-            await click('[data-mode=document]');
-            await click('#publishing-frame-tool');
+            await closeEditStyle(b);
+            await action('style-undo', row.source, -1, () => click(hook('edit.undo')));
+            await closeSourcePane(b);
+            await click(hook('tool.select'));
             await b.wait(() =>
                 b.evaluate(
-                    '!!document.querySelector("#native-frame").contentDocument.querySelector("[data-publishing-frame=article-open]")',
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("[data-publishing-frame=article-open]")`,
                 ),
             );
             const gesture = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),g=f.contentDocument.querySelector('[data-publishing-frame=article-open]'),e=g.querySelector('rect'),svg=g.ownerSVGElement;e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+.5,y=Number(e.getAttribute('y'))+.5,m=svg.getScreenCTM(),r=f.getBoundingClientRect(),p=(x,y)=>{const v=new f.contentWindow.DOMPoint(x,y).matrixTransform(m);return{x:r.x+v.x,y:r.y+v.y};};return{start:p(x,y),end:p(x+.25,y+.25)};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-frame=article-open]'),e=g.querySelector('rect'),svg=g.ownerSVGElement;e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+.5,y=Number(e.getAttribute('y'))+.5,m=svg.getScreenCTM(),r=f.getBoundingClientRect(),p=(x,y)=>{const v=new f.contentWindow.DOMPoint(x,y).matrixTransform(m);return{x:r.x+v.x,y:r.y+v.y};};return{start:p(x,y),end:p(x+.25,y+.25)};})()`,
             );
             const moved = row.source.replace(
                 'next:article-middle,x:0.65in,y:1.9in',
                 'next:article-middle,x:0.9in,y:2.15in',
             );
             await action('frame-drag', moved, 1, () => b.drag(gesture.start, gesture.end));
-            await action('drag-undo', row.source, -1, () => click('[data-command=undo]'));
-            await click('#publishing-text-tool');
+            await action('drag-undo', row.source, -1, () => click(hook('edit.undo')));
+            await click(hook('tool.text'));
             // Resource replacement is a real File acquisition and explicit image form
             // action, with exact source restoration; selecting the file alone is inert.
             await openProperties();
             // The river image has no id: it is the cover's image, the first listed, keyed `#N`.
             await b.wait(() =>
-                b.evaluate(`document.querySelector('#publishing-image').options.length>0`),
+                b.evaluate(`document.querySelector(${jsHook('image.choice')}).options.length>0`),
             );
             const river = await b.evaluate(
-                `document.querySelector('#publishing-image').options[0].value`,
+                `document.querySelector(${jsHook('image.choice')}).options[0].value`,
             );
             assert.match(river, /^#[0-9]+$/);
-            await choose('#publishing-image', river);
-            await b.files('#publishing-image-file', [
-                path.resolve('examples/resources/gradient.png'),
-            ]);
+            await choose(hook('image.choice'), river);
+            await b.files(hook('image.file'), [path.resolve('examples/resources/gradient.png')]);
             assert.equal((await state()).projection, row.source);
             // The planner names the path it gives the new bytes, and keeps the image's pin, of
             // them. A crop is the image's placement in its group's box, so there is no
             // source-pixel field to retarget. The workload is unchanged: one real File
             // acquisition, one checked image action and one exact Undo.
             const replaced = row.source.replace(
-                '"resources/river.png",sha256:"29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7"',
-                '"images/27f45f710ae1d156.png",sha256:"27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019"',
+                '"resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7"',
+                '"images/27f45f710ae1d156.png", sha256: "27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019"',
             );
             assert.notEqual(replaced, row.source);
-            await action('image-resource', replaced, 1, () => click('#publishing-image-apply'));
-            await click('#publishing-close');
-            await action('image-undo', row.source, -1, () => click('[data-command=undo]'));
+            await action('image-resource', replaced, 1, () => click(hook('image.apply')));
+            await click(hook('properties.toggle'));
+            await action('image-undo', row.source, -1, () => click(hook('edit.undo')));
             await position(0, true);
             await marker();
             await write({ kind: 'layout-controls-complete', sourceExact: true, markerUndo: true });
-        } else if (caseName === 'repeated-words-512-auto') {
-            stage = 'expected-work-limit-refusal';
-            // Retry of the refused composition never commits or changes history.
-            const before = await state();
-            await b.evaluate(
-                `(()=>{window.__retryCompleted=false;const original=window.fetch;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='render'){await response.clone().json();window.__retryCompleted=true;window.fetch=original;}return response;};})()`,
-            );
-            await click('[data-command=render]');
-            await b.wait(() => b.evaluate('window.__retryCompleted===true'));
-            await b.wait(async () => {
-                const s = await state();
-                return s.preview === 'outdated' && s.usage.exhausted > 0;
-            });
-            const after = await state();
-            for (const key of ['source', 'revision', 'cursor', 'steps'])
-                assert.equal(after[key], before[key]);
-            if (enabled) {
-                await b.wait(async () =>
-                    (await serializationRecords()).some(
-                        (r) =>
-                            r.document === after.document &&
-                            r.requestRevision === after.revision &&
-                            r.result !== 0,
-                    ),
-                );
-                const failures = (await serializationRecords()).filter(
-                    (r) =>
-                        r.document === after.document &&
-                        r.requestRevision === after.revision &&
-                        r.result !== 0,
-                );
-                assert(failures.length >= 1);
-                assert.equal(failures[0].entered, 0);
-                assert.equal(failures[0].valid, 0);
-                assert.equal(failures[0].parentUs, 0);
-            }
-            if (adoption)
-                assert.deepEqual(
-                    await b.evaluate('adoptionObservation.read()'),
-                    { frames: [], installations: [], overflow: false },
-                    'Refused derivation never enters installation',
-                );
-            await write({
-                kind: 'expected-refusal',
-                status: 'passed',
-                mode: 'Retry',
-                sourceHistoryExact: true,
-                before: stateFields(before),
-                after: stateFields(after),
-                exhausted: after.usage.exhausted,
-                renderStatus: after.renderStatus,
-                diagnostic: after.diagnostic,
-            });
         } else {
             for (let i = 0; i < samples; i++) {
                 await run('source', i);

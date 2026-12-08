@@ -17,10 +17,9 @@ struct litryn_authored_text_edit_plan
     size_t expected_length;
     size_t allocation_size;
     size_t footprint_start, footprint_length;
-    size_t edit_count, insert_length, predicted_length;
+    size_t edit_count, insert_length;
     litryn_authored_edit_disposition disposition;
     litryn_source_edit *edits;
-    litryn_text_change *changes;
     unsigned char *insert;
     litryn_authored_plan_draft draft;
     unsigned char storage[];
@@ -110,7 +109,7 @@ static bool post_endpoint_valid(litryn_authored_selection_role role,
 
 /* Copies all effective payloads into the final plan before returning; edit inputs
  * may refer to immutable literals or bounded construction-time storage. */
-/* A document comment opens only at a line prefix (GRAMMAR). An edit must not
+/* A document comment opens only at a line prefix (FRONTEND). An edit must not
  * change whether retained text after it, or text it inserts, opens one: joining
  * a line onto a comment line, deleting the text before a mid-line --, or
  * inserting a line ending before it would silently change visible content.
@@ -337,7 +336,6 @@ static litryn_result plan_batch(
     size_t allocation_size;
     size_t predicted;
     size_t edits_offset = 0;
-    size_t changes_offset = 0;
     size_t insert_offset = 0;
     size_t bytes;
     litryn_result status;
@@ -454,11 +452,8 @@ static litryn_result plan_batch(
     }
     if (post_start > predicted || post_length > predicted - post_start ||
         effective_count > SIZE_MAX / sizeof(litryn_source_edit) ||
-        effective_count > SIZE_MAX / sizeof(litryn_text_change) ||
         !align_size(sizeof(*plan), alignof(litryn_source_edit), &edits_offset) ||
         !add_size(edits_offset, effective_count * sizeof(litryn_source_edit), &bytes) ||
-        !align_size(bytes, alignof(litryn_text_change), &changes_offset) ||
-        !add_size(changes_offset, effective_count * sizeof(litryn_text_change), &bytes) ||
         !align_size(bytes, alignof(unsigned char), &insert_offset) ||
         !add_size(insert_offset, insert_total, &allocation_size))
     {
@@ -481,11 +476,9 @@ static litryn_result plan_batch(
     plan->footprint_length = footprint_end - footprint_start;
     plan->edit_count = effective_count;
     plan->insert_length = insert_total;
-    plan->predicted_length = effective_count == 0 ? basis.expected_length : predicted;
     plan->disposition =
         effective_count == 0 ? LITRYN_AUTHORED_EDIT_NOOP : LITRYN_AUTHORED_EDIT_PREPARED;
     plan->edits = effective_count == 0 ? NULL : plan_storage_at(plan, edits_offset);
-    plan->changes = effective_count == 0 ? NULL : plan_storage_at(plan, changes_offset);
     plan->insert = insert_total == 0 ? NULL : (unsigned char *)plan + insert_offset;
     plan->draft.measurement = measurement;
     plan->draft.measurement.emitted_edit_count = effective_count;
@@ -513,11 +506,6 @@ static litryn_result plan_batch(
             .insert = effective[i].insert_length == 0 ? NULL : plan->insert + insert_at,
             .insert_length = effective[i].insert_length,
         };
-        plan->changes[i] = (litryn_text_change){
-            .old_start = effective[i].start,
-            .old_length = effective[i].delete_length,
-            .new_length = effective[i].insert_length,
-        };
         insert_at += effective[i].insert_length;
     }
     plan->draft.post_selection = (litryn_authored_edit_post_selection){
@@ -539,6 +527,373 @@ static litryn_result plan_batch(
     return LITRYN_OK;
 }
 
+/* Whether old line `[line, ...)` opens a comment of prose after its indentation. */
+static litryn_result comment_line(const litryn_authored_plan_basis *basis, size_t line, bool *out)
+{
+    int byte = ' ';
+    *out = false;
+    while (byte == ' ' || byte == '\t')
+    {
+        const litryn_result status = old_byte(basis, line++, &byte);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    int next = -1, after = -1;
+    litryn_result status = byte == '-' ? old_byte(basis, line, &next) : LITRYN_OK;
+    if (status == LITRYN_OK && next == '-')
+    {
+        status = old_byte(basis, line + 1, &after);
+    }
+    /* As prose reads one (litryn_parser_comment_opens): `--` then a space, a tab, a line ending
+     * or the end. */
+    *out = byte == '-' && next == '-' &&
+           (after < 0 || after == ' ' || after == '\t' || after == '\n' || after == '\r');
+    return status;
+}
+
+/* The start of the old line holding `at` (just after a line ending, or 0). */
+static litryn_result line_start(const litryn_authored_plan_basis *basis, size_t at, size_t *out)
+{
+    while (at != 0)
+    {
+        int byte;
+        const litryn_result status = old_byte(basis, at - 1, &byte);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (byte == '\n' || byte == '\r')
+        {
+            break;
+        }
+        --at;
+    }
+    *out = at;
+    return LITRYN_OK;
+}
+
+/* Whether an insert is only the explicit whitespace atoms planners write in place of soft
+ * whitespace. */
+static bool explicit_whitespace(const unsigned char *bytes, size_t length)
+{
+    for (size_t at = 0; at < length;)
+    {
+        if (length - at >= 8 && memcmp(bytes + at, "\\space{}", 8) == 0)
+        {
+            at += 8;
+        }
+        else if (length - at >= 10 && memcmp(bytes + at, "\\newline{}", 10) == 0)
+        {
+            at += 10;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Where the text after the comment lines opening at old `line` starts (after its indentation),
+ * or SIZE_MAX where none follows on the next line (the end, or a blank line). */
+static litryn_result text_after_comments(const litryn_authored_plan_basis *basis, size_t line,
+                                         size_t *out)
+{
+    *out = SIZE_MAX;
+    for (bool comment = true;;)
+    {
+        litryn_result status = comment_line(basis, line, &comment);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!comment)
+        {
+            break;
+        }
+        int byte = 0;
+        while (byte >= 0 && byte != '\n' && byte != '\r')
+        {
+            status = old_byte(basis, line++, &byte);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+        int next = -1;
+        status = byte == '\r' ? old_byte(basis, line, &next) : LITRYN_OK;
+        if (status != LITRYN_OK || byte < 0)
+        {
+            return status;
+        }
+        line += next == '\n';
+    }
+    int byte = ' ';
+    while (byte == ' ' || byte == '\t')
+    {
+        const litryn_result status = old_byte(basis, line, &byte);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        line += byte == ' ' || byte == '\t';
+    }
+    *out = byte >= 0 && byte != '\n' && byte != '\r' ? line : SIZE_MAX;
+    return LITRYN_OK;
+}
+
+/* A comment opens only as a line's first text and ends with its line (FRONTEND "Comments and
+ * Lua"). An edit re-spelling soft whitespace whose line endings stand beside a comment line
+ * keeps those line endings: one deleting the line ending before a comment line keeps it, and
+ * its insert, explicit whitespace standing for the space the comment's line endings read as,
+ * goes after the comment lines, before the text they precede; one deleting the line ending after a
+ * comment line keeps it, and its insert, explicit whitespace standing for the space the comment's
+ * line endings read as, goes before the comment lines, after the text they follow. `repaired` holds
+ * up to twice `count` edits; the post selection moves with the bytes. Edits it cannot repair so
+ * are kept, for comment_prefix_hazard and the planners' checks to refuse. */
+static litryn_result keep_comment_lines(const litryn_authored_plan_basis *basis,
+                                        const litryn_authored_plan_edit *edits, size_t count,
+                                        litryn_authored_plan_edit *repaired, size_t *repaired_count,
+                                        size_t *footprint_start, size_t *footprint_end,
+                                        size_t *post_start, size_t *post_end)
+{
+    size_t out = 0;
+    size_t delta = 0; /* new - old before the current edit, modulo SIZE_MAX + 1 */
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (edits[i].start > basis->expected_length ||
+            edits[i].delete_length > basis->expected_length - edits[i].start ||
+            (edits[i].insert == NULL && edits[i].insert_length != 0))
+        {
+            memcpy(repaired, edits, count * sizeof(*edits)); /* plan_batch refuses them */
+            *repaired_count = count;
+            return LITRYN_OK;
+        }
+    }
+    size_t floor = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_authored_plan_edit e = edits[i];
+        const size_t end = e.start + e.delete_length;
+        const size_t new_start = e.start + delta;
+        litryn_result status;
+        size_t start_of_line = 0;
+        bool before_comment = false, after_comment = false;
+        if (e.delete_length != 0 && end < basis->expected_length)
+        {
+            status = line_start(basis, end, &start_of_line);
+            if (status == LITRYN_OK && start_of_line > e.start)
+            {
+                int prefix;
+                status = old_prefix(basis, end, 0, &prefix);
+                if (status == LITRYN_OK && prefix == 1)
+                {
+                    status = comment_line(basis, end, &before_comment);
+                }
+            }
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+        int first = -1;
+        if (e.delete_length != 0 && e.start != 0)
+        {
+            status = old_byte(basis, e.start, &first);
+            if (status == LITRYN_OK && (first == '\n' || first == '\r'))
+            {
+                status = line_start(basis, e.start, &start_of_line);
+                if (status == LITRYN_OK)
+                {
+                    status = comment_line(basis, start_of_line, &after_comment);
+                }
+            }
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+        if (before_comment)
+        {
+            /* Only where the edit leaves the comment's opener off a line's start. */
+            status = comment_prefix_hazard(basis, &e, plan_edit_at, 1, &before_comment);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+        if (after_comment)
+        {
+            /* Only where the edit leaves no line ending right after the comment. */
+            int next = -1;
+            status = e.insert_length == 0 ? old_byte(basis, end, &next) : LITRYN_OK;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            const int written = e.insert_length ? e.insert[0] : next;
+            after_comment = written != '\n' && written != '\r';
+        }
+        if (before_comment)
+        {
+            /* Keep [last line ending, end): the edit stops before it. */
+            size_t kept = end;
+            int byte = ' ';
+            while (byte == ' ' || byte == '\t')
+            {
+                status = old_byte(basis, --kept, &byte);
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+            }
+            if (byte == '\n' && kept > e.start)
+            {
+                status = old_byte(basis, kept - 1, &byte);
+                kept -= status == LITRYN_OK && byte == '\r';
+            }
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            const size_t gained = end - kept;
+            const size_t moved = e.insert_length;
+            const size_t after_insert = new_start + moved;
+            size_t at = SIZE_MAX;
+            if (moved != 0 && explicit_whitespace(e.insert, moved))
+            {
+                status = text_after_comments(basis, end, &at);
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+                at = i + 1 == count || at < edits[i + 1].start ? at : SIZE_MAX;
+            }
+            if (at != SIZE_MAX)
+            {
+                /* The deletion stops before the kept line ending; the insert goes to `at`. */
+                const size_t new_at = at + delta - (kept - e.start);
+                for (size_t k = 0; k < 2; ++k)
+                {
+                    size_t *x = k == 0 ? post_start : post_end;
+                    if (*x >= new_start && *x <= after_insert)
+                    {
+                        *x = new_at + (*x - new_start);
+                    }
+                    else if (*x > after_insert)
+                    {
+                        const size_t old = *x - after_insert + end;
+                        *x = old + delta - (kept - e.start) + (old >= at ? moved : 0);
+                    }
+                }
+                repaired[out++] = (litryn_authored_plan_edit){e.start, kept - e.start, NULL, 0};
+                repaired[out++] = (litryn_authored_plan_edit){at, 0, e.insert, moved};
+                delta += moved - (kept - e.start);
+                floor = at;
+                *footprint_end = at > *footprint_end ? at : *footprint_end;
+                continue;
+            }
+            *post_start += *post_start > after_insert ? gained : 0;
+            *post_end += *post_end > after_insert ? gained : 0;
+            e.delete_length = kept - e.start;
+        }
+        else if (after_comment && explicit_whitespace(e.insert, e.insert_length))
+        {
+            /* The run's start: back over comment lines to the line ending after the text. */
+            size_t line = start_of_line, ending = SIZE_MAX;
+            bool comment = true;
+            while (comment && line != 0)
+            {
+                int byte;
+                ending = line - 1;
+                status = old_byte(basis, ending, &byte);
+                if (status == LITRYN_OK && byte == '\n' && ending != 0)
+                {
+                    int cr;
+                    status = old_byte(basis, ending - 1, &cr);
+                    ending -= status == LITRYN_OK && cr == '\r';
+                }
+                if (status == LITRYN_OK)
+                {
+                    status = line_start(basis, ending, &line);
+                }
+                if (status == LITRYN_OK)
+                {
+                    status = comment_line(basis, line, &comment);
+                }
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+            }
+            size_t at = ending;
+            int byte = ' ';
+            while (!comment && at > line && (byte == ' ' || byte == '\t'))
+            {
+                status = old_byte(basis, at - 1, &byte);
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+                at -= byte == ' ' || byte == '\t';
+            }
+            int second = -1;
+            status = first == '\r' ? old_byte(basis, e.start + 1, &second) : LITRYN_OK;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            const size_t kept = first == '\r' && second == '\n' ? 2 : 1;
+            if (!comment && ending != SIZE_MAX && at >= floor &&
+                (out == 0 || at > repaired[out - 1].start) && e.delete_length >= kept)
+            {
+                /* The insert at `at`, the rest of the deletion after the kept line ending. */
+                const size_t new_at = at + delta;
+                const size_t moved = e.insert_length;
+                /* A caret after an insert ending in a forced break stands at the next line's
+                 * start: the text after the comment lines, their line endings reading nothing
+                 * after the break. */
+                const bool breaks =
+                    moved >= 10 && memcmp(e.insert + moved - 10, "\\newline{}", 10) == 0;
+                for (size_t k = 0; k < 2; ++k)
+                {
+                    size_t *x = k == 0 ? post_start : post_end;
+                    if (breaks && *x == new_start + moved)
+                    {
+                        *x += kept;
+                    }
+                    else if (*x >= new_start && *x <= new_start + moved)
+                    {
+                        *x = new_at + (*x - new_start);
+                    }
+                    else if (*x > new_at && *x < new_start)
+                    {
+                        *x += moved;
+                    }
+                    else if (*x > new_start + moved)
+                    {
+                        *x += kept;
+                    }
+                }
+                if (moved != 0)
+                {
+                    repaired[out++] = (litryn_authored_plan_edit){at, 0, e.insert, moved};
+                }
+                *footprint_start = at < *footprint_start ? at : *footprint_start;
+                e = (litryn_authored_plan_edit){e.start + kept, e.delete_length - kept, NULL, 0};
+                delta += moved;
+            }
+        }
+        repaired[out++] = e;
+        delta += e.insert_length - e.delete_length;
+        floor = e.start + e.delete_length;
+    }
+    *repaired_count = out;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_authored_plan_batch(
     litryn_allocator allocator, litryn_authored_plan_basis basis,
     const litryn_authored_plan_edit *edits, size_t edit_count, size_t footprint_start,
@@ -550,7 +905,9 @@ litryn_result litryn_authored_plan_batch(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement)
 {
-    litryn_authored_plan_edit local[EDIT_PLAN_INLINE_EDITS];
+    /* The edits kept beside comment lines (up to twice as many), then plan_batch's filtered
+     * copy of them. */
+    litryn_authored_plan_edit local[4 * EDIT_PLAN_INLINE_EDITS];
     litryn_authored_plan_edit *effective = local;
     size_t bytes = 0;
     if (!litryn_allocator_is_valid(allocator) || (edit_count != 0 && edits == NULL))
@@ -559,11 +916,11 @@ litryn_result litryn_authored_plan_batch(
     }
     if (edit_count > EDIT_PLAN_INLINE_EDITS)
     {
-        if (edit_count > SIZE_MAX / sizeof(*effective))
+        if (edit_count > SIZE_MAX / 4 / sizeof(*effective))
         {
             return LITRYN_ERROR_OVERFLOW;
         }
-        bytes = edit_count * sizeof(*effective);
+        bytes = 4 * edit_count * sizeof(*effective);
         litryn_result status =
             allocate_counted(allocator, bytes, alignof(litryn_authored_plan_edit),
                              (void **)&effective, &measurement);
@@ -572,10 +929,27 @@ litryn_result litryn_authored_plan_batch(
             return status;
         }
     }
-    const litryn_result status = plan_batch(
-        allocator, basis, edits, edit_count, footprint_start, footprint_end, post_start,
-        post_length, post_start_affinity, post_end_affinity, post_start_role, post_end_role,
-        measurement, out_plan, out_disposition, out_capability, out_measurement, effective);
+    size_t repaired_count = edit_count;
+    size_t post_end = post_start + post_length;
+    litryn_result status = LITRYN_OK;
+    const size_t capacity =
+        edit_count > EDIT_PLAN_INLINE_EDITS ? edit_count : EDIT_PLAN_INLINE_EDITS;
+    if (basis.source != NULL && litryn_source_revision(basis.source) == basis.expected_revision &&
+        litryn_source_length(basis.source) == basis.expected_length &&
+        post_length <= SIZE_MAX - post_start)
+    {
+        status = keep_comment_lines(&basis, edits, edit_count, effective, &repaired_count,
+                                    &footprint_start, &footprint_end, &post_start, &post_end);
+        edits = effective;
+    }
+    if (status == LITRYN_OK)
+    {
+        status =
+            plan_batch(allocator, basis, edits, repaired_count, footprint_start, footprint_end,
+                       post_start, post_end - post_start, post_start_affinity, post_end_affinity,
+                       post_start_role, post_end_role, measurement, out_plan, out_disposition,
+                       out_capability, out_measurement, effective + 2 * capacity);
+    }
     if (bytes != 0)
     {
         litryn_deallocate(allocator, effective, bytes, alignof(litryn_authored_plan_edit));
@@ -659,689 +1033,6 @@ litryn_result litryn_authored_plan_single(
         out_plan, out_disposition, out_capability, out_measurement);
 }
 
-static litryn_result validate_plan_proof(const litryn_authored_text_edit_plan *plan,
-                                         const litryn_authored_result *proof_result,
-                                         const litryn_authored_result *result,
-                                         const litryn_source *source,
-                                         const litryn_text_transition *transition)
-{
-    if (proof_result != result || plan->source_identity != source || transition == NULL ||
-        plan->expected_revision == UINT64_MAX ||
-        (transition->count != 0 && transition->changes == NULL) ||
-        transition->old_revision != plan->expected_revision ||
-        transition->new_revision != plan->expected_revision + 1 ||
-        transition->old_length != plan->expected_length ||
-        transition->new_length != plan->predicted_length || transition->count != plan->edit_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    for (size_t i = 0; i < plan->edit_count; ++i)
-    {
-        const litryn_text_change a = transition->changes[i];
-        const litryn_text_change b = plan->changes[i];
-        if (a.old_start != b.old_start || a.old_length != b.old_length ||
-            a.new_length != b.new_length)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_literal_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_literal)
-{
-    if (out_literal == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (plan == NULL || plan->draft.literal_insert_result == NULL)
-    {
-        *out_literal = false;
-        return LITRYN_OK;
-    }
-    const litryn_result status =
-        validate_plan_proof(plan, plan->draft.literal_insert_result, result, source, transition);
-    if (status == LITRYN_OK)
-    {
-        *out_literal = true;
-    }
-    return status;
-}
-
-typedef struct proof_payload
-{
-    const unsigned char *bytes;
-    size_t remaining, spans;
-} proof_payload;
-
-static litryn_result compare_proof_payload(void *user, const unsigned char *bytes, size_t length)
-{
-    proof_payload *p = user;
-    if (length > p->remaining || memcmp(p->bytes, bytes, length) != 0)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    p->bytes += length;
-    p->remaining -= length;
-    if (p->spans != SIZE_MAX)
-    {
-        ++p->spans;
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_region_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_paragraph_region *out_region, size_t *out_bytes, size_t *out_spans)
-{
-    if (out_present == NULL || out_region == NULL || out_bytes == NULL || out_spans == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_present = false;
-    *out_bytes = *out_spans = 0;
-    if (plan == NULL || plan->draft.region_result == NULL)
-    {
-        return LITRYN_OK;
-    }
-    litryn_authored_paragraph_region region = plan->draft.region;
-    if (!((region.old_count == 1 && (region.new_count == 1 || region.new_count == 2)) ||
-          (region.old_count == 2 && region.new_count == 1)) ||
-        plan->disposition != LITRYN_AUTHORED_EDIT_PREPARED || plan->edit_count == 0 ||
-        validate_plan_proof(plan, plan->draft.region_result, result, source, transition) !=
-            LITRYN_OK ||
-        litryn_text_transition_validate(transition) != LITRYN_OK ||
-        litryn_source_revision(source) != transition->new_revision ||
-        litryn_source_length(source) != transition->new_length)
-    {
-        return LITRYN_OK;
-    }
-    size_t old_end = 0;
-    size_t new_end = 0;
-    size_t bytes = 0;
-    size_t spans = 0;
-    for (size_t i = 0; i < plan->edit_count; ++i)
-    {
-        const litryn_source_edit edit = plan->edits[i];
-        const litryn_text_change change = transition->changes[i];
-        if (edit.start != change.old_start || edit.delete_length != change.old_length ||
-            edit.insert_length != change.new_length || (edit.insert_length && edit.insert == NULL))
-        {
-            return LITRYN_OK;
-        }
-        const size_t start = new_end + (edit.start - old_end);
-        new_end = start + edit.insert_length;
-        old_end = edit.start + edit.delete_length;
-        proof_payload payload = {.bytes = edit.insert, .remaining = edit.insert_length};
-        const litryn_result status =
-            litryn_source_visit(source, transition->new_revision, start, edit.insert_length,
-                                compare_proof_payload, &payload);
-        if (status == LITRYN_ERROR_INVALID_ARGUMENT || payload.remaining != 0)
-        {
-            return LITRYN_OK;
-        }
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        bytes += edit.insert_length;
-        spans = payload.spans > SIZE_MAX - spans ? SIZE_MAX : spans + payload.spans;
-    }
-    const size_t start = plan->edits[0].start;
-    if (plan->footprint_start != start || plan->footprint_length != old_end - start)
-    {
-        return LITRYN_OK;
-    }
-    region.envelope = (litryn_text_change){start, old_end - start, new_end - start};
-    *out_region = region;
-    *out_bytes = bytes;
-    *out_spans = spans;
-    *out_present = true;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_test_region(litryn_authored_text_edit_plan *plan,
-                                                         size_t field)
-{
-    if (plan == NULL || plan->draft.region_result == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_paragraph_region *r = &plan->draft.region;
-    switch (field)
-    {
-        case 0:
-            r->owners[0].index ^= UINT32_MAX;
-            break;
-        case 1:
-            r->old_count ^= 4u;
-            break;
-        case 2:
-            r->new_count ^= 4u;
-            break;
-        case 3:
-            r->publication ^= 1u;
-            break;
-        case 4:
-            r->owners[1].index ^= UINT32_MAX;
-            break;
-        default:
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    return LITRYN_OK;
-}
-
-bool litryn_authored_replacement_proof_valid(const litryn_authored_replacement_proof *p,
-                                             litryn_authored_source_entry old_source,
-                                             litryn_authored_source_entry new_source)
-{
-    if (p == NULL || old_source.revision == UINT64_MAX ||
-        new_source.revision != old_source.revision + 1 ||
-        !litryn_source_id_equal(old_source.id, new_source.id) ||
-        !litryn_source_id_equal(p->post.source_id, new_source.id) ||
-        p->post.revision != new_source.revision || p->selection.length == 0 ||
-        p->post.length != 0 || p->selection.start_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-        p->selection.end_affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS ||
-        p->post.start_affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS ||
-        p->post.end_affinity != p->post.start_affinity ||
-        !litryn_authored_handle_is_valid(p->text) || !litryn_authored_handle_is_valid(p->body))
-    {
-        return false;
-    }
-    const litryn_text_change c = p->change;
-    if (p->body_origin.source_entry != 0 || p->body_origin.start > old_source.length ||
-        p->body_origin.length > old_source.length - p->body_origin.start ||
-        p->paragraph.source_entry != 0 || p->paragraph.start < p->body_origin.start ||
-        p->paragraph.start > p->body_origin.start + p->body_origin.length ||
-        p->paragraph.length > p->body_origin.start + p->body_origin.length - p->paragraph.start ||
-        p->literal.source_entry != 0 || p->literal.start < p->paragraph.start ||
-        p->literal.start - p->paragraph.start > p->paragraph.length ||
-        p->literal.length > p->paragraph.length - (p->literal.start - p->paragraph.start) ||
-        p->selection.start < p->literal.start ||
-        p->selection.start - p->literal.start > p->literal.length ||
-        p->selection.length > p->literal.length - (p->selection.start - p->literal.start) ||
-        c.old_start < p->paragraph.start ||
-        c.old_start - p->paragraph.start > p->paragraph.length ||
-        c.old_length > p->paragraph.length - (c.old_start - p->paragraph.start) ||
-        c.old_start > p->selection.start ||
-        p->retained_prefix != p->selection.start - c.old_start ||
-        p->retained_prefix > c.old_length ||
-        p->selection.length > c.old_length - p->retained_prefix ||
-        p->retained_suffix != c.old_length - p->retained_prefix - p->selection.length ||
-        c.new_length == 0 || c.new_length > SIZE_MAX - (old_source.length - c.old_length) ||
-        new_source.length != old_source.length - c.old_length + c.new_length ||
-        p->inserted_prefix > c.new_length || p->inserted_replacement == 0 ||
-        p->inserted_replacement > c.new_length - p->inserted_prefix ||
-        c.old_start > new_source.length || c.new_length > new_source.length - c.old_start ||
-        p->post.start != c.old_start + p->inserted_prefix + p->inserted_replacement)
-    {
-        return false;
-    }
-    return true;
-}
-
-litryn_result litryn_authored_text_edit_plan_replacement_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_replacement_proof *out_proof, size_t *out_bytes, size_t *out_spans)
-{
-    if (out_present == NULL || out_proof == NULL || out_bytes == NULL || out_spans == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (plan == NULL || plan->draft.replacement_result == NULL)
-    {
-        *out_present = false;
-        *out_bytes = *out_spans = 0;
-        return LITRYN_OK;
-    }
-    litryn_result status =
-        validate_plan_proof(plan, plan->draft.replacement_result, result, source, transition);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    const litryn_authored_replacement_proof p = plan->draft.replacement;
-    if (plan->disposition != LITRYN_AUTHORED_EDIT_PREPARED || plan->edit_count != 1 ||
-        litryn_source_revision(source) != transition->new_revision ||
-        litryn_source_length(source) != transition->new_length ||
-        !litryn_authored_replacement_proof_valid(
-            &p,
-            (litryn_authored_source_entry){plan->source_id, plan->expected_revision,
-                                           plan->expected_length},
-            (litryn_authored_source_entry){plan->source_id, transition->new_revision,
-                                           transition->new_length}) ||
-        p.change.old_start != plan->edits[0].start ||
-        p.change.old_length != plan->edits[0].delete_length ||
-        p.change.new_length != plan->edits[0].insert_length ||
-        plan->footprint_start != p.change.old_start ||
-        plan->footprint_length != p.change.old_length ||
-        p.post.start != plan->draft.post_selection.start ||
-        p.post.length != plan->draft.post_selection.length ||
-        p.post.start_affinity != plan->draft.post_selection.start_affinity ||
-        p.post.end_affinity != plan->draft.post_selection.end_affinity)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    proof_payload payload = {.bytes = plan->edits[0].insert, .remaining = p.change.new_length};
-    status = litryn_source_visit(source, transition->new_revision, p.change.old_start,
-                                 p.change.new_length, compare_proof_payload, &payload);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (payload.remaining != 0)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_present = true;
-    *out_proof = p;
-    *out_bytes = p.change.new_length;
-    *out_spans = payload.spans;
-    return LITRYN_OK;
-}
-
-bool litryn_authored_wrapper_proof_valid(const litryn_authored_wrapper_proof *proof,
-                                         litryn_authored_source_entry old_source,
-                                         litryn_authored_source_entry new_source)
-{
-    litryn_authored_wrapper_facts shape;
-    if (proof == NULL || !litryn_authored_wrapper_description(proof->kind, &shape) ||
-        memcmp(proof->opening, shape.opening, shape.opening_length) != 0 ||
-        old_source.revision == UINT64_MAX || new_source.revision != old_source.revision + 1 ||
-        !litryn_source_id_equal(old_source.id, new_source.id) ||
-        !litryn_source_id_equal(proof->post.source_id, new_source.id) ||
-        proof->post.revision != new_source.revision || proof->selection.length == 0 ||
-        proof->post.length != proof->selection.length ||
-        proof->post.start_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-        proof->post.end_affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS ||
-        proof->paragraph.source_entry != 0 || proof->paragraph.start > old_source.length ||
-        proof->paragraph.length > old_source.length - proof->paragraph.start ||
-        !litryn_authored_handle_is_valid(proof->text))
-    {
-        return false;
-    }
-    const litryn_text_transition t = {.old_revision = old_source.revision,
-                                      .new_revision = new_source.revision,
-                                      .old_length = old_source.length,
-                                      .new_length = new_source.length,
-                                      .changes = proof->changes,
-                                      .count = 2};
-    if (litryn_text_transition_validate(&t) != LITRYN_OK)
-    {
-        return false;
-    }
-    const litryn_text_change a = proof->changes[0];
-    const litryn_text_change b = proof->changes[1];
-    const size_t old_end = b.old_start + b.old_length;
-    size_t new_end;
-    size_t retained_start;
-    if (!add_size(a.old_start, a.new_length, &retained_start) ||
-        !add_size(retained_start, b.old_start - (a.old_start + a.old_length), &new_end) ||
-        !add_size(new_end, b.new_length, &new_end))
-    {
-        return false;
-    }
-    if (a.old_start < proof->paragraph.start ||
-        old_end - proof->paragraph.start > proof->paragraph.length ||
-        proof->selection.start != a.old_start + a.old_length ||
-        proof->selection.length != b.old_start - proof->selection.start ||
-        proof->post.start != retained_start || proof->envelope.old_start != a.old_start ||
-        proof->envelope.old_length != old_end - a.old_start ||
-        proof->envelope.new_length != new_end - a.old_start)
-    {
-        return false;
-    }
-    if (proof->state == LITRYN_AUTHORED_EDIT_WRAPPER_ON)
-    {
-        return a.old_length == 0 && b.old_length == 0 && a.new_length == shape.opening_length &&
-               b.new_length == 1 && proof->payload_length == shape.opening_length + 1 &&
-               memcmp(proof->payload, shape.opening, shape.opening_length) == 0 &&
-               proof->payload[shape.opening_length] == '}';
-    }
-    if (proof->state != LITRYN_AUTHORED_EDIT_WRAPPER_OFF || a.old_length != shape.opening_length ||
-        a.new_length != 0)
-    {
-        return false;
-    }
-    return (b.old_length == 1 && b.new_length == 0 && proof->payload_length == 0) ||
-           (b.old_length == 2 && b.new_length == 2 && proof->payload_length == 2 &&
-            memcmp(proof->payload, "\\.", 2) == 0);
-}
-
-litryn_result litryn_authored_text_edit_plan_wrapper_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_wrapper_proof *out_proof, size_t *out_bytes, size_t *out_spans)
-{
-    if (out_present == NULL || out_proof == NULL || out_bytes == NULL || out_spans == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (plan == NULL || plan->draft.wrapper_result == NULL)
-    {
-        *out_present = false;
-        *out_bytes = *out_spans = 0;
-        return LITRYN_OK;
-    }
-    litryn_result status =
-        validate_plan_proof(plan, plan->draft.wrapper_result, result, source, transition);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    status = litryn_text_transition_validate(transition);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    litryn_authored_wrapper_proof proof = plan->draft.wrapper;
-    const litryn_authored_edit_post_selection post = plan->draft.post_selection;
-    if (plan->edit_count != 2 || plan->disposition != LITRYN_AUTHORED_EDIT_PREPARED ||
-        litryn_source_revision(source) != transition->new_revision ||
-        litryn_source_length(source) != transition->new_length ||
-        !litryn_source_id_equal(post.source_id, plan->source_id) ||
-        post.revision != transition->new_revision || post.length == 0 ||
-        post.start > transition->new_length || post.length > transition->new_length - post.start ||
-        post.start_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-        post.end_affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    size_t old_end = 0;
-    size_t new_end = 0;
-    size_t inspected = 0;
-    size_t spans = 0;
-    for (size_t i = 0; i < 2; ++i)
-    {
-        const litryn_source_edit edit = plan->edits[i];
-        const litryn_text_change change = transition->changes[i];
-        if (edit.start != change.old_start || edit.delete_length != change.old_length ||
-            edit.insert_length != change.new_length ||
-            edit.insert_length > sizeof(proof.payload) - inspected)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        size_t start;
-        if (!add_size(new_end, edit.start - old_end, &start) ||
-            !add_size(start, edit.insert_length, &new_end))
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        old_end = edit.start + edit.delete_length;
-        proof_payload payload = {.bytes = edit.insert, .remaining = edit.insert_length};
-        status = litryn_source_visit(source, post.revision, start, edit.insert_length,
-                                     compare_proof_payload, &payload);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (payload.remaining != 0)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        if (edit.insert_length != 0)
-        {
-            memcpy(proof.payload + inspected, edit.insert, edit.insert_length);
-        }
-        inspected += edit.insert_length;
-        spans = payload.spans > SIZE_MAX - spans ? SIZE_MAX : spans + payload.spans;
-        proof.changes[i] = change;
-    }
-    const size_t retained_start = proof.changes[0].old_start + proof.changes[0].old_length;
-    if (retained_start != proof.selection.start ||
-        proof.changes[1].old_start - retained_start != proof.selection.length ||
-        post.start != proof.changes[0].old_start + proof.changes[0].new_length ||
-        post.length != proof.selection.length ||
-        plan->footprint_start != proof.changes[0].old_start ||
-        plan->footprint_length != old_end - plan->footprint_start)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    proof.envelope = (litryn_text_change){.old_start = plan->footprint_start,
-                                          .old_length = plan->footprint_length,
-                                          .new_length = new_end - plan->footprint_start};
-    proof.post = post;
-    proof.payload_length = inspected;
-    if (!litryn_authored_wrapper_proof_valid(
-            &proof,
-            (litryn_authored_source_entry){.id = plan->source_id,
-                                           .revision = plan->expected_revision,
-                                           .length = plan->expected_length},
-            (litryn_authored_source_entry){.id = plan->source_id,
-                                           .revision = post.revision,
-                                           .length = plan->predicted_length}))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_proof = proof;
-    *out_present = true;
-    *out_bytes = inspected;
-    *out_spans = spans;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_deletion_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_deletion,
-    litryn_authored_handle *out_owner, size_t *out_payload_bytes, size_t *out_payload_spans)
-{
-    if (out_deletion == NULL || out_owner == NULL || out_payload_bytes == NULL ||
-        out_payload_spans == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (plan == NULL || plan->draft.deletion_result == NULL)
-    {
-        *out_deletion = false;
-        *out_owner = litryn_authored_handle_null();
-        *out_payload_bytes = 0;
-        *out_payload_spans = 0;
-
-        return LITRYN_OK;
-    }
-    if (plan->edit_count == 0 || plan->edit_count > DELETE_PROOF_MAX_EDITS)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result status =
-        validate_plan_proof(plan, plan->draft.deletion_result, result, source, transition);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    const litryn_authored_edit_post_selection post = plan->draft.post_selection;
-    if (plan->disposition != LITRYN_AUTHORED_EDIT_PREPARED ||
-        litryn_source_revision(source) != transition->new_revision ||
-        litryn_source_length(source) != transition->new_length ||
-        !litryn_source_id_equal(post.source_id, plan->source_id) ||
-        post.revision != transition->new_revision || post.length != 0 ||
-        post.start > transition->new_length || post.start_affinity != post.end_affinity ||
-        (post.start_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT &&
-         post.start_affinity != LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    status = litryn_text_transition_validate(transition);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-
-    size_t old_end = 0;
-    size_t new_end = 0;
-    size_t inspected = 0;
-    size_t spans = 0;
-    for (size_t i = 0; i < plan->edit_count; ++i)
-    {
-        const litryn_source_edit edit = plan->edits[i];
-        const litryn_text_change change = plan->changes[i];
-        if (edit.start != change.old_start || edit.delete_length != change.old_length ||
-            edit.insert_length != change.new_length ||
-            (edit.insert_length != 0 && edit.insert == NULL))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        size_t start;
-        if (!add_size(new_end, edit.start - old_end, &start) ||
-            !add_size(start, edit.insert_length, &new_end) ||
-            !add_size(inspected, edit.insert_length, &inspected))
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        old_end = edit.start + edit.delete_length; /* Validated transition bounds. */
-        proof_payload payload = {.bytes = edit.insert, .remaining = edit.insert_length};
-        status = litryn_source_visit(source, post.revision, start, edit.insert_length,
-                                     compare_proof_payload, &payload);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (payload.remaining != 0)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        spans = payload.spans > SIZE_MAX - spans ? SIZE_MAX : spans + payload.spans;
-    }
-    *out_deletion = true;
-    *out_owner = plan->draft.deletion_owner;
-    *out_payload_bytes = inspected;
-    *out_payload_spans = spans;
-
-    return LITRYN_OK;
-}
-
-litryn_result
-litryn_authored_text_edit_plan_test_deletion_finalization(litryn_authored_text_edit_plan *plan,
-                                                          bool corrupt)
-{
-    if (plan == NULL || plan->draft.deletion_result == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    plan->draft.post_selection.length = corrupt ? 1u : 0u;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_paragraph_break_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition,
-    litryn_authored_paragraph_break_route *out_route, litryn_authored_handle *out_paragraph,
-    size_t *out_payload_bytes, size_t *out_payload_spans)
-{
-    if (out_route == NULL || out_paragraph == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (plan == NULL || plan->draft.paragraph_break_result == NULL)
-    {
-        *out_route = LITRYN_AUTHORED_PARAGRAPH_BREAK_NONE;
-        *out_paragraph = litryn_authored_handle_null();
-        if (out_payload_bytes != NULL)
-        {
-            *out_payload_bytes = 0;
-        }
-        if (out_payload_spans != NULL)
-        {
-            *out_payload_spans = 0;
-        }
-        return LITRYN_OK;
-    }
-    litryn_result status =
-        validate_plan_proof(plan, plan->draft.paragraph_break_result, result, source, transition);
-    if (status == LITRYN_OK)
-    {
-        const litryn_authored_paragraph_break_route route =
-            plan->draft.measurement.paragraph_break_route;
-        if (route != LITRYN_AUTHORED_PARAGRAPH_BREAK_MIDDLE ||
-            plan->draft.post_selection.length != 0 ||
-            plan->draft.post_selection.start_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-            plan->draft.post_selection.end_affinity != LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-            plan->draft.post_selection.start > transition->new_length ||
-            plan->draft.post_selection.revision != transition->new_revision ||
-            !litryn_source_id_equal(plan->draft.post_selection.source_id, plan->source_id))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        size_t bytes = 0;
-        size_t spans = 0;
-        size_t old_end = 0;
-        size_t new_end = 0;
-        if (litryn_source_revision(source) == transition->new_revision)
-        {
-            status = litryn_text_transition_validate(transition);
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            if (litryn_source_length(source) != transition->new_length)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            for (size_t i = 0; i < plan->edit_count; ++i)
-            {
-                const litryn_source_edit edit = plan->edits[i];
-                size_t start;
-                if (!add_size(new_end, edit.start - old_end, &start) ||
-                    !add_size(start, edit.insert_length, &new_end) ||
-                    !add_size(bytes, edit.insert_length, &bytes))
-                {
-                    return LITRYN_ERROR_OVERFLOW;
-                }
-                old_end = edit.start + edit.delete_length;
-                proof_payload payload = {.bytes = edit.insert, .remaining = edit.insert_length};
-                status = litryn_source_visit(source, transition->new_revision, start,
-                                             edit.insert_length, compare_proof_payload, &payload);
-                if (status != LITRYN_OK)
-                {
-                    return status;
-                }
-                if (payload.remaining != 0)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                if (!add_size(spans, payload.spans, &spans))
-                {
-                    return LITRYN_ERROR_OVERFLOW;
-                }
-            }
-        }
-        else if (litryn_source_revision(source) != transition->old_revision ||
-                 litryn_source_length(source) != transition->old_length)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        *out_route = route;
-        *out_paragraph = plan->draft.paragraph_break_owner;
-        if (out_payload_bytes != NULL)
-        {
-            *out_payload_bytes = bytes;
-        }
-        if (out_payload_spans != NULL)
-        {
-            *out_payload_spans = spans;
-        }
-    }
-    return status;
-}
-
-litryn_result
-litryn_authored_text_edit_plan_test_break_facts(litryn_authored_text_edit_plan *plan,
-                                                litryn_authored_paragraph_break_route route,
-                                                size_t post_length)
-{
-    if (plan == NULL || plan->draft.paragraph_break_result == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    plan->draft.measurement.paragraph_break_route = route;
-    plan->draft.post_selection.length = post_length;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_authored_plan_map_retained(const litryn_authored_text_edit_plan *plan,
                                                 size_t old_position, size_t *out_position)
 {
@@ -1392,12 +1083,6 @@ void litryn_authored_text_edit_plan_destroy(litryn_authored_text_edit_plan *plan
     }
 }
 
-litryn_authored_edit_disposition
-litryn_authored_text_edit_plan_disposition(const litryn_authored_text_edit_plan *plan)
-{
-    return plan == NULL ? LITRYN_AUTHORED_EDIT_UNSUPPORTED : plan->disposition;
-}
-
 size_t litryn_authored_text_edit_plan_edit_count(const litryn_authored_text_edit_plan *plan)
 {
     return plan == NULL ? 0 : plan->edit_count;
@@ -1415,25 +1100,6 @@ litryn_result litryn_authored_text_edit_plan_edit(const litryn_authored_text_edi
     return LITRYN_OK;
 }
 
-litryn_result litryn_authored_text_edit_plan_transition(const litryn_authored_text_edit_plan *plan,
-                                                        litryn_text_transition *out_transition)
-{
-    if (plan == NULL || out_transition == NULL ||
-        plan->disposition != LITRYN_AUTHORED_EDIT_PREPARED)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_transition = (litryn_text_transition){
-        .old_revision = plan->expected_revision,
-        .new_revision = plan->expected_revision + 1,
-        .old_length = plan->expected_length,
-        .new_length = plan->predicted_length,
-        .changes = plan->changes,
-        .count = plan->edit_count,
-    };
-    return LITRYN_OK;
-}
-
 litryn_result litryn_authored_text_edit_plan_footprint(const litryn_authored_text_edit_plan *plan,
                                                        size_t *out_start, size_t *out_length)
 {
@@ -1443,25 +1109,6 @@ litryn_result litryn_authored_text_edit_plan_footprint(const litryn_authored_tex
     }
     *out_start = plan->footprint_start;
     *out_length = plan->footprint_length;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_authored_text_edit_plan_caret(const litryn_authored_text_edit_plan *plan,
-                                                   litryn_authored_edit_caret *out_caret)
-{
-    if (plan == NULL || out_caret == NULL || plan->draft.post_selection.length != 0 ||
-        plan->draft.post_selection.roles[0] != LITRYN_AUTHORED_SELECTION_TEXT ||
-        plan->draft.post_selection.roles[1] != LITRYN_AUTHORED_SELECTION_TEXT ||
-        plan->draft.post_selection.start_affinity != plan->draft.post_selection.end_affinity)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_caret = (litryn_authored_edit_caret){
-        .source_id = plan->draft.post_selection.source_id,
-        .revision = plan->draft.post_selection.revision,
-        .position = plan->draft.post_selection.start,
-        .affinity = plan->draft.post_selection.start_affinity,
-    };
     return LITRYN_OK;
 }
 
@@ -1512,9 +1159,4 @@ litryn_result litryn_authored_text_edit_plan_apply(const litryn_authored_text_ed
 litryn_authored_plan_draft *litryn_authored_plan_draft_get(litryn_authored_text_edit_plan *plan)
 {
     return &plan->draft;
-}
-
-litryn_text_change litryn_authored_plan_first_change(const litryn_authored_text_edit_plan *plan)
-{
-    return plan->changes[0];
 }

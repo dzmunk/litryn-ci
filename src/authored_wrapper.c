@@ -23,6 +23,12 @@ bool litryn_authored_wrapper_description(litryn_authored_wrapper_kind kind,
                                                 .opening_length = sizeof("\\strike{") - 1,
                                                 .syntax_kind = LITRYN_SYNTAX_STRIKE};
             return true;
+        case LITRYN_AUTHORED_WRAPPER_UNDERLINE:
+            *out_facts =
+                (litryn_authored_wrapper_facts){.opening = (const unsigned char *)"\\underline{",
+                                                .opening_length = sizeof("\\underline{") - 1,
+                                                .syntax_kind = LITRYN_SYNTAX_UNDERLINE};
+            return true;
         case LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT:
             *out_facts = (litryn_authored_wrapper_facts){.opening = (const unsigned char *)"^{",
                                                          .opening_length = 2,

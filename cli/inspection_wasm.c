@@ -1,10 +1,11 @@
+#include "inspection_abi.h"
 #include "native_inspection_packet.h"
 #include <emscripten/emscripten.h>
 #include <limits.h>
 #include <string.h>
 
 /* One module instance serves a session's publications, each a generation of the reader
- * (NATIVE_INSPECTION, incremental reader). Every query names the generation its caller was given
+ * (OUTPUT, changed-page loads). Every query names the generation its caller was given
  * and refuses before reading unless that generation is live: a retired or failed generation is
  * never live again, since generation numbers only increase. A retired publication's records stay
  * as the base the next publication loads its changed pages from, answering no query, until that
@@ -17,13 +18,14 @@ typedef struct reader
     litryn_native_edit *edit;
     litryn_inspection_identity identity;
     /* Query scratch and results, sized at load to what a query can return: every region or
-     * component of this inspection (ROADMAP D11: no fixed table). */
+     * component of this inspection (DEVELOPMENT "No artificial limits": no fixed table). */
     size_t *scratch, *output;
     size_t capacity;
     size_t count, visits;
     litryn_inspection_outcome outcome;
     litryn_inspection_hit hit;
     litryn_native_edit_hit edit_hit;
+    size_t unit_end; /* The last unit query's end stop, beside edit_hit's start. */
     /* A publication packet's pages, for the next load of changed pages; NULL for a flat one. */
     litryn_native_inspection_pages *pages;
     bool retired; /* Kept only as a base: no query reads it. */
@@ -68,10 +70,10 @@ static void reader_free(reader *r)
     *r = (reader){0};
 }
 
-/* Indexes only user actions read wait for their first query (NATIVE_INSPECTION, incremental
- * reader). */
-static const litryn_inspection_limits deferred = {SIZE_MAX, SIZE_MAX, 1000, 8000000,
-                                                  1000,     SIZE_MAX, true, true};
+/* Indexes only user actions read wait for their first query (OUTPUT, changed-page
+ * loads). */
+static const litryn_inspection_limits deferred = {SIZE_MAX, SIZE_MAX, 1000, 8000000, 1000,
+                                                  SIZE_MAX, true,     true, 0};
 
 /* A free entry, or NULL when four generations are live or the numbers are spent. A base kept
  * from a retired generation, other than `keep`, gives way when no entry is free. */
@@ -529,7 +531,7 @@ EMSCRIPTEN_KEEPALIVE size_t litryn_inspection_component_field(unsigned generatio
 
 EMSCRIPTEN_KEEPALIVE unsigned litryn_inspection_abi_version(void)
 {
-    return 14;
+    return LITRYN_INSPECTION_ABI;
 }
 
 static litryn_result edit_point(reader *rd, size_t frame, size_t page, double x, double y,
@@ -727,6 +729,69 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_line_edge(unsigned generation, si
     return result;
 }
 
+/* The word (unit 0), sentence (1) or paragraph (2) holding the stop's text cell: its start stop
+ * is the hit (litryn_edit_stop), its end litryn_edit_unit_end. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_unit(unsigned generation, size_t stop, unsigned unit)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || unit > LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_native_edit_hit end;
+    litryn_result result = litryn_native_edit_unit_range(
+        rd->edit, rd->identity, stop, (litryn_native_edit_unit)unit, &rd->edit_hit, &end);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+        rd->unit_end = end.outcome == LITRYN_NATIVE_EDIT_CARET ? end.stop.id : SIZE_MAX;
+    }
+    return result;
+}
+
+/* Ctrl+Down (forward 1) and Ctrl+Up by unit: the start of the next unit, or of this or the one
+ * before (litryn_native_edit_unit_step). */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_unit_step(unsigned generation, size_t stop,
+                                                         unsigned unit, unsigned forward)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || unit > LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH || forward > 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result result = litryn_native_edit_unit_step(
+        rd->edit, rd->identity, stop, (litryn_native_edit_unit)unit, forward != 0, &rd->edit_hit);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+    }
+    return result;
+}
+
+/* The first (end 0) or last (end 1) stop of a target's text. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_edge(unsigned generation, size_t target,
+                                                           unsigned end)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || end > 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result result =
+        litryn_native_edit_target_edge(rd->edit, rd->identity, target, end != 0, &rd->edit_hit);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+    }
+    return result;
+}
+
+EMSCRIPTEN_KEEPALIVE size_t litryn_edit_unit_end(unsigned generation)
+{
+    reader *rd = reader_of(generation);
+    return rd && rd->edit ? rd->unit_end : SIZE_MAX;
+}
+
 EMSCRIPTEN_KEEPALIVE litryn_u64 litryn_edit_stop_field(unsigned generation, size_t stop,
                                                        unsigned field)
 {
@@ -773,7 +838,7 @@ EMSCRIPTEN_KEEPALIVE litryn_u64 litryn_edit_stop_field(unsigned generation, size
         case 13:
         {
             /* Where its caret stands on the page: x0, y0, x1, y1, turned with its cell's glyphs
-             * on a turned line (STATUS "Text on a path"). */
+             * on a turned line. */
             litryn_i64 ends[4];
             return litryn_native_edit_stop_ends(rd->edit, rd->identity, stop, ends) == LITRYN_OK
                        ? (litryn_u64)ends[field - 10]

@@ -15,6 +15,7 @@ endif()
 
 include(cmake/Options.cmake)
 include(cmake/Warnings.cmake)
+include(cmake/HyphenationPacks.cmake)
 include(cmake/Providers.cmake)
 include(cmake/EngineTargets.cmake)
 if(LITRYN_BUILD_TESTS)
@@ -38,26 +39,68 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
             target_link_options(${t} PRIVATE
                 "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts@${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts"
                 "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/examples@${CMAKE_CURRENT_SOURCE_DIR}/examples")
+            # The release's default family and maths face, which the tests compose with.
+            if(NOT t STREQUAL "litryn")
+                foreach(release_face tinos stix-two-math)
+                    set(release_dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/${release_face}")
+                    target_link_options(${t} PRIVATE "--embed-file=${release_dir}@${release_dir}")
+                endforeach()
+            endif()
         endif()
     endforeach()
+    # litryn compile reads the release's font catalogue and hyphenation packs where a native build
+    # does.
+    if(TARGET litryn)
+        set(catalogue "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts")
+        target_link_options(litryn PRIVATE "--embed-file=${catalogue}@${catalogue}")
+        if(LITRYN_BUILD_HYPHENATION_LIANG)
+            set(packs "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/hyphenation/packs")
+            target_link_options(litryn PRIVATE "--embed-file=${packs}@${packs}")
+        endif()
+        # And the release fallback's font bundle, where tools/font_catalogue.py fetch put it.
+        if(EXISTS "${LITRYN_FONT_BUNDLE}")
+            target_link_options(litryn PRIVATE
+                "--embed-file=${LITRYN_FONT_BUNDLE}@${LITRYN_FONT_BUNDLE}")
+        endif()
+    endif()
     if(TARGET litryn_native_paint_tests)
         foreach(font SourceSerifVariable-Roman.ttf BungeeColor-Regular.ttf NotoColorEmoji.subset.ttf)
             set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/harfbuzz/test/subset/data/fonts/${font}")
             target_link_options(litryn_native_paint_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
     endif()
-    if(TARGET litryn_editor_session_tests)
-        # Image outline wraps read two PNG fixtures (G6d).
+    if(TARGET litryn_editor_session_frames_tests)
+        # Image outline wraps read two PNG fixtures.
         foreach(png rgba8.png grey-alpha8.png)
             set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/png/${png}")
-            target_link_options(litryn_editor_session_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+            target_link_options(litryn_editor_session_frames_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+    endif()
+    if(TARGET litryn_editor_session_typography_tests)
+        # A catalogue family on first use reads EB Garamond's faces.
+        foreach(face EBGaramond-Variable.ttf EBGaramond-Italic-Variable.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/eb-garamond/${face}")
+            target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
+        # Tracking between character units reads a Devanagari and an Arabic face.
+        foreach(font NotoSansDevanagari-Regular.ttf Amiri-Regular.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/harfbuzz/test/subset/data/fonts/${font}")
+            target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
     endif()
 endif()
 
 # Sanitizer builds run several times slower than the builds the tests' own TIMEOUT properties
 # were measured on: scale each written limit rather than let the slowest tests time out there.
+# A UBSan report fails its test, as validate.py's sanitizer profile has it, in every sanitizer
+# tree (UBSan otherwise prints the report and lets the test pass). LITRYN_TEST_SIZE=reduced sizes
+# the capacity and stress tests for a sanitizer tree: fewer repetitions and a smaller corpus
+# reaching the same lines and branches, each boundary at its full magnitude (docs/VALIDATION.md
+# "Sanitizer sizes"); other trees run them at full size.
 if(LITRYN_ENABLE_SANITIZERS)
+    # SHA-256 of each font, image and pack a compile loads takes most of a small compile when
+    # unoptimized under ASan; it stays instrumented, optimized.
+    set_source_files_properties(src/resource_digest.c PROPERTIES COMPILE_OPTIONS -O2)
     get_property(sanitized_tests DIRECTORY PROPERTY TESTS)
     foreach(t IN LISTS sanitized_tests)
         get_test_property(${t} TIMEOUT limit)
@@ -65,5 +108,7 @@ if(LITRYN_ENABLE_SANITIZERS)
             math(EXPR limit "${limit} * 8")
             set_tests_properties(${t} PROPERTIES TIMEOUT ${limit})
         endif()
+        set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+            "UBSAN_OPTIONS=set:halt_on_error=1:print_stacktrace=1" "LITRYN_TEST_SIZE=set:reduced")
     endforeach()
 endif()

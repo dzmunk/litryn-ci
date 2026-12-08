@@ -4,6 +4,27 @@
 #include "forward_targets.h"
 #include "litryn/vector.h"
 
+/* Bytes of a publication kept for later ones: a page's paint or key, a packet unit, a story's
+ * snapshot chunk. Immutable once made and reference counted; its bytes follow it. Its allocator
+ * outlives every holder (a story store's, or the publication's caller's). */
+typedef struct litryn_section_unit
+{
+    litryn_allocator allocator;
+    size_t references, length;
+} litryn_section_unit;
+
+static inline const unsigned char *litryn_section_unit_bytes(const litryn_section_unit *u)
+{
+    return (const unsigned char *)(u + 1);
+}
+
+/* A unit holding a copy of length bytes, with one reference. */
+litryn_result litryn_section_unit_create(litryn_allocator, const unsigned char *bytes,
+                                         size_t length, litryn_section_unit **);
+void litryn_section_unit_hold(litryn_section_unit *);
+/* Drops a reference; the last frees the unit. NULL is ignored. */
+void litryn_section_unit_drop(litryn_section_unit *);
+
 typedef struct litryn_native_html_kept_unit
 {
     const unsigned char *bytes;
@@ -16,15 +37,22 @@ typedef struct litryn_native_html_kept_unit
     bool absent;
 } litryn_native_html_kept_unit;
 
-/* Bytes of a sections output held outside its buffer: `length` bytes at `bytes` stand at logical
- * offset `at`, between the buffer's bytes before and after; `unit` is the packet unit they are.
- * The buffer holds everything else in order, so logical offset at of the k-th piece is its buffer
- * offset plus the lengths of the k pieces before it. */
+/* Bytes of an output held outside its buffer: `length` bytes at `bytes` stand at logical offset
+ * `at`, between the buffer's bytes before and after. The buffer holds everything else in order,
+ * so logical offset at of the k-th piece is its buffer offset plus the lengths of the k pieces
+ * before it. Sections refer to retained units; a complete output to what its owner holds (the
+ * svg, the packet and the writer's filled blocks), so no part of it is copied into one buffer. */
 typedef struct litryn_section_piece
 {
     size_t at, length, unit;
     const unsigned char *bytes;
-    unsigned kind; /* The directory kind: 1, page `unit`'s paint; 2, packet unit `unit`. */
+    /* Nonzero: the piece is the base64 of this many bytes at `bytes` (a complete output's packet)
+     * and `length` its encoded length, encoded only as it is written out. */
+    size_t base64;
+    /* 0, bytes the output's owner holds (complete output); the directory kind otherwise: 1, page
+     * `unit`'s paint; 2, packet unit `unit`; 3, a story's snapshot chunk, whose unit is `held`. */
+    unsigned kind;
+    litryn_section_unit *held;
 } litryn_section_piece;
 
 typedef struct litryn_native_html_parts
@@ -38,9 +66,14 @@ typedef struct litryn_native_html_parts
     size_t packet_end_count;
     /* Optional, one per unit: its retained bytes, proved current by the caller. */
     const litryn_native_html_kept_unit *packet_reuse;
-    /* Optional, sections only: an initialized vector of litryn_section_piece that receives the
-     * external units the output refers to rather than copies. */
+    /* Optional: an initialized vector of litryn_section_piece that receives what the output
+     * refers to rather than copies. In sections, the external units; in a complete output with
+     * `held`, the svg, the packet (as base64) and the writer's buffers as they fill. */
     litryn_vector *pieces;
+    /* Optional, complete output with pieces: an initialized vector of litryn_vector receiving each
+     * filled buffer of the writer, which then starts another instead of growing (and copying) its
+     * one. The caller owns them, and keeps them with the svg and packet while the output lives. */
+    litryn_vector *held;
     /* Optional [start, end) byte range of each page's paint element within svg. */
     const size_t *page_spans;
     size_t page_span_count;
@@ -51,17 +84,33 @@ typedef struct litryn_native_html_parts
     const size_t *external_paint_lengths;
     /* Optional [start, end) of the outline definitions within svg, reused like a page. */
     size_t definitions[2];
+    /* Optional, sections: the snapshot's source chunks as cut for this source
+     * (litryn_source_chunk_end), source_chunk_count + 1 ascending offsets from 0 to its length,
+     * and per chunk the unit of its bytes as written for an equal chunk before, or NULL. With
+     * pieces a known chunk is referred to (a piece of kind 3), unread; the others are written.
+     * NULL cuts: cut as written. */
+    const size_t *source_cuts;
+    litryn_section_unit *const *source_units;
+    size_t source_chunk_count;
+    /* Optional out, an initialized vector of size_t: each source chunk's [start, end) in the
+     * output. */
+    litryn_vector *source_ranges;
     /* Optional, sections: [start, end) within svg of each file's picture definition, after the
      * outline definitions and before the pages (litryn_text_svg_paging.image_units). */
     const size_t *image_spans;
     size_t image_span_count;
     /* Diagnostic tuple v2; no reader/source authority. */
-    size_t plan_reuse[9];
+    size_t plan_reuse[5];
     size_t story_reuse[2]; /* Stories captured for this publication, and stories retained. */
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other
      * pages, and those of them whose editing cells were taken from the last capture. */
     size_t page_reuse[5];
+    /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
+     * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
+     * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then
+     * whether the session took its face selection from the last one. */
+    size_t paragraph_edits[19];
     litryn_u64 optimizer_cpu[4]; /* collect, key, searched paragraphs, ordinary replay */
     size_t publication_work[4];  /* schema 1: visited full bytes, materialized full bytes,
                                   * reserved counters */
@@ -76,6 +125,11 @@ typedef struct litryn_native_html_parts
     bool relocated_range;
     size_t relocation_focus;
     size_t relocation_target, relocation_stop;
+    /* 0 for the stop at the selection's own position; else the rank of the stop taken in its
+     * stead: a restored caret's later place (LITRYN_AUTHORED_EDIT_POST_RESTORED) or the next stop
+     * after a caret before text, the lowest the best. */
+    size_t relocation_rank;
+    bool relocation_reveal; /* A restored caret: the view scrolls to it. */
     litryn_u64 resource_namespace, measure, page_extent;
 } litryn_native_html_parts;
 
@@ -92,16 +146,32 @@ typedef struct litryn_native_html_story
      * data is unchanged. Its own identity is an earlier one and is not compared. */
     bool retained;
     litryn_i64 shift;
-    /* Optional, per snapshot chunk (each paragraph, then the remainder): chunk bytes already
-     * written for this view, at [chunk_ends[i - 1], chunk_ends[i]) (from zero), where
-     * chunk_known[i]; the others are written. */
-    const unsigned char *chunk_bytes;
-    const size_t *chunk_ends;
-    const bool *chunk_known;
+    /* Optional, per snapshot chunk (each paragraph, then the remainder): the unit of the chunk's
+     * bytes as written for this view, or NULL. Sections refer to a known chunk's unit (a piece of
+     * kind 3) instead of copying it; the others are written. */
+    litryn_section_unit *const *chunk_units;
     size_t chunk_count;
     /* Optional out, an initialized vector of size_t: each chunk's [start, end) in the output. */
     litryn_vector *chunk_ranges;
+    /* Optional: the story's contexts as written for a view whose contexts are equal
+     * (litryn_snapshot_contexts_match), contexts_length bytes, written in their place where
+     * contexts_known. */
+    const unsigned char *contexts_bytes;
+    size_t contexts_length;
+    bool contexts_known;
+    /* Optional out: the contexts' [start, end) in the output. */
+    size_t *contexts_range;
 } litryn_native_html_story;
+
+/* The end of the snapshot source chunk starting at `at`: after the first blank line ending past
+ * it ("\n\n"), at most 4 KiB on, or at the source's end. A cut depends only on the bytes from
+ * `at`, so equal bytes from the same start cut alike. */
+size_t litryn_source_chunk_end(const unsigned char *source, size_t length, size_t at);
+
+/* Whether the contexts of now write the same bytes as those of last: every written value compared.
+ */
+litryn_result litryn_snapshot_contexts_match(const litryn_evaluated_view *last,
+                                             const litryn_evaluated_view *now, bool *equal);
 
 /* For each chunk of now (each paragraph, then the remainder): a chunk of last that writes the same
  * bytes, or SIZE_MAX. The same index is tried, then the one as far from the end. Two views
@@ -111,6 +181,15 @@ litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
                                            const litryn_evaluated_view *now, size_t *match,
                                            size_t count, bool verify);
 
+/* The same comparison for two views of one story with equal paragraph counts, each chunk with the
+ * one at its own index only: match[i] is i where chunk i writes as it did, else SIZE_MAX, and
+ * *changed counts the chunks that do not. A view that took last's records but for one paragraph
+ * (litryn_evaluated_taken_from) has every other chunk equal by that statement, compared too under
+ * verify. */
+litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
+                                              const litryn_evaluated_view *now, size_t *match,
+                                              size_t count, bool verify, size_t *changed);
+
 /* Trusted native-presentation owner supplies an already checked matching SVG
  * fragment and query packet. Uses the same semantic serializer/inspector. */
 litryn_result litryn_evaluated_native_html(litryn_allocator, const litryn_evaluated_view *,
@@ -119,7 +198,7 @@ litryn_result litryn_evaluated_native_html(litryn_allocator, const litryn_evalua
                                            litryn_vector *);
 
 /* Snapshot 4 (3 under `flat_snapshot`) carries scoped story metadata and one
- * source/packet/page set; see PUBLICATION_UPDATES for its position-relative units.
+ * source/packet/page set; see PUBLISHING "Update transport" for its position-relative units.
  * The trusted producer supplies the combined packet identity and matching scene
  * paint. Duplicate story IDs, mismatched original owners or aggregate limits
  * refuse before serialization. No evaluation, source mutation or authority

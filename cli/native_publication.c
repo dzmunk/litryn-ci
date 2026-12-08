@@ -28,7 +28,7 @@ typedef struct publication_child
     bool retained;                             /* Bound to an earlier revision: no authority. */
     litryn_authored_origin declaration;        /* Its declaration's place in this revision. */
     litryn_i64 shift;                          /* Bytes its source moved by since then. */
-    char id[LITRYN_PUBLISHING_ID_BYTES];
+    const char *id;                            /* Its story's, held in the publication's names. */
 } publication_child;
 
 struct litryn_native_publication
@@ -37,30 +37,34 @@ struct litryn_native_publication
     size_t live, peak, cap;
     bool limited;
     litryn_vector children, source, html;
-    /* With html: litryn_section_piece the sections refer to outside it, and the retained_unit *
-     * each holds a reference on. */
-    litryn_vector pieces, piece_units;
+    /* With html: litryn_section_piece the output refers to outside it; in sections, the
+     * litryn_section_unit * each holds a reference on; in a complete output, the buffers
+     * (litryn_vector) they stand in: the svg, the packet and the writer's filled ones. */
+    litryn_vector pieces, piece_units, held;
     litryn_document_semantics *semantics;
     litryn_native_scene *scene;
     /* What a retained story needs to become current, but its graph: none outlives its prepare. */
     litryn_native_publication_request request;
-    /* One per story, in storage sized to them (ROADMAP D11): the request's plan stores, and the
-     * presentation and retention of each child the scene is assembled from. */
+    /* One per story, in storage sized to them (DEVELOPMENT "No artificial limits"): the request's
+     * plan stores, and the presentation and retention of each child the scene is assembled from. */
     litryn_vector request_reuse, owners, retained;
     litryn_publication_retention *retention;
     litryn_publication_reuse reuse;
     bool flat_snapshot;
     bool glyph_runs;
+    bool one_buffer; /* The complete output's same-build control: no pieces. */
     /* Sections only: per directory entry, 1 + the ordinal among the previous sections
-     * publication's units of the same kind whose bytes it is (retained paint, definitions or
-     * packet unit), else 0; and the generations it is relative to and is. */
+     * publication's units of the same kind whose bytes it is (retained paint, definitions, packet
+     * or snapshot unit), else 0; and the generations it is relative to and is. */
     litryn_vector unit_reuse;
     litryn_u64 reuse_base, generation;
     /* Where the text owners' headings were set (litryn_semantic_placement), built once they are
      * composed and before the repeated text whose running heads read it. */
     litryn_vector placed;
     litryn_semantic_placements placements;
-    /* Page references (LANGUAGE_12 §12): the table this publication composed with, owned so a
+    /* The names its report's issues and its children hold, for as long as it lives. */
+    litryn_held_text names;
+    /* Page references (LANGUAGE §12): the table this publication composed with, owned so a
      * story recomposed later reads the same values, and every value its stories read (each with
      * its reference's origin in this revision), which the compile compares with where the targets
      * were set. story_reads is one story's evaluation's scratch. */
@@ -68,64 +72,27 @@ struct litryn_native_publication
     litryn_semantic_pages pages;
     /* Each page field in a text owner's own text (page_field), with the line it was set on. */
     litryn_vector fields;
+    /* The keys its table, its reads and its fields hold. */
+    litryn_held_text page_names;
 };
 
 /* A `\\page-number` in a text owner's own text: its read's key and the local display line its
- * value was set on, whose frame gives its page (LANGUAGE_12 §12). */
+ * value was set on, whose frame gives its page (LANGUAGE §12). */
 typedef struct page_field
 {
     size_t story, line;
-    char key[LITRYN_SEMANTIC_PAGE_KEY_BYTES];
+    const char *key; /* Held in the page names of the publication or result holding it. */
 } page_field;
 
-/* A retained packet unit, shared by the retention and every sections output that refers to
- * it instead of holding a copy; its bytes follow it. Freed with the last reference. */
-typedef struct retained_unit
-{
-    litryn_allocator allocator;
-    size_t references, length;
-} retained_unit;
-
-static const unsigned char *unit_bytes(const retained_unit *u)
-{
-    return (const unsigned char *)(u + 1);
-}
-
-static void unit_release(retained_unit *u)
-{
-    if (u && !--u->references)
-    {
-        litryn_deallocate(u->allocator, u, sizeof(*u) + u->length, _Alignof(retained_unit));
-    }
-}
-
-static litryn_result unit_create(litryn_allocator a, const unsigned char *bytes, size_t length,
-                                 retained_unit **out)
-{
-    if (length > SIZE_MAX - sizeof(retained_unit))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    retained_unit *u = NULL;
-    TRY(litryn_allocate(a, sizeof(*u) + length, _Alignof(retained_unit), (void **)&u));
-    *u = (retained_unit){.allocator = a, .references = 1, .length = length};
-    if (length)
-    {
-        memcpy(u + 1, bytes, length);
-    }
-    *out = u;
-    return LITRYN_OK;
-}
-
-static void units_release(litryn_allocator a, retained_unit **units, size_t count)
+static void units_release(litryn_allocator a, litryn_section_unit **units, size_t count)
 {
     for (size_t i = 0; units && i < count; ++i)
     {
-        unit_release(units[i]);
+        litryn_section_unit_drop(units[i]);
     }
     if (units)
     {
-        litryn_deallocate(a, units, count * sizeof(*units), _Alignof(retained_unit *));
+        litryn_deallocate(a, units, count * sizeof(*units), _Alignof(litryn_section_unit *));
     }
 }
 
@@ -135,12 +102,12 @@ struct litryn_publication_retention
     litryn_u64 resources;
     litryn_u64 publication; /* The publication whose pages these are; zero holds none. */
     size_t pages, reused_paint, reused_packet;
-    /* One per page each: the paint and its key (text_svg.h). */
-    retained_unit **paints, **keys;
+    /* One per page each: the paint, its key and its section's frame attributes (text_svg.h). */
+    litryn_section_unit **paints, **keys, **frames;
     /* Every packet unit after the bindings and components, in order: per page its head unit,
-     * then its line units (NATIVE_INSPECTION, packet v16). Page i's are packets[packet_first[i]]
+     * then its line units (OUTPUT, publication packet). Page i's are packets[packet_first[i]]
      * to packets[packet_first[i + 1]] (NULL where none is held); packet_first has pages + 1. */
-    retained_unit **packets;
+    litryn_section_unit **packets;
     size_t *packet_first;
     size_t packet_count;
     /* The outline definitions element and the glyph key it was drawn for (text_svg.h), apart
@@ -160,10 +127,21 @@ struct litryn_publication_retention
     size_t image_count;
     litryn_vector image_digests;
     size_t html_length; /* The last publication's, the next one's expected size. */
+    /* That publication's snapshot units (directory kind 3), each held in directory order (NULL
+     * where none is), so the next one states which of its own units are those bytes. */
+    litryn_section_unit **snapshot_units;
+    size_t snapshot_count;
+    /* Its source, the chunks its sourceChunks cut it into (source_count + 1 offsets) and each
+     * chunk's unit, so the next publication refers to the chunks the edit left alone. */
+    litryn_vector source;
+    size_t *source_cuts;
+    litryn_section_unit **source_units;
+    size_t source_count;
     /* What these pages were assembled from, to prove a page of the next publication the same
      * with several stories: each story's id and the publication its records were captured for,
      * and each page's lines as (story, paint position) in paint order, ends per page. */
     litryn_vector stories, owners, owner_ends;
+    litryn_held_text story_names; /* The ids `stories` hold, while they hold them. */
     /* Per line of that publication: its story's index in `stories` << 32 | its own line. */
     litryn_vector locals;
     /* Per line of that publication: where its glyph run records stand in its page's paint, for a
@@ -179,7 +157,7 @@ typedef struct paint_line
 
 typedef struct retained_story
 {
-    char id[LITRYN_PUBLISHING_ID_BYTES];
+    const char *id; /* Held in the retention's story_names. */
     litryn_u64 captured;
 } retained_story;
 
@@ -247,8 +225,17 @@ litryn_result litryn_publication_retention_create(litryn_allocator a,
     litryn_publication_retention *r = NULL;
     TRY(litryn_allocate(a, sizeof(*r), _Alignof(litryn_publication_retention), (void **)&r));
     *r = (litryn_publication_retention){.allocator = a};
+    litryn_held_text_init(&r->story_names, a);
     *out = r;
     return LITRYN_OK;
+}
+
+/* The retained stories and the ids they hold, none kept. */
+static void retention_stories_destroy(litryn_publication_retention *r)
+{
+    litryn_vector_destroy(&r->stories);
+    litryn_held_text_destroy(&r->story_names);
+    litryn_held_text_init(&r->story_names, r->allocator);
 }
 
 static void retention_contents_destroy(litryn_publication_retention *r)
@@ -257,12 +244,13 @@ static void retention_contents_destroy(litryn_publication_retention *r)
     packet_first_free(r->allocator, r->packet_first, r->pages);
     units_release(r->allocator, r->paints, r->pages);
     units_release(r->allocator, r->keys, r->pages);
-    r->packets = r->paints = r->keys = NULL;
+    units_release(r->allocator, r->frames, r->pages);
+    r->packets = r->paints = r->keys = r->frames = NULL;
     r->packet_first = NULL;
     r->packet_count = 0;
     litryn_vector_destroy(&r->definitions);
     litryn_vector_destroy(&r->glyphs);
-    litryn_vector_destroy(&r->stories);
+    retention_stories_destroy(r);
     litryn_vector_destroy(&r->owners);
     litryn_vector_destroy(&r->owner_ends);
     litryn_vector_destroy(&r->locals);
@@ -292,11 +280,34 @@ static void retention_definitions(litryn_publication_retention *r, const unsigne
     r->definition_provider = paging->definition_provider;
 }
 
+static void snapshot_state_release(litryn_publication_retention *r)
+{
+    units_release(r->allocator, r->snapshot_units, r->snapshot_count);
+    r->snapshot_units = NULL;
+    r->snapshot_count = 0;
+}
+
+static void source_state_release(litryn_publication_retention *r)
+{
+    units_release(r->allocator, r->source_units, r->source_count);
+    if (r->source_cuts)
+    {
+        litryn_deallocate(r->allocator, r->source_cuts, (r->source_count + 1) * sizeof(size_t),
+                          _Alignof(size_t));
+    }
+    r->source_units = NULL;
+    r->source_cuts = NULL;
+    r->source_count = 0;
+    litryn_vector_destroy(&r->source);
+}
+
 void litryn_publication_retention_destroy(litryn_publication_retention *r)
 {
     if (r)
     {
         retention_contents_destroy(r);
+        snapshot_state_release(r);
+        source_state_release(r);
         litryn_vector_destroy(&r->image_digests);
         litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_publication_retention));
     }
@@ -314,6 +325,14 @@ void litryn_native_publication_retain(litryn_native_publication *p, litryn_publi
 {
     p->retention = reuse == LITRYN_PUBLICATION_REUSE_OFF ? NULL : r;
     p->reuse = reuse;
+}
+
+void litryn_native_publication_one_buffer(litryn_native_publication *p, bool one)
+{
+    if (p)
+    {
+        p->one_buffer = one;
+    }
 }
 
 void litryn_native_publication_flat_snapshot(litryn_native_publication *p, bool flat)
@@ -371,7 +390,7 @@ static void retention_layout(litryn_publication_retention *r, const litryn_vecto
                              const litryn_native_scene_view *scene,
                              const litryn_inspection_view *inspection)
 {
-    litryn_vector_destroy(&r->stories);
+    retention_stories_destroy(r);
     litryn_vector_destroy(&r->owners);
     litryn_vector_destroy(&r->owner_ends);
     litryn_vector_destroy(&r->locals);
@@ -404,8 +423,8 @@ static void retention_layout(litryn_publication_retention *r, const litryn_vecto
     for (size_t i = 0; s == LITRYN_OK && i < children->length; ++i)
     {
         retained_story story = {.captured = captured_for(c[i].current)};
-        memcpy(story.id, c[i].id, sizeof(story.id));
-        s = litryn_vector_append(&r->stories, &story, 1);
+        s = litryn_held_text_copy(&r->story_names, c[i].id, &story.id);
+        s = s == LITRYN_OK ? litryn_vector_append(&r->stories, &story, 1) : s;
     }
     if (s == LITRYN_OK)
     {
@@ -413,7 +432,7 @@ static void retention_layout(litryn_publication_retention *r, const litryn_vecto
     }
     if (s != LITRYN_OK)
     {
-        litryn_vector_destroy(&r->stories);
+        retention_stories_destroy(r);
         litryn_vector_destroy(&r->owners);
         litryn_vector_destroy(&r->owner_ends);
         litryn_vector_destroy(&r->locals);
@@ -448,7 +467,7 @@ static litryn_result pages_same(const litryn_native_publication *p,
     for (size_t k = 0; k < p->children.length; ++k)
     {
         const litryn_native_presentation *now = c[k].current;
-        if (memcmp(was[k].id, c[k].id, sizeof(was[k].id)) || !now)
+        if (strcmp(was[k].id, c[k].id) || !now)
         {
             memset(same, 0, pages * sizeof(bool));
             return LITRYN_OK;
@@ -525,37 +544,41 @@ static litryn_result pages_same(const litryn_native_publication *p,
 
 static void retention_update(litryn_publication_retention *r, litryn_u64 resources, size_t pages,
                              litryn_u64 publication, const litryn_vector *keys,
-                             const size_t *key_ends, const size_t *spans, const unsigned char *svg,
-                             const bool *referred_pages, const unsigned char *html,
+                             const size_t *key_ends, const litryn_vector *frames,
+                             const size_t *frames_ends, const size_t *spans,
+                             const unsigned char *svg, const bool *referred_pages,
+                             litryn_section_unit **made_paint, const unsigned char *html,
                              const litryn_section_piece *pieces, size_t piece_count,
-                             retained_unit **fresh, const size_t *kept_from, size_t **first,
+                             litryn_section_unit **fresh, const size_t *kept_from, size_t **first,
                              size_t packet_count)
 {
     /* Units are shared: a unit the output refers to is a kept or freshly made one, and only the
      * others are copied out of the output, each into its own exactly sized unit. */
     litryn_vector_destroy(&r->definitions);
     litryn_vector_destroy(&r->glyphs);
-    retained_unit **old_packets = r->packets;
-    retained_unit **old_paints = r->paints;
-    retained_unit **old_keys = r->keys;
+    litryn_section_unit **old_packets = r->packets;
+    litryn_section_unit **old_paints = r->paints;
+    litryn_section_unit **old_keys = r->keys;
+    litryn_section_unit **old_frames = r->frames;
     size_t *old_first = r->packet_first;
     const size_t old_pages = r->pages;
     const size_t old_count = r->packet_count;
-    r->packets = r->paints = r->keys = NULL;
+    r->packets = r->paints = r->keys = r->frames = NULL;
     r->packet_first = NULL;
     r->pages = r->packet_count = 0;
     r->publication = 0;
-    retained_unit **next[3] = {NULL, NULL, NULL}; /* packets, paints, keys */
-    const size_t sizes[3] = {packet_count, pages, pages};
+    /* packets, paints, keys, frame attributes */
+    litryn_section_unit **next[4] = {NULL, NULL, NULL, NULL};
+    const size_t sizes[4] = {packet_count, pages, pages, frames_ends ? pages : 0};
     litryn_result s = *first ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-    for (size_t k = 0; s == LITRYN_OK && k < 3; ++k)
+    for (size_t k = 0; s == LITRYN_OK && k < 4; ++k)
     {
         if (!sizes[k])
         {
             continue;
         }
-        s = litryn_allocate(r->allocator, sizes[k] * sizeof(*next[k]), _Alignof(retained_unit *),
-                            (void **)&next[k]);
+        s = litryn_allocate(r->allocator, sizes[k] * sizeof(*next[k]),
+                            _Alignof(litryn_section_unit *), (void **)&next[k]);
         for (size_t i = 0; s == LITRYN_OK && i < sizes[k]; ++i)
         {
             next[k][i] = NULL;
@@ -582,9 +605,10 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
      * every piece. */
     const size_t entries = (size_t)be64_field(html + 40) / 16;
     const unsigned char *directory = html + logical + (size_t)lengths[2] - external;
-    /* Paint pieces stand in the body, before every packet piece. */
+    /* Paint pieces stand in the body and snapshot chunks in the snapshot, before every packet
+     * piece. */
     external = 0;
-    while (piece < piece_count && pieces[piece].kind == 1)
+    while (piece < piece_count && (pieces[piece].kind == 1 || pieces[piece].kind == 3))
     {
         external += pieces[piece++].length;
     }
@@ -621,7 +645,7 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
             if (referred && fresh && fresh[k])
             {
                 /* Made for this publication from its packet: the retention takes it over. */
-                if (unit_bytes(fresh[k]) != pieces[piece].bytes)
+                if (litryn_section_unit_bytes(fresh[k]) != pieces[piece].bytes)
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
                     break;
@@ -633,7 +657,7 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
             {
                 /* A unit this retention held, kept. */
                 if (!was || was > old_count || !old_packets[was - 1] ||
-                    unit_bytes(old_packets[was - 1]) != pieces[piece].bytes)
+                    litryn_section_unit_bytes(old_packets[was - 1]) != pieces[piece].bytes)
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
                     break;
@@ -643,8 +667,8 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
             }
             else
             {
-                s = unit_create(r->allocator, html + logical - external, (size_t)length,
-                                &next[0][k]);
+                s = litryn_section_unit_create(r->allocator, html + logical - external,
+                                               (size_t)length, &next[0][k]);
             }
         }
         if (referred)
@@ -664,8 +688,27 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
     /* Each page's paint and key: a page the output refers to left both out (text_svg.h, refer),
      * and its retained ones stand for them. */
     size_t key_start = 0;
+    size_t frames_start = 0;
     for (size_t page = 0; s == LITRYN_OK && page < pages; ++page)
     {
+        /* Its frame attributes: written afresh, or the retained ones it wrote again. */
+        if (frames_ends && frames_ends[page] > frames_start)
+        {
+            s = litryn_section_unit_create(r->allocator,
+                                           (const unsigned char *)frames->data + frames_start,
+                                           frames_ends[page] - frames_start, &next[3][page]);
+        }
+        else if (frames_ends && referred_pages && referred_pages[page] && page < old_pages &&
+                 old_frames && old_frames[page])
+        {
+            next[3][page] = old_frames[page];
+            ++next[3][page]->references;
+        }
+        frames_start = frames_ends ? frames_ends[page] : 0;
+        if (s != LITRYN_OK)
+        {
+            break;
+        }
         if (referred_pages && referred_pages[page])
         {
             if (page >= old_pages || !old_paints[page] || !old_keys[page] ||
@@ -679,27 +722,44 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
             ++next[1][page]->references;
             ++next[2][page]->references;
         }
+        else if (made_paint && made_paint[page])
+        {
+            /* Made from the svg for this publication: the retention takes it over. */
+            next[1][page] = made_paint[page];
+            made_paint[page] = NULL;
+            s = litryn_section_unit_create(r->allocator,
+                                           (const unsigned char *)keys->data + key_start,
+                                           key_ends[page] - key_start, &next[2][page]);
+            key_start = key_ends[page];
+        }
         else
         {
-            s = unit_create(r->allocator, svg + spans[2 * page],
-                            spans[2 * page + 1] - spans[2 * page], &next[1][page]);
+            s = litryn_section_unit_create(r->allocator, svg + spans[2 * page],
+                                           spans[2 * page + 1] - spans[2 * page], &next[1][page]);
             if (s == LITRYN_OK)
             {
-                s = unit_create(r->allocator, (const unsigned char *)keys->data + key_start,
-                                key_ends[page] - key_start, &next[2][page]);
+                s = litryn_section_unit_create(r->allocator,
+                                               (const unsigned char *)keys->data + key_start,
+                                               key_ends[page] - key_start, &next[2][page]);
             }
             key_start = key_ends[page];
         }
         /* Released page by page, so the old and new units of moved pages are not all alive. */
         if (page < old_pages)
         {
-            unit_release(old_paints[page]);
-            unit_release(old_keys[page]);
+            litryn_section_unit_drop(old_paints[page]);
+            litryn_section_unit_drop(old_keys[page]);
+            litryn_section_unit_drop(old_frames ? old_frames[page] : NULL);
             old_paints[page] = old_keys[page] = NULL;
+            if (old_frames)
+            {
+                old_frames[page] = NULL;
+            }
         }
     }
     units_release(r->allocator, old_paints, old_pages);
     units_release(r->allocator, old_keys, old_pages);
+    units_release(r->allocator, old_frames, old_pages);
     if (s == LITRYN_OK)
     {
         r->packets = next[0];
@@ -708,13 +768,14 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
         *first = NULL;
         r->paints = next[1];
         r->keys = next[2];
+        r->frames = next[3];
         r->pages = pages;
         r->resources = resources;
         r->publication = publication;
     }
     else
     {
-        for (size_t k = 0; k < 3; ++k)
+        for (size_t k = 0; k < 4; ++k)
         {
             units_release(r->allocator, next[k], sizes[k]);
         }
@@ -754,7 +815,7 @@ static void release(void *user, void *memory, size_t size, size_t alignment)
 
 static void story_result_release(litryn_story_result *);
 
-static void pieces_release(litryn_vector *pieces, litryn_vector *units);
+static void pieces_release(litryn_vector *pieces, litryn_vector *units, litryn_vector *held);
 
 void litryn_native_publication_destroy(litryn_native_publication *p)
 {
@@ -773,7 +834,7 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     litryn_vector_destroy(&p->children);
     litryn_vector_destroy(&p->source);
     litryn_vector_destroy(&p->html);
-    pieces_release(&p->pieces, &p->piece_units);
+    pieces_release(&p->pieces, &p->piece_units, &p->held);
     litryn_vector_destroy(&p->unit_reuse);
     litryn_vector_destroy(&p->request_reuse);
     litryn_vector_destroy(&p->owners);
@@ -782,17 +843,25 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     litryn_vector_destroy(&p->page_table);
     litryn_vector_destroy(&p->page_reads);
     litryn_vector_destroy(&p->story_reads);
+    litryn_held_text_destroy(&p->names);
     litryn_vector_destroy(&p->fields);
+    litryn_held_text_destroy(&p->page_names);
     litryn_deallocate(p->caller, p, sizeof(*p), _Alignof(litryn_native_publication));
 }
 
-static void pieces_release(litryn_vector *pieces, litryn_vector *units)
+static void pieces_release(litryn_vector *pieces, litryn_vector *units, litryn_vector *held)
 {
-    retained_unit **held = units->data;
+    litryn_section_unit **kept = units->data;
     for (size_t i = 0; i < units->length; ++i)
     {
-        unit_release(held[i]);
+        litryn_section_unit_drop(kept[i]);
     }
+    litryn_vector *buffers = held->data;
+    for (size_t i = 0; i < held->length; ++i)
+    {
+        litryn_vector_destroy(&buffers[i]);
+    }
+    litryn_vector_destroy(held);
     litryn_vector_destroy(units);
     litryn_vector_destroy(pieces);
 }
@@ -898,15 +967,15 @@ static litryn_result document_debit(litryn_document_limits *l, const litryn_docu
 static bool capture_available(const litryn_native_capture_limits *l,
                               const litryn_evaluated_limits *p)
 {
-    return p->bytes && p->records && p->visits && p->depth && p->storage_bytes && p->query_visits &&
-           p->candidates && l->display.pages && l->display.lines && l->display.clusters &&
-           l->display.glyphs && l->display.mappings && l->display.bytes &&
-           l->outlines.unique_glyphs && l->outlines.segments && l->outlines.provider_work > 0 &&
-           l->targets.targets && l->targets.mappings && l->targets.visits &&
-           l->targets.blank_targets && l->targets.gap_targets && l->gaps.gaps && l->gaps.visits &&
-           l->inspection.records && l->inspection.query_visits && l->edit.stops &&
-           l->edit.construction_visits && l->edit.targets && l->edit.records &&
-           l->edit.blank_cells && l->edit.gap_cells && l->edit.singleton_stops;
+    return p->bytes && p->records && p->visits && p->depth && p->storage_bytes &&
+           l->display.pages && l->display.lines && l->display.clusters && l->display.glyphs &&
+           l->display.mappings && l->display.bytes && l->outlines.unique_glyphs &&
+           l->outlines.segments && l->outlines.provider_work > 0 && l->targets.targets &&
+           l->targets.mappings && l->targets.visits && l->targets.blank_targets &&
+           l->targets.gap_targets && l->gaps.gaps && l->gaps.visits && l->inspection.records &&
+           l->inspection.query_visits && l->edit.stops && l->edit.construction_visits &&
+           l->edit.targets && l->edit.records && l->edit.blank_cells && l->edit.gap_cells &&
+           l->edit.singleton_stops;
 }
 
 static size_t maximum(size_t a, size_t b)
@@ -962,7 +1031,7 @@ static litryn_result capture_debit(litryn_native_capture_limits *l, litryn_evalu
     TRY(debit(&l->gaps.visits, r->gap_visits));
     TRY(debit(&l->inspection.records, r->inspection.records));
     /* Capture visits are bounded within each capture by its own input-scaled budget; a query's
-     * allowance is not a cumulative workload (ROADMAP D11). */
+     * allowance is not a cumulative workload (DEVELOPMENT "No artificial limits"). */
     /* The index constructor's work is bounded by its record reservation; query
      * allowances and per-target planner ceilings are not cumulative workloads. */
     if (edit.count > SIZE_MAX / 2 || edit.lines > SIZE_MAX / 2)
@@ -971,25 +1040,14 @@ static litryn_result capture_debit(litryn_native_capture_limits *l, litryn_evalu
     }
     TRY(debit(&l->edit.targets, edit.targets));
     TRY(debit(&l->edit.records, maximum(edit.count, maximum(edit.pages, edit.lines * 2))));
-    for (size_t k = 0; k < edit.segment_count; ++k)
+    /* Counted as the index was built, not read again from every cell of every page. */
+    TRY(debit(&l->edit.blank_cells, edit.blanks));
+    TRY(debit(&l->edit.gap_cells, edit.gaps));
+    if (edit.gaps > SIZE_MAX - edit.blanks)
     {
-        litryn_native_edit_segment g;
-        TRY(litryn_native_edit_segment_get(p->interaction.geometry, k, &g));
-        for (size_t i = 0; i < g.count; ++i)
-        {
-            const litryn_native_edit_cell_kind kind = (litryn_native_edit_cell_kind)g.cells[i].kind;
-            if (kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH || kind == LITRYN_NATIVE_EDIT_HARDLINE)
-            {
-                TRY(debit(&l->edit.blank_cells, 1));
-                TRY(debit(&l->edit.singleton_stops, 1));
-            }
-            else if (kind == LITRYN_NATIVE_EDIT_VACANT_GAP)
-            {
-                TRY(debit(&l->edit.gap_cells, 1));
-                TRY(debit(&l->edit.singleton_stops, 1));
-            }
-        }
+        return LITRYN_ERROR_LIMIT;
     }
+    TRY(debit(&l->edit.singleton_stops, edit.blanks + edit.gaps));
     TRY(debit(&l->edit.stops, edit.count * 2));
     TRY(debit(&l->edit.construction_visits, p->interaction.visits));
     return LITRYN_OK;
@@ -1068,6 +1126,8 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     ADD(automatic_candidates);
     ADD(automatic_breaks);
     ADD(unavailable_language_spans);
+    ADD(unpatterned_runs);
+    ADD(unloaded_runs);
     ADD(optimizer_states);
     ADD(optimizer_edges);
     ADD(optimizer_certified);
@@ -1085,14 +1145,50 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     {
         TRY(add_size(&a->search_details[i], b->search_details[i]));
     }
-    for (size_t i = 0; i < 4; ++i)
-    {
-        TRY(add_size(&a->reuse_admitted[i], b->reuse_admitted[i]));
-    }
     for (size_t i = 0;
          i < b->line_usage_count && a->line_usage_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES; ++i)
     {
         a->line_usage[a->line_usage_count++] = b->line_usage[i];
+    }
+    for (size_t i = 0; i < b->unpatterned_origin_count &&
+                       a->unpatterned_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;
+         ++i)
+    {
+        a->unpatterned_origins[a->unpatterned_origin_count++] = b->unpatterned_origins[i];
+    }
+    for (size_t i = 0; i < b->unloaded_origin_count &&
+                       a->unloaded_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;
+         ++i)
+    {
+        a->unloaded_origins[a->unloaded_origin_count++] = b->unloaded_origins[i];
+    }
+    TRY(add_size(&a->undivided_runs, b->undivided_runs));
+    for (size_t i = 0; i < b->undivided_origin_count; ++i)
+    {
+        bool known = false;
+        for (size_t k = 0; k < a->undivided_origin_count; ++k)
+        {
+            known = known || a->undivided_packs[k] == b->undivided_packs[i];
+        }
+        if (!known && a->undivided_origin_count < 4)
+        {
+            a->undivided_packs[a->undivided_origin_count] = b->undivided_packs[i];
+            a->undivided_origins[a->undivided_origin_count++] = b->undivided_origins[i];
+        }
+    }
+    TRY(add_size(&a->regional_runs, b->regional_runs));
+    for (size_t i = 0; i < b->regional_origin_count &&
+                       a->regional_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;
+         ++i)
+    {
+        a->regional_origins[a->regional_origin_count++] = b->regional_origins[i];
+    }
+    TRY(add_size(&a->tolerance_paragraphs, b->tolerance_paragraphs));
+    for (size_t i = 0; i < b->tolerance_origin_count &&
+                       a->tolerance_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;
+         ++i)
+    {
+        a->tolerance_origins[a->tolerance_origin_count++] = b->tolerance_origins[i];
     }
     if (b->total_overflow > UINT64_MAX - a->total_overflow)
     {
@@ -1114,9 +1210,9 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
  * geometry, retained between publications when every input it depends on is byte-equal. The key
  * below is those inputs, compared exactly, never hashed: the story's own declaration; its frames
  * and their geometry; the semantic numbers and labels it reads; and, for the whole store, every
- * root declaration other than stories, pages and flows, plus pages, resources, fonts and evaluation
- * trust. A story that called an extension is never retained, because nothing states what its result
- * reads.
+ * root declaration other than stories, pages and flows, plus pages, resources, fonts, the
+ * hyphenation packs' generation and evaluation trust. A story that called an extension is never
+ * retained, because nothing states what its result reads.
  *
  * Handles and source offsets inside a result are those of its capture, and handles do not survive
  * an authored update, so a retained result grants nothing. Paint, hit testing and the reader's
@@ -1132,8 +1228,9 @@ struct litryn_story_result
     litryn_document_report document;
     litryn_native_report report;
     capture_input input;
-    size_t search_used[LITRYN_PARAGRAPH_WORK_COUNT];
     size_t start; /* Its declaration's source start at capture. */
+    char *id;     /* Its story's, in id_bytes allocated bytes, once a store keeps it. */
+    size_t id_bytes;
     litryn_vector key;
     /* Its itemization's keepable paragraphs, for the story's next evaluation of the same authored
      * lineage (litryn_text_reuse). */
@@ -1142,6 +1239,7 @@ struct litryn_story_result
     /* The page values its text read (litryn_semantic_page, origins at capture): it is kept for a
      * table only where each still reads the same. Its page fields' lines (page_field). */
     litryn_vector reads, fields;
+    litryn_held_text page_names; /* Their keys. */
 };
 
 struct litryn_story_store
@@ -1151,15 +1249,15 @@ struct litryn_story_store
     litryn_vector shared;
     litryn_vector pages; /* The number of stories and the pages' count and sizes. */
 
-    litryn_vector entries; /* story_entry, one per retained story (ROADMAP D11: no table). */
+    litryn_vector entries; /* story_entry, one per retained story (DEVELOPMENT "No artificial
+                              limits": no table). */
 };
 
 /* A story's last result, or (assumed) its last composed while page values were still the first
- * pass's assumption (LANGUAGE_12 §12): an edit elsewhere then finds a result for each pass. */
+ * pass's assumption (LANGUAGE §12): an edit elsewhere then finds a result for each pass. */
 typedef struct story_entry
 {
-    char id[LITRYN_PUBLISHING_ID_BYTES];
-    litryn_story_result *result;
+    litryn_story_result *result; /* Its story's id is result->id; NULL while the entry is free. */
     bool assumed;
 } story_entry;
 
@@ -1201,16 +1299,123 @@ static void story_release(void *user, void *memory, size_t size, size_t alignmen
     }
 }
 
-/* The oracle for kept paragraphs: the same story evaluated without them itemizes alike. */
+/* The statement and view a story's evaluation may take its last one from: its retained result of
+ * this lineage, evaluated at the statement's revision (litryn_document_local_edit). */
+static void take_local(litryn_document_request *request, const litryn_native_publication_request *q,
+                       const litryn_story_result *last)
+{
+    request->local = (litryn_document_local_edit){0};
+    request->last = NULL;
+    const litryn_evaluated_view *view =
+        last && last->native.frame ? litryn_render_frame_semantics(last->native.frame) : NULL;
+    litryn_evaluated_snapshot v;
+    if (last && q->local.stated && !q->paragraph_edits_full &&
+        last->lineage == q->authored_lineage && view &&
+        litryn_evaluated_get(view, &v) == LITRYN_OK && v.identity.revision == q->local.since)
+    {
+        request->local = q->local;
+        request->last = view;
+    }
+}
+
+static bool same_occurrence(const litryn_content_occurrence *x, const litryn_content_occurrence *y)
+{
+    return x->owner.domain == y->owner.domain && x->owner.occurrence == y->owner.occurrence &&
+           x->owner.construction == y->owner.construction && x->parent == y->parent &&
+           x->edge == y->edge && x->invocation == y->invocation && x->forward == y->forward &&
+           x->call == y->call && x->has_reference == y->has_reference &&
+           x->note_mark == y->note_mark && x->context == y->context &&
+           litryn_authored_handle_equal(x->authored, y->authored);
+}
+
+/* A realization that took the last one's occurrences and contexts names the same ones a full
+ * realization makes: each occurrence's node, place and context, and each context's place, owner
+ * and paragraph style. */
+static bool same_realized(const litryn_content_realization *x, const litryn_content_realization *y)
+{
+    const size_t count = litryn_content_realization_occurrence_count(x);
+    if (count != litryn_content_realization_occurrence_count(y))
+    {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_content_occurrence a, b;
+        if (litryn_content_realization_occurrence(x, i, &a) != LITRYN_OK ||
+            litryn_content_realization_occurrence(y, i, &b) != LITRYN_OK ||
+            !same_occurrence(&a, &b))
+        {
+            return false;
+        }
+    }
+    litryn_text_itemization_view u, v;
+    if (litryn_text_itemization_get(litryn_content_realization_items(x), &u) != LITRYN_OK ||
+        litryn_text_itemization_get(litryn_content_realization_items(y), &v) != LITRYN_OK)
+    {
+        return false;
+    }
+    size_t n = 0, m = 0;
+    const litryn_typography_context *c =
+        litryn_typography_store_contexts(litryn_typography_store_of(u.typography), &n);
+    const litryn_typography_context *d =
+        litryn_typography_store_contexts(litryn_typography_store_of(v.typography), &m);
+    if (n != m)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (c[i].semantic != d[i].semantic || c[i].parent != d[i].parent ||
+            c[i].identity.domain != d[i].identity.domain ||
+            c[i].identity.occurrence != d[i].identity.occurrence ||
+            !litryn_authored_handle_equal(c[i].owner, d[i].owner) ||
+            c[i].paragraph_scope != d[i].paragraph_scope ||
+            strcmp(c[i].paragraph_style, d[i].paragraph_style) != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A story's evaluation report as the publication report's: its diagnostic held again with the
+ * caller's allocator, which outlives the publication's own that held it. */
+static litryn_result report_document(litryn_allocator caller, litryn_document_report *into,
+                                     const litryn_document_report *from)
+{
+    litryn_document_report_release(into);
+    *into = *from;
+    into->result = NULL;
+    into->diagnostic = NULL;
+    into->runtime.diagnostic_length = 0;
+    litryn_held_text_init(&into->text, caller);
+    const char *held = "";
+    const litryn_result r = from->runtime.diagnostic_length
+                                ? litryn_held_text_hold(&into->text, from->diagnostic,
+                                                        from->runtime.diagnostic_length, &held)
+                                : LITRYN_OK;
+    if (r == LITRYN_OK)
+    {
+        into->diagnostic = (const unsigned char *)held;
+        into->runtime.diagnostic_length = from->runtime.diagnostic_length;
+    }
+    return r;
+}
+
+/* The oracle for kept paragraphs and a taken realization: the same story evaluated without them
+ * itemizes alike, and without the last realization realizes alike. */
 static litryn_result verify_kept(litryn_allocator a, const litryn_document_request *request,
                                  const litryn_document_report *document)
 {
-    if (!request->text.previous)
+    const bool spliced = litryn_document_spliced(document->result);
+    if (!request->text.previous && !spliced)
     {
         return LITRYN_OK;
     }
     litryn_document_request cold = *request;
     cold.text.previous = NULL;
+    cold.local = (litryn_document_local_edit){0};
+    cold.last = NULL;
     /* The same table, but what it reads is the story's evaluation's to record, once. */
     litryn_semantic_pages quiet = {0};
     if (cold.document.pages)
@@ -1232,7 +1437,14 @@ static litryn_result verify_kept(litryn_allocator a, const litryn_document_reque
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if (r == LITRYN_OK && spliced &&
+        !same_realized(litryn_document_realization(document->result),
+                       litryn_document_realization(fresh.result)))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_document_destroy(fresh.result);
+    litryn_document_report_release(&fresh);
     return r;
 }
 
@@ -1261,7 +1473,9 @@ static void story_result_release(litryn_story_result *r)
     litryn_vector_destroy(&r->key);
     litryn_vector_destroy(&r->reads);
     litryn_vector_destroy(&r->fields);
+    litryn_held_text_destroy(&r->page_names);
     litryn_text_chunk_set_destroy(r->chunks);
+    litryn_deallocate(r->store->allocator, r->id, r->id_bytes, 1);
     litryn_deallocate(r->store->allocator, r, sizeof(*r), _Alignof(litryn_story_result));
 }
 
@@ -1273,7 +1487,6 @@ static void store_drop(litryn_story_store *store, size_t at)
     {
         store->retained_bytes -= r->bytes;
         e->result = NULL;
-        e->id[0] = 0;
         story_result_release(r);
     }
 }
@@ -1519,13 +1732,14 @@ static litryn_result key_origin(const litryn_native_publication_request *q, litr
  * it, key_named_values). A library's has no bytes here: its library's digest keys them
  * (shared_key). */
 static litryn_result key_value(const litryn_native_publication_request *q, litryn_vector *key,
+                               const litryn_publishing_view *graph,
                                const litryn_publishing_value *v)
 {
     TRY(key_text(key, v->id));
     if (v->kind == LITRYN_PUBLISHING_VALUE_STRING)
     {
         TRY(key_word(key, UINT64_C(3) << 32));
-        TRY(key_text(key, v->string)); /* Bounded: its bytes too, past what it holds. */
+        TRY(key_text(key, graph->strings + v->string));
         return v->spelled.length ? key_origin(q, key, v->spelled) : LITRYN_OK;
     }
     if (v->kind == LITRYN_PUBLISHING_VALUE_RECORD || v->kind == LITRYN_PUBLISHING_VALUE_LIST)
@@ -1535,7 +1749,7 @@ static litryn_result key_value(const litryn_native_publication_request *q, litry
     }
     if (v->kind == LITRYN_PUBLISHING_VALUE_LINE)
     {
-        /* A line, as text lines read it: every part it writes (LANGUAGE_12 §5). */
+        /* A line, as text lines read it: every part it writes (LANGUAGE §5). */
         const litryn_line_value *l = &v->line;
         TRY(key_word(key, UINT64_C(1) << 32 | l->written));
         TRY(key_word(key, (litryn_u64)l->painted << 32 | l->rgb));
@@ -1545,28 +1759,67 @@ static litryn_result key_value(const litryn_native_publication_request *q, litry
                               (litryn_u64)l->align << 16 | (litryn_u64)l->start << 24 |
                               (litryn_u64)l->end << 32));
         TRY(key_word(key, l->dash_count));
-        for (size_t k = 0; k < l->dash_count; ++k)
+        const litryn_quantity_length *dash = NULL;
+        size_t n = 0;
+        TRY(litryn_stop_table_dash(graph->stops, l->dash, &dash, &n) && n == l->dash_count
+                ? LITRYN_OK
+                : LITRYN_ERROR_INVALID_ARGUMENT);
+        for (size_t k = 0; k < n; ++k)
         {
-            TRY(key_length(key, l->dash[k]));
+            TRY(key_length(key, dash[k]));
+        }
+        /* A gradient paint (LANGUAGE §5): its form and each stop, after the rest, so a line in
+         * one colour keys as before. */
+        TRY(key_word(key, (litryn_u64)l->ink.space | (litryn_u64)l->ink.flags << 8 |
+                              (litryn_u64)l->ink.spot << 16));
+        const litryn_gradient_stop *stop = NULL;
+        TRY(litryn_stop_table_gradient(graph->stops, l->gradient.stops, &stop, &n) &&
+                    n == l->gradient.count
+                ? LITRYN_OK
+                : LITRYN_ERROR_INVALID_ARGUMENT);
+        for (size_t k = 0; k < n; ++k)
+        {
+            if (!k)
+            {
+                TRY(key_word(key, UINT64_C(5) << 32 | n));
+                TRY(key_word(key, l->gradient.radial));
+                TRY(key_rational(key, l->gradient.angle));
+            }
+            const litryn_ink *ink = &stop[k].ink;
+            TRY(key_word(key, stop[k].rgb));
+            TRY(key_word(key, (litryn_u64)ink->space | (litryn_u64)ink->flags << 8 |
+                                  (litryn_u64)ink->spot << 16));
+            for (size_t c = 0; c < 4; ++c)
+            {
+                TRY(key_word(key, ink->value[c]));
+            }
+            TRY(key_rational(key, stop[k].at));
         }
         return LITRYN_OK;
     }
     if (v->kind == LITRYN_PUBLISHING_VALUE_COLOR || v->kind == LITRYN_PUBLISHING_VALUE_GRADIENT)
     {
         /* A colour, as paint reads it: its preview and its ink; a gradient, its form and each
-         * stop (LANGUAGE_12 §5). Text in a renamed or redefined one is painted again. */
+         * stop (LANGUAGE §5). Text in a renamed or redefined one is painted again. */
         const bool shaded = v->kind == LITRYN_PUBLISHING_VALUE_GRADIENT;
-        const size_t count = shaded ? v->gradient.count : 1;
+        const litryn_gradient_stop *stop = NULL;
+        size_t count = 1;
+        if (shaded &&
+            (!litryn_stop_table_gradient(graph->stops, v->gradient.stops, &stop, &count) ||
+             count != v->gradient.count))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         TRY(key_word(key, UINT64_C(2) << 32 | (litryn_u64)shaded << 31 | count));
         if (shaded)
         {
             TRY(key_word(key, v->gradient.radial));
             TRY(key_rational(key, v->gradient.angle));
         }
-        for (size_t k = 0; k < count && k < LITRYN_GRADIENT_STOPS; ++k)
+        for (size_t k = 0; k < count; ++k)
         {
-            const litryn_u32 rgb = shaded ? v->gradient.rgb[k] : v->rgb;
-            const litryn_ink *ink = shaded ? &v->gradient.ink[k] : &v->ink;
+            const litryn_u32 rgb = shaded ? stop[k].rgb : v->rgb;
+            const litryn_ink *ink = shaded ? &stop[k].ink : &v->ink;
             TRY(key_word(key, rgb));
             TRY(key_word(key, (litryn_u64)ink->space | (litryn_u64)ink->flags << 8 |
                                   (litryn_u64)ink->spot << 16));
@@ -1576,7 +1829,7 @@ static litryn_result key_value(const litryn_native_publication_request *q, litry
             }
             if (shaded)
             {
-                TRY(key_rational(key, v->gradient.at[k]));
+                TRY(key_rational(key, stop[k].at));
             }
         }
         return LITRYN_OK;
@@ -1601,6 +1854,17 @@ static bool origin_within(litryn_authored_origin inner, litryn_authored_origin o
 {
     return inner.source_entry == outer.source_entry && inner.start >= outer.start &&
            inner.start + inner.length <= outer.start + outer.length;
+}
+
+/* A Lua-valued call's value read after the graph: no source byte states it, and trust or the
+ * Lua's bytes change it under unchanged text. */
+static litryn_result key_reading(litryn_vector *key, const litryn_publishing_lua_reading *reading)
+{
+    const litryn_quantity *v = &reading->value;
+    TRY(key_word(key, v->kind));
+    TRY(key_word(key, reading->contextual));
+    return v->kind == LITRYN_QUANTITY_LENGTH ? key_length(key, v->as.length)
+                                             : key_rational(key, v->as.scalar);
 }
 
 /* The values a key build has keyed, so each is keyed once however often it is read, and the
@@ -1662,7 +1926,7 @@ static litryn_result key_named_values(const litryn_native_publication_request *q
     {
         const size_t at = ((const size_t *)w->stack.data)[--w->stack.length];
         const litryn_publishing_value *v = &graph->values[at];
-        TRY(key_value(q, key, v));
+        TRY(key_value(q, key, graph, v));
         if ((v->kind != LITRYN_PUBLISHING_VALUE_RECORD &&
              v->kind != LITRYN_PUBLISHING_VALUE_LIST) ||
             !v->spelled.length)
@@ -1692,7 +1956,7 @@ static litryn_result key_named_values(const litryn_native_publication_request *q
  * an input of everything they are, below, by its value and not by how it is spelled. */
 static bool mentions(const litryn_vector *key, size_t from, const char *needle);
 
-/* The natural size (LANGUAGE_12 §5) of each file whose path the key's bytes from `from` mention:
+/* The natural size (LANGUAGE §5) of each file whose path the key's bytes from `from` mention:
  * an image or a group with no box written in text, or an artwork's image that sizes a use there,
  * takes it. A file only a page names reaches no story: its size is placement and paint. */
 static litryn_result key_naturals(const litryn_publishing_view *graph, litryn_vector *key,
@@ -1708,6 +1972,21 @@ static litryn_result key_naturals(const litryn_publishing_view *graph, litryn_ve
             TRY(key_word(key, i));
             TRY(key_length(key, r->natural[0]));
             TRY(key_length(key, r->natural[1]));
+        }
+    }
+    /* A visual command's call in text or as a figure's picture (LANGUAGE §9) is placed at its
+     * visual's natural size, which its Lua's answer, or the stand-in while untrusted, decides: no
+     * source byte states it, so each such artwork's size is an input of every story. */
+    for (size_t i = 0; i < graph->owner_count; ++i)
+    {
+        const litryn_publishing_owner *o = &graph->owners[i];
+        if (o->called)
+        {
+            TRY(litryn_vector_append(key, o->drawn, strlen(o->drawn) + 1));
+            TRY(key_word(key, o->sized));
+            TRY(key_word(key, o->first + 1 == o->end));
+            TRY(key_length(key, o->natural[0]));
+            TRY(key_length(key, o->natural[1]));
         }
     }
     return LITRYN_OK;
@@ -1829,6 +2108,15 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
             walked = key_named_values(q, graph, key, &walk, graph->value_uses[i].value);
         }
     }
+    for (size_t i = 0; i < graph->lua_reading_count && walked == LITRYN_OK; ++i)
+    {
+        bool in_hole = false;
+        for (size_t h = 0; h < count && !in_hole; ++h)
+        {
+            in_hole = origin_within(graph->lua_readings[i].call, holes[h]);
+        }
+        walked = in_hole ? LITRYN_OK : key_reading(key, &graph->lua_readings[i]);
+    }
     TRY(key_naturals(graph, key, 0));
     value_walk_destroy(&walk);
     TRY(walked);
@@ -1839,6 +2127,8 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
         TRY(key_bytes(key, graph->uses[i].digest, sizeof(graph->uses[i].digest)));
     }
     TRY(key_word(key, (litryn_u64)(uintptr_t)q->fonts));
+    /* Packs a retry may since have supplied (text_layout.h). */
+    TRY(key_word(key, litryn_text_layout_hyphenation_generation(q->hyphenation)));
     const litryn_typography_baseline *b = &q->document.baseline;
     TRY(key_bytes(key, b->font_family, b->font_family_length));
     TRY(key_bytes(key, b->language, b->language_length));
@@ -1869,7 +2159,8 @@ static litryn_result pages_key(const litryn_publishing_view *graph, litryn_vecto
     return LITRYN_OK;
 }
 
-/* Excluded ranges, in source order, in storage sized to the graph (ROADMAP D11). */
+/* Excluded ranges, in source order, in storage sized to the graph (DEVELOPMENT "No artificial
+ * limits"). */
 static litryn_result shared_key(const litryn_native_publication_request *q,
                                 const litryn_publishing_view *graph, litryn_vector *key)
 {
@@ -1913,7 +2204,8 @@ static bool mentions(const litryn_vector *key, size_t from, const char *needle)
 }
 
 /* Whether a text's bytes mention a reader of the semantic index: `\\ref`, `\\contents` or
- * `\\link`, anywhere from its first origin to its last. */
+ * `\\link`, or `\\body`, whose use's body may hold one; anywhere from its first origin to its
+ * last. */
 static litryn_result text_mentions(const litryn_native_publication_request *q,
                                    litryn_authored_handle text, litryn_allocator allocator,
                                    bool *out)
@@ -1961,7 +2253,7 @@ static litryn_result text_mentions(const litryn_native_publication_request *q,
     if (r == LITRYN_OK)
     {
         *out = mentions(&bytes, 0, "\\ref") || mentions(&bytes, 0, "\\contents") ||
-               mentions(&bytes, 0, "\\link");
+               mentions(&bytes, 0, "\\link") || mentions(&bytes, 0, "\\body");
     }
     litryn_vector_destroy(&bytes);
     return r;
@@ -1985,6 +2277,35 @@ static litryn_result key_origin(const litryn_native_publication_request *q, litr
     }
     TRY(key_word(key, range.source_entry));
     return key_source(key, own, litryn_source_revision(own), range);
+}
+
+/* The bytes of a text, from its first origin to its last, in its own file; a word 0 for none. */
+static litryn_result key_text_of(const litryn_native_publication_request *q, litryn_vector *key,
+                                 litryn_authored_handle text)
+{
+    const litryn_authored_result *authored = q->document.document.authored;
+    litryn_authored_node_info info = {0};
+    if (litryn_authored_handle_is_valid(text))
+    {
+        TRY(litryn_authored_result_node(authored, text, &info));
+    }
+    TRY(key_word(key, info.origin_count));
+    litryn_authored_origin range = {.start = SIZE_MAX};
+    for (size_t i = 0; i < info.origin_count; ++i)
+    {
+        litryn_authored_origin origin;
+        TRY(litryn_authored_result_origin(authored, text, i, &origin));
+        if (i && origin.source_entry != range.source_entry)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* A text is written in one file. */
+        }
+        const size_t end = range.start == SIZE_MAX ? 0 : range.start + range.length;
+        range.source_entry = origin.source_entry;
+        range.start = origin.start < range.start ? origin.start : range.start;
+        range.length =
+            (origin.start + origin.length > end ? origin.start + origin.length : end) - range.start;
+    }
+    return info.origin_count ? key_origin(q, key, range) : LITRYN_OK;
 }
 
 /* One story's own inputs, in graph order: its declaration, where it sits, and what it reads from
@@ -2013,6 +2334,13 @@ static litryn_result story_key(const litryn_native_publication_request *q,
     }
     value_walk_destroy(&walk);
     TRY(walked);
+    for (size_t i = 0; i < graph->lua_reading_count; ++i)
+    {
+        if (origin_within(graph->lua_readings[i].call, declared_range))
+        {
+            TRY(key_reading(key, &graph->lua_readings[i]));
+        }
+    }
     for (size_t at = s->first_frame; at != SIZE_MAX; at = graph->frames[at].next)
     {
         const litryn_publishing_frame *f = &graph->frames[at];
@@ -2021,15 +2349,15 @@ static litryn_result story_key(const litryn_native_publication_request *q,
         TRY(key_word(key, f->occurrence));
         TRY(key_word(key, f->columns));
         TRY(key_word(key, f->column_balance));
-        TRY(key_word(key, f->vertical_align)); /* Its lines' place (STATUS "Frame alignment"). */
+        TRY(key_word(key, f->vertical_align)); /* Its lines' place. */
         TRY(key_word(key, f->first_baseline));
         TRY(key_length(key, f->first_baseline_length));
         for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
         {
             TRY(key_length(key, f->lengths[i]));
         }
-        /* A shaped frame's outline (STATUS "Shaped frames"): its segments and bounds; a path
-         * frame's reach, side, alignment and effect too (STATUS "Text on a path"). */
+        /* A shaped frame's outline: its segments and bounds; a path
+         * frame's reach, side, alignment and effect too. */
         TRY(key_word(key, f->shaped));
         TRY(key_word(key, f->along));
         if (f->along)
@@ -2064,24 +2392,49 @@ static litryn_result story_key(const litryn_native_publication_request *q,
                 TRY(key_word(key, (size_t)f->shape_box[j]));
             }
         }
-        /* The text wraps reaching its columns (STATUS "Text wrap"): a shape moved on its page
+        /* The text wraps reaching its columns: a shape moved on its page
          * recomposes the stories it wraps. */
         for (size_t column = 0; column < f->columns; ++column)
         {
-            litryn_publishing_wrap_block blocks[64];
+            /* Every one, however many: up to 16 read in place, as most columns are, more
+             * counted and then read whole. */
+            litryn_publishing_wrap_block small[16], *blocks = small;
             size_t count = 0;
-            TRY(litryn_publishing_wraps(q->document.document.publishing, at, column, blocks, 64,
-                                        &count));
+            TRY(litryn_publishing_wraps(q->document.document.publishing, at, column, small,
+                                        sizeof(small) / sizeof(*small), &count));
             TRY(key_word(key, count));
-            for (size_t k = 0; k < count && k < 64; ++k)
+            litryn_result read = LITRYN_OK;
+            if (count > sizeof(small) / sizeof(*small))
             {
-                TRY(key_word(key, (size_t)blocks[k].top));
-                TRY(key_word(key, (size_t)blocks[k].bottom));
-                TRY(key_word(key, (size_t)blocks[k].left));
-                TRY(key_word(key, (size_t)blocks[k].right));
-                TRY(key_word(key, blocks[k].column));
+                if (count > SIZE_MAX / sizeof(*blocks))
+                {
+                    return LITRYN_ERROR_OVERFLOW;
+                }
+                blocks = NULL;
+                read = litryn_allocate(key->allocator, count * sizeof(*blocks),
+                                       _Alignof(litryn_publishing_wrap_block), (void **)&blocks);
+                size_t written = 0;
+                read = read == LITRYN_OK
+                           ? litryn_publishing_wraps(q->document.document.publishing, at, column,
+                                                     blocks, count, &written)
+                           : read;
+                read = read == LITRYN_OK && written != count ? LITRYN_ERROR_INVALID_ARGUMENT : read;
             }
-            /* Its outline wraps (W3): their rings in the frame's coordinates, gaps and sides. */
+            for (size_t k = 0; read == LITRYN_OK && k < count; ++k)
+            {
+                read = key_word(key, (size_t)blocks[k].top);
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].bottom) : read;
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].left) : read;
+                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].right) : read;
+                read = read == LITRYN_OK ? key_word(key, blocks[k].column) : read;
+            }
+            if (blocks && blocks != small)
+            {
+                litryn_deallocate(key->allocator, blocks, count * sizeof(*blocks),
+                                  _Alignof(litryn_publishing_wrap_block));
+            }
+            TRY(read);
+            /* Its outline wraps: their rings in the frame's coordinates, gaps and sides. */
             litryn_vector rings, outlines;
             TRY(litryn_vector_init(&rings, key->allocator, sizeof(litryn_path_segment),
                                    _Alignof(litryn_path_segment)));
@@ -2120,15 +2473,30 @@ static litryn_result story_key(const litryn_native_publication_request *q,
             ? q->document.document.semantics
             : litryn_publishing_semantics(q->document.document.publishing);
     const litryn_semantic_entry *entries = index->entries.data;
-    /* Repeated text's declaration is its frame's options; its text is its body, and a frame whose
-     * text is `\\body` shows each use's body, which neither holds. */
-    const bool use_body = s->instance && s->instance <= graph->instance_count &&
-                          graph->instances[s->instance - 1].resolved.from_use;
+    /* Repeated text's declaration is its frame's options and its text; a `\\body` there shows its
+     * use's body (LANGUAGE §3), whose bytes it reads too, and which may read the index. */
     bool reads_index = mentions(key, body, "\\ref") || mentions(key, body, "\\contents") ||
-                       mentions(key, body, "\\link") || use_body;
+                       mentions(key, body, "\\link");
     if (s->instance && !reads_index)
     {
         TRY(text_mentions(q, s->body, key->allocator, &reads_index));
+    }
+    if (s->instance && s->instance <= graph->instance_count)
+    {
+        const size_t use = graph->instances[s->instance - 1].placement;
+        const litryn_authored_handle shown = use < graph->placement_count
+                                                 ? graph->placements[use].body
+                                                 : litryn_authored_handle_null();
+        TRY(key_text_of(q, key, shown));
+        /* And the strings it gives its artwork's string inputs, which its text may show. */
+        for (size_t k = 0; k < graph->input_string_count; ++k)
+        {
+            if (graph->input_strings[k].placement == use)
+            {
+                TRY(key_word(key, graph->input_strings[k].input));
+                TRY(key_text(key, graph->strings + graph->input_strings[k].string));
+            }
+        }
     }
     if (s->instance && s->instance <= graph->instance_count && graph->page_count)
     {
@@ -2156,6 +2524,24 @@ static litryn_result story_key(const litryn_native_publication_request *q,
         TRY(key_text(key, entries[i].label));
         TRY(key_text(key, entries[i].number));
         TRY(key_text(key, entries[i].title));
+    }
+    /* A reference may name a page, frame, story or paginate (LANGUAGE §8): whether an id is
+     * one decides what it shows, so a story that refers to anything reads every such id. */
+    for (size_t i = 0; reads_index && i < graph->page_count; ++i)
+    {
+        TRY(key_text(key, graph->pages[i].occurrence ? "" : graph->pages[i].id));
+    }
+    for (size_t i = 0; reads_index && i < graph->source_frame_count; ++i)
+    {
+        TRY(key_text(key, graph->frames[i].id));
+    }
+    for (size_t i = 0; reads_index && i < graph->source_story_count; ++i)
+    {
+        TRY(key_text(key, graph->stories[i].id));
+    }
+    for (size_t i = 0; reads_index && i < graph->sequence_count; ++i)
+    {
+        TRY(key_text(key, graph->sequences[i].id));
     }
     return LITRYN_OK;
 }
@@ -2187,6 +2573,16 @@ static litryn_result place_fields(const litryn_vector *reads,
             TRY(litryn_text_display_get(litryn_render_frame_display(child->frame), &display));
             shown = true;
         }
+        /* A generated field's key names its call's place and its ordinal there, `@n+k:story`;
+         * its line is the one holding the context that call and ordinal mark. */
+        const char *plus = strchr(read[k].label, '+');
+        const char *colon = strchr(read[k].label, ':');
+        const bool generated = plus && colon && plus < colon;
+        size_t ordinal = 0;
+        for (const char *d = plus; generated && ++d < colon;)
+        {
+            ordinal = ordinal * 10 + (size_t)(*d - '0');
+        }
         size_t logical = SIZE_MAX, at = 0;
         for (size_t m = 0; m < items->mapping_count && logical == SIZE_MAX; ++m)
         {
@@ -2199,6 +2595,16 @@ static litryn_result place_fields(const litryn_vector *reads,
             litryn_typography_context context;
             litryn_authored_origin owner = {0};
             TRY(litryn_typography_get_context(items->typography, mapping.context, &context));
+            if (generated)
+            {
+                if (context.field_call.length && context.field_ordinal == ordinal &&
+                    context.field_call.start == read[k].origin.start &&
+                    context.field_call.length == read[k].origin.length)
+                {
+                    logical = mapping.logical_start;
+                }
+                continue;
+            }
             if (litryn_authored_handle_is_valid(context.owner) &&
                 litryn_authored_result_origin(authored, context.owner, 0, &owner) == LITRYN_OK &&
                 owner.start == read[k].origin.start && owner.length == read[k].origin.length)
@@ -2211,8 +2617,7 @@ static litryn_result place_fields(const litryn_vector *reads,
             const size_t start = display.lines[line].logical_start;
             if (logical >= start && logical - start < display.lines[line].logical_length)
             {
-                page_field field = {.story = story, .line = line};
-                memcpy(field.key, read[k].label, sizeof(field.key));
+                const page_field field = {.story = story, .line = line, .key = read[k].label};
                 TRY(litryn_vector_append(out, &field, 1));
                 break;
             }
@@ -2221,8 +2626,9 @@ static litryn_result place_fields(const litryn_vector *reads,
     return LITRYN_OK;
 }
 
-/* Append a kept story's page fields, as the story it now is. */
-static litryn_result fields_add(litryn_vector *all, const litryn_vector *fields, size_t story)
+/* Append a kept story's page fields, as the story it now is, their keys held in `names`. */
+static litryn_result fields_add(litryn_vector *all, const litryn_vector *fields, size_t story,
+                                litryn_held_text *names)
 {
     const size_t first = all->length;
     if (fields->length)
@@ -2231,7 +2637,14 @@ static litryn_result fields_add(litryn_vector *all, const litryn_vector *fields,
     }
     for (size_t k = first; k < all->length; ++k)
     {
-        ((page_field *)all->data)[k].story = story;
+        page_field *field = (page_field *)all->data + k;
+        field->story = story;
+        const litryn_result held = litryn_held_text_copy(names, field->key, &field->key);
+        if (held != LITRYN_OK)
+        {
+            all->length = first;
+            return held;
+        }
     }
     return LITRYN_OK;
 }
@@ -2250,8 +2663,10 @@ static bool reads_hold(const litryn_semantic_pages *table, const litryn_vector *
     return true;
 }
 
-/* Append a story's reads to the publication's, their origins moved to this revision. */
-static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, litryn_i64 shift)
+/* Append a story's reads to `all`, their origins moved to this revision and their labels and
+ * page labels held in `names`. */
+static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, litryn_i64 shift,
+                               litryn_held_text *names)
 {
     const size_t first = all->length;
     if (reads->length)
@@ -2259,9 +2674,19 @@ static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, l
         TRY(litryn_vector_append(all, reads->data, reads->length));
     }
     litryn_semantic_page *added = (litryn_semantic_page *)all->data + first;
-    for (size_t k = 0; shift && k < reads->length; ++k)
+    for (size_t k = 0; k < reads->length; ++k)
     {
         added[k].origin.start = (size_t)((litryn_i64)added[k].origin.start + shift);
+        litryn_result held = litryn_held_text_copy(names, added[k].label, &added[k].label);
+        if (held == LITRYN_OK)
+        {
+            held = litryn_held_text_copy(names, added[k].page, &added[k].page);
+        }
+        if (held != LITRYN_OK)
+        {
+            all->length = first;
+            return held;
+        }
     }
     return LITRYN_OK;
 }
@@ -2334,20 +2759,12 @@ static litryn_result place_headings(litryn_native_publication *p,
 /* Replay a retained story's whole accounting, exactly as its capture debited, or decline it. */
 static litryn_result story_retained(litryn_native_publication *p,
                                     litryn_native_publication_report *report,
-                                    const litryn_story_result *r,
-                                    litryn_paragraph_work_budget *budget, bool *admitted)
+                                    const litryn_story_result *r, bool *admitted)
 {
     *admitted = false;
     if (r->peak > p->cap - p->live)
     {
         return LITRYN_OK;
-    }
-    for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-    {
-        if (r->search_used[k] > budget->remaining[k])
-        {
-            return LITRYN_OK;
-        }
     }
     /* Copies, since a refusal here must leave the running allowances as they were. */
     litryn_document_limits document = report->document_remaining;
@@ -2361,10 +2778,6 @@ static litryn_result story_retained(litryn_native_publication *p,
     report->document_remaining = document;
     report->capture_remaining = capture;
     report->projection_remaining = projection;
-    for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-    {
-        budget->remaining[k] -= r->search_used[k];
-    }
     p->live += r->bytes;
     p->peak = p->live > p->peak ? p->live : p->peak;
     *admitted = true;
@@ -2409,16 +2822,20 @@ static litryn_result produce(litryn_native_publication *p,
     TRY(litryn_vector_init(&p->story_reads, p->allocator, sizeof(litryn_semantic_page),
                            _Alignof(litryn_semantic_page)));
     TRY(litryn_vector_init(&p->fields, p->allocator, sizeof(page_field), _Alignof(page_field)));
+    litryn_held_text_init(&p->page_names, p->allocator);
     {
         const litryn_semantic_pages *given = q->document.document.pages;
         if (given && given->count)
         {
-            TRY(litryn_vector_append(&p->page_table, given->items, given->count));
+            litryn_vector given_rows = {.data = (void *)(uintptr_t)given->items,
+                                        .length = given->count};
+            TRY(reads_add(&p->page_table, &given_rows, 0, &p->page_names));
         }
         /* Without a table every page reference reads the first pass's assumption. */
         p->pages = (litryn_semantic_pages){.items = p->page_table.data,
                                            .count = p->page_table.length,
-                                           .placed = given && given->placed};
+                                           .placed = given && given->placed,
+                                           .names = &p->page_names};
         p->request.document.document.pages = &p->pages;
     }
     TRY(litryn_vector_init(&p->request_reuse, p->allocator, sizeof(litryn_paragraph_reuse *),
@@ -2441,13 +2858,6 @@ static litryn_result produce(litryn_native_publication *p,
     }
     const litryn_native_presentation **owners = p->owners.data;
     bool *retained = p->retained.data;
-    litryn_paragraph_work_budget budget;
-    litryn_text_layout_search_budget_init(&budget, q->document.source_length);
-    for (size_t k = 0; q->reference_search && k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-    {
-        budget.remaining[k] = SIZE_MAX;
-    }
-    const litryn_paragraph_work_budget initial = budget;
     litryn_story_store *store = q->reference_search ? NULL : q->stories;
     if (store)
     {
@@ -2490,6 +2900,7 @@ static litryn_result produce(litryn_native_publication *p,
             p->request.document.document.placements = &p->placements;
         }
         report->story = i;
+        litryn_document_report_release(&report->document);
         report->document = (litryn_document_report){0};
         report->native = (litryn_native_report){0};
         if (!document_available(&report->document_remaining) ||
@@ -2517,7 +2928,7 @@ static litryn_result produce(litryn_native_publication *p,
             const story_entry *entries = store->entries.data;
             for (size_t k = 0; k < store->entries.length; ++k)
             {
-                if (entries[k].result && !strcmp(entries[k].id, graph->stories[i].id))
+                if (entries[k].result && !strcmp(entries[k].result->id, graph->stories[i].id))
                 {
                     *(entries[k].assumed ? &alternate : &entry) = k;
                 }
@@ -2539,8 +2950,7 @@ static litryn_result produce(litryn_native_publication *p,
                     !memcmp(kept->key.data, key.data, key.length) &&
                     reads_hold(&p->pages, &kept->reads))
                 {
-                    const litryn_result replayed =
-                        story_retained(p, report, kept, &budget, &admitted);
+                    const litryn_result replayed = story_retained(p, report, kept, &admitted);
                     if (replayed != LITRYN_OK)
                     {
                         litryn_vector_destroy(&key);
@@ -2553,10 +2963,6 @@ static litryn_result produce(litryn_native_publication *p,
                 litryn_vector_destroy(&key);
                 report->document = kept->document;
                 report->native = kept->report;
-                for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-                {
-                    report->search_used[k] = initial.remaining[k] - budget.remaining[k];
-                }
                 /* Its counts stand for it; its time was spent in the publication that captured it.
                  */
                 litryn_native_report replayed_report = kept->report;
@@ -2569,11 +2975,15 @@ static litryn_result produce(litryn_native_publication *p,
                                            .shift = (litryn_i64)declared - (litryn_i64)kept->start};
                 ++kept->references;
                 owned.declaration = graph->stories[i].declaration;
-                memcpy(owned.id, graph->stories[i].id, sizeof(owned.id));
-                litryn_result appended = reads_add(&p->page_reads, &kept->reads, owned.shift);
+                litryn_result appended =
+                    litryn_held_text_copy(&p->names, graph->stories[i].id, &owned.id);
                 if (appended == LITRYN_OK)
                 {
-                    appended = fields_add(&p->fields, &kept->fields, i);
+                    appended = reads_add(&p->page_reads, &kept->reads, owned.shift, &p->page_names);
+                }
+                if (appended == LITRYN_OK)
+                {
+                    appended = fields_add(&p->fields, &kept->fields, i, &p->page_names);
                 }
                 if (appended == LITRYN_OK)
                 {
@@ -2597,6 +3007,7 @@ static litryn_result produce(litryn_native_publication *p,
         p->story_reads.length = 0;
         litryn_semantic_pages story_pages = p->pages;
         story_pages.reads = &p->story_reads;
+        story_pages.names = &p->page_names;
         request.document.pages = &story_pages;
         request.limits = report->document_remaining;
         /* Paragraphs are recorded for, and taken from, the story's last itemization of this
@@ -2610,6 +3021,7 @@ static litryn_result produce(litryn_native_publication *p,
                 .locate = locate_text,
                 .locate_user = (void *)(uintptr_t)request.document.authored,
                 .chunks = store->allocator};
+            take_local(&request, q, last);
         }
         else
         {
@@ -2619,8 +3031,10 @@ static litryn_result produce(litryn_native_publication *p,
         }
         litryn_document_report document = {0};
         litryn_result r = litryn_document_evaluate(p->allocator, &request, &document);
-        report->document = document;
-        report->document.result = NULL;
+        if (r == LITRYN_OK)
+        {
+            r = report_document(p->caller, &report->document, &document);
+        }
         if (r == LITRYN_OK)
         {
             r = litryn_native_document_refusal(&document);
@@ -2633,16 +3047,52 @@ static litryn_result produce(litryn_native_publication *p,
         if (r == LITRYN_OK)
         {
             r = document_debit(&report->document_remaining, &document, calls);
+            report->problems += litryn_document_problem_count(document.result);
+            for (size_t u = 0; u < litryn_document_unknown_count(document.result); ++u)
+            {
+                /* A style's option left out is met by each story its style reaches: listed
+                 * once. */
+                const litryn_semantic_issue *met = litryn_document_unknown(document.result, u);
+                bool listed = false;
+                for (size_t k = 0; k < report->unknown_count &&
+                                   k < sizeof(report->unknown) / sizeof(report->unknown[0]);
+                     ++k)
+                {
+                    listed |= report->unknown[k].kind == met->kind &&
+                              report->unknown[k].code == met->code &&
+                              report->unknown[k].origin.source_entry == met->origin.source_entry &&
+                              report->unknown[k].origin.start == met->origin.start;
+                }
+                if (listed)
+                {
+                    continue;
+                }
+                if (r == LITRYN_OK &&
+                    report->unknown_count < sizeof(report->unknown) / sizeof(report->unknown[0]))
+                {
+                    /* Its name held again here: the story's result may not outlive it. */
+                    litryn_semantic_issue *issue = &report->unknown[report->unknown_count];
+                    *issue = *litryn_document_unknown(document.result, u);
+                    r = litryn_held_text_copy(&p->names, issue->label, &issue->label);
+                }
+                ++report->unknown_count;
+            }
         }
         if (r == LITRYN_OK)
         {
-            r = reads_add(&p->page_reads, &p->story_reads, 0);
+            r = reads_add(&p->page_reads, &p->story_reads, 0, &p->page_names);
         }
         /* Retain only what nothing outside its key can change: no extension ran for it. */
         litryn_story_result *made = NULL;
-        /* Nor a needs-trust stand-in: trusted, the same key holds what its call makes. */
+        /* Nor a needs-trust stand-in: trusted, the same key holds what its call makes. A
+         * problem's stand-in is its bytes, and whether a call names a command is the declarations'
+         * (the shared key's), so it is retained, and its paragraphs reused, as any text. */
+        /* Nor one that read a declaration's option as not written: its key holds the text, not
+         * that option. */
         if (r == LITRYN_OK && eligible && !calls &&
-            !litryn_document_stand_in_count(document.result))
+            litryn_document_stand_in_count(document.result) ==
+                litryn_document_problem_count(document.result) &&
+            !litryn_document_left_out(document.result))
         {
             r = litryn_allocate(store->allocator, sizeof(*made), _Alignof(litryn_story_result),
                                 (void **)&made);
@@ -2662,11 +3112,12 @@ static litryn_result produce(litryn_native_publication *p,
         if (r == LITRYN_OK && made)
         {
             /* Charged to the result like its capture, in bytes it outlives this publication by. */
+            litryn_held_text_init(&made->page_names, child_allocator);
             r = litryn_vector_init(&made->reads, child_allocator, sizeof(litryn_semantic_page),
                                    _Alignof(litryn_semantic_page));
-            if (r == LITRYN_OK && p->story_reads.length)
+            if (r == LITRYN_OK)
             {
-                r = litryn_vector_append(&made->reads, p->story_reads.data, p->story_reads.length);
+                r = reads_add(&made->reads, &p->story_reads, 0, &made->page_names);
             }
         }
         /* The story's last result, still held by its entry until this capture replaces it. */
@@ -2675,7 +3126,6 @@ static litryn_result produce(litryn_native_publication *p,
                 ? &((const story_entry *)store->entries.data)[entry].result->native
                 : NULL;
         litryn_native_presentation child = {0};
-        const litryn_paragraph_work_budget before = budget;
         if (r == LITRYN_OK)
         {
             anchoring anchors = {.graph = request.document.publishing,
@@ -2688,18 +3138,20 @@ static litryn_result produce(litryn_native_publication *p,
                 .on_layout = anchors.after || anchors.marks ? anchor_layout : NULL,
                 .on_layout_user = &anchors,
                 .fonts = q->fonts,
+                .shaping = q->shaping,
+                .hyphenation = q->hyphenation,
                 .publishing = request.document.publishing,
                 .story = i,
                 .semantics = request.document.semantics,
                 .direct_story = true,
                 .reuse = q->reuse ? q->reuse[i] : NULL,
                 .capture_limits = &report->capture_remaining,
-                .search_budget = &budget,
                 .reference_search = q->reference_search,
                 .previous = previous,
                 .records_allocator = made ? store->allocator : p->allocator,
                 .authored_lineage = q->authored_lineage,
-                .verify_pages = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY};
+                .verify_pages = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY,
+                .paragraph_edits_full = q->paragraph_edits_full};
             r = litryn_native_presentation_capture(
                 child_allocator, document.result, request.document.source, q->syntax,
                 request.document.authored, q->publication, &policy, report->projection_remaining,
@@ -2723,11 +3175,12 @@ static litryn_result produce(litryn_native_publication *p,
                 {
                     r = litryn_vector_init(&made->fields, child_allocator, sizeof(page_field),
                                            _Alignof(page_field));
+                    const litryn_vector story_fields = {.data =
+                                                            (page_field *)p->fields.data + first,
+                                                        .length = p->fields.length - first};
                     if (r == LITRYN_OK)
                     {
-                        r = litryn_vector_append(&made->fields,
-                                                 (const page_field *)p->fields.data + first,
-                                                 p->fields.length - first);
+                        r = fields_add(&made->fields, &story_fields, i, &made->page_names);
                     }
                 }
             }
@@ -2745,13 +3198,8 @@ static litryn_result produce(litryn_native_publication *p,
             r = capture_debit(&report->capture_remaining, &report->projection_remaining, &input,
                               &child, &report->native);
         }
-        for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-        {
-            report->search_used[k] = initial.remaining[k] - budget.remaining[k];
-        }
-        report->search_exhausted =
-            budget.exhausted == LITRYN_PARAGRAPH_WORK_COUNT ? 0 : (unsigned)budget.exhausted + 1;
         litryn_document_destroy(document.result);
+        litryn_document_report_release(&document);
         litryn_vector_destroy(&key);
         if (r == LITRYN_OK)
         {
@@ -2760,24 +3208,25 @@ static litryn_result produce(litryn_native_publication *p,
         if (r == LITRYN_OK)
         {
             publication_child owned = {.declaration = graph->stories[i].declaration};
-            memcpy(owned.id, graph->stories[i].id, sizeof(owned.id));
-            if (made)
+            r = litryn_held_text_copy(&p->names, graph->stories[i].id, &owned.id);
+            if (r == LITRYN_OK && made)
             {
                 made->native = child;
+                /* A story kept evaluated whole: it holds no diagnostic, and none of the
+                 * report's text, which the report alone owns. */
                 made->document = report->document;
+                made->document.text = (litryn_held_text){0};
+                made->document.diagnostic = NULL;
+                made->document.runtime.diagnostic_length = 0;
                 made->report = report->native;
                 made->input = input;
-                for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-                {
-                    made->search_used[k] = before.remaining[k] - budget.remaining[k];
-                }
                 owned.shared = made;
             }
-            else
+            else if (r == LITRYN_OK)
             {
                 owned.native = child;
             }
-            r = litryn_vector_append(&p->children, &owned, 1);
+            r = r == LITRYN_OK ? litryn_vector_append(&p->children, &owned, 1) : r;
         }
         if (r != LITRYN_OK)
         {
@@ -2797,11 +3246,12 @@ static litryn_result produce(litryn_native_publication *p,
         {
             /* The charge stays on this publication's books; the bytes now outlive it. A result
              * that read page values the first pass assumed is kept beside the story's settled
-             * one; a story that reads none needs no assumed result. */
+             * one, as is one composed beside the first pass's wraps (none) while objects with a
+             * wrap settle; a story that reads none of either needs no assumed result. */
             made->charged = NULL;
-            const bool assumed = !p->pages.placed && made->reads.length;
+            const bool assumed = (!p->pages.placed && made->reads.length) || q->wraps_provisional;
             size_t slot = assumed ? alternate : entry;
-            if (!made->reads.length && alternate != SIZE_MAX)
+            if (!made->reads.length && alternate != SIZE_MAX && !q->wraps_settling)
             {
                 store_drop(store, alternate);
             }
@@ -2816,20 +3266,27 @@ static litryn_result produce(litryn_native_publication *p,
                 {
                 }
                 /* A store that cannot grow only retains less. */
-                const story_entry empty = {{0}, NULL, false};
+                const story_entry empty = {NULL, false};
                 if (slot == store->entries.length &&
                     litryn_vector_append(&store->entries, &empty, 1) != LITRYN_OK)
                 {
                     slot = SIZE_MAX;
                 }
             }
-            if (slot != SIZE_MAX && made->bytes <= store->limit - store->retained_bytes)
+            const size_t id_bytes = strlen(graph->stories[i].id) + 1;
+            if (slot != SIZE_MAX && made->bytes <= store->limit - store->retained_bytes &&
+                (made->id ||
+                 litryn_allocate(store->allocator, id_bytes, 1, (void **)&made->id) == LITRYN_OK))
             {
+                if (!made->id_bytes)
+                {
+                    memcpy(made->id, graph->stories[i].id, id_bytes);
+                    made->id_bytes = id_bytes;
+                }
                 ++made->references;
                 story_entry *e = (story_entry *)store->entries.data + slot;
                 e->result = made;
                 e->assumed = assumed;
-                memcpy(e->id, graph->stories[i].id, sizeof(e->id));
                 store->retained_bytes += made->bytes;
             }
         }
@@ -2844,6 +3301,7 @@ static litryn_result produce(litryn_native_publication *p,
     litryn_native_scene_refusal refusal = {0};
     litryn_native_scene_effects effects = q->effects;
     effects.refusal = &refusal;
+    effects.fonts = q->fonts;
     const litryn_result made = litryn_native_scene_create_retained(
         p->allocator, q->document.document.source, q->document.document.authored,
         q->document.document.publishing, q->publication, owners, retained, graph->story_count,
@@ -2883,18 +3341,38 @@ const litryn_semantic_index *litryn_native_publication_semantics(const litryn_na
     return p ? litryn_document_semantics_index(p->semantics) : NULL;
 }
 
-/* One table row, its key and page label bounded by their buffers. */
-static litryn_result table_set(litryn_vector *out, const char *key, const char *page)
+/* One table row: its key and its page label, each held whole in `names`. */
+static litryn_result table_set(litryn_vector *out, litryn_held_text *names, const char *key,
+                               const char *page)
 {
     litryn_semantic_page set = {0};
-    const size_t n = strlen(key), m = strlen(page);
-    if (n >= sizeof(set.label) || m >= sizeof(set.page))
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    memcpy(set.label, key, n);
-    memcpy(set.page, page, m);
+    TRY(litryn_held_text_copy(names, key, &set.label));
+    TRY(litryn_held_text_copy(names, page, &set.page));
     return litryn_vector_append(out, &set, 1);
+}
+
+void litryn_native_publication_text_places(const litryn_native_publication *p,
+                                           const litryn_publishing_text_place **items,
+                                           size_t *count)
+{
+    litryn_native_scene_text_places(p ? p->scene : NULL, items, count);
+}
+
+void litryn_native_publication_anchor_wraps(const litryn_native_publication *p,
+                                            const litryn_publishing_anchor_wrap **items,
+                                            size_t *count)
+{
+    litryn_native_scene_anchor_wraps(p ? p->scene : NULL, items, count);
+}
+
+bool litryn_native_publication_text_places_held(const litryn_native_publication *p,
+                                                const litryn_publishing_view *graph)
+{
+    const litryn_publishing_text_place *items = NULL;
+    size_t count = 0;
+    litryn_native_publication_text_places(p, &items, &count);
+    return count == graph->place_count &&
+           litryn_publishing_text_places_equal(items, graph->places, count);
 }
 
 void litryn_native_publication_page_reads(const litryn_native_publication *p,
@@ -2904,12 +3382,39 @@ void litryn_native_publication_page_reads(const litryn_native_publication *p,
     *count = p ? p->page_reads.length : 0;
 }
 
+litryn_result litryn_native_publication_stand_ins(const litryn_native_publication *p,
+                                                  litryn_vector *out)
+{
+    const publication_child *children = p ? p->children.data : NULL;
+    for (size_t i = 0; p && i < p->children.length; ++i)
+    {
+        const litryn_vector *stood = children[i].current ? &children[i].current->stand_ins : NULL;
+        const size_t first = out->length;
+        if (stood && stood->length)
+        {
+            const litryn_result r = litryn_vector_append(out, stood->data, stood->length);
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
+        }
+        /* A retained story's, where its source has moved to. */
+        litryn_publishing_problem *added = (litryn_publishing_problem *)out->data + first;
+        for (size_t k = 0; children[i].shift && k < out->length - first; ++k)
+        {
+            added[k].origin.start = (size_t)((litryn_i64)added[k].origin.start + children[i].shift);
+        }
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_native_publication_page_table(const litryn_native_publication *p,
+                                                   const litryn_publishing *publishing,
                                                    const litryn_publishing_view *graph,
                                                    const litryn_semantic_index *index,
-                                                   litryn_vector *out)
+                                                   litryn_vector *out, litryn_held_text *names)
 {
-    if (!p || !graph || !out)
+    if (!p || !graph || !out || !names)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2947,15 +3452,7 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
             {
                 continue;
             }
-            litryn_semantic_page set = {0};
-            const size_t n = strlen(graph->pages[page].label);
-            if (n >= sizeof(set.page))
-            {
-                return LITRYN_ERROR_OVERFLOW;
-            }
-            memcpy(set.label, labels[k].label, sizeof(labels[k].label));
-            memcpy(set.page, graph->pages[page].label, n);
-            TRY(litryn_vector_append(out, &set, 1));
+            TRY(table_set(out, names, labels[k].label, graph->pages[page].label));
         }
     }
     /* Every placed heading's, table's and figure's page, by its entry in the index its text read
@@ -3000,9 +3497,51 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         const size_t page = graph->frames[display.line_frames[line]].page;
         if (page < graph->page_count)
         {
-            char key[LITRYN_SEMANTIC_PAGE_KEY_BYTES];
+            char key[sizeof(LITRYN_SEMANTIC_PAGE_ENTRY) + 20];
             snprintf(key, sizeof(key), LITRYN_SEMANTIC_PAGE_ENTRY, e);
-            TRY(table_set(out, key, graph->pages[page].label));
+            TRY(table_set(out, names, key, graph->pages[page].label));
+        }
+    }
+    /* Each page, frame, story and paginate a reference read (LANGUAGE §12): a page's own
+     * label, a frame's page's, and the page of a story's first placed line. */
+    const litryn_semantic_page *reads = p->page_reads.data;
+    for (size_t k = 0; publishing && k < p->page_reads.length; ++k)
+    {
+        const char *id = reads[k].label;
+        const litryn_semantic_page *seen = out->data;
+        bool known = id[0] == '#' || id[0] == '@';
+        for (size_t j = 0; j < out->length && !known; ++j)
+        {
+            known = !strcmp(seen[j].label, id);
+        }
+        size_t row = 0;
+        const litryn_publishing_element kind =
+            known ? LITRYN_PUBLISHING_ELEMENT_NONE
+                  : litryn_publishing_element_find(publishing, id, &row);
+        size_t page = SIZE_MAX;
+        if (kind == LITRYN_PUBLISHING_ELEMENT_PAGE)
+        {
+            page = row;
+        }
+        else if (kind == LITRYN_PUBLISHING_ELEMENT_FRAME && row < graph->frame_count)
+        {
+            page = graph->frames[row].page;
+        }
+        else if (kind == LITRYN_PUBLISHING_ELEMENT_STORY && row < stories &&
+                 children[row].current && children[row].current->frame)
+        {
+            litryn_text_display_view display;
+            TRY(litryn_text_display_get(litryn_render_frame_display(children[row].current->frame),
+                                        &display));
+            if (display.line_frames && display.line_count &&
+                display.line_frames[0] < graph->frame_count)
+            {
+                page = graph->frames[display.line_frames[0]].page;
+            }
+        }
+        if (page < graph->page_count)
+        {
+            TRY(table_set(out, names, id, graph->pages[page].label));
         }
     }
     /* Each page field's own page, and the last page's label. */
@@ -3025,12 +3564,13 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         const size_t page = graph->frames[display.line_frames[fields[k].line]].page;
         if (page < graph->page_count)
         {
-            TRY(table_set(out, fields[k].key, graph->pages[page].label));
+            TRY(table_set(out, names, fields[k].key, graph->pages[page].label));
         }
     }
     if (graph->page_count)
     {
-        TRY(table_set(out, LITRYN_SEMANTIC_PAGE_COUNT, graph->pages[graph->page_count - 1].label));
+        TRY(table_set(out, names, LITRYN_SEMANTIC_PAGE_COUNT,
+                      graph->pages[graph->page_count - 1].label));
     }
     return LITRYN_OK;
 }
@@ -3068,22 +3608,22 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
     litryn_native_presentation child = {0};
     if (r == LITRYN_OK)
     {
-        litryn_paragraph_work_budget budget;
-        litryn_text_layout_search_budget_init(&budget, q->document.source_length);
         litryn_native_report native = {0};
         const litryn_live_native_policy policy = {.fonts = q->fonts,
+                                                  .shaping = q->shaping,
+                                                  .hyphenation = q->hyphenation,
                                                   .publishing = request.document.publishing,
                                                   .story = story,
                                                   .semantics = request.document.semantics,
                                                   .direct_story = true,
                                                   .reuse = q->reuse ? q->reuse[story] : NULL,
-                                                  .capture_limits = &q->capture,
-                                                  .search_budget = &budget};
+                                                  .capture_limits = &q->capture};
         r = litryn_native_presentation_capture(
             p->allocator, document.result, request.document.source, q->syntax,
             request.document.authored, q->publication, &policy, q->projection, &child, &native);
     }
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     if (r == LITRYN_OK)
     {
         /* The scene proves this is the display it already painted, before it reads it. */
@@ -3175,7 +3715,7 @@ static litryn_result anchor_start(const litryn_text_itemization_view *text,
     return LITRYN_OK;
 }
 
-/* Where each page written inside flow `sequence`'s text stands (LANGUAGE_12 §4 rule 3): after the
+/* Where each page written inside flow `sequence`'s text stands (LANGUAGE §4 rule 3): after the
  * occurrence holding the last line set before it in source order, or the first when none is.
  * `after` has one place per written page of the graph, in source order. */
 static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequence,
@@ -3330,7 +3870,7 @@ bool litryn_native_page_marks_equal(const litryn_publishing_page_mark *a, size_t
     return true;
 }
 
-/* What breaks made of flow `sequence`'s occurrences in this layout (LANGUAGE_12 §7): the one
+/* What breaks made of flow `sequence`'s occurrences in this layout (LANGUAGE §7): the one
  * holding the first line of a paragraph that breaks before a page (`page`, `left` or `right`) is
  * opened; one holding no line just before the page a side break opened is the blank page that
  * break inserted. They replace the flow's marks in `into`. */
@@ -3342,7 +3882,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     TRY(litryn_text_display_get(display, &d));
     const unsigned occurrences = view->sequences[sequence].occurrences;
     /* Per occurrence: bit 0 a line, bit 1 opened, bit 2 blank. Per paragraph: its first line
-     * seen. Sized to them (ROADMAP D11). */
+     * seen. Sized to them (DEVELOPMENT "No artificial limits"). */
     const size_t bytes = (size_t)occurrences + 1 + break_count;
     unsigned char *flags = NULL;
     const litryn_allocator a = into->allocator;
@@ -3409,8 +3949,11 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     }
     if (r == LITRYN_OK)
     {
-        memmove(into->marks + from + made, into->marks + to,
-                (into->count - to) * sizeof(*into->marks));
+        if (to < into->count) /* An empty list may have no storage yet. */
+        {
+            memmove(into->marks + from + made, into->marks + to,
+                    (into->count - to) * sizeof(*into->marks));
+        }
         into->count = into->count - (to - from) + made;
         size_t at = from;
         for (unsigned k = 1; k <= occurrences; ++k)
@@ -3457,9 +4000,7 @@ static litryn_result anchor_layout(void *user, const litryn_text_display *displa
 
 static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publication_request *q,
                                    const litryn_publishing *graph, size_t story,
-                                   litryn_paragraph_work_budget *budget,
-                                   litryn_text_layout_report *out, litryn_native_flow_report *flow,
-                                   bool refuse_overset)
+                                   litryn_text_layout_report *out, litryn_native_flow_report *flow)
 {
     litryn_publishing_view view;
     TRY(litryn_publishing_get(graph, &view));
@@ -3477,7 +4018,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
         for (size_t k = 0; k < store->entries.length && !last; ++k)
         {
             if (entries[k].result && !entries[k].assumed &&
-                !strcmp(entries[k].id, view.stories[story].id))
+                !strcmp(entries[k].result->id, view.stories[story].id))
             {
                 last = entries[k].result;
             }
@@ -3491,6 +4032,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
                                     .locate = locate_text,
                                     .locate_user = (void *)(uintptr_t)request.document.authored,
                                     .chunks = store->allocator};
+            take_local(&request, q, last);
         }
     }
     litryn_document_report document = {0};
@@ -3499,8 +4041,10 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
     {
         r = litryn_native_document_refusal(&document);
         flow->evaluation_refused = true;
-        flow->document = document;
+        litryn_document_report_release(&flow->document);
+        flow->document = document; /* Its text the flow report's now. */
         flow->document.result = NULL;
+        document.text = (litryn_held_text){0};
     }
     if (r == LITRYN_OK && q->pages == LITRYN_PUBLICATION_REUSE_VERIFY)
     {
@@ -3519,15 +4063,15 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
                              .marks = &flow->marks};
         const litryn_live_native_policy policy = {
             .fonts = q->fonts,
+            .shaping = q->shaping,
+            .hyphenation = q->hyphenation,
             .publishing = graph,
             .story = story,
             .direct_story = true,
             .reuse = q->reuse && story < q->reuse_count ? q->reuse[story] : NULL,
             .layout_only = true,
             .capture_limits = &capture,
-            .search_budget = budget,
             .reference_search = q->reference_search,
-            .refuse_overset = refuse_overset,
             .on_layout = anchor_layout,
             .on_layout_user = &anchors};
         r = litryn_native_presentation_capture(a, document.result, request.document.source,
@@ -3536,7 +4080,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
         if (native.layout.unavailable_policy)
         {
             flow->unavailable_policy = true;
-            flow->policy_origin = document.composition.origins[LITRYN_COMPOSITION_OBJECTIVE];
+            flow->policy_origin = document.composition.origins[LITRYN_COMPOSITION_HYPHENATION];
         }
         if (r != LITRYN_OK)
         {
@@ -3550,6 +4094,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
     }
     litryn_native_presentation_destroy(&child);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     return r;
 }
 
@@ -3559,8 +4104,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
  * pages after them. */
 static litryn_result size_flows(litryn_allocator a, const litryn_native_publication_request *q,
                                 const litryn_publishing_view *base,
-                                litryn_native_flow_report *report, unsigned *counts, size_t written,
-                                litryn_paragraph_work_budget *budget)
+                                litryn_native_flow_report *report, unsigned *counts, size_t written)
 {
     const litryn_content_document_context *context = &q->document.document;
     unsigned *placed_after = counts ? counts + base->sequence_count : NULL;
@@ -3579,44 +4123,57 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                                                   .marks = report->marks.marks,
                                                   .mark_count = report->marks.count,
                                                   .grown = report->grown,
-                                                  .grown_count = report->grown_count};
+                                                  .grown_count = report->grown_count,
+                                                  .places = report->places,
+                                                  .place_count = report->place_count,
+                                                  .anchor_wraps = base->anchor_wraps,
+                                                  .anchor_wrap_count = base->anchor_wrap_count};
         litryn_publishing_report sizing = {0};
-        r = litryn_preview_graph_composing(a, context->source, context->source_id,
-                                           context->authored, &resolved, base->libraries,
-                                           !q->document.untrusted, &sizing);
-        unsigned capacity = floor;
-        if (r == LITRYN_OK && sizing.outcome == LITRYN_PUBLISHING_READY)
+        /* The capacity is known from the counts while the pages stay far from the page numbers'
+         * end: a graph has at most two pages for each page it declares (the page, and the blank
+         * before a spread's first) and one for each occurrence, so the graph at these counts has
+         * at most `bound` pages. Only nearer the end is it built to count them. */
+        size_t bound = base->page_count <= SIZE_MAX / 2 ? 2 * base->page_count : SIZE_MAX;
+        for (size_t k = 0; k < base->sequence_count; ++k)
         {
-            litryn_publishing_view view;
-            r = litryn_publishing_get(sizing.result, &view);
-            capacity = litryn_publishing_sequence_capacity(&view, t);
+            bound = bound <= SIZE_MAX - report->counts[k] ? bound + report->counts[k] : SIZE_MAX;
         }
-        else if (r == LITRYN_OK)
+        unsigned capacity = litryn_publishing_flow_capacity(floor, bound);
+        if (capacity != litryn_publishing_flow_capacity(floor, 0))
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            r = litryn_preview_graph_composing(a, context->source, context->source_id,
+                                               context->authored, &resolved, base->libraries,
+                                               !q->document.untrusted, context->pictures, &sizing);
+            ++report->graphs;
+            if (r == LITRYN_OK && sizing.outcome == LITRYN_PUBLISHING_READY)
+            {
+                litryn_publishing_view view;
+                r = litryn_publishing_get(sizing.result, &view);
+                capacity = litryn_publishing_sequence_capacity(&view, t);
+            }
+            else if (r == LITRYN_OK)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            litryn_publishing_report_destroy(&sizing);
+            sizing = (litryn_publishing_report){0};
         }
-        litryn_publishing_destroy(sizing.result);
-        sizing = (litryn_publishing_report){0};
         memcpy(counts, report->counts, base->sequence_count * sizeof(unsigned));
         /* Lay the flow out into its capacity; while it fills it and is still overset, double the
-         * capacity and lay it out again (ROADMAP D11). Plans from the pass before are reused. A
-         * pass that places no more lines than the one before, its pages notwithstanding, made no
-         * progress (a keep group that fits no fresh column top, a table row beside its repeated
-         * rows): more pages would not either, and the text is overset where it stopped. */
+         * capacity and lay it out again (DEVELOPMENT "No artificial limits"). Plans from the pass
+         * before are reused. A pass that places no more lines than the one before, its pages
+         * notwithstanding, made no progress (a keep group that fits no fresh column top, a row
+         * taller than a column): more pages would not either, and the text is overset where it
+         * stopped, its pages those its placed text uses (the problem standing in, LANGUAGE
+         * "Problems and their stand-ins"). */
         size_t placed_before = SIZE_MAX;
-        /* Each pass is a trial of the whole story at its capacity: it starts from the allowance
-         * the story started with, and only the pass that settles is debited (STATUS "Text
-         * wrap", W5d). A pass composes every line, its overset ones too, so passes that shared
-         * one allowance ran out on a story that one composition of it fits. */
-        const litryn_paragraph_work_budget story_budget = *budget;
         /* Passes made again because the written pages moved, which moves the sides of the pages
-         * after them (LANGUAGE_12 §7): each settles a page's place at least, so this bounds them.
+         * after them (LANGUAGE §7): each settles a page's place at least, so this bounds them.
          */
         size_t settling = 0;
         for (bool grow = true; r == LITRYN_OK && grow;)
         {
             grow = false;
-            *budget = story_budget;
             counts[t] = capacity;
             resolved.counts = counts;
             resolved.marks = report->marks.marks;
@@ -3627,7 +4184,8 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
             }
             r = litryn_preview_graph_composing(a, context->source, context->source_id,
                                                context->authored, &resolved, base->libraries,
-                                               !q->document.untrusted, &sizing);
+                                               !q->document.untrusted, context->pictures, &sizing);
+            ++report->graphs;
             if (r == LITRYN_OK && sizing.outcome != LITRYN_PUBLISHING_READY)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -3635,12 +4193,7 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
             litryn_text_layout_report layout = {0};
             if (r == LITRYN_OK)
             {
-                r = capacity_pass(a, q, sizing.result, story, budget, &layout, report, false);
-                if (r == LITRYN_ERROR_LIMIT && budget->exhausted != LITRYN_PARAGRAPH_WORK_COUNT)
-                {
-                    report->outcome = LITRYN_NATIVE_FLOW_SEARCH;
-                    report->failed = t;
-                }
+                r = capacity_pass(a, q, sizing.result, story, &layout, report);
             }
             if (r == LITRYN_OK)
             {
@@ -3683,26 +4236,22 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                     ++settling;
                     grow = true;
                 }
-                else if (r == LITRYN_OK && layout.overset && stuck)
-                {
-                    /* Refused, located at the text no page could take. */
-                    litryn_text_layout_report again = {0};
-                    *budget = story_budget;
-                    r = capacity_pass(a, q, sizing.result, story, budget, &again, report, true);
-                    r = r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-                }
                 else
                 {
-                    report->counts[t] = used > floor ? used : floor;
+                    /* Stuck, what fits no column was carried on to the last column: the pages
+                     * are those the text before it uses. */
+                    const unsigned kept =
+                        stuck ? frame_occurrence(&view, layout.before_carried_frame, t) : used;
+                    report->counts[t] = kept > floor ? kept : floor;
                     if (layout.overset && report->outcome == LITRYN_NATIVE_FLOW_READY)
                     {
-                        report->outcome = used < capacity ? LITRYN_NATIVE_FLOW_UNPLACEABLE
-                                                          : LITRYN_NATIVE_FLOW_LIMIT;
+                        report->outcome = used < capacity || stuck ? LITRYN_NATIVE_FLOW_UNPLACEABLE
+                                                                   : LITRYN_NATIVE_FLOW_LIMIT;
                         report->failed = t;
                     }
                 }
             }
-            litryn_publishing_destroy(sizing.result);
+            litryn_publishing_report_destroy(&sizing);
             sizing = (litryn_publishing_report){0};
         }
     }
@@ -3716,15 +4265,14 @@ static bool grown_differ(const litryn_native_flow_report *report, const int64_t 
            memcmp(report->grown, measured, report->grown_count * sizeof(*measured)) != 0;
 }
 
-/* Each auto-size frame's text area (`grow`, STATUS "Frame alignment and growth"), into
+/* Each auto-size frame's text area (`grow`), into
  * measured[ordinal]: its story laid out on a graph at the report's counts and the areas measured
  * so far, the frame's own a provisional one its text cannot fill (no wrap reaches it), doubled
  * while its text fills it and is still overset up to LITRYN_PUBLISHING_GROW_MOST; then what its
  * text takes. Stories with no line in it take zero. */
 static litryn_result size_grown(litryn_allocator a, const litryn_native_publication_request *q,
                                 const litryn_publishing_view *base,
-                                litryn_native_flow_report *report, int64_t *measured,
-                                litryn_paragraph_work_budget *budget)
+                                litryn_native_flow_report *report, int64_t *measured)
 {
     const litryn_content_document_context *context = &q->document.document;
     memcpy(measured, report->grown, report->grown_count * sizeof(*measured));
@@ -3739,11 +4287,9 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
         const size_t k = frame->grown;
         int64_t provisional = LITRYN_PUBLISHING_GROW_PROVISIONAL;
         size_t placed_before = SIZE_MAX;
-        const litryn_paragraph_work_budget story_budget = *budget;
         for (bool again = true; r == LITRYN_OK && again;)
         {
             again = false;
-            *budget = story_budget;
             measured[k] = -provisional;
             const litryn_publishing_occurrences at = {.counts = report->counts,
                                                       .count = report->count,
@@ -3753,7 +4299,11 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
                                                       .marks = report->marks.marks,
                                                       .mark_count = report->marks.count,
                                                       .grown = measured,
-                                                      .grown_count = report->grown_count};
+                                                      .grown_count = report->grown_count,
+                                                      .places = report->places,
+                                                      .place_count = report->place_count,
+                                                      .anchor_wraps = base->anchor_wraps,
+                                                      .anchor_wrap_count = base->anchor_wrap_count};
             litryn_publishing_report sizing = {0};
             r = litryn_publishing_build_libraries(a, context->source, context->source_id,
                                                   context->authored, &at, base->libraries, &sizing);
@@ -3764,14 +4314,9 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
             litryn_text_layout_report layout = {0};
             if (r == LITRYN_OK)
             {
-                r = capacity_pass(a, q, sizing.result, frame->story, budget, &layout, report,
-                                  false);
-                if (r == LITRYN_ERROR_LIMIT && budget->exhausted != LITRYN_PARAGRAPH_WORK_COUNT)
-                {
-                    report->outcome = LITRYN_NATIVE_FLOW_SEARCH;
-                }
+                r = capacity_pass(a, q, sizing.result, frame->story, &layout, report);
             }
-            litryn_publishing_destroy(sizing.result);
+            litryn_publishing_report_destroy(&sizing);
             if (r != LITRYN_OK)
             {
                 break;
@@ -3803,7 +4348,8 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     }
     litryn_publishing_view base;
     TRY(litryn_publishing_get(q->document.document.publishing, &base));
-    /* Per-flow counts sized to the flows (ROADMAP D11): the report's, and a working copy. */
+    /* Per-flow counts sized to the flows (DEVELOPMENT "No artificial limits"): the report's, and a
+     * working copy. */
     litryn_native_flow_report report = {.failed = SIZE_MAX};
     size_t written = 0;
     for (size_t at = 0; at < base.page_count; ++at)
@@ -3842,20 +4388,13 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
         litryn_native_flow_report_release(&report);
         return r;
     }
-    litryn_paragraph_work_budget budget;
-    litryn_text_layout_search_budget_init(&budget, q->document.source_length);
-    for (size_t k = 0; q->reference_search && k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-    {
-        budget.remaining[k] = SIZE_MAX;
-    }
-    const litryn_paragraph_work_budget initial = budget;
     /* Auto-size frames first, at the minimum counts: a flow's text may meet their boxes. Their
      * text may read page numbers the flows set, so with flows they are measured again at the
      * sized counts, and the flows sized once more from the minimum counts when an area moved;
      * an area that moves again then is the production check's refusal. */
     if (base.grown_count)
     {
-        r = size_grown(a, q, &base, &report, measured, &budget);
+        r = size_grown(a, q, &base, &report, measured);
         if (r == LITRYN_OK)
         {
             memcpy(report.grown, measured, base.grown_count * sizeof(int64_t));
@@ -3863,11 +4402,11 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     }
     if (r == LITRYN_OK && base.sequence_count)
     {
-        r = size_flows(a, q, &base, &report, counts, written, &budget);
+        r = size_flows(a, q, &base, &report, counts, written);
     }
     if (r == LITRYN_OK && base.grown_count && base.sequence_count)
     {
-        r = size_grown(a, q, &base, &report, measured, &budget);
+        r = size_grown(a, q, &base, &report, measured);
         if (r == LITRYN_OK && grown_differ(&report, measured))
         {
             memcpy(report.grown, measured, base.grown_count * sizeof(int64_t));
@@ -3875,15 +4414,9 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
             {
                 report.counts[t] = base.sequences[t].occurrences;
             }
-            r = size_flows(a, q, &base, &report, counts, written, &budget);
+            r = size_flows(a, q, &base, &report, counts, written);
         }
     }
-    for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
-    {
-        report.search_used[k] = initial.remaining[k] - budget.remaining[k];
-    }
-    report.search_exhausted =
-        budget.exhausted == LITRYN_PARAGRAPH_WORK_COUNT ? 0 : (unsigned)budget.exhausted + 1;
     if (counts)
     {
         litryn_deallocate(a, counts, working * sizeof(unsigned), _Alignof(unsigned));
@@ -3892,8 +4425,7 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     {
         litryn_deallocate(a, measured, base.grown_count * sizeof(int64_t), _Alignof(int64_t));
     }
-    if (r == LITRYN_OK || report.unavailable_policy || report.evaluation_refused ||
-        report.outcome == LITRYN_NATIVE_FLOW_SEARCH)
+    if (r == LITRYN_OK || report.unavailable_policy || report.evaluation_refused)
     {
         *out = report; /* The caller now owns its counts. */
         return r;
@@ -3907,11 +4439,95 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     return r;
 }
 
+litryn_result litryn_native_flow_report_places(litryn_native_flow_report *report,
+                                               litryn_allocator a,
+                                               const litryn_publishing_text_place *places,
+                                               size_t count)
+{
+    if (!report || !litryn_allocator_is_valid(a) || (count && !places) ||
+        count > SIZE_MAX / sizeof(*places))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_text_place *copy = NULL;
+    if (count)
+    {
+        TRY(litryn_allocate(a, count * sizeof(*copy), _Alignof(litryn_publishing_text_place),
+                            (void **)&copy));
+        memcpy(copy, places, count * sizeof(*copy));
+    }
+    if (report->places)
+    {
+        litryn_deallocate(report->places_allocator, report->places,
+                          report->place_count * sizeof(*report->places),
+                          _Alignof(litryn_publishing_text_place));
+    }
+    report->places = copy;
+    report->place_count = count;
+    report->places_allocator = a;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_flow_report_anchor_wraps(litryn_native_flow_report *report,
+                                                     litryn_allocator a,
+                                                     const litryn_publishing_anchor_wrap *items,
+                                                     size_t count)
+{
+    if (!report || !litryn_allocator_is_valid(a) || (count && !items) ||
+        count > SIZE_MAX / sizeof(*items) ||
+        (report->places && report->places_allocator.allocate != a.allocate))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_anchor_wrap *copy = NULL;
+    if (count)
+    {
+        TRY(litryn_allocate(a, count * sizeof(*copy), _Alignof(litryn_publishing_anchor_wrap),
+                            (void **)&copy));
+        memcpy(copy, items, count * sizeof(*copy));
+    }
+    if (report->anchor_wraps)
+    {
+        litryn_deallocate(report->places_allocator, report->anchor_wraps,
+                          report->anchor_wrap_count * sizeof(*report->anchor_wraps),
+                          _Alignof(litryn_publishing_anchor_wrap));
+    }
+    report->anchor_wraps = copy;
+    report->anchor_wrap_count = count;
+    report->places_allocator = a;
+    return LITRYN_OK;
+}
+
+void litryn_native_publication_report_release(litryn_native_publication_report *report)
+{
+    if (report)
+    {
+        litryn_document_report_release(&report->document);
+    }
+}
+
 void litryn_native_flow_report_release(litryn_native_flow_report *report)
 {
     if (report)
     {
         litryn_native_page_marks_release(&report->marks);
+        litryn_document_report_release(&report->document);
+    }
+    if (report && report->anchor_wraps)
+    {
+        litryn_deallocate(report->places_allocator, report->anchor_wraps,
+                          report->anchor_wrap_count * sizeof(*report->anchor_wraps),
+                          _Alignof(litryn_publishing_anchor_wrap));
+        report->anchor_wraps = NULL;
+        report->anchor_wrap_count = 0;
+    }
+    if (report && report->places)
+    {
+        litryn_deallocate(report->places_allocator, report->places,
+                          report->place_count * sizeof(*report->places),
+                          _Alignof(litryn_publishing_text_place));
+        report->places = NULL;
+        report->place_count = 0;
     }
     if (report && report->grown)
     {
@@ -4140,6 +4756,7 @@ litryn_result litryn_native_publication_create(litryn_allocator a,
                                      .peak = sizeof(*p),
                                      .cap = q->storage_bytes,
                                      .semantics = litryn_document_semantics_retain(q->semantics)};
+    litryn_held_text_init(&p->names, p->allocator);
     litryn_result r = produce(p, q, &graph, report);
     report->live_bytes = p->live;
     report->peak_bytes = p->peak;
@@ -4173,17 +4790,556 @@ litryn_result litryn_native_publication_source(const litryn_native_publication *
     return LITRYN_OK;
 }
 
+/* The length of the bytes a and b share at their start, of the first n. */
+static size_t common_prefix(const unsigned char *a, const unsigned char *b, size_t n)
+{
+    size_t i = 0;
+    while (n - i >= 4096 && !memcmp(a + i, b + i, 4096))
+    {
+        i += 4096;
+    }
+    while (i < n && a[i] == b[i])
+    {
+        ++i;
+    }
+    return i;
+}
+
+/* The length of the bytes the n bytes before a_end and before b_end share at their end. */
+static size_t common_suffix(const unsigned char *a_end, const unsigned char *b_end, size_t n)
+{
+    size_t i = 0;
+    while (n - i >= 4096 && !memcmp(a_end - i - 4096, b_end - i - 4096, 4096))
+    {
+        i += 4096;
+    }
+    while (i < n && a_end[-(ptrdiff_t)i - 1] == b_end[-(ptrdiff_t)i - 1])
+    {
+        ++i;
+    }
+    return i;
+}
+
+/* The snapshot's source chunks for this source (count + 1 cuts) and per chunk the retained unit
+ * that is its bytes, or NULL. A retained chunk before the first byte that differs from the
+ * retained source is the same chunk: a cut depends only on the bytes from its start
+ * (litryn_source_chunk_end), the last one's also on the source ending there. From the first cut
+ * past the difference that is a retained cut moved by the length difference, both the bytes and
+ * the cuts are the retained ones. Only the chunks between are cut again; with nothing retained,
+ * every one. */
+static litryn_result source_reuse(const litryn_publication_retention *r,
+                                  const unsigned char *source, size_t length,
+                                  litryn_vector *cuts_out, litryn_vector *units_out)
+{
+    litryn_vector *cuts = cuts_out;
+    litryn_vector *units = units_out;
+    litryn_result status = LITRYN_OK;
+    const size_t old_count = r && r->source_cuts ? r->source_count : 0;
+    const unsigned char *old = old_count ? r->source.data : NULL;
+    const size_t old_length = old_count ? r->source.length : 0;
+    const size_t common = length < old_length ? length : old_length;
+    const size_t prefix = old_count ? common_prefix(source, old, common) : 0;
+    const size_t suffix =
+        old_count ? common_suffix(source + length, old + old_length, common - prefix) : 0;
+    size_t k = 0;
+    for (; status == LITRYN_OK && k < old_count && r->source_cuts[k + 1] <= prefix &&
+           (r->source_cuts[k + 1] < old_length || length == old_length);
+         ++k)
+    {
+        status = litryn_vector_append(cuts, &r->source_cuts[k], 1);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_vector_append(units, &r->source_units[k], 1);
+        }
+    }
+    size_t at = k < old_count ? r->source_cuts[k] : old_count ? old_length : 0;
+    size_t old_at = k; /* The first retained cut not before at less the difference. */
+    while (status == LITRYN_OK && at < length)
+    {
+        /* Past the difference, at a retained cut moved: the rest are the retained chunks. */
+        if (old_count && at >= length - suffix)
+        {
+            const size_t was = at - length + old_length;
+            while (old_at < old_count && r->source_cuts[old_at] < was)
+            {
+                ++old_at;
+            }
+            if (old_at < old_count && r->source_cuts[old_at] == was)
+            {
+                for (size_t j = old_at; status == LITRYN_OK && j < old_count; ++j)
+                {
+                    const size_t moved = r->source_cuts[j] - old_length + length;
+                    status = litryn_vector_append(cuts, &moved, 1);
+                    if (status == LITRYN_OK)
+                    {
+                        status = litryn_vector_append(units, &r->source_units[j], 1);
+                    }
+                }
+                at = length;
+                break;
+            }
+        }
+        const litryn_section_unit *none = NULL;
+        status = litryn_vector_append(cuts, &at, 1);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_vector_append(units, &none, 1);
+        }
+        at = litryn_source_chunk_end(source, length, at);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_append(cuts, &length, 1);
+    }
+    return status;
+}
+
+/* Where the bytes of the output's logical range [start, start + length) stand: a piece standing
+ * exactly there (*held its unit when it is a kind 3 one) or the buffer, when no piece lies inside
+ * the range; NULL otherwise. Ranges are asked in ascending order with one cursor. */
+typedef struct output_cursor
+{
+    size_t piece, outside;
+} output_cursor;
+
+static const unsigned char *output_at(const litryn_vector *html, const litryn_vector *pieces,
+                                      output_cursor *c, size_t start, size_t length,
+                                      litryn_section_unit **held)
+{
+    const litryn_section_piece *piece = pieces && pieces->length ? pieces->data : NULL;
+    const size_t count = piece ? pieces->length : 0;
+    *held = NULL;
+    while (c->piece < count && piece[c->piece].at + piece[c->piece].length <= start &&
+           !(piece[c->piece].at == start && length == 0))
+    {
+        c->outside += piece[c->piece].length;
+        ++c->piece;
+    }
+    if (c->piece < count && piece[c->piece].at <= start)
+    {
+        const litryn_section_piece *q = &piece[c->piece];
+        if (q->at != start || q->length != length || q->base64)
+        {
+            return NULL;
+        }
+        *held = q->kind == 3 ? q->held : NULL;
+        return q->bytes;
+    }
+    if ((c->piece < count && piece[c->piece].at < start + length) || start < c->outside ||
+        start - c->outside > html->length || length > html->length - (start - c->outside))
+    {
+        return NULL;
+    }
+    return (const unsigned char *)html->data + start - c->outside;
+}
+
+/* A unit made for output bytes at a logical offset, for the snapshot units of this publication. */
+typedef struct made_unit
+{
+    size_t at;
+    litryn_section_unit *unit;
+} made_unit;
+
+/* Keeps this publication's source, its chunks' cuts and their units for the next publication: a
+ * chunk referred to keeps its unit, each one written is made a unit of its bytes as written (and
+ * listed in made). On failure none is kept, so the next publication writes every chunk. */
+static void source_keep(litryn_publication_retention *r, const unsigned char *source, size_t length,
+                        const size_t *cuts, litryn_section_unit *const *kept, size_t count,
+                        const litryn_vector *ranges, const litryn_vector *html,
+                        const litryn_vector *pieces, litryn_vector *made)
+{
+    /* The new state is complete before the old is released: the kept units are the old state's,
+     * which the output's pieces refer to. Failing, the old state stays, true of its source. */
+    if (!cuts || ranges->length != 2 * count)
+    {
+        source_state_release(r);
+        return;
+    }
+    litryn_section_unit **units = NULL;
+    litryn_vector kept_source = {0};
+    size_t *held_cuts = NULL;
+    if (litryn_allocate(r->allocator, (count ? count : 1) * sizeof(*units),
+                        _Alignof(litryn_section_unit *), (void **)&units) != LITRYN_OK)
+    {
+        return;
+    }
+    memset(units, 0, (count ? count : 1) * sizeof(*units));
+    bool failed = litryn_allocate(r->allocator, (count + 1) * sizeof(size_t), _Alignof(size_t),
+                                  (void **)&held_cuts) != LITRYN_OK ||
+                  litryn_vector_init(&kept_source, r->allocator, 1, 1) != LITRYN_OK ||
+                  litryn_vector_append(&kept_source, source, length) != LITRYN_OK;
+    const size_t *range = ranges->data;
+    output_cursor cursor = {0};
+    for (size_t k = 0; !failed && k < count; ++k)
+    {
+        litryn_section_unit *held = NULL;
+        const unsigned char *bytes =
+            output_at(html, pieces, &cursor, range[2 * k], range[2 * k + 1] - range[2 * k], &held);
+        if (kept[k])
+        {
+            failed = held != kept[k];
+            units[k] = failed ? NULL : kept[k];
+            if (!failed)
+            {
+                litryn_section_unit_hold(kept[k]);
+            }
+            continue;
+        }
+        const made_unit entry = {range[2 * k], NULL};
+        failed = !bytes || held ||
+                 litryn_section_unit_create(r->allocator, bytes, range[2 * k + 1] - range[2 * k],
+                                            &units[k]) != LITRYN_OK;
+        if (!failed && made)
+        {
+            failed = litryn_vector_append(made, &entry, 1) != LITRYN_OK;
+            if (!failed)
+            {
+                ((made_unit *)made->data)[made->length - 1].unit = units[k];
+            }
+        }
+    }
+    if (failed)
+    {
+        units_release(r->allocator, units, count ? count : 1);
+        if (held_cuts)
+        {
+            litryn_deallocate(r->allocator, held_cuts, (count + 1) * sizeof(size_t),
+                              _Alignof(size_t));
+        }
+        litryn_vector_destroy(&kept_source);
+        if (made)
+        {
+            made->length = 0;
+        }
+        return;
+    }
+    memcpy(held_cuts, cuts, (count + 1) * sizeof(size_t));
+    if (!count)
+    {
+        litryn_deallocate(r->allocator, units, sizeof(*units), _Alignof(litryn_section_unit *));
+        units = NULL;
+    }
+    source_state_release(r);
+    r->source = kept_source;
+    r->source_cuts = held_cuts;
+    r->source_units = units;
+    r->source_count = count;
+}
+
+typedef struct snapshot_unit
+{
+    const unsigned char *bytes;
+    size_t length, index;
+} snapshot_unit;
+
+static bool snapshot_equal(const snapshot_unit *a, const snapshot_unit *b)
+{
+    return a->length == b->length &&
+           (a->bytes == b->bytes || !a->length || !memcmp(a->bytes, b->bytes, a->length));
+}
+
+/* A unit's key for matching: its length and its first and last 64 bytes (FNV-1a), equal units
+ * having equal keys; candidates are compared whole. */
+static uint64_t snapshot_key(const snapshot_unit *u)
+{
+    uint64_t h = 1469598103934665603u ^ (uint64_t)u->length;
+    const size_t head = u->length < 64 ? u->length : 64;
+    const size_t tail = u->length - head < 64 ? u->length - head : 64;
+    for (size_t i = 0; i < head; ++i)
+    {
+        h = (h ^ u->bytes[i]) * 1099511628211u;
+    }
+    for (size_t i = u->length - tail; i < u->length; ++i)
+    {
+        h = (h ^ u->bytes[i]) * 1099511628211u;
+    }
+    return h;
+}
+
+/* map[now[i].index] = 1 + old[j].index for each unit of now matched to an equal one of old: the
+ * common prefix and suffix, then between them by content, the one after the last matched first,
+ * so inserted or removed units shift the rest (a paragraph inserted at 550 pages would otherwise
+ * resend 9,600 equal units). Without room for the table, by place. */
+static void snapshot_align(litryn_allocator a, const snapshot_unit *now, size_t n,
+                           const snapshot_unit *old, size_t m, size_t *map)
+{
+    const size_t common = n < m ? n : m;
+    size_t prefix = 0;
+    while (prefix < common && snapshot_equal(&now[prefix], &old[prefix]))
+    {
+        map[now[prefix].index] = old[prefix].index + 1;
+        ++prefix;
+    }
+    size_t suffix = 0;
+    while (suffix < common - prefix && snapshot_equal(&now[n - 1 - suffix], &old[m - 1 - suffix]))
+    {
+        map[now[n - 1 - suffix].index] = old[m - 1 - suffix].index + 1;
+        ++suffix;
+    }
+    const size_t first = prefix;
+    const size_t end = m - suffix; /* Old units [first, end) are unmatched. */
+    size_t slots = 16;
+    while (slots < 2 * (end - first) && slots <= SIZE_MAX / 4)
+    {
+        slots *= 2;
+    }
+    size_t *table = NULL; /* 1 + an old unit's position, or zero. */
+    if (end > first &&
+        litryn_allocate(a, slots * sizeof(size_t), _Alignof(size_t), (void **)&table) != LITRYN_OK)
+    {
+        table = NULL;
+    }
+    if (!table)
+    {
+        for (size_t i = prefix; i + suffix < common; ++i)
+        {
+            if (snapshot_equal(&now[i], &old[i]))
+            {
+                map[now[i].index] = old[i].index + 1;
+            }
+        }
+        return;
+    }
+    memset(table, 0, slots * sizeof(size_t));
+    for (size_t j = first; j < end; ++j)
+    {
+        size_t at = (size_t)snapshot_key(&old[j]) & (slots - 1);
+        while (table[at])
+        {
+            at = (at + 1) & (slots - 1);
+        }
+        table[at] = j + 1;
+    }
+    size_t next = first; /* The old unit after the last matched. */
+    for (size_t i = prefix; i + suffix < n; ++i)
+    {
+        size_t found = SIZE_MAX;
+        if (next < end && snapshot_equal(&now[i], &old[next]))
+        {
+            found = next;
+        }
+        else
+        {
+            /* At most 64 probes: units alike at both ends cluster, and one not found is sent. */
+            size_t at = (size_t)snapshot_key(&now[i]) & (slots - 1);
+            for (size_t probes = 0; table[at] && found == SIZE_MAX && probes < 64;
+                 at = (at + 1) & (slots - 1), ++probes)
+            {
+                if (snapshot_equal(&now[i], &old[table[at] - 1]))
+                {
+                    found = table[at] - 1;
+                }
+            }
+        }
+        if (found != SIZE_MAX)
+        {
+            map[now[i].index] = old[found].index + 1;
+            next = found + 1;
+        }
+    }
+    litryn_deallocate(a, table, slots * sizeof(size_t), _Alignof(size_t));
+}
+
+/* The snapshot units (kind 3) of unit_reuse's map: each this sections publication's unit whose
+ * bytes are a unit of the last one's, by its ordinal there. A unit both refer to (a chunk taken
+ * by reference, held by the retention since) is stated unread; the rest are matched by content
+ * among the units neither holds (snapshot_align), so a paragraph inserted moves no unit. Then
+ * the retention holds this publication's units for the next: those it refers to, those made for
+ * its chunks (made, by output offset ascending) and a copy of each other. A unit not held is
+ * simply not stated next time. */
+static litryn_result snapshot_reuse(litryn_allocator a, litryn_publication_retention *r,
+                                    const litryn_vector *html, const litryn_vector *pieces,
+                                    const litryn_vector *made, size_t *map, size_t map_count)
+{
+    const unsigned char *bytes = html->data;
+    const size_t directory_bytes = (size_t)be64_field(bytes + 40);
+    const unsigned char *directory = bytes + html->length - directory_bytes;
+    const size_t entries = directory_bytes / 16;
+    if (entries != map_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < entries; ++i)
+    {
+        n += directory[i * 16 + 7] == 3;
+    }
+    snapshot_unit *now = NULL;
+    litryn_section_unit **units = NULL;
+    size_t *table = NULL;
+    const size_t m = r->snapshot_count;
+    size_t slots = 16;
+    while (slots < 2 * m && slots <= SIZE_MAX / 4)
+    {
+        slots *= 2;
+    }
+    litryn_result status =
+        litryn_allocate(a, (n ? n : 1) * sizeof(*now), _Alignof(snapshot_unit), (void **)&now);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_allocate(r->allocator, (n ? n : 1) * sizeof(*units),
+                                 _Alignof(litryn_section_unit *), (void **)&units);
+    }
+    if (status == LITRYN_OK && m)
+    {
+        status = litryn_allocate(a, slots * sizeof(size_t), _Alignof(size_t), (void **)&table);
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_deallocate(a, now, (n ? n : 1) * sizeof(*now), _Alignof(snapshot_unit));
+        litryn_deallocate(r->allocator, units, (n ? n : 1) * sizeof(*units),
+                          _Alignof(litryn_section_unit *));
+        snapshot_state_release(r);
+        return status;
+    }
+    memset(units, 0, (n ? n : 1) * sizeof(*units));
+    /* The last publication's units by address: 1 + the ordinal, or zero. */
+    if (table)
+    {
+        memset(table, 0, slots * sizeof(size_t));
+        for (size_t j = 0; j < m; ++j)
+        {
+            if (!r->snapshot_units[j])
+            {
+                continue;
+            }
+            size_t at = (size_t)(((uintptr_t)r->snapshot_units[j] >> 4) * 0x9E3779B97F4A7C15u) &
+                        (slots - 1);
+            while (table[at])
+            {
+                at = (at + 1) & (slots - 1);
+            }
+            table[at] = j + 1;
+        }
+    }
+    const made_unit *made_at = made ? made->data : NULL;
+    const size_t made_count = made ? made->length : 0;
+    size_t next_made = 0;
+    output_cursor cursor = {0};
+    size_t at = 48;
+    size_t k = 0;
+    bool *stated = NULL; /* Old units stated by address, left out of the content match. */
+    if (m && litryn_allocate(a, m * sizeof(bool), _Alignof(bool), (void **)&stated) == LITRYN_OK)
+    {
+        memset(stated, 0, m * sizeof(bool));
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < entries; ++i)
+    {
+        const size_t size = (size_t)be64_field(directory + i * 16 + 8);
+        if (directory[i * 16 + 7] == 3)
+        {
+            litryn_section_unit *held = NULL;
+            const unsigned char *unit = output_at(html, pieces, &cursor, at, size, &held);
+            while (next_made < made_count && made_at[next_made].at < at)
+            {
+                ++next_made;
+            }
+            if (!held && next_made < made_count && made_at[next_made].at == at &&
+                made_at[next_made].unit->length == size)
+            {
+                held = made_at[next_made].unit;
+            }
+            if (!unit)
+            {
+                status = LITRYN_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            now[k] = (snapshot_unit){unit, size, i};
+            map[i] = 0;
+            if (held && table)
+            {
+                size_t slot = (size_t)(((uintptr_t)held >> 4) * 0x9E3779B97F4A7C15u) & (slots - 1);
+                for (; table[slot]; slot = (slot + 1) & (slots - 1))
+                {
+                    if (r->snapshot_units[table[slot] - 1] == held)
+                    {
+                        map[i] = table[slot];
+                        if (stated)
+                        {
+                            stated[table[slot] - 1] = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            /* A unit of this publication's own allocator lives no longer than it: copied. */
+            if (held && !(held->allocator.user == a.user && held->allocator.allocate == a.allocate))
+            {
+                litryn_section_unit_hold(held);
+                units[k] = held;
+            }
+            else if (litryn_section_unit_create(r->allocator, unit, size, &units[k]) != LITRYN_OK)
+            {
+                units[k] = NULL;
+            }
+            ++k;
+        }
+        at += size;
+    }
+    /* Between those stated, by content: the units of each left after them. */
+    if (status == LITRYN_OK && m && stated)
+    {
+        snapshot_unit *old = NULL;
+        size_t left = 0;
+        for (size_t j = 0; j < m; ++j)
+        {
+            left += !stated[j] && r->snapshot_units[j];
+        }
+        if (left && litryn_allocate(a, left * sizeof(*old), _Alignof(snapshot_unit),
+                                    (void **)&old) == LITRYN_OK)
+        {
+            size_t o = 0;
+            for (size_t j = 0; j < m; ++j)
+            {
+                const litryn_section_unit *u = r->snapshot_units[j];
+                if (!stated[j] && u)
+                {
+                    old[o++] = (snapshot_unit){litryn_section_unit_bytes(u), u->length, j};
+                }
+            }
+            size_t unstated = 0;
+            for (size_t j = 0; j < n; ++j)
+            {
+                if (!map[now[j].index])
+                {
+                    now[unstated++] = now[j];
+                }
+            }
+            snapshot_align(a, now, unstated, old, left, map);
+            litryn_deallocate(a, old, left * sizeof(*old), _Alignof(snapshot_unit));
+        }
+    }
+    if (stated)
+    {
+        litryn_deallocate(a, stated, m * sizeof(bool), _Alignof(bool));
+    }
+    if (table)
+    {
+        litryn_deallocate(a, table, slots * sizeof(size_t), _Alignof(size_t));
+    }
+    litryn_deallocate(a, now, (n ? n : 1) * sizeof(*now), _Alignof(snapshot_unit));
+    snapshot_state_release(r);
+    if (status != LITRYN_OK || !n)
+    {
+        units_release(r->allocator, units, n ? n : 1);
+        return status;
+    }
+    r->snapshot_units = units;
+    r->snapshot_count = n;
+    return LITRYN_OK;
+}
+
 /* Per directory entry of a sections artifact: 1 + the ordinal of the previous sections
  * publication's unit of the same kind that this unit is byte for byte, because it was copied from
  * the retained pages that publication left: the outline definitions element, a page's paint or a
  * packet unit; or because it is the definition of a file's picture with the same digest, whose
  * bytes the digest decides; else 0. `old_definitions`: that publication's first paint unit was
  * its definitions element; its next `old_count` were picture definitions, with `old_images`
- * their digests (or empty), so its pages' ordinals start after both. Kind 0 and snapshot units
- * are never marked here. */
+ * their digests (or empty), so its pages' ordinals start after both. Kind 0 units are never
+ * marked, and snapshot units by snapshot_reuse. */
 static litryn_result unit_reuse_map(const litryn_allocator *allocator, const litryn_vector *html,
                                     const litryn_text_svg_paging *paging, const bool *reused_pages,
-                                    const size_t *kept_from, retained_unit *const *fresh,
+                                    const size_t *kept_from, litryn_section_unit *const *fresh,
                                     size_t units, bool old_definitions, size_t old_count,
                                     const litryn_vector *old_images, litryn_vector *out)
 {
@@ -4403,11 +5559,15 @@ static litryn_result verify_cold(litryn_native_publication *p, litryn_evaluated_
         for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
         {
             fresh[i] = stories[i];
-            fresh[i].chunk_known = NULL;
+            fresh[i].chunk_units = NULL;
             fresh[i].chunk_count = 0;
             fresh[i].chunk_ranges = NULL;
         }
     }
+    parts.source_cuts = NULL;
+    parts.source_units = NULL;
+    parts.source_chunk_count = 0;
+    parts.source_ranges = NULL;
     if (r == LITRYN_OK)
     {
         r = litryn_evaluated_publication_html(p->allocator, identity, count ? fresh : stories,
@@ -4440,14 +5600,78 @@ static litryn_result verify_cold(litryn_native_publication *p, litryn_evaluated_
  * Without verify, which encodes the whole packet cold, the packet then keeps only the units before
  * the pages. NULL, with the packet and retention unchanged, when a unit cannot be made: the output
  * then holds those units itself. */
-static retained_unit **fresh_units(litryn_allocator a, litryn_publication_retention *retention,
-                                   litryn_vector *packet, const size_t *unit_ends,
-                                   litryn_native_html_kept_unit *kept_units,
-                                   const size_t *kept_from, size_t count, bool keep_packet)
+/* Per page, the repainted page's paint as its own unit (NULL for a page the svg left out, which a
+ * retained unit stands for), each then taken out of svg: its span is left empty where the page
+ * stood, as a reused page's is, and *was receives the spans as painted. NULL, svg unchanged, when
+ * any unit cannot be made (retention only reuses less). */
+static litryn_section_unit **made_paints(litryn_allocator a,
+                                         litryn_publication_retention *retention,
+                                         litryn_vector *svg, size_t *spans, const bool *reused,
+                                         const litryn_text_svg_page_retained *kept, size_t pages,
+                                         size_t **was)
 {
-    retained_unit **fresh = NULL;
+    litryn_section_unit **made = NULL;
+    if (pages > SIZE_MAX / 2 / sizeof(size_t) ||
+        litryn_allocate(a, pages * sizeof(*made), _Alignof(litryn_section_unit *),
+                        (void **)&made) != LITRYN_OK)
+    {
+        return NULL;
+    }
+    if (litryn_allocate(a, 2 * pages * sizeof(size_t), _Alignof(size_t), (void **)was) != LITRYN_OK)
+    {
+        litryn_deallocate(a, made, pages * sizeof(*made), _Alignof(litryn_section_unit *));
+        *was = NULL;
+        return NULL;
+    }
+    memcpy(*was, spans, 2 * pages * sizeof(size_t));
+    bool ok = true;
+    size_t previous = 0;
+    for (size_t i = 0; i < pages; ++i)
+    {
+        made[i] = NULL;
+        const bool referred = reused[i] && kept && kept[i].paint;
+        ok = ok && spans[2 * i] >= previous && spans[2 * i + 1] >= spans[2 * i] &&
+             spans[2 * i + 1] <= svg->length;
+        previous = ok ? spans[2 * i + 1] : previous;
+        if (ok && !referred && spans[2 * i + 1] > spans[2 * i])
+        {
+            ok = litryn_section_unit_create(retention->allocator,
+                                            (const unsigned char *)svg->data + spans[2 * i],
+                                            spans[2 * i + 1] - spans[2 * i], &made[i]) == LITRYN_OK;
+        }
+    }
+    if (!ok)
+    {
+        units_release(a, made, pages);
+        litryn_deallocate(a, *was, 2 * pages * sizeof(size_t), _Alignof(size_t));
+        *was = NULL;
+        return NULL;
+    }
+    /* The svg without the paint taken out, its later bytes moved down. */
+    unsigned char *bytes = svg->data;
+    size_t to = spans[0];
+    for (size_t i = 0; i < pages; ++i)
+    {
+        const size_t end = i + 1 < pages ? spans[2 * i + 2] : svg->length;
+        const size_t keep = made[i] ? spans[2 * i + 1] : spans[2 * i];
+        spans[2 * i] = spans[2 * i + 1] = to;
+        memmove(bytes + to, bytes + keep, end - keep);
+        to += end - keep;
+    }
+    svg->length = to;
+    (void)litryn_vector_shrink_exact(svg); /* Kept as it is when that cannot be allocated. */
+    return made;
+}
+
+static litryn_section_unit **fresh_units(litryn_allocator a,
+                                         litryn_publication_retention *retention,
+                                         litryn_vector *packet, const size_t *unit_ends,
+                                         litryn_native_html_kept_unit *kept_units,
+                                         const size_t *kept_from, size_t count, bool keep_packet)
+{
+    litryn_section_unit **fresh = NULL;
     bool *used = NULL;
-    if (!count || litryn_allocate(a, count * sizeof(*fresh), _Alignof(retained_unit *),
+    if (!count || litryn_allocate(a, count * sizeof(*fresh), _Alignof(litryn_section_unit *),
                                   (void **)&fresh) != LITRYN_OK)
     {
         return NULL;
@@ -4455,7 +5679,7 @@ static retained_unit **fresh_units(litryn_allocator a, litryn_publication_retent
     if (retention->packet_count &&
         litryn_allocate(a, retention->packet_count, _Alignof(bool), (void **)&used) != LITRYN_OK)
     {
-        litryn_deallocate(a, fresh, count * sizeof(*fresh), _Alignof(retained_unit *));
+        litryn_deallocate(a, fresh, count * sizeof(*fresh), _Alignof(litryn_section_unit *));
         return NULL;
     }
     const unsigned char *raw = packet->data;
@@ -4467,8 +5691,8 @@ static retained_unit **fresh_units(litryn_allocator a, litryn_publication_retent
         const size_t length = unit_ends[k + 2] - unit_ends[k + 1];
         if (made && !kept_units[k + 2].bytes)
         {
-            made = unit_create(retention->allocator, raw + unit_ends[k + 1] - absent, length,
-                               &fresh[k]) == LITRYN_OK;
+            made = litryn_section_unit_create(retention->allocator, raw + unit_ends[k + 1] - absent,
+                                              length, &fresh[k]) == LITRYN_OK;
         }
         absent += kept_units[k + 2].absent ? length : 0;
     }
@@ -4486,8 +5710,10 @@ static retained_unit **fresh_units(litryn_allocator a, litryn_publication_retent
     {
         if (fresh[k])
         {
-            kept_units[k + 2] = (litryn_native_html_kept_unit){
-                .bytes = unit_bytes(fresh[k]), .length = fresh[k]->length, .external = true};
+            kept_units[k + 2] =
+                (litryn_native_html_kept_unit){.bytes = litryn_section_unit_bytes(fresh[k]),
+                                               .length = fresh[k]->length,
+                                               .external = true};
         }
         else if (kept_from[k] && kept_from[k] <= retention->packet_count)
         {
@@ -4499,7 +5725,7 @@ static retained_unit **fresh_units(litryn_allocator a, litryn_publication_retent
     {
         if (!used[k])
         {
-            unit_release(retention->packets[k]);
+            litryn_section_unit_drop(retention->packets[k]);
             retention->packets[k] = NULL;
         }
     }
@@ -4630,8 +5856,8 @@ static litryn_result old_lines(const litryn_native_publication *p,
         record[i] = NULL;
         record_count[i] = 0;
         own[i] = false;
-        size_t k = next < olds && !memcmp(was[next].id, c[i].id, sizeof(c[i].id)) ? next : 0;
-        while (k < olds && memcmp(was[k].id, c[i].id, sizeof(c[i].id)))
+        size_t k = next < olds && !strcmp(was[next].id, c[i].id) ? next : 0;
+        while (k < olds && strcmp(was[k].id, c[i].id))
         {
             ++k;
         }
@@ -4734,7 +5960,7 @@ static litryn_result moved_lines(const litryn_native_publication *p,
     }
     for (size_t l = 0; r == LITRYN_OK && l < lines; ++l)
     {
-        const retained_unit *u =
+        const litryn_section_unit *u =
             from[l] && from[l] <= count ? retention->packets[old_unit[from[l] - 1]] : NULL;
         from[l] = u ? old_unit[from[l] - 1] + 1 : 0;
         if (length)
@@ -4784,16 +6010,16 @@ static litryn_result paint_copies(const litryn_native_publication *p,
             continue;
         }
         const paint_line *pl = &at[j];
-        const retained_unit *u = pl->length != SIZE_MAX && pl->page < retention->pages
-                                     ? retention->paints[pl->page]
-                                     : NULL;
-        const retained_unit *k = u ? retention->keys[pl->page] : NULL;
+        const litryn_section_unit *u = pl->length != SIZE_MAX && pl->page < retention->pages
+                                           ? retention->paints[pl->page]
+                                           : NULL;
+        const litryn_section_unit *k = u ? retention->keys[pl->page] : NULL;
         if (u && k && pl->offset <= u->length && pl->length <= u->length - pl->offset &&
             pl->key_offset <= k->length && pl->key_length <= k->length - pl->key_offset)
         {
-            copies[l] = (litryn_text_svg_line_text){unit_bytes(u) + pl->offset,
-                                                    unit_bytes(k) + pl->key_offset, pl->length,
-                                                    pl->key_length};
+            copies[l] = (litryn_text_svg_line_text){litryn_section_unit_bytes(u) + pl->offset,
+                                                    litryn_section_unit_bytes(k) + pl->key_offset,
+                                                    pl->length, pl->key_length};
         }
     }
     litryn_deallocate(p->allocator, from, lines * sizeof(size_t), _Alignof(size_t));
@@ -4895,6 +6121,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_vector spans = {0};
     litryn_vector keys = {0};
     litryn_vector key_ends = {0};
+    litryn_vector frames = {0};
+    litryn_vector frames_ends = {0};
     litryn_vector html = {0};
     litryn_text_svg_work work;
     /* Bytes are retained only for sections, whose directory locates them. */
@@ -4907,8 +6135,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     {
         retention->reused_paint = retention->reused_packet = 0;
     }
-    /* No artificial ceiling (ROADMAP D11): output, storage, outlines and drawing work are bounded
-     * by memory, the fonts' own outlines and the representation. */
+    /* No artificial ceiling (DEVELOPMENT "No artificial limits"): output, storage, outlines and
+     * drawing work are bounded by memory, the fonts' own outlines and the representation. */
     const litryn_text_svg_limits limits = {SIZE_MAX,
                                            LITRYN_TEXT_SVG_SEGMENTS_UNBOUNDED,
                                            SIZE_MAX,
@@ -4924,7 +6152,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                            0,
                                            NULL,
                                            0,
-                                           NULL};
+                                           false};
     report->phase = LITRYN_NATIVE_SERIALIZATION;
     /* A page whose regions and cells are copies of the same page of the publication these units
      * were retained from has that page's packet unit: the body is relative to its page, so it is
@@ -5076,6 +6304,18 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     {
         r = litryn_vector_reserve(&key_ends, inspection.pages ? inspection.pages : 1);
     }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&frames, p->allocator, 1, 1);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&frames_ends, p->allocator, sizeof(size_t), _Alignof(size_t));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_reserve(&frames_ends, inspection.pages ? inspection.pages : 1);
+    }
     if (r == LITRYN_OK && usable)
     {
         r = litryn_allocate(p->allocator, inspection.pages * sizeof(*kept_pages),
@@ -5103,10 +6343,15 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             *page = (litryn_text_svg_page_retained){0};
             if (i < retention->pages)
             {
-                page->paint = unit_bytes(retention->paints[i]);
+                page->paint = litryn_section_unit_bytes(retention->paints[i]);
                 page->paint_length = retention->paints[i]->length;
-                page->key = unit_bytes(retention->keys[i]);
+                page->key = litryn_section_unit_bytes(retention->keys[i]);
                 page->key_length = retention->keys[i]->length;
+                if (retention->frames && retention->frames[i])
+                {
+                    page->frames = litryn_section_unit_bytes(retention->frames[i]);
+                    page->frames_length = retention->frames[i]->length;
+                }
             }
             /* The retained units are current when they are this page's exact relative bytes:
              * left out, by the page's proof; otherwise unit by unit. */
@@ -5125,15 +6370,16 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                  * own retained unit when its bytes are the same. */
                 const size_t line = from - i + k - 1;
                 const size_t moved = !left_out && k && line_from ? line_from[line] : 0;
-                const retained_unit *was = moved  ? retention->packets[moved - 1]
-                                           : held ? retention->packets[old + k]
-                                                  : NULL;
+                const litryn_section_unit *was = moved  ? retention->packets[moved - 1]
+                                                 : held ? retention->packets[old + k]
+                                                        : NULL;
                 const bool absent_here =
                     left_out || (moved && kept_lines && kept_lines[line] != SIZE_MAX);
                 const bool same =
-                    was && (left_out || absent_here ||
-                            (was->length == length &&
-                             !memcmp(unit_bytes(was), raw + unit_ends[u - 1] - absent, length)));
+                    was &&
+                    (left_out || absent_here ||
+                     (was->length == length && !memcmp(litryn_section_unit_bytes(was),
+                                                       raw + unit_ends[u - 1] - absent, length)));
                 /* Under verify every line is encoded: a proved line whose unit is not its bytes
                  * refuses the publication. */
                 if (moved && !same && !absent_here)
@@ -5142,8 +6388,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                 }
                 if (same)
                 {
-                    kept_units[u] =
-                        (litryn_native_html_kept_unit){unit_bytes(was), length, true, absent_here};
+                    kept_units[u] = (litryn_native_html_kept_unit){litryn_section_unit_bytes(was),
+                                                                   length, true, absent_here};
                     kept_from[from + k] = moved ? moved : old + k + 1;
                     ++taken;
                 }
@@ -5152,7 +6398,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             retention->reused_packet += taken == count;
         }
     }
-    retained_unit **fresh =
+    litryn_section_unit **fresh =
         r == LITRYN_OK && kept_units
             ? fresh_units(p->allocator, retention, &packet, packet_ends.data, kept_units, kept_from,
                           units, p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
@@ -5185,7 +6431,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             memset(reused_pages, 0, inspection.pages * sizeof(bool));
         }
     }
-    /* A table's repeated rows (LANGUAGE_12 §8) paint lines of other pages on a page: no page's
+    /* A table's repeated rows (LANGUAGE §8) paint lines of other pages on a page: no page's
      * glyph records are then its own page's alone, so every page's key is computed afresh. Their
      * packet units, which hold no repeated row, were decided above. The paint's lines are then
      * more than the publication's, so no line's records are copied or kept for the next paint. */
@@ -5198,6 +6444,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_text_svg_paging paging = {.spans = spans.data,
                                      .keys = &keys,
                                      .key_ends = key_ends.data,
+                                     .frames = &frames,
+                                     .frames_ends = frames_ends.data,
                                      .retained = kept_pages,
                                      /* Its records copied from the retained page: so are its
                                       * glyphs (verify serializes every page cold besides). */
@@ -5254,6 +6502,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         litryn_serialization_begin(profile, 2);
         spans.length = inspection.pages * 2;
         key_ends.length = inspection.pages;
+        frames_ends.length = inspection.pages;
         if (profile)
         {
             paging.observe = svg_stage;
@@ -5274,11 +6523,23 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         const size_t pair[2] = {u->start, u->end};
         r = litryn_vector_append(&image_spans, pair, 2);
     }
+    /* Each repainted page's paint, made its own retained unit straight from the svg and taken
+     * out of it: the sections refer to it as to a reused page's, and the retention keeps it, so
+     * the paint is held once rather than in the svg, the output and the retention. The svg keeps
+     * the rest (the definitions, the pages' wrappers); paint_spans are where the pages stood. */
+    litryn_section_unit **made_paint = NULL;
+    size_t *paint_spans = NULL;
+    if (r == LITRYN_OK && retention && reused_pages && spans.length == 2 * inspection.pages &&
+        inspection.pages)
+    {
+        made_paint = made_paints(p->allocator, retention, &svg, spans.data, reused_pages,
+                                 kept_pages, inspection.pages, &paint_spans);
+    }
     /* The paint of each page the svg refers to, and the svg's whole length counting it. */
     const unsigned char **external_paint = NULL;
     size_t *external_lengths = NULL;
     size_t svg_bytes = svg.length;
-    if (r == LITRYN_OK && paging.refer && paging.reused_pages && inspection.pages)
+    if (r == LITRYN_OK && paging.refer && (paging.reused_pages || made_paint) && inspection.pages)
     {
         r = litryn_allocate(p->allocator, inspection.pages * sizeof(*external_paint),
                             _Alignof(const unsigned char *), (void **)&external_paint);
@@ -5290,8 +6551,11 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         for (size_t i = 0; r == LITRYN_OK && i < inspection.pages; ++i)
         {
             const bool referred = reused_pages[i] && kept_pages && kept_pages[i].paint;
-            external_paint[i] = referred ? kept_pages[i].paint : NULL;
-            external_lengths[i] = referred ? kept_pages[i].paint_length : 0;
+            const litryn_section_unit *made = made_paint ? made_paint[i] : NULL;
+            external_paint[i] = referred ? kept_pages[i].paint
+                                : made   ? litryn_section_unit_bytes(made)
+                                         : NULL;
+            external_lengths[i] = referred ? kept_pages[i].paint_length : made ? made->length : 0;
             svg_bytes += external_lengths[i];
             if (reused_pages[i] && !referred)
             {
@@ -5325,6 +6589,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         .page_extent = page ? (litryn_u64)(page->body_bottom - page->body_top) : 1};
     parts.publication_work[0] = packet_length;
     parts.publication_work[1] = packet_length;
+    parts.paragraph_edits[18] = p->request.faces_kept; /* The face selection taken. */
     litryn_vector story_list = {0};
     if (r == LITRYN_OK)
     {
@@ -5344,9 +6609,12 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_native_html_story *stories = story_list.data;
     const publication_child *children = p->children.data;
     size_t matches = 0;
+    size_t nearest = SIZE_MAX; /* The best rank of a caret's next stops. */
     /* Where each fresh story's chunks land, to keep them for its next capture. */
     litryn_vector *chunk_ranges = NULL;
     const size_t chunk_children = p->children.length;
+    /* And where its contexts land: [start, end) per story, start past end while not written. */
+    size_t *contexts_ranges = NULL;
     if (r == LITRYN_OK && sections && chunk_children)
     {
         r = litryn_allocate(p->allocator, chunk_children * sizeof(*chunk_ranges),
@@ -5355,6 +6623,16 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         {
             r = litryn_vector_init(&chunk_ranges[i], p->allocator, sizeof(size_t),
                                    _Alignof(size_t));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_allocate(p->allocator, 2 * chunk_children * sizeof(size_t), _Alignof(size_t),
+                                (void **)&contexts_ranges);
+        }
+        for (size_t i = 0; r == LITRYN_OK && i < chunk_children; ++i)
+        {
+            contexts_ranges[2 * i] = 1;
+            contexts_ranges[2 * i + 1] = 0;
         }
     }
     for (size_t i = 0; r == LITRYN_OK && i < p->children.length; ++i)
@@ -5369,13 +6647,18 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             .shift = children[i].shift,
             /* Stored chunks were written unshifted; a retained story moved by a shift writes its
              * own, as an origin without bytes does not move with the rest. */
-            .chunk_bytes = child->chunk_bytes.data,
-            .chunk_ends = child->chunk_ends.data,
-            .chunk_known = children[i].shift ? NULL : child->chunk_known.data,
-            .chunk_count = children[i].shift ? 0 : child->chunk_known.length,
-            .chunk_ranges = chunk_ranges && child->chunk_known.element_size && !children[i].retained
+            .chunk_units = children[i].shift ? NULL : child->chunk_units.data,
+            .chunk_count = children[i].shift ? 0 : child->chunk_units.length,
+            .chunk_ranges = chunk_ranges && child->chunk_units.element_size && !children[i].retained
                                 ? &chunk_ranges[i]
-                                : NULL};
+                                : NULL,
+            .contexts_bytes = child->contexts_bytes.data,
+            .contexts_length = child->contexts_bytes.length,
+            .contexts_known = child->contexts_known,
+            .contexts_range =
+                chunk_ranges && child->contexts_bytes.element_size && !children[i].retained
+                    ? &contexts_ranges[2 * i]
+                    : NULL};
         ++parts.story_reuse[children[i].retained ? 1 : 0];
         /* A retained story composed nothing for this publication. */
         if (!children[i].retained)
@@ -5389,16 +6672,23 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                 parts.page_reuse[2] += child->reused_records;
                 parts.page_reuse[3] += shown.matched_lines;
                 parts.page_reuse[4] += child->interaction.lines_passed;
+                _Static_assert(LITRYN_PARAGRAPH_EDIT_OUTCOMES == 8, "paragraphEdits' counts");
+                ++parts.paragraph_edits[child->paragraph_edit];
+                if (child->layout.splice < 5)
+                {
+                    ++parts.paragraph_edits[8 + child->layout.splice];
+                }
+                _Static_assert(LITRYN_PARAGRAPH_STAGES == 5, "paragraphEdits' stage counts");
+                for (size_t k = 0; k < LITRYN_PARAGRAPH_STAGES; ++k)
+                {
+                    parts.paragraph_edits[13 + k] += (child->taken >> k) & 1u;
+                }
             }
             parts.plan_reuse[0] += child->layout.reuse_hits;
             parts.plan_reuse[1] += child->layout.reuse_misses;
             parts.plan_reuse[2] += child->layout.reuse_key_bytes;
             parts.plan_reuse[3] += child->layout.reuse_compare_bytes;
             parts.plan_reuse[4] += child->layout.reuse_probes;
-            for (size_t k = 0; k < 4; ++k)
-            {
-                parts.plan_reuse[5 + k] += child->layout.reuse_admitted[k];
-            }
         }
         litryn_native_html_parts local = {0};
         /* Only a single-story blank publication can choose an initial marker.
@@ -5446,13 +6736,25 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                                  (litryn_inspection_scratch){0}, NULL, 0, &count,
                                                  &visits) == LITRYN_OK;
             }
-            matches += r == LITRYN_OK && range;
-            litryn_native_edit_stop stop;
+            /* A caret with no stop at its place takes the next of all stories (EDITING "Enter"),
+             * and a restored caret its first place with one (EDITING "Undo and Redo"): the best
+             * rank, the first story's of equal ones; a stop at the position itself always
+             * first. */
+            const bool exact = !local.relocation_rank;
+            bool take = false;
             if (r == LITRYN_OK && range)
+            {
+                matches += exact;
+                take = exact || (local.relocation_rank < nearest && !matches);
+                nearest =
+                    !exact && local.relocation_rank < nearest ? local.relocation_rank : nearest;
+            }
+            litryn_native_edit_stop stop;
+            if (take)
             {
                 r = litryn_native_edit_stop_get(scene.interaction, scene.identity, anchor, &stop);
             }
-            if (r == LITRYN_OK && range)
+            if (r == LITRYN_OK && take)
             {
                 parts.relocation_target = stop.target;
                 parts.relocation_stop = anchor;
@@ -5461,7 +6763,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
         }
     }
-    parts.relocated = matches == 1;
+    parts.relocated = matches == 1 || (!matches && nearest != SIZE_MAX);
+    parts.relocation_reveal = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
     const litryn_evaluated_identity identity = {scene.identity.frame,
                                                 scene.identity.evaluation,
                                                 scene.identity.revision,
@@ -5472,11 +6775,69 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
      * on its unit, so it outlives this retention's next update. */
     litryn_vector pieces = {0};
     litryn_vector piece_units = {0};
-    if (r == LITRYN_OK && kept_units)
+    /* A complete output refers to the svg and the packet, which it then holds, and is written in
+     * buffers that are handed on as they fill: none of it is copied into one buffer. */
+    litryn_vector held = {0};
+    const bool by_reference = !sections && !p->one_buffer;
+    if (r == LITRYN_OK && (kept_units || by_reference))
     {
         r = litryn_vector_init(&pieces, p->allocator, sizeof(litryn_section_piece),
                                _Alignof(litryn_section_piece));
         parts.pieces = &pieces;
+    }
+    if (r == LITRYN_OK && by_reference)
+    {
+        r = litryn_vector_init(&held, p->allocator, sizeof(litryn_vector), _Alignof(litryn_vector));
+        parts.held = &held;
+    }
+    /* The source's chunks, each the retained one's unit where the edit left it alone. */
+    litryn_vector cut_list = {0};
+    litryn_vector source_list = {0};
+    litryn_vector source_ranges = {0};
+    litryn_vector made = {0};
+    const size_t *source_cuts = NULL;
+    litryn_section_unit *const *source_units = NULL;
+    size_t source_count = 0;
+    if (r == LITRYN_OK && retention && !p->flat_snapshot)
+    {
+        r = litryn_vector_init(&cut_list, p->allocator, sizeof(size_t), _Alignof(size_t));
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_init(&source_list, p->allocator, sizeof(litryn_section_unit *),
+                                   _Alignof(litryn_section_unit *));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = source_reuse(retention, p->source.data, p->source.length, &cut_list, &source_list);
+        }
+        if (r == LITRYN_OK)
+        {
+            source_cuts = cut_list.data;
+            source_units = source_list.data;
+            source_count = source_list.length;
+        }
+        /* Verify cuts the whole source as a cold write does. */
+        for (size_t k = 0;
+             r == LITRYN_OK && p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY && k < source_count; ++k)
+        {
+            if (litryn_source_chunk_end(p->source.data, p->source.length, source_cuts[k]) !=
+                source_cuts[k + 1])
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_init(&source_ranges, p->allocator, sizeof(size_t), _Alignof(size_t));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_init(&made, p->allocator, sizeof(made_unit), _Alignof(made_unit));
+        }
+        parts.source_cuts = source_cuts;
+        parts.source_units = source_units;
+        parts.source_chunk_count = source_count;
+        parts.source_ranges = &source_ranges;
     }
     if (r == LITRYN_OK)
     {
@@ -5485,58 +6846,134 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                               p->source.data, p->source.length, &parts, cap, &html);
         litryn_serialization_end(profile, 4);
     }
-    /* A fresh story keeps the chunks just written, whole, for its next capture. The chunks stand
-     * after the body, so after every paint piece and before every packet piece: their buffer
-     * offsets are their logical ones less the paint pieces' lengths. */
-    size_t painted_outside = 0;
-    for (size_t k = 0; k < pieces.length; ++k)
+    if (r == LITRYN_OK && source_cuts)
     {
-        const litryn_section_piece *piece = &((const litryn_section_piece *)pieces.data)[k];
-        painted_outside += piece->kind == 1 ? piece->length : 0;
+        source_keep(retention, p->source.data, p->source.length, source_cuts, source_units,
+                    source_count, &source_ranges, &html, &pieces, &made);
     }
+    /* A fresh story keeps the chunks just written, whole, for its next capture: a chunk it
+     * referred to keeps its unit, and each other is made a unit of its bytes in the buffer. A
+     * range wholly in the buffer stands at its logical offset less the pieces before it. */
+    const litryn_section_piece *placed = pieces.data;
     for (size_t i = 0; r == LITRYN_OK && chunk_ranges && i < chunk_children; ++i)
     {
         litryn_native_presentation *child = (litryn_native_presentation *)children[i].current;
         const size_t *range = chunk_ranges[i].data;
-        if (!stories[i].chunk_ranges || !chunk_ranges[i].length || chunk_ranges[i].length % 2)
+        const size_t count = chunk_ranges[i].length / 2;
+        litryn_section_unit **chunk = child->chunk_units.data;
+        if (!stories[i].chunk_ranges)
         {
-            if (stories[i].chunk_ranges)
-            {
-                child->chunk_bytes.length = child->chunk_ends.length = 0;
-                child->chunk_known.length = 0;
-            }
             continue;
         }
-        child->chunk_bytes.length = child->chunk_ends.length = child->chunk_known.length = 0;
-        const bool known = true;
-        for (size_t k = 0; r == LITRYN_OK && k < chunk_ranges[i].length / 2; ++k)
+        if (!count || chunk_ranges[i].length % 2 ||
+            (child->chunk_units.length && child->chunk_units.length != count))
         {
-            r = range[2 * k] >= painted_outside
-                    ? litryn_vector_append(&child->chunk_bytes,
-                                           (const unsigned char *)html.data + range[2 * k] -
-                                               painted_outside,
-                                           range[2 * k + 1] - range[2 * k])
-                    : LITRYN_ERROR_INVALID_ARGUMENT;
-            if (r == LITRYN_OK)
+            for (size_t k = 0; k < child->chunk_units.length; ++k)
             {
-                r = litryn_vector_append(&child->chunk_ends, &child->chunk_bytes.length, 1);
+                litryn_section_unit_drop(chunk[k]);
             }
-            if (r == LITRYN_OK)
+            child->chunk_units.length = 0;
+            continue;
+        }
+        if (!child->chunk_units.length)
+        {
+            r = litryn_vector_reserve_exact(&child->chunk_units, count);
+            chunk = child->chunk_units.data;
+            for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
             {
-                r = litryn_vector_append(&child->chunk_known, &known, 1);
+                chunk[k] = NULL;
+            }
+            child->chunk_units.length = r == LITRYN_OK ? count : 0;
+        }
+        size_t piece = 0;
+        size_t outside = 0;
+        const size_t made_before = made.length;
+        for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
+        {
+            if (chunk[k])
+            {
+                continue;
+            }
+            while (piece < pieces.length && placed[piece].at < range[2 * k + 1])
+            {
+                outside += placed[piece++].length;
+            }
+            r = range[2 * k] <= range[2 * k + 1] && range[2 * k] >= outside &&
+                        range[2 * k + 1] - outside <= html.length
+                    ? litryn_section_unit_create(
+                          child->records, (const unsigned char *)html.data + range[2 * k] - outside,
+                          range[2 * k + 1] - range[2 * k], &chunk[k])
+                    : LITRYN_ERROR_INVALID_ARGUMENT;
+            const made_unit entry = {range[2 * k], chunk[k]};
+            if (r == LITRYN_OK && made.element_size)
+            {
+                r = litryn_vector_append(&made, &entry, 1);
             }
         }
         if (r != LITRYN_OK)
         {
+            made.length = made_before;
             /* A partial store would claim nothing it lacks, but keep it simple: none. */
-            child->chunk_bytes.length = child->chunk_ends.length = child->chunk_known.length = 0;
+            for (size_t k = 0; k < child->chunk_units.length; ++k)
+            {
+                litryn_section_unit_drop(chunk[k]);
+            }
+            child->chunk_units.length = 0;
             r = LITRYN_OK;
         }
     }
+    /* And its contexts as written, which its next capture keeps when they are equal. */
+    for (size_t i = 0; r == LITRYN_OK && contexts_ranges && i < chunk_children; ++i)
+    {
+        litryn_native_presentation *child = (litryn_native_presentation *)children[i].current;
+        const size_t *range = &contexts_ranges[2 * i];
+        if (!stories[i].contexts_range)
+        {
+            continue;
+        }
+        child->contexts_bytes.length = 0;
+        child->contexts_known = false;
+        size_t outside = 0; /* The pieces before it, as for the chunks. */
+        for (size_t k = 0; k < pieces.length && placed[k].at < range[1]; ++k)
+        {
+            outside += placed[k].length;
+        }
+        if (range[0] > range[1] || range[0] < outside || range[1] - outside > html.length)
+        {
+            continue;
+        }
+        if (litryn_vector_append(&child->contexts_bytes,
+                                 (const unsigned char *)html.data + range[0] - outside,
+                                 range[1] - range[0]) == LITRYN_OK)
+        {
+            child->contexts_known = true;
+        }
+        else
+        {
+            child->contexts_bytes.length = 0;
+        }
+    }
+    /* The complete output's svg and packet, which its pieces refer to. */
+    if (r == LITRYN_OK && by_reference)
+    {
+        r = litryn_vector_append(&held, &svg, 1);
+        if (r == LITRYN_OK)
+        {
+            svg = (litryn_vector){0};
+            r = litryn_vector_append(&held, &packet, 1);
+        }
+        if (r == LITRYN_OK)
+        {
+            packet = (litryn_vector){0};
+        }
+    }
+    /* Each piece a retained unit holds keeps a reference to it while the output lives (a page's
+     * paint in the complete output too, a story's snapshot chunk); a piece the output's own
+     * buffers hold has none. */
     if (r == LITRYN_OK && pieces.length)
     {
-        r = litryn_vector_init(&piece_units, p->allocator, sizeof(retained_unit *),
-                               _Alignof(retained_unit *));
+        r = litryn_vector_init(&piece_units, p->allocator, sizeof(litryn_section_unit *),
+                               _Alignof(litryn_section_unit *));
         if (r == LITRYN_OK)
         {
             r = litryn_vector_reserve_exact(&piece_units, pieces.length);
@@ -5544,16 +6981,27 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         const litryn_section_piece *piece = pieces.data;
         for (size_t k = 0; r == LITRYN_OK && k < pieces.length; ++k)
         {
+            if (!piece[k].kind)
+            {
+                const litryn_section_unit *none = NULL;
+                r = litryn_vector_append(&piece_units, &none, 1); /* Reserved. */
+                continue;
+            }
             const size_t at = piece[k].unit - 2; /* A packet piece's. */
             const size_t was = piece[k].unit >= 2 && at < units && kept_from ? kept_from[at] : 0;
-            retained_unit *u =
-                piece[k].kind == 1
-                    ? (piece[k].unit < retention->pages ? retention->paints[piece[k].unit] : NULL)
+            litryn_section_unit *u =
+                piece[k].kind == 3 ? piece[k].held
+                : piece[k].kind == 1
+                    ? (made_paint && piece[k].unit < inspection.pages && made_paint[piece[k].unit]
+                           ? made_paint[piece[k].unit]
+                       : piece[k].unit < retention->pages ? retention->paints[piece[k].unit]
+                                                          : NULL)
                 : piece[k].unit < 2 || at >= units      ? NULL
                 : fresh && fresh[at]                    ? fresh[at]
                 : was && was <= retention->packet_count ? retention->packets[was - 1]
                                                         : NULL;
-            if (!u || unit_bytes(u) != piece[k].bytes || u->length != piece[k].length)
+            if (!u || litryn_section_unit_bytes(u) != piece[k].bytes ||
+                u->length != piece[k].length)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
@@ -5562,7 +7010,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             r = litryn_vector_append(&piece_units, &u, 1);
             if (r != LITRYN_OK)
             {
-                unit_release(u);
+                litryn_section_unit_drop(u);
             }
         }
     }
@@ -5577,6 +7025,15 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                            packet_ends.length, retention->had_definitions, retention->image_count,
                            &retention->image_digests, &unit_reuse);
     }
+    if (r == LITRYN_OK && retention)
+    {
+        r = snapshot_reuse(p->allocator, retention, &html, &pieces, &made, unit_reuse.data,
+                           unit_reuse.length);
+    }
+    litryn_vector_destroy(&made);
+    litryn_vector_destroy(&source_ranges);
+    litryn_vector_destroy(&source_list);
+    litryn_vector_destroy(&cut_list);
     if (r == LITRYN_OK && retention)
     {
         litryn_vector_destroy(&p->unit_reuse);
@@ -5610,15 +7067,17 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_vector next_paint_lines = {0};
     if (r == LITRYN_OK && retention)
     {
-        paint_lines_next(retention, &inspection, spans.data, key_ends.data, line_texts, line_keys,
-                         paging.refer ? reused_pages : NULL, &next_paint_lines);
+        paint_lines_next(retention, &inspection, paint_spans ? paint_spans : spans.data,
+                         key_ends.data, line_texts, line_keys, paging.refer ? reused_pages : NULL,
+                         &next_paint_lines);
     }
     if (r == LITRYN_OK && retention)
     {
         retention_update(retention, scene.identity.resources, inspection.pages,
-                         scene.identity.frame, &keys, key_ends.data, spans.data, svg.data,
-                         paging.refer ? reused_pages : NULL, html.data, pieces.data, pieces.length,
-                         fresh, kept_from, &first_unit, units);
+                         scene.identity.frame, &keys, key_ends.data, &frames,
+                         frames_ends.length ? frames_ends.data : NULL, spans.data, svg.data,
+                         paging.refer ? reused_pages : NULL, made_paint, html.data, pieces.data,
+                         pieces.length, fresh, kept_from, &first_unit, units);
         retention->html_length = html.length;
         retention_layout(retention, &p->children, &scene, &inspection);
         retention_definitions(retention, svg.data, &paging);
@@ -5662,6 +7121,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_vector_destroy(&image_units);
     litryn_vector_destroy(&image_spans);
     litryn_vector_destroy(&key_ends);
+    litryn_vector_destroy(&frames);
+    litryn_vector_destroy(&frames_ends);
     if (kept_pages)
     {
         litryn_deallocate(p->allocator, kept_pages, inspection.pages * sizeof(*kept_pages),
@@ -5689,8 +7150,19 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         litryn_deallocate(p->allocator, chunk_ranges, chunk_children * sizeof(*chunk_ranges),
                           _Alignof(litryn_vector));
     }
+    if (contexts_ranges)
+    {
+        litryn_deallocate(p->allocator, contexts_ranges, 2 * chunk_children * sizeof(size_t),
+                          _Alignof(size_t));
+    }
     /* Units the retention did not take over. */
     units_release(p->allocator, fresh, units);
+    units_release(p->allocator, made_paint, made_paint ? inspection.pages : 0);
+    if (paint_spans)
+    {
+        litryn_deallocate(p->allocator, paint_spans, 2 * inspection.pages * sizeof(size_t),
+                          _Alignof(size_t));
+    }
     if (retention)
     {
         packet_first_free(retention->allocator, first_unit, inspection.pages);
@@ -5724,19 +7196,26 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         litryn_deallocate(p->allocator, kept_units, (units + 2) * sizeof(*kept_units),
                           _Alignof(litryn_native_html_kept_unit));
     }
+    /* What the output wrote: its buffer and the buffers it holds, but not retained units. */
+    size_t written = html.length;
+    for (size_t k = 0; !sections && k < pieces.length; ++k)
+    {
+        written += ((const litryn_section_piece *)pieces.data)[k].length;
+    }
     if (r == LITRYN_OK)
     {
         litryn_vector_destroy(&p->html);
-        pieces_release(&p->pieces, &p->piece_units);
+        pieces_release(&p->pieces, &p->piece_units, &p->held);
         p->html = html;
         p->pieces = pieces;
         p->piece_units = piece_units;
+        p->held = held;
         report->phase = LITRYN_NATIVE_READY;
     }
     else
     {
         litryn_vector_destroy(&html);
-        pieces_release(&pieces, &piece_units);
+        pieces_release(&pieces, &piece_units, &held);
     }
     litryn_serialization_end(profile, 5);
     if (profile)
@@ -5744,7 +7223,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         profile->result = r;
         profile->packet_bytes = report->packet_bytes;
         profile->svg_bytes = report->svg_bytes;
-        profile->output_bytes = r == LITRYN_OK ? p->html.length : 0;
+        profile->output_bytes = r == LITRYN_OK ? written : 0;
     }
     const litryn_u64 elapsed = litryn_native_cpu_elapsed(began, clock());
     if (elapsed <= UINT64_MAX - report->cpu_us[9])
@@ -5774,7 +7253,7 @@ void litryn_native_publication_release_html(litryn_native_publication *p)
     if (p)
     {
         litryn_vector_destroy(&p->html);
-        pieces_release(&p->pieces, &p->piece_units);
+        pieces_release(&p->pieces, &p->piece_units, &p->held);
     }
 }
 

@@ -213,7 +213,10 @@ static bool stored(inflater *s)
         s->failed = LITRYN_ERROR_LIMIT;
         return false;
     }
-    memcpy(s->out + s->length, s->in + s->at, length);
+    if (length) /* An empty stored block into no output buffer copies nothing. */
+    {
+        memcpy(s->out + s->length, s->in + s->at, length);
+    }
     s->length += length;
     s->at += length;
     return true;

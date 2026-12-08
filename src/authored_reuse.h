@@ -51,22 +51,6 @@ typedef struct litryn_authored_reuse_storage_state
     litryn_u32 origin_group_id_high_water;
 } litryn_authored_reuse_storage_state;
 
-typedef struct litryn_authored_reuse_probe
-{
-    litryn_u64 semantic_page_identity;
-    litryn_u64 semantic_record_identity;
-    litryn_u64 origin_group_identity;
-    litryn_u64 sequence_leaf_identity;
-    litryn_u64 placement_key;
-} litryn_authored_reuse_probe;
-
-typedef struct litryn_authored_reuse_origin_probe
-{
-    litryn_u32 group;
-    litryn_u64 placement_key;
-    size_t current_group_base;
-} litryn_authored_reuse_origin_probe;
-
 typedef struct litryn_authored_reuse_measurement
 {
     size_t source_bytes;
@@ -108,6 +92,9 @@ typedef struct litryn_authored_reuse_measurement
     size_t placement_rebases;
     size_t placement_rebase_items;
     size_t unsupported_events;
+    /* Replaced and made nodes holding a Lua body: none, and every Lua body's bytes are the ones
+     * the last result's named. */
+    size_t lua_bodies_replaced;
 } litryn_authored_reuse_measurement;
 
 /* Private reusable locator. Opaque domain membership plus immutable page/slot
@@ -123,9 +110,6 @@ bool litryn_authored_result_has_locators(const litryn_authored_result *result);
 litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *result,
                                                   litryn_authored_handle handle,
                                                   litryn_authored_locator *out_locator);
-litryn_result litryn_authored_locator_to_handle(const litryn_authored_result *result,
-                                                litryn_authored_locator locator,
-                                                litryn_authored_handle *out_handle);
 
 litryn_result litryn_authored_reuse_initialize(const litryn_authored_result *flat,
                                                litryn_authored_result **out_result,
@@ -152,22 +136,6 @@ litryn_result
 litryn_authored_reuse_get_storage_state(const litryn_authored_result *result,
                                         const litryn_authored_result *comparison,
                                         litryn_authored_reuse_storage_state *out_state);
-litryn_result litryn_authored_reuse_probe_root_child(const litryn_authored_result *result,
-                                                     size_t index,
-                                                     litryn_authored_reuse_probe *out_probe);
-litryn_result litryn_authored_reuse_probe_node(const litryn_authored_result *result,
-                                               litryn_authored_handle handle,
-                                               litryn_authored_reuse_probe *out_probe);
-litryn_result litryn_authored_reuse_probe_origin(const litryn_authored_result *result,
-                                                 litryn_authored_handle owner, size_t index,
-                                                 litryn_authored_reuse_origin_probe *out_probe);
-litryn_result litryn_authored_reuse_test_rekey(const litryn_authored_result *result,
-                                               litryn_u64 stride,
-                                               litryn_authored_result **out_result);
-litryn_result litryn_authored_reuse_test_corrupt_summary(const litryn_authored_result *result,
-                                                         litryn_authored_result **out_result);
-litryn_result litryn_authored_reuse_test_fail_retain(const litryn_authored_result *result,
-                                                     size_t retain_ordinal);
 litryn_authored_measurement litryn_authored_reuse_measure(const litryn_authored_result *result);
 void litryn_authored_reuse_destroy(litryn_authored_reuse_result *reuse);
 
@@ -255,11 +223,6 @@ typedef struct litryn_authored_reuse_region_edit
     size_t change_first, change_count;
 } litryn_authored_reuse_region_edit;
 
-litryn_result litryn_authored_reuse_replace_region(const litryn_authored_result *old_result,
-                                                   const litryn_authored_reuse_edit *edit,
-                                                   const litryn_authored_replacement_region *region,
-                                                   litryn_authored_result **out_result,
-                                                   litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_authored_reuse_replace_regions(
     const litryn_authored_result *old_result, const litryn_text_transition *transition,
     litryn_source_id source_id, const litryn_source *new_source,

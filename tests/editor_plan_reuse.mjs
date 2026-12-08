@@ -10,7 +10,7 @@ const executable = path.resolve(
     process.argv[2] || 'build-editor-prose-plans-native/litryn_editor_worker',
 );
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
 );
 const selected = fixtures().filter(
     (r) =>
@@ -24,7 +24,7 @@ for (const row of selected) {
     const workers = ['off', 'on'].map((mode) => {
         const prior = process.env.LITRYN_NATIVE_PLAN_REUSE;
         process.env.LITRYN_NATIVE_PLAN_REUSE = mode;
-        const w = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
+        const w = new EditorWorker(executable, ['Tinos', ...fonts]);
         if (prior === undefined) delete process.env.LITRYN_NATIVE_PLAN_REUSE;
         else process.env.LITRYN_NATIVE_PLAN_REUSE = prior;
         return w;
@@ -57,7 +57,6 @@ for (const row of selected) {
                     !['cold', 'same-revision'].includes(label) && !label.startsWith('paragraph-'),
                     'Required ordinary case must publish',
                 );
-                assert.equal(rs[0].usage.exhausted, rs[1].usage.exhausted);
                 console.log(
                     JSON.stringify({
                         case: row.name,
@@ -76,11 +75,6 @@ for (const row of selected) {
                 packetOracle(snapshot(rs[1]).native),
             );
             assert.deepEqual(canonicalSvg(rs[0].html), canonicalSvg(rs[1].html));
-            assert.deepEqual(
-                rs[0].usage.searchUsed,
-                rs[1].usage.searchUsed,
-                'Cold logical admission is preserved',
-            );
             const reuse = snapshot(rs[1]).planReuse;
             // An unchanged story is retained whole: it composes nothing and asks for no plan.
             const retained = snapshot(rs[1]).storyReuse[2] > 0;
@@ -101,7 +95,6 @@ for (const row of selected) {
                     ms: rs.map((r) => r.wall),
                     selectionUs: rs.map((r) => r.usage.cpuUs[4]),
                     physicalEdges: rs.map((r) => r.usage.edges),
-                    searchUsed: rs[1].usage.searchUsed,
                     liveBytes: rs.map((r) => r.liveBytes),
                     peakBytes: rs.map((r) => r.peakBytes),
                     exactPacket: true,
@@ -136,7 +129,7 @@ for (const row of selected) {
         const variants = [
             ['height', row.source.replace('\\paginate(text,', '\\paginate(text,height:10in,')],
             ['width', row.source.replace('\\paginate(text,', '\\paginate(text,width:6.25in,')],
-            ['profile', row.source.replace('fit-first', 'score-only')],
+            ['profile', row.source.replace('align:justify', 'align:start')],
             ['language', row.source.replace('"en-us"', '"da"')],
             ['size', row.source.replace('12pt', '11pt')],
             ['format', row.source.replace('begins', '\\strong{begins}')],
@@ -150,7 +143,7 @@ for (const row of selected) {
             const prose = row.source.split('\n\n')[1];
             variants.push([
                 'invalid-source',
-                row.source.replace('fit-first', 'unsupported-policy'),
+                row.source.replace('align:justify', 'align:unsupported-policy'),
             ]);
             for (const [label, expression, body] of [
                 ['unique-forward', 'doc.forward(body)', prose],

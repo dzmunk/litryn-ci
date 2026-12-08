@@ -8,7 +8,7 @@ typedef litryn_optimizer_builder builder;
             return status_; \
     } while (0)
 
-/* Balanced columns (`column-balance`, LANGUAGE_12 §5). The frame holding the text's last line,
+/* Balanced columns (`column-balance`, LANGUAGE §5). The frame holding the text's last line,
  * with nothing overset, sets its lines in the least extent at which the ordinary flow, with each
  * of its columns cut to that extent, keeps every line in the frame and moves no line before it.
  * The lines are those the paragraph loop selected: a frame's columns share one measure and a

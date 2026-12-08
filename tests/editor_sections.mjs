@@ -10,13 +10,12 @@ import {
     sectionRootInput,
 } from '../apps/editor/host/sections.mjs';
 import { createHash } from 'node:crypto';
+import { decodePublicationSections, loadPublication } from '../apps/editor/src/publication.ts';
 import {
-    decodePublicationSections,
-    loadPublication,
     applySectionsDelta,
     sectionBytes,
     sectionSlice,
-} from '../apps/editor/src/publication.ts';
+} from '../apps/editor/src/section_bytes.ts';
 const body = '<header>Current</header><main>æ</main>',
     snapshot = '{"version":1,"packet":null}',
     prefix = '<!doctype html><style></style>',
@@ -186,13 +185,13 @@ console.log('PASS native snapshot view version for full and sections artifacts')
 // else is literal, and the rebuilt bytes equal the complete current sections.
 {
     const page = (n, paint) =>
-        `<section data-page="${n}" data-publication="P"><svg class="page" width="1">${paint}</svg></section>`;
-    const artifact = (publication, pages) => {
+        `<section data-page="${n}" data-resource="1"><svg class="page" width="1">${paint}</svg></section>`;
+    const artifact = (pages) => {
         const units = [],
             opening = '<header>x</header><main><article id="document">';
         let text = opening;
         pages.forEach((p, i) => {
-            const whole = page(i, p).replace('"P"', `"${publication}"`),
+            const whole = page(i, p),
                 start = whole.indexOf('<svg'),
                 end = whole.indexOf('</svg>') + 6;
             units.push([0, (units.length ? 0 : opening.length) + start], [1, end - start]);
@@ -212,8 +211,8 @@ console.log('PASS native snapshot view version for full and sections artifacts')
         );
         return Buffer.concat([head, b, s, Buffer.from([255, 255]), directory]);
     };
-    const base = artifact(7, ['A'.repeat(500), 'B'.repeat(500), 'C'.repeat(500)]),
-        next = artifact(8, ['A'.repeat(500), 'b'.repeat(500), 'C'.repeat(500), 'D']);
+    const base = artifact(['A'.repeat(500), 'B'.repeat(500), 'C'.repeat(500)]),
+        next = artifact(['A'.repeat(500), 'b'.repeat(500), 'C'.repeat(500), 'D']);
     const delta = sectionsDelta(base, '7', next);
     assert(delta.bytes.length < next.length && delta.copied > 1000);
     const whole = (s) => Buffer.from(sectionSlice(s, 0, s.length));
@@ -267,7 +266,7 @@ console.log('PASS native snapshot view version for full and sections artifacts')
             views.filter((p) => p.bytes.buffer === runsView.buffer).length === 2,
     );
     // Views of views: the rebuilt sections are the next delta's base.
-    const third = artifact(9, ['A'.repeat(500), 'b'.repeat(500), 'c'.repeat(500), 'D']),
+    const third = artifact(['A'.repeat(500), 'b'.repeat(500), 'c'.repeat(500), 'D']),
         again = sectionsDelta(next, '8', third),
         chained = applySectionsDelta(
             { publication: '8', sections: rebuilt.sections },
@@ -275,6 +274,63 @@ console.log('PASS native snapshot view version for full and sections artifacts')
             third.length,
         );
     assert(whole(chained.sections).equals(third) && chained.reused === again.copied);
+    // A copied run across several of the base's views stays those views: no byte of the base is
+    // copied, whatever the run spans.
+    const buffers = new Set(rebuilt.sections.parts.map((p) => p.bytes.buffer));
+    assert(
+        chained.sections.parts.every(
+            (p) => buffers.has(p.bytes.buffer) || p.bytes.buffer === again.bytes.buffer,
+        ),
+    );
+    {
+        const spread = {
+            length: rerun.length,
+            parts: [0, 100, 250, rerun.length].slice(0, -1).map((at, i, all) => ({
+                at,
+                bytes: new Uint8Array(rerun.subarray(at, [100, 250, rerun.length][i])),
+            })),
+        };
+        const payload = sectionsDelta(rerun, '7', rerun).bytes,
+            across = applySectionsDelta(
+                { publication: '7', sections: spread },
+                payload,
+                rerun.length,
+            );
+        assert(whole(across.sections).equals(rerun));
+        const held = new Set(across.sections.parts.map((p) => p.bytes.buffer));
+        assert(
+            spread.parts.every((p) => held.has(p.bytes.buffer)) &&
+                [...held].every(
+                    (b) => b === payload.buffer || spread.parts.some((p) => p.bytes.buffer === b),
+                ),
+        );
+    }
+    // Past twice the sections held, only views of buffers mostly unused are moved, into one buffer;
+    // the buffer the rest are views of stays.
+    {
+        const big = new Uint8Array(rerun),
+            small = Array.from({ length: 4 }, (_, i) => {
+                const b = new Uint8Array(1 << 20);
+                b.set(rerun.subarray(100 + i * 10, 110 + i * 10));
+                return b.subarray(0, 10);
+            });
+        const sparse = {
+            length: rerun.length,
+            parts: [
+                { at: 0, bytes: big.subarray(0, 100) },
+                ...small.map((bytes, i) => ({ at: 100 + i * 10, bytes })),
+                { at: 140, bytes: big.subarray(140) },
+            ],
+        };
+        const packed = applySectionsDelta(
+            { publication: '7', sections: sparse },
+            sectionsDelta(rerun, '7', rerun).bytes,
+            rerun.length,
+        );
+        assert(whole(packed.sections).equals(rerun));
+        const kept = new Set(packed.sections.parts.map((p) => p.bytes.buffer));
+        assert(kept.has(big.buffer) && small.every((b) => !kept.has(b.buffer)));
+    }
     // A range across views is copied whole.
     const cut = rebuilt.sections.parts[1].at;
     assert(
@@ -318,19 +374,46 @@ console.log('PASS native snapshot view version for full and sections artifacts')
         return Buffer.concat([head, body, snap, packet, directory]);
     };
     // The same sections as a reference response: refer[i] is 1 + the earlier unit unit i equals.
+    // Units referring to consecutive earlier units are one run: 1 + its first unit, the run kind
+    // 0xFFFF and its unit count; the header holds the wire directory's length.
+    const runEntry = (first, count) => {
+        const e = Buffer.alloc(16);
+        e.writeUIntBE(first, 0, 6);
+        e.writeUInt16BE(0xffff, 6);
+        e.writeBigUInt64BE(BigInt(count), 8);
+        return e;
+    };
     const wire = (units, refer) => {
         const whole = complete(units),
             head = Buffer.from(whole.subarray(0, 48)),
-            directory = directoryBytes(units.map(([kind, bytes]) => [kind, bytes.length]));
+            entries = [];
         head.write('LITRYNR1');
-        refer.forEach((r, i) => {
-            if (r) directory.writeUIntBE(r, i * 16, 6);
-        });
+        for (let i = 0; i < units.length; ) {
+            if (!refer[i]) {
+                entries.push(directoryBytes([[units[i][0], units[i][1].length]]));
+                ++i;
+                continue;
+            }
+            let n = 1;
+            while (i + n < units.length && refer[i + n] === refer[i] + n) ++n;
+            entries.push(runEntry(refer[i], n));
+            i += n;
+        }
+        const directory = Buffer.concat(entries);
+        head.writeBigUInt64BE(BigInt(directory.length), 40);
         return Buffer.concat([
             head,
             ...units.filter((u, i) => !refer[i]).map((u) => u[1]),
             directory,
         ]);
+    };
+    // A wire of literal bytes and one directory entry: refused unless the entry is a run inside
+    // the last sections.
+    const lone = (entry) => {
+        const head = Buffer.alloc(48);
+        head.write('LITRYNR1');
+        head.writeBigUInt64BE(16n, 40);
+        return Buffer.concat([head, entry]);
     };
     const paints = (tag, size) =>
         Array.from({ length: 300 }, (_, i) => [1, Buffer.from(`${tag(i)}`.padEnd(size, '.'))]);
@@ -356,11 +439,31 @@ console.log('PASS native snapshot view version for full and sections artifacts')
         Buffer.from(r1.view.buffer()).equals(complete(units1)),
         'resolved sections are complete',
     );
-    assert(r1.units.filter((u) => u.source).length === 598 && r1.units[1].source === r0.units[1]);
+    assert(
+        r1.units.filter((u) => u.referenced).length === 598 &&
+            r1.units[1].from === 1 &&
+            r1.against === r0,
+    );
+    // Its digests, the root's input, equal those of the complete sections resolved alone.
+    const alone = resolveSections(complete(units1), null, hash);
+    assert(r1.digests.equals(alone.digests) && r1.rootInput().equals(alone.rootInput()));
+    assert.deepEqual([...r1.starts], [...alone.starts]);
+    // Four runs, cut by the two changed units and the literal snapshot, and four literal units.
+    assert.equal(wire(units1, refer1).readBigUInt64BE(40), 8n * 16n);
+    const refused = (entry, label) =>
+        assert.throws(() => resolveSections(lone(entry), r0, hash), /Invalid native/, label);
+    refused(runEntry(1, 2n ** 64n - 1n), 'a count above the last sections');
+    refused(runEntry(1, 2n ** 53n + 1n), 'a count past exact numbers');
+    refused(runEntry(r0.units.length, 2), 'a run past the last sections');
+    refused(runEntry(1, 0), 'an empty run');
+    refused(runEntry(0, 1), 'a run without a first unit');
+    const single = runEntry(2, 1);
+    single.writeUInt16BE(1, 6);
+    refused(single, 'a reference to one unit by its kind');
     // Consecutive references are one copy, and so are the directory's unchanged entries.
     const delta = sectionsDelta(r0.view, '1', r1.view, {
-        baseUnits: r0.units,
-        currentUnits: r1.units,
+        baseSections: r0,
+        currentSections: r1,
     });
     assert(delta.bytes.readBigUInt64BE(24) <= 12n, `${delta.bytes.readBigUInt64BE(24)} operations`);
     assert(delta.bytes.length < 1200, `${delta.bytes.length} delta bytes`);
@@ -375,7 +478,26 @@ console.log('PASS native snapshot view version for full and sections artifacts')
             complete(units1),
         ),
     );
-    // A newer reference clears the link of the unit it refers to: no chain of publications.
+    // Resolved against another base, the delta finds the same units by digest.
+    const byDigest = sectionsDelta(r0.view, '1', r1.view, {
+        baseSections: r0,
+        currentSections: alone,
+    });
+    assert(byDigest.copied >= delta.copied - 16, `${byDigest.copied} bytes copied`);
+    assert(
+        Buffer.from(
+            sectionSlice(
+                applySectionsDelta(
+                    { publication: '1', sections: base },
+                    byDigest.bytes,
+                    r1.view.length,
+                ).sections,
+                0,
+                r1.view.length,
+            ),
+        ).equals(complete(units1)),
+    );
+    // A newer reference clears the link of the sections it refers to: no chain of publications.
     const r2 = resolveSections(
         wire(
             units1,
@@ -384,7 +506,7 @@ console.log('PASS native snapshot view version for full and sections artifacts')
         r1,
         hash,
     );
-    assert(r1.units.every((u) => !u.source) && r2.units[1].source === r1.units[1]);
+    assert(r1.against === null && r2.against === r1 && r2.units[1].from === 1);
     // Over 1 MB sent without references (equal to the base's units) is still found by digest.
     const big0 = layout(
             paints((i) => `A${i}`, 40),
@@ -400,8 +522,8 @@ console.log('PASS native snapshot view version for full and sections artifacts')
             hash,
         ),
         bigDelta = sectionsDelta(b0.view, '1', b1.view, {
-            baseUnits: b0.units,
-            currentUnits: b1.units,
+            baseSections: b0,
+            currentSections: b1,
         });
     assert(bigDelta.copied > 1000000 && bigDelta.bytes.length < 20000, `${bigDelta.bytes.length}`);
     console.log(

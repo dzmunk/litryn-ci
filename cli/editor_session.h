@@ -27,20 +27,21 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_UNDO,
     LITRYN_EDITOR_REDO,
     LITRYN_EDITOR_TRUST,
-    LITRYN_EDITOR_NON_PRINTING, /* composition_value: bit k for document layer k. */
+    LITRYN_EDITOR_NON_PRINTING, /* layers: the document layers to be non-printing. */
     LITRYN_EDITOR_SET_FORMAT,
     LITRYN_EDITOR_EXPORT_SNAPSHOT,
     LITRYN_EDITOR_MARK_SNAPSHOT,
     LITRYN_EDITOR_REPLACE_DOCUMENT,
     LITRYN_EDITOR_SET_COMPOSITION,
     LITRYN_EDITOR_SET_LANGUAGE,
-    LITRYN_EDITOR_COMPOSITION_PRESET /* value: 0 remove, 1 legacy book, 2 microspacing, 3 optical, 4
-                                        fit-first book */
-        ,
-    LITRYN_EDITOR_FRAME_GEOMETRY,  /* Exact source-only frame geometry; text is its authored ID. */
-    LITRYN_EDITOR_FRAME_THREAD,    /* text is story ID; frame_order is its complete frame order. */
-    LITRYN_EDITOR_FRAME_CREATE,    /* frame_create; no source payload. */
-    LITRYN_EDITOR_STORY_COMPOSER,  /* text story ID; composition_value 0 paragraph, 1 line. */
+    LITRYN_EDITOR_COMPOSITION_RECORD, /* composition_fields: the document style's composition
+                                       * record, removed when there are none. */
+    LITRYN_EDITOR_FRAME_GEOMETRY, /* Exact source-only frame geometry; text is its authored ID. */
+    LITRYN_EDITOR_FRAME_THREAD,   /* text is story ID; frame_order is its complete frame order. */
+    LITRYN_EDITOR_FRAME_CREATE,   /* frame_create; no source payload. */
+    /* text story ID; composition_field, composition_amount or composition_inherit: one field of
+     * the composition its text starts from (the \\block wrapping all of it). */
+    LITRYN_EDITOR_STORY_COMPOSITION,
     LITRYN_EDITOR_STORY_STYLE,     /* text story ID; style empty resets document defaults. */
     LITRYN_EDITOR_TEXT_STYLE,      /* current visual target and nonempty style ID. */
     LITRYN_EDITOR_PARAGRAPH_STYLE, /* one whole native paragraph and nonempty style ID. */
@@ -56,12 +57,15 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_FRAME_PROPERTIES,  /* text frame ID; exact column count and stacking */
     LITRYN_EDITOR_FLOW_SET,          /* text flow ID; field/length or columns */
     LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
-    LITRYN_EDITOR_STYLE_PRESET,
+    LITRYN_EDITOR_STYLE_CREATE, /* style: a new style's name; style_values and composition_fields
+                                 * its values. */
     LITRYN_EDITOR_FRAME_FIT,    /* text frame ID; composition_value is the fit action. */
     LITRYN_EDITOR_LABEL_RENAME, /* style names the label; text is the new name. Atomic. */
     LITRYN_EDITOR_FIGURE_SET,   /* frame_columns figure ordinal; furniture_field; text value. */
-    LITRYN_EDITOR_DOCUMENT_IDENTITY, /* furniture_field 0..3 (title, author, description,
-                                      * keywords); text the UTF-8 value. */
+    LITRYN_EDITOR_DOCUMENT_IDENTITY, /* furniture_field 0..8 (title, author, description,
+                                      * keywords, CMYK profile, baseline grid and its start,
+                                      * paper, slug); text the UTF-8 value. 9: one language's
+                                      * hyphenation exceptions, text its tag, NUL, its words. */
     LITRYN_EDITOR_PAGE_NUMBERING,    /* style: the page or paginate; furniture_field 0 numbering,
                                       * 1 start; text the value. */
     LITRYN_EDITOR_COUNTER_STYLE,     /* furniture_field 1 heading, 2 figure, 3 numbered list;
@@ -69,8 +73,8 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_GRAPHIC_PAINT,     /* style: the graphic; text the colour's name. */
     LITRYN_EDITOR_PAGE_TREE,         /* One checked tree action; tree is the request. */
     LITRYN_EDITOR_VALUE_SET,         /* style names the shared value; text its expression. */
-    LITRYN_EDITOR_VALUE_FIX, /* text is each field's expression start, eight big-endian bytes. */
-    LITRYN_EDITOR_FONT_ADD,  /* style names the family; furniture_field the face; text the path. */
+    LITRYN_EDITOR_VALUE_FIX,    /* text is each field's expression start, eight big-endian bytes. */
+    LITRYN_EDITOR_FONT_ADD,     /* text: each held font file's path, NUL after each. */
     LITRYN_EDITOR_GRAPHIC_LINE, /* style: the graphic; furniture_field the stroke's part (1 width
                                  * to 7 end), 8 its overprint or 9 its paint as CMYK; text its
                                  * value. */
@@ -81,10 +85,22 @@ typedef enum litryn_editor_command_kind
                                     * first; furniture_field 0 a running head, 1 the page count;
                                     * frame_columns the heading level (0 any), composition_value
                                     * which (0, 1 first, 2 last), paragraph_choice show (0 label,
-                                    * 1 number, 2 title). */
+                                    * 1 number, 2 title, 3 label-title). */
         ,
-    LITRYN_EDITOR_USE_INPUT /* style: a use's node, #N; input: its artwork's input; text the
-                             * value's expression, empty for the default. */
+    LITRYN_EDITOR_USE_INPUT, /* style: a use's node, #N; input: its artwork's input; text the
+                              * value's expression, empty for the default. */
+    /* One whole native paragraph's own fields (litryn_live_paragraph_fields_apply):
+     * furniture_field the action (litryn_live_paragraph_action); a SET's frame_fields what it
+     * writes, 1 a text property (property), 2 a paragraph field (paragraph_field, _inherit,
+     * _choice, _length) or 3 a box option, frame_columns 0 fill, 1 corner, 2 inset or 3
+     * box-width, text its value; a NEW_STYLE's style the new style's name. */
+    LITRYN_EDITOR_PARAGRAPH_FIELDS,
+    /* A table's cells joined (litryn_table_join_plan): from and to the UTF-16 source range whose
+     * first and last characters' cells, and every cell between them, become one. */
+    LITRYN_EDITOR_TABLE_JOIN,
+    /* A use of artwork `style` placed on page `input` (litryn_publishing_use_place): text the
+     * inputs it gives, each an input's name and its expression, NUL-terminated. */
+    LITRYN_EDITOR_USE_PLACE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -92,6 +108,11 @@ typedef struct litryn_editor_command
     litryn_u64 sequence;
     litryn_u64 revision;
     litryn_editor_command_kind kind;
+    /* SOURCE_EDIT and a VISUAL_EDIT inserting text: nonzero when it is typed, the client's name
+     * for the typing run it belongs to (a caret or selection move, a focus change, a paste or a
+     * composition starts another); 0 for anything else. Typed insertions of one run share Undo
+     * steps (EDITOR_APP "Typing and Undo"). */
+    litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
     litryn_live_edit_target target;
@@ -113,6 +134,12 @@ typedef struct litryn_editor_command
      * of litryn_composition_value_text, a range part's absolute and signed. */
     long composition_amount;
     bool composition_inherit;
+    /* COMPOSITION_RECORD and STYLE_CREATE: fields in those units, in the order they are written. */
+    const litryn_composition_field *composition_fields;
+    const long *composition_values;
+    size_t composition_count;
+    const litryn_publishing_style_values *style_values; /* STYLE_CREATE */
+    /* GRAPHIC and IMAGE: the request, its `id` and `page_id` each a string ("" for none). */
     const litryn_publishing_graphic *graphic;
     const litryn_publishing_image *image;
     /* CROP: the window (x, y, width, height) in crop space; the image's x, y and width are
@@ -121,14 +148,19 @@ typedef struct litryn_editor_command
     litryn_publishing_image_fit image_fit;
     unsigned image_align;
     const litryn_publishing_frame_create *frame_create;
-    const litryn_publishing_object_id *frame_order;
+    /* Names are NUL-ended and whole, however long; NULL reads as "" (style and input) or none
+     * (lists of count 0). */
+    const char *const *frame_order;
     size_t frame_count;
-    const litryn_publishing_object_id *page_order;
+    const char *const *page_order;
     size_t page_count;
-    litryn_publishing_object_id style;
-    litryn_publishing_object_id input;              /* USE_INPUT: the input's name. */
-    const litryn_publishing_object_id *decorations; /* OWNER_DECORATIONS, in paint order. */
+    const char *style;
+    const char *input;              /* USE_INPUT: the input's name; USE_PLACE: the page. */
+    const char *const *decorations; /* OWNER_DECORATIONS, in paint order. */
     size_t decoration_count;
+    /* NON_PRINTING: document layers by index, bottom first from 0, each once, in any order. */
+    const size_t *layers;
+    size_t layer_count;
     unsigned furniture_field;
     litryn_quantity_length furniture_length;
     litryn_publishing_property_change property;
@@ -185,9 +217,9 @@ typedef struct litryn_editor_receipt
     /* A refused visual edit's named reason (litryn_live_edit_refusal), its source bytes then the
      * selection words. */
     unsigned edit_refusal;
-    /* A refused image tool's file, supply or Open with files: the problem its image file is
-     * (litryn_live_image_problem), else 0. */
-    unsigned image_refusal;
+    /* A refused image tool's file, supply or Open with files: the problem its image or font
+     * file is (litryn_live_file_problem), else 0. */
+    unsigned refusal_problem;
 } litryn_editor_receipt;
 
 /* Source-only layout graph. Caller destroys result before the session allocator
@@ -223,24 +255,35 @@ litryn_result litryn_editor_session_facts(litryn_editor_session *, litryn_u64 re
 
 /* Trusted, current complete scene only; no reflow, source/history or receipt
  * mutation. Proof applies native preflight first. Detached vector lifetime and
- * pdf/page selection are the same as litryn_live_proof. */
+ * pdf/page selection are the same as litryn_live_proof_output. *out is the file, or, where the
+ * output cannot take the publication (litryn_live_output: a face whose licence keeps it out of
+ * output, 3360), its refusal: "LTXR1" in 8 zero-padded bytes, then for each reason (at most 64)
+ * its problem code and its place as UTF-16 offsets from and to, both 2^64 - 1 where it has none,
+ * three big-endian words of 8 bytes. */
+/* The restricted faces whose embedding the person running the host holds a licence for, by their
+ * files' SHA-256s, `count` digests of 32 bytes (LANGUAGE "Fonts"): proofs admit them. Replaces the
+ * session's list; a failure keeps it. Never the document's: no source, history or project. */
+litryn_result litryn_editor_session_embedding_licensed(litryn_editor_session *,
+                                                       const unsigned char *digests, size_t count);
 litryn_result litryn_editor_session_preflight(litryn_editor_session *, litryn_u64 revision,
                                               litryn_u64 publication, litryn_native_preflight *);
+/* A document with problems (LANGUAGE "Problems and their stand-ins") is refused unless `problems`
+ * asks for it as it composes, each problem standing in: those in its text here, its meaning's
+ * issues as preflight reports them. */
 litryn_result litryn_editor_session_proof(litryn_editor_session *, litryn_u64 revision,
                                           litryn_u64 publication, bool pdf, size_t page, size_t cap,
-                                          litryn_vector *);
+                                          bool problems, litryn_vector *);
 
-/* PDF/X-4 export (protocol 128, LIVE_PUBLISHING "PDF/X-4"), made at `time` (seconds since 1970
- * UTC): *out is the file, or, where X-4 cannot take the publication, its refusal: "LTXR1" in 8
- * zero-padded bytes, then for each reason (at most 64) its problem code and its place as UTF-16
- * offsets from and to, both 2^64 - 1 where it has none, three big-endian words of 8 bytes. A file
- * written with warnings (an ICC profile of version 4.3 or 4.4, 4020) follows them: "LTXW1" in 8
- * zero-padded bytes, their number (1 to 64) in a word, then for each its warning code, its place
- * as a reason's is, and the profile's ICC version as its header writes it, four words, then the
- * file. All are LITRYN_OK; anything else refuses as litryn_editor_session_proof does. */
+/* PDF/X-4 export (OUTPUT "PDF/X-4"), made at `time` (seconds since 1970
+ * UTC): *out is the file, or its refusal as litryn_editor_session_proof's, its reasons also what
+ * X-4 cannot take. A file written with warnings (an ICC profile of version 4.3 or 4.4, 4020)
+ * follows them: "LTXW1" in 8 zero-padded bytes, their number (1 to 64) in a word, then for each its
+ * warning code, its place as a reason's is, and the profile's ICC version as its header writes it,
+ * four words, then the file. All are LITRYN_OK; anything else refuses as
+ * litryn_editor_session_proof does. */
 litryn_result litryn_editor_session_proof_pdfx(litryn_editor_session *, litryn_u64 revision,
                                                litryn_u64 publication, int64_t time, size_t cap,
-                                               litryn_vector *out);
+                                               bool problems, litryn_vector *out);
 
 /* Measure Fit or Extend for the thread containing `frame` against the exact current
  * source, without committing or adopting anything. Authorization is required when
@@ -255,10 +298,35 @@ litryn_result litryn_editor_session_frame_fit(litryn_editor_session *, litryn_u6
 litryn_result litryn_editor_session_paragraph_settings(litryn_editor_session *,
                                                        litryn_live_edit_target,
                                                        litryn_editor_composition_state *);
+/* The written scopes round the one paragraph `target` selects, nearest first, as JSON of at most
+ * `cap` bytes: {"scopes":[{"own","cell","style","fields":[[name, value as written or null,
+ * its value's byte start]]}], "list":[[name, value, start]] or null}, each scope's paragraph
+ * fields (litryn_live_paragraph_field)
+ * only, and the kind, marker, marker gap and numbering the \\list nearest round it writes itself,
+ * null when it stands in none; no scopes and no list for a selection of several paragraphs.
+ * Source-only, as paragraph settings. */
+litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *,
+                                                     litryn_live_edit_target, size_t cap,
+                                                     litryn_vector *out);
+/* The value each field gives whose value starts at a byte of `starts` (eight big-endian bytes
+ * each), as a fixed value would write it (litryn_publishing_value_given), as JSON of at most `cap`
+ * bytes: {"given":[[spelling, from, to] or null]}, with the expression's UTF-16 range in the
+ * source, null for a literal or a value no literal can hold. Builds the publishing graph at
+ * `revision`; writes nothing. */
+litryn_result litryn_editor_session_value_given(litryn_editor_session *, litryn_u64 revision,
+                                                const unsigned char *starts, size_t length,
+                                                size_t cap, litryn_vector *out);
 litryn_result litryn_editor_session_style_settings(litryn_editor_session *, litryn_u64 revision,
                                                    const char *, litryn_editor_composition_state *);
+/* A declared text owner's starting composition: its wrapping \\block's own fields specified. */
+litryn_result litryn_editor_session_story_settings(litryn_editor_session *, litryn_u64 revision,
+                                                   const char *, litryn_editor_composition_state *);
+/* The document's composition and its language, whose tag the state holds until
+ * litryn_editor_composition_state_destroy. */
 litryn_result litryn_editor_session_composition(litryn_editor_session *, litryn_u64 revision,
                                                 litryn_editor_composition_state *);
+/* Gives back what a state holds; any state, however made. */
+void litryn_editor_composition_state_destroy(litryn_editor_composition_state *);
 
 typedef struct litryn_editor_checkpoint_info
 {
@@ -274,36 +342,46 @@ typedef struct litryn_editor_problem
     size_t code;
     size_t from;
     size_t to;
+    /* Where the page marks it when no text stands in its place (LANGUAGE "Problems and their
+     * stand-ins"): `marked`, on page `page`, its box (left, top, right, bottom, layout units; a
+     * point when left equals right) in the paper coordinates of graph frame `frame`, or of the
+     * page for SIZE_MAX. */
+    bool marked;
+    size_t page, frame;
+    litryn_i64 box[4];
 } litryn_editor_problem;
 
-/* Current native syntax positions mapped through the same source projection.
- * Fixed caller capacity, no allocation or evaluation. A missing scalar boundary
- * is not rounded into a display diagnostic. */
-size_t litryn_editor_session_problems(const litryn_editor_session *, const litryn_live_report *,
-                                      litryn_editor_problem *, size_t capacity);
-/* The same list from its `first` problem: a caller of any number of problems reads it in windows.
- */
+/* Current native syntax positions mapped through the same source projection, from the list's
+ * `first` problem: a caller of any number of problems reads it in windows. Fixed caller
+ * capacity, no allocation or evaluation. A missing scalar boundary is not rounded into a display
+ * diagnostic. */
 size_t litryn_editor_session_problems_from(const litryn_editor_session *,
                                            const litryn_live_report *, size_t first,
                                            litryn_editor_problem *, size_t capacity);
 
 litryn_editor_checkpoint_info litryn_editor_session_checkpoints(const litryn_editor_session *);
 
-litryn_result litryn_editor_session_create(litryn_allocator, litryn_u64 document,
-                                           const litryn_live_policy *, const void *, size_t,
-                                           litryn_editor_session **);
 /* Open with the project's files: a new session holding the source and every file at its path,
  * built and checked whole before the caller replaces anything (litryn_live_create_with_files).
  * Paths and the storage quota are checked before anything is allocated; on any refusal the
  * candidate is destroyed and *out is unchanged, and *refused (optional) is the index of the file
  * refused, else SIZE_MAX. The new document has empty history, no publication and no execution
- * consent. litryn_editor_session_create is the case without files. */
+ * consent. With no files (NULL, 0) it opens the source alone. */
 litryn_result litryn_editor_session_create_with_files(litryn_allocator, litryn_u64 document,
                                                       const litryn_live_policy *, const void *,
                                                       size_t, const litryn_live_file *files,
                                                       size_t count, size_t *refused,
                                                       litryn_editor_session **);
-/* Decoded PNGs: immutable bytes that survive source/history changes until destruction. */
+/* The languages the document declares (TEXT_COMPOSITION "Packs on first use"), each tag
+ * normalized and NUL-terminated in `tags` (bytes), once, in no promised order: every literal
+ * `language:` written in its authored tree (styles, \\document, \\format, \\block and elements,
+ * an included file's too) and each project library's styles' own. Read, never evaluated: a
+ * computed language is found by composition alone. Read again only when the bytes around a
+ * `language` in the main file, or the project's files, changed. A host fetches their hyphenation
+ * packs before composing; nothing depends on it. */
+litryn_result litryn_editor_session_languages(litryn_editor_session *, litryn_vector *tags);
+/* Test hook: decoded PNGs, immutable bytes that survive source/history changes until
+ * destruction. */
 size_t litryn_editor_session_resource_count(const litryn_editor_session *);
 /* Changes whenever the project's files change: a library, an image's or a font's, supplied or
  * acquired. A copy of the files is current while this is unchanged. */

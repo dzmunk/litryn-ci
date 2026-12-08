@@ -3,24 +3,28 @@
 -- under a rule, and is edited there. Notes take the space they need from the column: the text
 -- above stops short of them. A long note that does not fit goes on at the foot of the next column,
 -- before that column's own notes; a note's first line always stands in its mark's column.
--- Notes count in reading order, "{n}" by default; numbering: on a for: \footnote style (or on a
--- note) chooses another style or format, and start: restarts the count. The same style sets the
--- notes' text, its space-before the gap above the notes, its stroke and box-width the rule over
--- them (inset: its distance above the first note), and mark-style: the style of the marks.
-\style(basic, font-family: "Tinos", font-size: 11pt, leading: 14pt, align: justify)
-\document(style: basic, size: a6, margin: 12mm)
+-- The footnote area belongs to the text's owner: footnote-rule: is the rule over the notes (its
+-- paint, width, length and gap above the first note; none for no rule) and footnote-space: the
+-- space between the text and the notes, here or on \document for every text. A for: \footnote
+-- style sets each note's text, its numbering (start: on a note restarts the count) and, with
+-- mark-style:, the style of the marks.
+-- A note holds block content as any text does: the first opens with a drop cap, whose two lines
+-- stay together at the foot holding its mark, and the last sets the sluice's hours in two lanes,
+-- filled one after the other to the least height that holds them, which stay together too.
+\document(font-size: 11pt, leading: 14pt, align: justify, size: a6,
+  margin: 12mm)
 \style(mark, font-size: 7pt, color: (r: 150, g: 40, b: 30))
-\style(for: \footnote, font-size: 8pt, leading: 10pt, space-before: 8pt, mark-style: mark,
-  stroke: (top: (paint: (r: 120, g: 120, b: 120), width: 0.4pt)), inset: (top: 3pt),
-  box-width: 30mm)
+\style(for: \footnote, font-size: 8pt, leading: 10pt, mark-style: mark)
+\style(initial, drop-cap: 2)
+\style(tides, split: 2, split-gutter: 4mm)
 
-\paginate(essay){
-\heading(level: 1){The tide mill}
+\paginate(essay, footnote-rule: (paint: (r: 120, g: 120, b: 120), width: 0.4pt, gap: 3pt)){
+\heading{The tide mill}
 
-The mill at the head of the creek ground corn for three centuries\footnote{The earliest record is
-a lease of 1617; the present building dates from 1793.} with no other power than the sea. Twice a
-day the flood filled the pond behind its dam, and on the ebb the miller opened the sluice and let
-the water turn the wheel.
+The mill at the head of the creek ground corn for three centuries\footnote{\block(initial){The
+earliest record is a lease of 1617; the present building dates from 1793.}} with no other power
+than the sea. Twice a day the flood filled the pond behind its dam, and on the ebb the miller
+opened the sluice and let the water turn the wheel.
 
 A tide mill works only when the tide allows. The miller's day followed the moon, and the hours of
 grinding moved forward by most of an hour each day\footnote{The tide comes about fifty minutes
@@ -39,5 +43,8 @@ mill's own quay; the masons who set it worked between the tides, as the miller d
 
 The last miller left in 1956. The wheel was restored in the 1980s and turns again on open days,
 when the sluice is opened for an hour.\footnote{The wheel is undershot: the water strikes its
-lowest blades.} Visitors stand on the bridge to watch the water race out of the pond.
+lowest blades. On open days the sluice follows the tide:
+
+\block(tides){Spring tide: the pond full, four hours of grinding. Neap tide: half full, one hour.
+Flood: the gates shut. Ebb: the sluice open and the wheel turning.}} Visitors stand on the bridge to watch the water race out of the pond.
 }

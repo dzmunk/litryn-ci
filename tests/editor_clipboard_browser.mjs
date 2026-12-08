@@ -1,12 +1,14 @@
 // Real platform clipboard gestures use native selection extraction and one
-// current-authority Cut transaction, literal multiline paste and exact Undo.
+// current-authority Cut transaction, literal multiline paste and exact Undo; a line break
+// pasted before a comment line leaves the caret at the text after it.
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 const [
     worker = 'build-native-edit/litryn_editor_worker',
     browser = 'google-chrome',
@@ -22,7 +24,7 @@ const app =
                   process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 try {
@@ -34,7 +36,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         const click = async (selector) => {
@@ -48,7 +50,7 @@ try {
         };
         const edge = async (position, after) =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)+(${after}?n(at+40):0)!==${position})continue;const left=q(at+48),right=q(at+64),svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(left+(right-left)*(${after}?.8:.2),(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing native clipboard edge');})()`,
+                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)+(${after}?n(at+40):0)!==${position})continue;const left=q(at+48),right=q(at+64),svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(left+(right-left)*(${after}?.8:.2),(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing native clipboard edge');})()`,
             );
         const inStory = (text) => storySource('', text);
         let stage = 'startup';
@@ -56,7 +58,7 @@ try {
             await b.viewport(1440, 900);
             await b.navigate(app.url);
             await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-            await chooseSplit(b);
+            await openSourcePane(b);
             await ready();
             await b.evaluate(
                 `(()=>{const button=document.createElement('button');button.id='clipboard-fixture';button.textContent='Seed test clipboard';button.style='position:fixed;top:0;left:0;z-index:99';button.onclick=()=>navigator.clipboard.writeText(${JSON.stringify(storySource('', 'Hello\nworld.'))}).then(()=>window.clipboardSeeded=true);document.body.append(button);})()`,
@@ -71,7 +73,7 @@ try {
             await b.key('c', ['Control']);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#notice").textContent.includes("nonempty native text")',
+                    `document.querySelector(${jsHook('status.notice')}).textContent.includes("Select text to copy or cut")`,
                 ),
             );
             check(
@@ -97,7 +99,7 @@ try {
             await b.drag(await edge(0, false), await edge(5, true));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection?.collapsed===false',
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection?.collapsed===false`,
                 ),
             );
             const selected = await state();
@@ -105,7 +107,7 @@ try {
             await b.key('c', ['Control']);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#notice").textContent==="Copied native text to clipboard."',
+                    `document.querySelector(${jsHook('status.notice')}).textContent==="Copied to the clipboard."`,
                 ),
             );
             const copied = await state();
@@ -123,11 +125,11 @@ try {
             check(cut.cursor === selected.cursor + 1, 'Cut is exactly one journal transaction');
             await b.wait(() =>
                 b.evaluate(
-                    '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
                 ),
             );
             stage = 'undo';
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === selected.source);
             await ready();
             check(
@@ -151,10 +153,11 @@ try {
             const blankFile = path.resolve('examples/publishing-blank.litryn'),
                 blankSource = await fs.readFile(blankFile, 'utf8');
             await b.evaluate('window.confirm=()=>true');
-            await b.files('#open-file', [blankFile]);
+            await b.files(hook('file.open-input'), [blankFile]);
             await b.wait(async () => (await state()).projection === blankSource);
             check((await state()).trusted === false, 'Publication Open never restores trust');
-            if (!(await state()).authorized) await click('[data-command=trust]');
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
             await ready();
             const blankPoint = await edge(0, false);
             await b.click(blankPoint.x, blankPoint.y);
@@ -186,7 +189,7 @@ try {
             );
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection?.collapsed===true',
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection?.collapsed===true`,
                 ),
             );
             stage = 'terminal-native-caret';
@@ -202,16 +205,55 @@ try {
                 'Real typing at terminal empty hard line has one current source owner',
             );
             stage = 'undo-typing';
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === pasted.source);
             await ready();
             stage = 'undo-paste';
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === plain.source);
             await ready();
             check(
                 (await state()).cursor === plain.cursor,
                 'Undo restores exact pre-paste source and history',
+            );
+            // A line break pasted before comment lines in a paragraph: the comment stays on its
+            // own lines, and the caret stands at the text after them, where the next letter
+            // lands (EDITING "Comment lines in text").
+            stage = 'line-break-before-comment';
+            const commented = inStory('Hello\n-- c\nworld.');
+            await click('.cm-content');
+            await b.key('a', ['Control']);
+            await b.type(commented);
+            await b.wait(async () => (await state()).projection === commented);
+            await ready();
+            await b.evaluate(
+                `(()=>{const button=document.createElement('button');button.id='clipboard-fixture';button.textContent='Seed a line break';button.style='position:fixed;top:0;left:0;z-index:99';window.clipboardSeeded=false;button.onclick=()=>navigator.clipboard.writeText('\\n').then(()=>window.clipboardSeeded=true);document.body.append(button);})()`,
+            );
+            await click('#clipboard-fixture');
+            await b.wait(() => b.evaluate('window.clipboardSeeded===true'));
+            await b.evaluate('document.querySelector("#clipboard-fixture").remove()');
+            const hello = await edge(5, true);
+            await b.click(hello.x, hello.y);
+            await b.key('v', ['Control']);
+            const broken = inStory(
+                String.raw`Hello` + '\n-- c\n' + String.raw`\newline{}\space{}world.`,
+            );
+            await b.wait(async () => (await state()).projection === broken);
+            await ready();
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection?.collapsed===true`,
+                ),
+            );
+            await b.type('Z');
+            await b.wait(async () => (await state()).projection.includes('Z'));
+            await ready();
+            const typedAfter = (await state()).projection;
+            check(
+                typedAfter.indexOf('Z') > typedAfter.indexOf('\n-- c\n') &&
+                    typedAfter.indexOf('Z') < typedAfter.indexOf('world.') &&
+                    typedAfter.includes('Hello\n-- c\n'),
+                `The letter after the line break lands after the comment line: ${JSON.stringify(typedAfter)}`,
             );
             check(!b.errors.length, JSON.stringify(b.errors));
             console.log(
@@ -236,7 +278,7 @@ try {
                     state: await state().catch((error) => ({ error: String(error) })),
                     ui: await b
                         .evaluate(
-                            `({notice:document.querySelector('#notice')?.textContent,diagnostics:document.querySelector('#diagnostics')?.textContent,selection:document.querySelector('#native-frame')?.contentWindow?.litrynPreview?.observe()})`,
+                            `({notice:document.querySelector(${jsHook('status.notice')})?.textContent,diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent,selection:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
                         )
                         .catch((error) => ({ error: String(error) })),
                 }),
