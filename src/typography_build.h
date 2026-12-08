@@ -173,6 +173,9 @@ typedef struct litryn_typography_shape
      * over its own context's, zero for none: a heading's number, a caption's "Figure 3", an
      * equation's number, a numbered item's or a note's label. */
     const char *label_style;
+    /* Its own `label-style:` value as written on the element (a caption's on its figure), where an
+     * unknown style is reported; null when the style comes from a style chain or `for:` style. */
+    litryn_authored_handle label_value;
     size_t label_context;
     /* \contents: what it lists (LANGUAGE §8), zero for no contents, else a
      * litryn_typography_contents_of; for headings, the deepest level listed. */

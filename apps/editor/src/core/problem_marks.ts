@@ -7,7 +7,8 @@
 // Clicking a mark offers its problems: Show in Source and their quick fixes, each one Undo step.
 import type { ChangeSpec } from '@codemirror/state';
 import type { DeclaredCommand } from '../edits/close_names';
-import { problemFixes, utf16Offset, valueNote, type FixKind } from '../edits/problem_fixes';
+import type { FixKind } from '../edits/problem_fixes';
+import { loadProblemHelp, problemHelp } from '../edits/problem_help';
 import type { MarkBox } from '../native_bridge';
 import type { Problem } from '../protocol';
 import { problemName } from './problem_names';
@@ -77,17 +78,19 @@ function offered(
         .sort((a, b) => a.from - b.from || a.code - b.code)
         .map((problem) => ({
             // A value in error says what its option takes, as its Problems row does.
-            text: [problemName(problem), valueNote(text, problem)].filter(Boolean).join('; '),
+            text: [problemName(problem), problemHelp()?.valueNote(text, problem)]
+                .filter(Boolean)
+                .join('; '),
             show: () => {
                 deps.showSource();
                 deps.source.show(problem.from, problem.to);
                 deps.source.focus();
             },
             // A fix applies to the source it was made for, never to a later one.
-            fixes: names.then((known) =>
+            fixes: Promise.all([names, loadProblemHelp()]).then(([known, help]) =>
                 deps.source.text() !== text
                     ? []
-                    : problemFixes(text, problem, known).map((fix) => ({
+                    : help.problemFixes(text, problem, known).map((fix) => ({
                           kind: fix.kind,
                           label: fix.label,
                           apply: () => {
@@ -127,6 +130,18 @@ export function utf8Offsets(text: string, offsets: readonly number[]): Map<numbe
 }
 
 const isHigh = (unit: number) => unit >= 0xd800 && unit < 0xdc00;
+
+/** The UTF-16 offset in `text` of the UTF-8 byte offset `byte` (the page's source ranges). */
+export function utf16Offset(text: string, byte: number) {
+    let bytes = 0,
+        i = 0;
+    while (i < text.length && bytes < byte) {
+        const point = text.codePointAt(i)!;
+        bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+        i += point > 0xffff ? 2 : 1;
+    }
+    return i;
+}
 
 /** The boxes of `problems` no text stands in for, each with its source's UTF-8 range in `text`. */
 export function markBoxes(problems: readonly Problem[], text: string): MarkBox[] {

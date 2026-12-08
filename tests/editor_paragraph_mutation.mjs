@@ -168,7 +168,7 @@ try {
         // STYLE_CREATE: the id, then which values are written (font-size), four exact inch
         // lengths, six counts, the composition fields' count and the language's length, then
         // (field, value) pairs: justification but for the display style, then an automatic
-        // hyphen's penalty.
+        // hyphen's penalty, one neither alignment's default so the style writes it.
         const words = Buffer.alloc(136 + 32);
         words.writeBigUInt64BE(1n, 0);
         words.writeBigUInt64BE(1n, 8);
@@ -178,7 +178,7 @@ try {
         words.writeBigUInt64BE(BigInt(COMPOSITION_FIELD.align), 136);
         words.writeBigUInt64BE(preset === 2 ? 0n : 1n, 144);
         words.writeBigUInt64BE(BigInt(COMPOSITION_FIELD['scoring.auto-hyphen-penalty']), 152);
-        words.writeBigUInt64BE(50n, 160);
+        words.writeBigUInt64BE(40n, 160);
         const b = Buffer.concat([nameBytes(name), words]);
         const before = current,
             oldRevision = revision;
@@ -191,7 +191,7 @@ try {
                 format ? `\\style(${name},font-size:` : `\\style(\n  ${name},\n  font-size: `,
             ),
         );
-        assert(current.includes(format ? 'auto-hyphen-penalty:' : 'auto-hyphen-penalty: '));
+        assert(current.includes(format ? 'auto-hyphen-penalty:40' : 'auto-hyphen-penalty: 40'));
         assert(!current.includes('tracking-cost'));
         const repeated = await w.request(59, 1, sequence, oldRevision, b, 0, format);
         assert(repeated.replayed);

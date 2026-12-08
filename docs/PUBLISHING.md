@@ -534,8 +534,10 @@ with `litryn compile`, and no editor state supplies meaning ([EDITOR_APP](EDITOR
   only the last frame's `height` (an auto-size frame already fits) to the least, in 0.01in steps by
   binary search between its inset and its page's foot, at which nothing is overset; the height written
   was composed. *Extend* adds the fewest `\page` and `\frame` declarations, each page after the last
-  frame's with its paper, each frame copying its box and its own `fill:`, `stroke:`, `corner:`,
-  `overprint:`, `column-rule:` and `style:`, its id the first free `frameN`, at most 16 pages
+  frame's with its paper and bleed where they are not the document's, each frame copying its box
+  (`x:` and `y:` only where not zero) and the `inset:`, `gutter:`, `columns:`, `column-balance:`,
+  `fill:`, `stroke:`, `corner:`, `overprint:`, `column-rule:` and `style:` it writes itself (what its
+  style gives, the copied style gives), its id the first free `frameN`, at most 16 pages
   (`LITRYN_PUBLISHING_EXTEND_PAGES`) or nothing. Both refuse with a reason and no change when the last
   frame would receive no text, the text does not fit its page's tallest height, the last frame is on a
   generated page (Extend), a proposal does not compose, trust is needed, 24 compositions were reached
@@ -1221,8 +1223,9 @@ copies; a retained story, several stories or any reordering builds its own.
   nothing changes during motion. Source, graph or document replacement retires the controls and any
   pending gesture. While the canvas has no current graph, handles from the last one stand inert; a
   press waits, shown busy, and takes the object of the same key when a current graph arrives (an `#N`
-  object only in a graph of the same tree shape); one the graph cannot take (gone, another tool, none
-  within ten seconds) is said on the canvas line, never dropped silently. Images, rectangles and
+  object only in a graph of the same tree shape), taking the keyboard too unless the person moved it
+  outside the page meanwhile; one the graph cannot take (gone, another tool, none within ten
+  seconds) is said on the canvas line, never dropped silently. Images, rectangles and
   lines move through their own transactions (an image keeps resource, clip and fit; a line's handle
   moves its signed end, coincident ends refusing). Inch rulers and grid lines (at most 33 ticks per
   axis, power-of-two intervals no finer than 1/4 inch) capture no input and never enter source,
