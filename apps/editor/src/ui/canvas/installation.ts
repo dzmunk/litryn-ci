@@ -90,8 +90,6 @@ export type Press = {
     y: number;
     resize: boolean;
     down: boolean;
-    /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
-    keyboard: boolean;
     timer: ReturnType<typeof setTimeout>;
     restore: () => void;
 };

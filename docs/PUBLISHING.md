@@ -1221,9 +1221,8 @@ copies; a retained story, several stories or any reordering builds its own.
   nothing changes during motion. Source, graph or document replacement retires the controls and any
   pending gesture. While the canvas has no current graph, handles from the last one stand inert; a
   press waits, shown busy, and takes the object of the same key when a current graph arrives (an `#N`
-  object only in a graph of the same tree shape), taking the keyboard too unless the person moved it
-  outside the page meanwhile; one the graph cannot take (gone, another tool, none within ten
-  seconds) is said on the canvas line, never dropped silently. Images, rectangles and
+  object only in a graph of the same tree shape); one the graph cannot take (gone, another tool, none
+  within ten seconds) is said on the canvas line, never dropped silently. Images, rectangles and
   lines move through their own transactions (an image keeps resource, clip and fit; a line's handle
   moves its signed end, coincident ends refusing). Inch rulers and grid lines (at most 33 ticks per
   axis, power-of-two intervals no finer than 1/4 inch) capture no input and never enter source,

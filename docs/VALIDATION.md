@@ -646,7 +646,7 @@ overflow case keeps its full magnitude, and allocation-failure sweeps still fail
 change to such a test, or to what its corpus reaches, repeats that comparison. They are
 `flow_capacity` (the evaluations it names, the long article three times over), `wrap_capacity` (it
 leaves out the compiles it names), `session_text_edits` (the cases of the sources it lists, and so
-every relation it checks), `session_text_edits_large` (the cases it lists, in two halves that are separate tests),
+every relation it checks), `session_text_edits_large` (the cases it lists),
 `session_text_edit_histories` (the third history stops at 130 steps), the paragraph optimizer's
 capacity shards over unequal measures (one round and one kind of the second) and under a hyphenate
 zone (the cases it lists), `incremental` (the randomized trials it lists; block reuse over 256 KiB

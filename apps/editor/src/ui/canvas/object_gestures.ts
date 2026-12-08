@@ -45,7 +45,6 @@ export function bindObject(h: Handles, o: ObjectHandle) {
                 { clientX: waited.x, clientY: waited.y },
                 waited.resize,
                 waited.down,
-                waited.keyboard,
             );
     });
     o.layer.addEventListener('pointermove', (event) => move(h, o, event), { signal });
@@ -77,8 +76,7 @@ function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     else begin(h, o, event.pointerId, event, event.target === o.handle);
 }
 
-// Selects this object and starts its gesture from the press at `at`; the object takes the
-// keyboard unless the person moved it elsewhere while the press waited.
+// Selects this object and starts its gesture from the press at `at`.
 function begin(
     h: Handles,
     o: ObjectHandle,
@@ -86,10 +84,9 @@ function begin(
     at: { clientX: number; clientY: number },
     resize: boolean,
     down = true,
-    keyboard = true,
 ) {
     h.choose(o.object);
-    if (keyboard) o.layer.focus({ preventScroll: true });
+    o.layer.focus({ preventScroll: true });
     if (!down) return;
     try {
         const p = pagePoint(o.page, at);
@@ -110,14 +107,6 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
     const cursors: [string, string] = [o.rect.style.cursor, o.handle.style.cursor];
     o.rect.style.cursor = o.handle.style.cursor = 'progress';
     o.layer.setAttribute('aria-busy', 'true');
-    // A control the person focuses outside the page while the press waits keeps the keyboard
-    // (the press, taken, only selects); the page's frame taking focus is the press's own.
-    const host = o.layer.ownerDocument?.defaultView?.frameElement ?? null;
-    const outside = host?.ownerDocument ?? o.layer.ownerDocument;
-    const moved = (event: Event) => {
-        if (event.target !== host) waiting.keyboard = false;
-    };
-    outside?.addEventListener('focusin', moved, true);
     const waiting: Press = {
         key: objectKey(o.object),
         shape: treeShape(context.graph),
@@ -130,12 +119,10 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, resize: boolean)
         y: event.clientY,
         resize,
         down: true,
-        keyboard: true,
         timer: setTimeout(() => {
             if (gestures.waiting === waiting) gestures.release(say('editor.still-updating'));
         }, 10000),
         restore() {
-            outside?.removeEventListener('focusin', moved, true);
             [o.rect.style.cursor, o.handle.style.cursor] = cursors;
             o.layer.removeAttribute('aria-busy');
             if (o.layer.hasPointerCapture(waiting.pointer))

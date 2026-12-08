@@ -406,7 +406,7 @@ Lanes and commands are in [VALIDATION](VALIDATION.md); the full release matrix i
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Native lanes | works | [VALIDATION](VALIDATION.md) "Production-C acceptance" | GCC and Clang lanes with `paragraph_tracking_work`; `libraries`; `luajit-native`; none |
-| Sanitizers | works (gate pending) | [VALIDATION](VALIDATION.md) "Production-C acceptance" | Clang ASan/UBSan/leak lane, with the PNG provider so it holds `image_fuzz` and `raster_png`, and editor sanitizer, capacity and stress tests at reduced size ("Sanitizer sizes"): 36 min at `-j5`, longest test 5 min |
+| Sanitizers | works (gate pending) | [VALIDATION](VALIDATION.md) "Production-C acceptance" | Clang ASan/UBSan/leak lane, with the PNG provider so it holds `image_fuzz` and `raster_png`, and editor sanitizer, capacity and stress tests at reduced size ("Sanitizer sizes"): 36 min at `-j5`, longest test 6 min |
 | Static analysis | partial | [VALIDATION](VALIDATION.md) "Commands" | clang-tidy (`tools/run-clang-tidy.sh`) and GCC `-fanalyzer` on changed units; `cli/inspection_wasm.c` is outside the analyzers' compilation database |
 | Wasm lanes | works | [VALIDATION](VALIDATION.md) "Application and Wasm" | Wasm build, Wasm ctest, Lua and value oracles in Wasm; `paragraph_tracking_work` can pass its 600 s timeout under `-j4` and passes alone |
 | Repository checks | works | [VALIDATION](VALIDATION.md) "Commands" | `format`, `modules` (with the editor architecture ratchet and vendored digests), `check_docs`, `tsc`, `test_validation`, `git diff --check` |

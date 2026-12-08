@@ -132,14 +132,11 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     set_tests_properties(litryn.session_text_edits PROPERTIES LABELS "editor;runtime;integration")
     set_tests_properties(litryn.session_text_edits PROPERTIES TIMEOUT 900)
     if(NOT EMSCRIPTEN)
-        # The former size sweeps' sources (to 128 KiB), in two halves: about 1.2 GB and a minute
-        # each natively.
-        foreach(shard 1 2)
-            add_test(NAME litryn.session_text_edits_large.${shard}
-                COMMAND litryn_session_text_edits_tests --large ${shard}/2)
-            set_tests_properties(litryn.session_text_edits_large.${shard} PROPERTIES
-                LABELS "editor;runtime;integration" TIMEOUT 1500)
-        endforeach()
+        # The former size sweeps' sources (to 128 KiB): about 1.2 GB and two minutes natively.
+        add_test(NAME litryn.session_text_edits_large
+            COMMAND litryn_session_text_edits_tests --large)
+        set_tests_properties(litryn.session_text_edits_large PROPERTIES
+            LABELS "editor;runtime;integration" TIMEOUT 1500)
     endif()
     add_test(NAME litryn.session_stops COMMAND litryn_session_text_edits_tests --stops)
     set_tests_properties(litryn.session_stops PROPERTIES LABELS "editor;runtime;integration")
