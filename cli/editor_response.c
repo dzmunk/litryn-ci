@@ -2295,7 +2295,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     for (size_t i = 0; i < sizeof(cp->scoring) / sizeof(*cp->scoring); ++i)
     {
-        encode(header + 4 + (LITRYN_APP_FIELD_COMPOSITION_SCORE_0 + i) * 8, 8, cp->scoring[i]);
+        encode(header + 4 + (LITRYN_APP_FIELD_COMPOSITION_SCORE_0 + i) * 8, 8,
+               i ? litryn_composition_hyphen_penalty(cp) : cp->scoring[i]);
     }
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_SELECTED_LINES * 8, 8, report->selected_lines);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_ADJUSTED_SPACES * 8, 8, report->adjusted_spaces);

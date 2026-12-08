@@ -344,10 +344,7 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
 /* A search's tolerance pass (builder.pass, litryn_optimizer_pass) as its kept search's place. */
 static size_t resume_pass(const litryn_optimizer_builder *b)
 {
-    return b->hyphen_free ? LITRYN_OPTIMIZER_PASS_ANY
-           : b->pass >= LITRYN_OPTIMIZER_PASS_WITHIN && b->pass <= LITRYN_OPTIMIZER_PASS_ANY
-               ? b->pass - LITRYN_OPTIMIZER_PASS_WITHIN
-               : LITRYN_OPTIMIZER_PASS_ANY - LITRYN_OPTIMIZER_PASS_WITHIN;
+    return b->pass <= LITRYN_OPTIMIZER_PASS_ANY ? b->pass : LITRYN_OPTIMIZER_PASS_ANY;
 }
 
 const litryn_optimizer_resume *litryn_optimizer_reuse_resumed(const litryn_optimizer_builder *b)
@@ -576,6 +573,7 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
     N(q->scoring.tracking_badness_demerits);
     N(q->scoring.hyphenate_limit);
     N(q->scoring.hyphenate_zone);
+    N(q->scoring.unhyphenated_first);
     e->input_at = v->length - e->key;
     if (kept)
     {
