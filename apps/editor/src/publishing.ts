@@ -144,6 +144,14 @@ function paintChoices(
               : (paint.name ?? graph?.values[paint.value ?? -1]?.id ?? '');
 }
 
+/** Whether a field of the publishing controls is in use: work in flight disables their
+ * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
+function fieldInUse(field: Element | null) {
+    return (
+        !!field?.closest('fieldset[id^="publishing-"]') && field.matches('select, input, textarea')
+    );
+}
+
 export function createPublishing(
     ports: Pick<
         EditorPorts,
@@ -172,6 +180,8 @@ export function createPublishing(
         | 'activePane'
         | 'view'
         | 'queryProof'
+        | 'completePages'
+        | 'holdCompletion'
         | 'bytes'
         | 'download'
         | 'selectStory'
@@ -726,13 +736,17 @@ export function createPublishing(
         if (request) void proof({ ...request, problems: true });
     });
     async function proof(request: ProofRequest) {
-        const current = ports.current,
-            captured = sourceKey(),
-            activeGraph = graph;
         if (proofBusy) return;
         const mine = ++proofAttempt;
         text('publishing-proof-error', '');
-        const publication = current?.artifact?.publication;
+        // Output reads every page: pages left pending are completed first (PUBLISHING).
+        const incomplete = await ports.completePages().then(() => '', shown);
+        if (mine !== proofAttempt) return;
+        if (incomplete) return text('publishing-proof-error', incomplete);
+        const current = ports.current,
+            captured = sourceKey(),
+            activeGraph = graph,
+            publication = current?.artifact?.publication;
         try {
             if (
                 !current ||
@@ -1518,6 +1532,8 @@ export function createPublishing(
         },
     });
     gesturing = canvas.gesturing;
+    // Completion waits out a gesture, which a new publication would end, and a field in use.
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), gesturing);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],

@@ -681,6 +681,10 @@ litryn_result litryn_native_scene_facts(const litryn_native_scene *s, const litr
 {
     REQUIRE(s && source && authored && publishing && out && cap &&
             litryn_allocator_is_valid(allocator));
+    if (litryn_native_scene_stopped(s))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_publishing_view model;
     TRY(scene_model(s, source, authored, publishing, &model));
     facts_writer w = {.cap = cap};
