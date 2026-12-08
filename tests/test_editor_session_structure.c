@@ -1979,6 +1979,9 @@ static bool join_after_split(void)
          EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n\\item{\\list{\\item{x}\n\\item{y}}}}\n\nef}\n", 14, false, false,
          EJ "\\list{\\item{A}\n\\item{\\list{\\item{xy}}}}\n\nef}\n", 11},
+        /* Text on the line before the heading: the heading still ends that paragraph. */
+        {EJ "Zero.\n\\heading{Title}\n\nOne.}\n", 10, false, false,
+         EJ "Zero.\n\\heading{TitleOne.}}\n", 10},
         /* A heading in a \\block, CRLF, and spans in the heading. */
         {EJ "\\block{\n  \\heading(level: 2){He}\n\n  llo\n\n  ab}}\n", 2, false, false,
          EJ "\\block{\n  \\heading(level: 2){Hello}\n\n  ab}}\n", 2},
@@ -2529,11 +2532,136 @@ static bool enter_in_container(void)
     return true;
 }
 
+/* A heading ends the paragraph before it and starts the one after it wherever it is written
+ * (LANGUAGE "Blocks inside a paragraph"), so text on the line after a heading, or before one, with
+ * no blank line between, is a paragraph of its own. Enter at every stop of such a document
+ * commits, at every heading level, the heading first or last in its text: in the heading's text
+ * the rest becomes a paragraph set apart from the text beside; at the text's edge beside the
+ * heading an empty paragraph goes between. Each equal to cold, Undo restoring the exact bytes. */
+static bool enter_beside_heading_lines(void)
+{
+#define EH "\\paginate(text){"
+
+    static const struct
+    {
+        const char *source;
+        size_t at; /* Logical, the stop's before side; SIZE_MAX: no exact row. */
+        const char *expected;
+    } rows[] = {
+        /* "Title" 0-4, "One two." 5-12. */
+        {EH "\\heading{Title}\nOne two.\n}\n", 2, EH "\\heading{Ti}\n\ntle\n\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 5,
+         EH "\\heading{Title}\n\n\\blankline{}\n\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 0,
+         EH "\\blankline{}\n\n\\heading{Title}\nOne two.\n}\n"},
+        /* "One two." 0-7, "Title" 8-12. */
+        {EH "One two.\n\\heading{Title}\n}\n", 10, EH "One two.\n\\heading{Ti}\n\ntle\n}\n"},
+        {EH "One two.\n\\heading{Title}\n}\n", 8,
+         EH "One two.\n\n\\blankline{}\n\n\\heading{Title}\n}\n"},
+        /* The heading on the same line as the text after it. */
+        {EH "\\heading{Title} One two.\n}\n", 2, EH "\\heading{Ti}\n\ntle\n\n One two.\n}\n"},
+        /* Text on the lines both sides. "Zero." 0-4, "Title" 5-9, "One." 10-13. */
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 7, EH "Zero.\n\\heading{Ti}\n\ntle\n\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
+         EH "Zero.\n\n\\blankline{}\n\n\\heading{Title}\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
+         EH "Zero.\n\\heading{Title}\n\n\\blankline{}\n\nOne.\n}\n"},
+        {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"
+            "\\heading(level: 6){Last}\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 1){Head}\n  Indented text.\n  \\heading(level: 2){Next}\n}\n",
+         SIZE_MAX, NULL},
+    };
+
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+        {
+            case_line = (int)row;
+            litryn_live_native_policy worker = worker_policy(false);
+            test_allocator_state memory = {0};
+            litryn_live_policy policy = session_policy();
+            policy.editable = true;
+            if (mode)
+            {
+                policy.native = &worker;
+            }
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(
+                      test_allocator_make(&memory), 2037, &policy, rows[row].source,
+                      strlen(rows[row].source), NULL, 0, NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            litryn_live_snapshot snap;
+            litryn_native_edit_view geometry;
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+            const size_t stops = geometry.count * 2;
+            litryn_u64 sequence = 1;
+            size_t entered = 0, exact = 0;
+            for (size_t i = 0; i < stops; ++i)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY);
+                litryn_native_edit_stop stop;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+                if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
+                    LITRYN_OK)
+                {
+                    continue;
+                }
+                litryn_live_edit_target at;
+                CHECK(stop_target(session, stop.logical, stop.after, &at));
+                if (at.anchor != i)
+                {
+                    continue; /* Another stop at that place and side: entered there. */
+                }
+                litryn_editor_command c = {.sequence = sequence++,
+                                           .revision =
+                                               litryn_editor_session_state(session).revision,
+                                           .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                           .target = at,
+                                           .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+                if (receipt.status != LITRYN_OK || !receipt.update.committed)
+                {
+                    fprintf(stderr, "enter beside heading lines: row %zu stop %zu refused\n", row,
+                            i);
+                }
+                CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+                if (!stop.after && stop.logical == rows[row].at)
+                {
+                    CHECK(bytes_are(session, rows[row].expected));
+                    ++exact;
+                }
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                CHECK(undo_step(session, sequence++, false, &report) &&
+                      bytes_are(session, rows[row].source));
+                ++entered;
+            }
+            CHECK(entered > 0 && exact == (rows[row].expected != NULL));
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+#undef EH
+    puts("PASS Enter at every stop beside a heading written with text on its next or previous "
+         "line, at every level and first or last in its text, equal to cold, Undo exact");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
     SESSION_CASE(enter_over_selection_in_block());
     SESSION_CASE(enter_in_container());
+    SESSION_CASE(enter_beside_heading_lines());
     SESSION_CASE(enter_over_note_mark());
     SESSION_CASE(arrows_cross_containers());
     SESSION_CASE(typing_undo_steps());

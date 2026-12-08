@@ -649,7 +649,7 @@ static bool spaces_only(const litryn_edit_text_context *text, size_t from, size_
     return true;
 }
 
-/* Whether the paragraph's child `index` is a \\block or \\quote. */
+/* Whether the paragraph's child `index` is a \\block, a \\quote or a heading. */
 static litryn_result block_child(const litryn_authored_result *result,
                                  const litryn_edit_paragraph_context *paragraph, size_t index,
                                  bool *out, litryn_authored_edit_measurement *work)
@@ -670,7 +670,8 @@ static litryn_result block_child(const litryn_authored_result *result,
     status = litryn_authored_result_construct(result, child, &construct);
     ++work->authored_records_inspected;
     *out = status == LITRYN_OK && construct.complete &&
-           construct.core_form == LITRYN_AUTHORED_CORE_BLOCK;
+           (construct.core_form == LITRYN_AUTHORED_CORE_BLOCK ||
+            construct.core_form == LITRYN_AUTHORED_CORE_HEADING);
     return status;
 }
 
@@ -868,10 +869,10 @@ static litryn_result paragraph_break_plan(litryn_allocator allocator, const brea
         goto done;
     }
     {
-        /* Text a \\block or \\quote follows (or precedes) in its source paragraph, no blank line
-         * between, ends (or starts) a paragraph of its own: Enter at that end (or start) writes
-         * an empty paragraph there, as at any paragraph's edge, since a blank line alone would
-         * change nothing shown (EDITING "Enter"). */
+        /* Text a \\block, a \\quote or a heading follows (or precedes) in its source paragraph, no
+         * blank line between, ends (or starts) a paragraph of its own: Enter at that end (or start)
+         * writes an empty paragraph there, as at any paragraph's edge, since a blank line alone
+         * would change nothing shown (EDITING "Enter"). */
         bool block_after = false, block_before = false;
         if (spaces_only(&text, request->caret.start, text.end) &&
             selected_index + 1 < paragraph.info.child_count)
@@ -2696,10 +2697,15 @@ static litryn_result structure_plan(
             }
         }
         /* A window reads a heading, an item, a caption or a cell as its text's container, whose
-         * text Enter does not split (it refuses there with no object): never here either. */
+         * text Enter does not split (it refuses there with no object): never here either. A
+         * heading written in the paragraph's source beside the caret's text, no blank line
+         * between, is no container of it: it ends the paragraph before it and starts the one
+         * after it (LANGUAGE "Blocks inside a paragraph"), so the text beside it is a paragraph
+         * of its own, which a whole projection, reading the heading as a scope, refuses. */
         const size_t contexts =
             litryn_authored_profile_projection_context_count(formatted.projection);
-        for (size_t i = 0; i < contexts && found; ++i)
+        bool beside = false, held = false;
+        for (size_t i = 0; i < contexts && !held; ++i)
         {
             litryn_authored_profile_context context;
             status = litryn_authored_profile_projection_context(formatted.projection, i, &context);
@@ -2720,11 +2726,28 @@ static litryn_result structure_plan(
                 goto done;
             }
             const litryn_authored_core_form core = construct.core_form;
-            found = core != LITRYN_AUTHORED_CORE_HEADING && core != LITRYN_AUTHORED_CORE_LIST &&
-                    core != LITRYN_AUTHORED_CORE_ITEM && core != LITRYN_AUTHORED_CORE_FIGURE &&
-                    core != LITRYN_AUTHORED_CORE_CAPTION && core != LITRYN_AUTHORED_CORE_TABLE &&
-                    core != LITRYN_AUTHORED_CORE_ROW && core != LITRYN_AUTHORED_CORE_CELL;
+            const bool container =
+                core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
+                core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
+                core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
+                core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL;
+            if (!container)
+            {
+                continue;
+            }
+            litryn_authored_origin whole;
+            status = litryn_edit_node_whole(r->result, context.owner, &whole);
+            ++work.authored_records_inspected;
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            const bool holds = !whole.source_entry && whole.start < r->selection.start &&
+                               r->selection.start < whole.start + whole.length;
+            held = holds || core != LITRYN_AUTHORED_CORE_HEADING;
+            beside = beside || !held;
         }
+        found = !held && (found || beside);
         if (!found)
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
