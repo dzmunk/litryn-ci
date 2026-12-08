@@ -5812,6 +5812,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             .metrics_user = policy->fonts,
             .face_metrics = litryn_font_opentype_face_metrics,
             .face_metrics_user = policy->fonts,
+            .face_margins = litryn_font_opentype_face_margins,
+            .face_margins_user = policy->fonts,
             .script_glyphs = litryn_font_opentype_script_glyphs,
             .script_glyphs_user = policy->fonts,
             .math_face = litryn_font_opentype_math_face,
@@ -5829,6 +5831,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 litryn_font_resources_namespace(litryn_font_opentype_resources(policy->fonts)),
             .page = policy->page,
             .composition = composition.present ? &composition : NULL,
+            .protrusion_tables = litryn_document_protrusion_tables(document),
             .hyphenate_exceptions = policy->publishing ? model.hyphenate_exceptions : NULL,
             .hyphenate_exceptions_length =
                 policy->publishing ? model.hyphenate_exceptions_length : 0,

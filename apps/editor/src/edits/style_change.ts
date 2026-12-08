@@ -4,6 +4,7 @@
 // every value again.
 import { say } from '../messages/say';
 import { compositionValue } from './typography_units';
+import { amountsValue } from './protrusion_amounts';
 import type { BoxCorner, BoxEdge, BoxField, PublishingChange, TextStyleField } from '../protocol';
 import { MOST_COLUMNS, parseLength, typedUnit } from './pages';
 import { STYLE_FIELDS, type StyleField } from './style_fields';
@@ -139,6 +140,18 @@ function paragraphChange(style: string, field: StyleField, text: string): Change
 
 function compositionChange(style: string, name: string, text: string): Change {
     const field = name as Extract<PublishingChange, { kind: 'style-composition' }>['field'];
+    if (name === 'protrusion-amounts') {
+        // The list's entries, spelled natively; none writes `[]`.
+        const entries = amountsValue(text);
+        if (typeof entries === 'string') return entries;
+        return {
+            kind: 'style-composition',
+            style,
+            field,
+            inherit: false,
+            value: entries.length ? entries : 0,
+        };
+    }
     if (name === 'composer') {
         if (text !== '0' && text !== '1') return say('edits.listed-value');
         return { kind: 'style-composition', style, field, inherit: false, value: Number(text) };

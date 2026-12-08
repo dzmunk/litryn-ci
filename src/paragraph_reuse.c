@@ -590,7 +590,8 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
             /* Keyed afresh past the end, compared, then dropped. */
             const size_t at = v->length;
             TRY(litryn_paragraph_input_key(v, b->reuse_staging->key_cap, q->linebreak, pi,
-                                           q->reuse_composition_defaults));
+                                           q->reuse_composition_defaults,
+                                           q->reuse_protrusion_tables));
             TRY(key_candidates(b, start));
             const unsigned char *k = v->data;
             const bool equal = v->length - at == kept->length - kept->input_at &&
@@ -604,7 +605,7 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_ent
         return LITRYN_OK;
     }
     TRY(litryn_paragraph_input_key(v, b->reuse_staging->key_cap, q->linebreak, pi,
-                                   q->reuse_composition_defaults));
+                                   q->reuse_composition_defaults, q->reuse_protrusion_tables));
     e->input_length = v->length - e->key - e->input_at;
     return key_candidates(b, start);
 }
@@ -673,7 +674,8 @@ static bool same_spec(const litryn_composition_spec *x, const litryn_composition
            x->scoring[1] == y->scoring[1] &&
            !memcmp(x->word_spacing, y->word_spacing, sizeof(x->word_spacing)) &&
            !memcmp(x->glyph_scaling, y->glyph_scaling, sizeof(x->glyph_scaling)) &&
-           !memcmp(x->letter_spacing, y->letter_spacing, sizeof(x->letter_spacing));
+           !memcmp(x->letter_spacing, y->letter_spacing, sizeof(x->letter_spacing)) &&
+           x->protrusion_amounts == y->protrusion_amounts;
 }
 
 litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)

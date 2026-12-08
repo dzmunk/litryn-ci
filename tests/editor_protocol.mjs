@@ -1335,7 +1335,7 @@ try {
             return Buffer.concat([object('body'), b]);
         };
         for (const bad of [
-            setting(20, 0, 0),
+            setting(21, 0, 0),
             setting(1, 2, 0),
             setting(1, 1, 1),
             setting(3, 0, 2000001),

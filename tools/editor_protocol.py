@@ -12,8 +12,8 @@ def outputs():
     c = json.loads((ROOT / "protocol/editor_app.json").read_text())
     assert c["wordBytes"] == 8 and c["prefixBytes"] == 4 and c["byteOrder"] == "big-endian"
     assert len(c["response"]) == len(set(c["response"])) == 251
-    assert len(c["request"]) == 9 and c["version"] == 177
-    assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 20
+    assert len(c["request"]) == 9 and c["version"] == 181
+    assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 21
     groups = {
         "FIELD": dict(zip(c["response"], range(len(c["response"])))),
         "REQUEST": dict(zip(c["request"], range(len(c["request"])))),
