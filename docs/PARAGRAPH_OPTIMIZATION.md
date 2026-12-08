@@ -52,17 +52,10 @@ primitives; the editor uses this route for every story placed in frames.
 Private finite-flow keep inputs may supply minimum physical line counts before
 and after a paragraph split (0/1 unrestricted, maximum 8) and a keep-with-next chain.
 The composer first uses its ordinary selected policy at the current start floor.
-A widow is mended by a cut (`litryn_optimizer_cut`): the paragraph's line that leaves the
-widow's run its lines starts that run's region, every route's placement honouring it
-(`litryn_optimizer_cut_cursor`, in `flow_evaluate` and a balancing trial's `place_line`), and the
-group is set again; the run before must keep its own rule, and a paragraph's cut only moves
-earlier. Otherwise, if the complete chain violates a painted finite-region constraint, the whole
-chain advances monotonically, clearing its cuts, and recomposes at the real new widths. A starting
-explicit frame/page transition also restricts subsequent trial starts to matching boundaries.
-Whole paragraphs inside one region are exempt; so are orphans and widows in a region that holds
-fewer lines than they ask (`litryn_optimizer_region_holds`, a path's one), the widow after such a
-region's run, and a group at its region's top whose next region is no taller, each recorded on the
-paragraph (`unkept`); virtual overset is never painted.
+If the complete chain violates a painted finite-region constraint, the whole chain
+advances monotonically and recomposes at the real new widths. A starting explicit
+frame/page transition also restricts subsequent trial starts to matching boundaries.
+Whole paragraphs inside one region are exempt; virtual overset is never painted.
 This bounded policy does not redistribute an already selected line plan or promise
 a global optimum over alternate paragraph placements. A constrained group that
 cannot fit may become overset rather than weakening its declared constraints.
@@ -253,33 +246,6 @@ word fits, and the paragraph composer's layout never costs more, in floating poi
 from its widths, than the line composer's, which is why it may leave such a line
 (each counted).
 
-**Balanced lines.** A paragraph with `balance-lines` (`litryn_paragraph_scoring.balance`), set
-ragged, scores its last and forced lines' shortfall as its soft lines', and each of its lines
-costs `LITRYN_PARAGRAPH_BALANCE_DEMERITS` (2^32) more: above any line's demerits within the
-tolerance, so the fewest lines win, and among them the cube over the measure makes the most even
-lines cheapest. A line ending at an automatic hyphen costs
-`LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS` (2^30) more, above any evenness gained, so it moves
-words rather than break one, unless the break saves a line. Its soft lines are not held to the rag
-zone's tolerance, which would refuse the short lines evenness makes. It is one search with other
-weights, not a second one; the window's least line
-cost includes the constant, so its bound holds. A one-line paragraph has no other plan. A
-justified paragraph ignores it.
-
-**Hyphens across regions.** Under `hyphenate-across` (`litryn_paragraph_scoring.across`), once a
-flow paragraph is composed and placed, a line ending at an automatic hyphen whose next line stands
-in a later region (for `false`), or past a region that starts a page that is not a right page (for
-`spread`, a page turn, from `region_starts`), bars that hyphen: the paragraph is rewound and composed
-again by the same route without it (`litryn_optimizer_hyphen_barred`, every route), at most
-`LITRYN_OPTIMIZER_ACROSS_BARS` (4) times. A composition that selects a later tolerance pass, sets more
-lines beyond tolerance or splits short of the paragraph's orphans or widows, where the first did
-not, is dropped for the one before it, so the hyphen stays. A paragraph with no such hyphen is
-composed once, and one without the setting pays nothing; `work.across_recompositions` counts the
-extra compositions. Scoring the hyphen inside the search would key its states by their cursor and
-lose the uniform route's position-free merging, a hundredfold slower on long paragraphs. Such a
-paragraph's plan depends on where it falls, so it is never position-free and its reuse key holds its
-cursor and regions. Not beside footnotes or in span bands, whose placements a composition records
-beyond its lines.
-
 ### Hyphen frequency
 
 `auto-hyphen-penalty` defaults to 5 in ragged text and 50 in justified text. A line ending in a
@@ -410,11 +376,10 @@ identity. Those values are deliberately reacquired by ordinary current-owner rep
 
 In uniform flow (every region and the virtual suffix one measure, the interactive fast
 index, a paragraph composed paragraph-wide), the uniform search selects breaks without the
-cursor, so the key names the one measure, the paragraph's transition, spacing and environment
-words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. Each
-entry also keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the
-region count, the remaining regions' widths, heights and starts, its floor and its cut; a keep that
-moves it finds its plan, replayed at the move. Equal ones restore the
+cursor, so the key names the one measure, the paragraph's transition, start floor, spacing
+and environment words, but not the incoming cursor or the regions' heights. Each entry also
+keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the region
+count and the remaining regions' widths, heights and starts. Equal ones restore the
 outgoing cursor and every line's placement as before. A paragraph whose kept placement stayed
 inside its start region, with no break before it, no start floor that moves it, both starts
 region tops or neither (a top drops the before-space), and its whole extent (spacing included)

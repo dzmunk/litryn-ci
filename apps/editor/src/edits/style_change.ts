@@ -100,11 +100,6 @@ function paragraphValue(change: ParagraphChange, field: StyleField, text: string
         const span = text === 'all' ? 0 : count(text, 2, MOST_COLUMNS);
         if (span === null) return say('edits.span');
         change.count = span;
-    } else if (name === 'hyphenate-across') {
-        // 0 true, 1 false, 2 spread (LANGUAGE §6).
-        const across = ['true', 'false', 'spread'].indexOf(text);
-        if (across < 0) return say('edits.listed-value');
-        change.count = across;
     } else if (field.kind === 'choice') {
         if (!BOOLEAN.includes(text)) return say('edits.listed-value');
         change.count = text === 'true' ? 1 : 0;

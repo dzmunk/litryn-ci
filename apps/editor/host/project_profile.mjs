@@ -115,7 +115,7 @@ export async function projectProfile(manifest, fontIdentities, family, read) {
                 language: 'en-US',
                 fontStyle: 'normal',
                 fontWeight: 'normal',
-                leading: { size: '1.2em', above: '10/13', rule: 'max-native-font-metrics' },
+                minimumStrut: { above: '10pt', below: '3pt', rule: 'max-native-font-metrics' },
                 paragraph: { before: '0pt', after: '6pt', headingBefore: '12pt' },
                 flowBody: { measure: '171.9mm', extent: '258.9mm' },
                 composition: {

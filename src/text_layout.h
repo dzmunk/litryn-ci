@@ -137,11 +137,6 @@ typedef struct litryn_text_layout_frames
      * columns balance, is refused there (LITRYN_TEXT_LAYOUT_REFUSAL_ANCHOR_FLOW). NULL: none. */
     const unsigned char *anchors;
     size_t anchor_count;
-    /* Optional, one per input paragraph (litryn_paragraph_flow.first_floors; LANGUAGE "Frame
-     * alignment"): the height above its baseline a line at a column's top stands by at the least,
-     * the body text's leading above the baseline, where its frame's `first-baseline` is ascent;
-     * negative for one standing by its own height. NULL: every line by its own height. */
-    const litryn_layout_unit *first_floors;
     /* Optional, nudge_count the input paragraphs, two each: how far right and down its lines
      * stand from where the flow places them, which they do not change (a figure's caption moved
      * with its picture by the figure's `x` and `y`, litryn_glyph_geometry_request.nudges). NULL:

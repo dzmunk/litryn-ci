@@ -379,8 +379,7 @@ static bool hyphenation_editing(void)
 /* Keeps (LANGUAGE §6) written by Edit style: `keep-with-next` between two line counts and
  * `keep-together` on and off, each step moving the page exactly when its keep binds, and each
  * layout, with and without plan reuse and its verification, equal to composing the same bytes
- * cold. A page holds four lines: "First.", "Kept." and two of the four-line paragraph after; no
- * orphans or widows asked, which would move those two on. */
+ * cold. A page holds four lines: "First.", "Kept." and two of the four-line paragraph after. */
 static bool keeps_editing(void)
 {
     static const char source[] =
@@ -389,8 +388,7 @@ static bool keeps_editing(void)
         "\\style(t)\n"
         "\\document(style: basic)\n"
         "\\paginate(m,width:2in,height:1.75in,margin:0.5in){"
-        "\\block(composer:line,leading:12pt,font-size:10pt,orphans:0,widows:0){First.\n\n"
-        "\\block(k){Kept.}\n\n"
+        "\\block(composer:line,leading:12pt,font-size:10pt){First.\n\n\\block(k){Kept.}\n\n"
         "\\block(t){The next paragraph runs over several lines of this narrow frame. It goes "
         "on.}}}\n";
     const litryn_live_native_policy saved = session_native;

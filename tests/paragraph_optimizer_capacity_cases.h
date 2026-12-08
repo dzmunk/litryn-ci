@@ -19,8 +19,7 @@ static litryn_result capacity_certify(void *user,
         *out = (litryn_paragraph_vertical_certificate){0};
         return LITRYN_OK;
     }
-    *out = (litryn_paragraph_vertical_certificate){.certified = true,
-                                                   .vertical = {.above = 12 + v->lie, .below = 8}};
+    *out = (litryn_paragraph_vertical_certificate){.certified = true, .vertical = {12 + v->lie, 8}};
     return LITRYN_OK;
 }
 

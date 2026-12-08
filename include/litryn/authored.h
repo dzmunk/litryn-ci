@@ -126,13 +126,10 @@ typedef enum litryn_authored_core_form
     LITRYN_AUTHORED_CORE_ANCHORED,
     /* Displayed maths (LANGUAGE §3, §12): `\\equation(id, style){…}`, a block whose one
      * literal body is its notation, set centred with its number, if numbered, at the right. */
-    LITRYN_AUTHORED_CORE_EQUATION,
-    /* `\\break(kind)` (LANGUAGE "\\break"): bodiless, between paragraphs; the next paragraph of
-     * its text starts in the next column, frame, page, left or right page, whatever its style. */
-    LITRYN_AUTHORED_CORE_BREAK
+    LITRYN_AUTHORED_CORE_EQUATION
 } litryn_authored_core_form;
 
-#define LITRYN_AUTHORED_CORE_LAST LITRYN_AUTHORED_CORE_BREAK
+#define LITRYN_AUTHORED_CORE_LAST LITRYN_AUTHORED_CORE_EQUATION
 
 /* Native scopes whose single Content body holds directly authored text. */
 static inline bool litryn_authored_core_scope(litryn_authored_core_form core)

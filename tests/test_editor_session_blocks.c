@@ -536,59 +536,6 @@ static bool endnote_edge_editing(void)
     return true;
 }
 
-/* Backspace at the start of the paragraph after a \\break removes the break, as Word removes a
- * page break, and so does Delete at the end of the paragraph before it: one Undo step, for each
- * kind, written by name or alone; the two paragraphs stay apart. The publication equals cold. */
-static bool break_backspace(void)
-{
-    static const char *const breaks[] = {"\\break(page)", "\\break(column)", "\\break",
-                                         "\\break(kind: frame)"};
-    for (size_t k = 0; k < sizeof(breaks) / sizeof(*breaks); ++k)
-    {
-        char source[128];
-        snprintf(source, sizeof(source), "\\paginate(s){One.\n\n%s\n\nTwo.}\n", breaks[k]);
-        test_allocator_state memory = {0};
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        litryn_editor_session *session;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1948, &policy,
-                                                      source, strlen(source), NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        /* "One." 0 to 4, "Two." from 4: no logical character stands between paragraphs. */
-        size_t stop;
-        bool committed = false;
-        CHECK(note_stop(session, 4, 0, &stop));
-        CHECK(
-            note_edit(session, stop, stop, LITRYN_LIVE_EDIT_DELETE_BACKWARD, NULL, 1, &committed));
-        CHECK(committed);
-        CHECK(bytes_are(session, "\\paginate(s){One.\n\nTwo.}\n"));
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-        litryn_editor_command undo = {.sequence = 2,
-                                      .revision = litryn_editor_session_state(session).revision,
-                                      .kind = LITRYN_EDITOR_UNDO};
-        litryn_editor_receipt receipt;
-        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK);
-        CHECK(bytes_are(session, source));
-        /* Delete at the end of the paragraph before it removes it too. */
-        CHECK(note_stop_after(session, 4, &stop));
-        CHECK(note_edit(session, stop, stop, LITRYN_LIVE_EDIT_DELETE_FORWARD, NULL, 3, &committed));
-        CHECK(committed && bytes_are(session, "\\paginate(s){One.\n\nTwo.}\n"));
-        undo.sequence = 4;
-        undo.revision = litryn_editor_session_state(session).revision;
-        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK);
-        CHECK(bytes_are(session, source));
-        litryn_editor_session_destroy(session);
-        CHECK(!memory.live_count);
-    }
-    puts("PASS Backspace after a \\break, or Delete before it, removes it in one Undo step, the "
-         "paragraphs kept apart");
-    return true;
-}
-
 /* An endnote's mark is generated and read-only; its body, set where \\endnotes collects it, is
  * typed into and deleted in place, writing exactly the bytes inside the note. A selection with
  * ends in two notes, or in a note and the text, is refused and changes nothing. */
@@ -772,9 +719,9 @@ static bool empty_bodies_typing(void)
         {"\\style(for:\\footnote,font-size:8pt,leading:10pt)\n\\paginate(s){A\\footnote{} c.}\n",
          "\\style(for:\\footnote,font-size:8pt,leading:10pt)\n\\paginate(s){A\\footnote{X} c.}\n"},
         {"\\paginate(s){A\\footnote{} c.}\n", "\\paginate(s){A\\footnote{X} c.}\n"},
-        {"\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:56pt)}\n"
+        {"\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:54pt)}\n"
          "\\story(s,through:[a]){Lead.\n\n\\list{\\item{a}\n\\item{}}}\n",
-         "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:56pt)}\n"
+         "\\page(p,width:4in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:54pt)}\n"
          "\\story(s,through:[a]){Lead.\n\n\\list{\\item{a}\n\\item{X}}}\n"},
     };
 
@@ -1637,7 +1584,6 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(note_editing(false));
     SESSION_CASE(note_editing(true));
     SESSION_CASE(endnote_edge_editing());
-    SESSION_CASE(break_backspace());
     SESSION_CASE(empty_bodies_typing());
     return passed;
 }

@@ -5,7 +5,6 @@ import type { ChangeSpec } from '@codemirror/state';
 import { codeChanges } from '../edits/code_source';
 import { headingChanges } from '../edits/heading_source';
 import * as v from '../edits/vocabulary_source';
-import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
 import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
@@ -87,9 +86,6 @@ const STRUCTURES: Record<string, Maker> = {
         v.cellRotationChanges,
     ),
     'discretionary-hyphen': plain(v.discretionaryHyphenChanges),
-    'page-break': (source, from, to) => breakChanges(source, from, to, 'page'),
-    'column-break': (source, from, to) => breakChanges(source, from, to, 'column'),
-    'frame-break': (source, from, to) => breakChanges(source, from, to, 'frame'),
     'artwork-figure': artworkFigure,
     'inline-artwork': inlineArtwork,
     'inline-shape': plain(v.inlineShapeChanges),

@@ -100,7 +100,6 @@ try {
             ['report', 'examples/starters/report.litryn', [], 'Say what should happen next'],
             ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Add the one further'],
             ['editorial', 'examples/starters/editorial.litryn', [], 'Add sections with headings'],
-            ['book', 'examples/starters/book.litryn', [], 'Begin the first chapter'],
         ]) {
             const expected = await fs.readFile(file, 'utf8');
             await openStarter(id);
