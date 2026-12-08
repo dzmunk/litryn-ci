@@ -1,5 +1,5 @@
 {
-  "version": 172,
+  "version": 177,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -16,7 +16,8 @@
     "revision",
     "count",
     "source_format",
-    "typing"
+    "typing",
+    "viewport"
   ],
   "response": [
     "version",
@@ -348,6 +349,7 @@
     "story_settings": 94,
     "paragraph_fields": 95,
     "source_replacements": 100,
+    "complete": 101,
     "embedding_licensed": 108,
     "value_given": 112,
     "table_join": 113,
