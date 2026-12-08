@@ -1,7 +1,7 @@
 // The paragraph-local fast path (PUBLISHING "The paragraph-local edit"): typing one
-// character into a plain paragraph, or splitting or joining paragraphs, whose lines keep their
-// count and extents takes the edit as those paragraphs', its composition composing them alone, and
-// its render is the full build's. Under LITRYN_PUBLICATION_REUSE=verify
+// character into a plain paragraph whose lines keep their count and extents takes the edit as
+// that paragraph's, its composition composing that paragraph alone, and its render is the full
+// build's. Under LITRYN_PUBLICATION_REUSE=verify
 // every taken stage is checked against its full computation; LITRYN_PARAGRAPH_EDITS=full and the
 // cold route paint, inspect and snapshot the same bytes. An edit the proof cannot take names why.
 import assert from 'node:assert/strict';
@@ -27,10 +27,8 @@ const OUTCOMES = [
 ];
 // litryn_paragraph_splice, in order: how the story's composition took the edit, after them.
 const SPLICES = ['none', 'taken', 'store', 'flow', 'placement'];
-// litryn_paragraph_stage, in order: the stages that took the rest of the story, after them; then
-// the face selection taken, and the compile composing with the graph at the last counts alone
-// (no minimum graph built).
-const STAGES = ['targets', 'pages', 'display', 'realization', 'view', 'faces', 'graph'];
+// litryn_paragraph_stage, in order: the stages that took the rest of the story, after them.
+const STAGES = ['targets', 'pages', 'display', 'realization', 'view', 'faces'];
 
 function start(environment) {
     const saved = Object.keys(environment).map((name) => [name, process.env[name]]);
@@ -111,13 +109,12 @@ async function compare(label, source, edits, expected, composed, stages) {
         `${label}: which stages took the rest of the story`,
     );
     // A taken edit sends of the plain units only its page's section tag, if that changed, and the
-    // snapshot's frame around its units (before the edit targets, between them and the source
-    // chunks, between those and the stories' bindings): every other page's tag is the last one's.
+    // snapshot's frame around its chunks: every other page's tag is the last one's.
     for (const [k, r] of verify.entries())
         if (r.outcome === 'taken')
             assert(
                 r.plain.filter((t) => t.startsWith('</section>')).length <= 1 &&
-                    r.plain.length <= 4,
+                    r.plain.length <= 3,
                 `${label}: edit ${k} sends only its page's plain units: ${r.plain}`,
             );
     for (const r of full) assert.equal(r.outcome, 'none', `${label}: the control takes none`);
@@ -135,7 +132,7 @@ async function compare(label, source, edits, expected, composed, stages) {
 // Plain paragraphs on several pages, each its own length: a letter typed mid-paragraph, a space
 // (a word more), a second space beside it and that space deleted (the paragraph's bytes change and
 // its plan inputs and lines do not, so its page is taken whole), then the first space deleted;
-// then a paragraph break, which adds a space between paragraphs and so moves every later line,
+// then a paragraph break, which the full build takes,
 // verifying every editing answer the taken edits kept (the paragraph's Text under a new token).
 // The paragraph's nodes, made again in the shape they had, keep their handles, so every edit's
 // realization and evaluated view take the last ones but for that paragraph.
@@ -162,56 +159,18 @@ await compare(
         { from: middle + 1, to: middle + 2, text: '' },
         { from: early, to: early, text: '\n\n' },
     ],
-    ['taken', 'taken', 'taken', 'taken', 'taken', 'lines'],
-    ['taken', 'taken', 'taken', 'taken', 'taken', 'placement'],
+    ['taken', 'taken', 'taken', 'taken', 'taken', 'paragraphs'],
+    ['taken', 'taken', 'taken', 'taken', 'taken', 'none'],
     [
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'faces,graph',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view,faces',
+        'faces',
     ],
 );
-// With no space between paragraphs, a paragraph split where the two parts' lines are the one
-// paragraph's keeps every line where it stood: the split replaces one paragraph by two and the
-// join two by one, each taken as a range of paragraphs replaced, every later paragraph at its
-// index moved by one; a letter typed into the new paragraph is taken as its own. A split whose
-// first part ends a line early adds a line, and the full build takes it.
-const unspaced = Buffer.from(
-    prose
-        .toString()
-        .replace('font-size: 10pt)', 'font-size: 10pt, space-before: 0pt, space-after: 0pt)'),
-);
-const boundary = (k) => {
-    let at = unspaced.indexOf(paragraph(19));
-    for (let i = 0; i <= k; ++i) at = unspaced.indexOf(' ', at + 1);
-    return at;
-};
-const kept = boundary(5);
-const added = boundary(0);
-await compare(
-    'split and joined',
-    unspaced,
-    [
-        { from: kept, to: kept + 1, text: '\n\n' },
-        { from: kept + 2, to: kept + 2, text: 'x' },
-        { from: kept + 2, to: kept + 3, text: '' },
-        { from: kept, to: kept + 2, text: ' ' },
-        { from: added, to: added + 1, text: '\n\n' },
-    ],
-    ['taken', 'taken', 'taken', 'taken', 'lines'],
-    ['taken', 'taken', 'taken', 'taken', 'placement'],
-    [
-        'targets,pages,display,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,faces,graph',
-        'faces,graph',
-    ],
-);
-// A paragraph break moves the later lines by the space between paragraphs; a long insertion its
-// paragraph's lines, though
+// A paragraph break changes the story's paragraphs; a long insertion its paragraph's lines, though
 // its realization and evaluated view still take the last ones but for that paragraph. Each keeps
 // the face selection, as does an accented letter Tinos holds; a letter typed after it does not,
 // since a character across its edge could have changed (only an ASCII byte before an edit, and the
@@ -230,53 +189,14 @@ await compare(
         // Offsets count UTF-16 units: one past the accented letter.
         { from: middle + 1, to: middle + 1, text: 'x' },
     ],
-    ['lines', 'lines', 'taken', 'taken'],
-    ['placement', 'placement', 'taken', 'taken'],
+    ['paragraphs', 'lines', 'taken', 'taken'],
+    ['none', 'placement', 'taken', 'taken'],
     [
-        'faces,graph',
-        'realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,graph',
+        'faces',
+        'realization,view,faces',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view',
     ],
-);
-// The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
-// paste of large type that adds pages, which neither those counts nor the estimate from them (at
-// the rate of the pages before) place, sizes the flow on it; and a call in text reads document
-// semantics collected on it.
-const pasted = Array.from(
-    { length: 12 },
-    (_, n) => `\\format(font-size: 24pt){${paragraph(n)}}`,
-).join('\n\n');
-await compare(
-    'minimum graph',
-    prose,
-    [
-        { from: middle, to: middle, text: 'x' },
-        { from: early, to: early, text: `\n\n${pasted}\n\n` },
-    ],
-    ['taken', 'lines'],
-    ['taken', 'store'],
-    ['targets,pages,display,realization,view,faces,graph', 'faces'],
-);
-const called = Buffer.from(
-    prose
-        .toString()
-        .replace('\\document', '\\command(folio){ return doc.page_number() }\n\\document')
-        .replace(paragraph(30), `${paragraph(30)} Page \\folio.`),
-);
-await compare(
-    'a call in text',
-    called,
-    [
-        {
-            from: called.indexOf(paragraph(20)) + 30,
-            to: called.indexOf(paragraph(20)) + 30,
-            text: 'x',
-        },
-    ],
-    ['none'],
-    ['none'],
-    ['faces'],
 );
 // A letter replaced in each of many paragraphs in turn, under verify, which builds every taken
 // stage again in full and refuses a difference: each layout takes the lines before and after its
@@ -306,7 +226,7 @@ for (const [k, r] of replaced.entries()) {
     assert.deepEqual([r.outcome, r.composed], ['taken', 'taken'], `many paragraphs: edit ${k}`);
     // Each its paragraph's first: made again in its shape, it keeps its nodes' handles.
     assert(
-        r.stages.endsWith('realization,view,faces,graph'),
+        r.stages.endsWith('realization,view,faces'),
         `many paragraphs: edit ${k} takes the realization`,
     );
 }
@@ -330,8 +250,8 @@ await compare(
     ['taken', 'taken'],
     ['taken', 'taken'],
     [
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
+        'targets,pages,display,realization,view,faces',
+        'targets,pages,display,realization,view,faces',
     ],
 );
 console.log("PASS typing into a bundled example takes the edit as its paragraph's");

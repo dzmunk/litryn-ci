@@ -463,8 +463,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                           test_cell(again_edit.geometry, i).logical_after_word ==
                               test_cell(capture.geometry, i).logical_after_word);
                 }
-                CHECK(capture.stop_count == again_edit.stop_count &&
-                      litryn_native_edit_sources_equal(&capture, &again_edit, capture.stop_count));
+                CHECK(litryn_native_edit_sources_equal(&capture, &again_edit));
             }
             litryn_native_edit_capture_destroy(&again_edit);
             litryn_native_inspection_destroy(again);

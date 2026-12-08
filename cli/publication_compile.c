@@ -219,10 +219,6 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
         /* Sizing takes each story's kept paragraphs as its evaluation does. */
         .stories = q->stores.reuse ? q->stories : NULL,
         .pages = q->pages,
-        .exact_pages = q->exact_pages,
-        .exact_sources = q->exact_sources,
-        .exact_source_count = q->exact_source_count,
-        .painted_pages = q->painted_pages,
         .paragraph_edits_full = q->paragraph_edits_full,
         .authored_lineage = q->authored_lineage,
         .local = q->local,
@@ -358,18 +354,12 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .reuse_count = q->stores.reuse ? graph->story_count : 0,
         .stories = q->stores.reuse ? q->stories : NULL,
         .pages = q->pages,
-        .exact_pages = q->exact_pages,
-        .exact_sources = q->exact_sources,
-        .exact_source_count = q->exact_source_count,
-        .painted_pages = q->painted_pages,
-        .stop_passes = q->stop_passes,
         .paragraph_edits_full = q->paragraph_edits_full,
         .effects = {.cache = q->stores.reuse ? q->effects : NULL,
                     .verify = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY},
         .authored_lineage = q->authored_lineage,
         .local = q->local,
         .faces_kept = q->faces_kept,
-        .graph_counted = q->graph_counted,
         .semantics = semantics,
         .anchors = anchors,
         .anchor_count = anchor_count,
@@ -399,46 +389,33 @@ produce(litryn_allocator allocator, const litryn_publication_compile_request *q,
     return r;
 }
 
-void litryn_publication_compile_expected(const litryn_publication_compile_request *q,
-                                         litryn_publishing_occurrences *out)
-{
-    *out = (litryn_publishing_occurrences){.counts = q->expected_counts,
-                                           .count = q->expected_count,
-                                           .after = q->expected_after,
-                                           .after_count = q->expected_after_count,
-                                           .marks = q->expected_marks,
-                                           .mark_count = q->expected_mark_count,
-                                           .grown = q->expected_grown,
-                                           .grown_count = q->expected_grown_count,
-                                           .places = q->expected_placed ? q->expected_places : NULL,
-                                           .place_count =
-                                               q->expected_placed ? q->expected_place_count : 0};
-}
-
-/* One composition at the given counts, with `built` when it is the graph at them (borrowed: a
- * kept composition's *out holds it), else a graph built here. Exact: it is *out, its counts the
- * report's. Otherwise nothing of it survives, except an estimate of better counts when one is
- * asked for. */
-static litryn_result speculate_at(litryn_allocator allocator,
-                                  const litryn_publication_compile_request *q,
-                                  const litryn_document_request *minimum,
-                                  const litryn_publishing_view *settling,
-                                  litryn_document_semantics *semantics, const unsigned *at,
-                                  size_t count, litryn_publishing *built, unsigned *estimate,
-                                  bool *estimated, litryn_publication_compiled *out,
-                                  litryn_publication_compile_report *report, bool *exact)
+/* One composition at the given counts. Exact: it is *out, its counts the report's. Otherwise
+ * nothing of it survives, except an estimate of better counts when one is asked for. */
+static litryn_result
+speculate_at(litryn_allocator allocator, const litryn_publication_compile_request *q,
+             const litryn_document_request *minimum, const litryn_publishing_view *settling,
+             litryn_document_semantics *semantics, const unsigned *at, size_t count,
+             unsigned *estimate, bool *estimated, litryn_publication_compiled *out,
+             litryn_publication_compile_report *report, bool *exact)
 {
     *exact = false;
     *estimated = false;
     /* Where the last ready composition put the pages written in paginate text: this one must
      * put them there too. A copy is seeded for this composition to overwrite. */
     const size_t places = q->expected_after_count;
-    litryn_publishing_occurrences counts;
-    litryn_publication_compile_expected(q, &counts);
-    counts.counts = at;
-    counts.count = count;
-    counts.anchor_wraps = settling->anchor_wraps;
-    counts.anchor_wrap_count = settling->anchor_wrap_count;
+    const litryn_publishing_occurrences counts = {
+        .counts = at,
+        .count = count,
+        .after = q->expected_after,
+        .after_count = places,
+        .marks = q->expected_marks,
+        .mark_count = q->expected_mark_count,
+        .grown = q->expected_grown,
+        .grown_count = q->expected_grown_count,
+        .places = q->expected_placed ? q->expected_places : NULL,
+        .place_count = q->expected_placed ? q->expected_place_count : 0,
+        .anchor_wraps = settling->anchor_wraps,
+        .anchor_wrap_count = settling->anchor_wrap_count};
     unsigned *anchors = NULL;
     if (places && litryn_allocate(allocator, places * sizeof(unsigned), _Alignof(unsigned),
                                   (void **)&anchors) != LITRYN_OK)
@@ -449,12 +426,11 @@ static litryn_result speculate_at(litryn_allocator allocator,
     {
         memcpy(anchors, q->expected_after, places * sizeof(unsigned));
     }
-    litryn_publishing_report resolved = {.outcome = LITRYN_PUBLISHING_READY, .result = built};
-    litryn_result r = built ? LITRYN_OK
-                            : litryn_preview_graph_composing(
-                                  allocator, minimum->document.source, minimum->document.source_id,
-                                  minimum->document.authored, &counts, q->libraries,
-                                  !minimum->untrusted, minimum->document.pictures, &resolved);
+    litryn_publishing_report resolved = {0};
+    litryn_result r = litryn_preview_graph_composing(
+        allocator, minimum->document.source, minimum->document.source_id,
+        minimum->document.authored, &counts, q->libraries, !minimum->untrusted,
+        minimum->document.pictures, &resolved);
     litryn_native_publication *publication = NULL;
     litryn_native_flow_report flow = {.failed = SIZE_MAX};
     if (r == LITRYN_OK)
@@ -508,10 +484,7 @@ static litryn_result speculate_at(litryn_allocator allocator,
     {
         litryn_native_flow_report_release(&flow);
         litryn_native_publication_destroy(publication);
-        if (!built)
-        {
-            litryn_publishing_report_destroy(&resolved);
-        }
+        litryn_publishing_report_destroy(&resolved);
         litryn_native_publication_report_release(&report->produced);
         report->produced = (litryn_native_publication_report){0};
         return r;
@@ -522,34 +495,17 @@ static litryn_result speculate_at(litryn_allocator allocator,
     return LITRYN_OK;
 }
 
-/* The pages written in paginate text that the minimum graph holds: each flow it lays out (one
- * with no explicit frame) places all of its own once; at any counts as at the minimum ones. */
-static size_t written_pages(const litryn_publishing_view *graph)
-{
-    size_t written = 0;
-    for (size_t at = 0; at < graph->page_count; ++at)
-    {
-        const size_t flow = graph->pages[at].inserted;
-        written += flow && flow <= graph->sequence_count && graph->sequences[flow - 1].minimum;
-    }
-    return written;
-}
-
 /* An edit rarely changes a flow's page count, so compose once at the last ready counts.
  * The same composition is what the ordinary route would produce after sizing whenever
  * those counts are exact, so success saves the whole sizing reflow. When they are not, the
  * composition says what they would rather be (a story overset by a line, or one page short of
  * its last): composed once more at those, it is accepted by the same check. Any other result is
  * discarded and the ordinary route runs, with nothing from these attempts surviving; except
- * that under verify a failure is the oracle's refusal and is returned in *failed. `graph` is the
- * minimum graph's view, or the view of `built`, the graph at the last ready counts
- * (litryn_publication_compile_expected), which the first attempt then composes with (borrowed: a
- * kept composition's *out holds it). */
+ * that under verify a failure is the oracle's refusal and is returned in *failed. */
 static bool speculate(litryn_allocator allocator, const litryn_publication_compile_request *q,
                       const litryn_document_request *minimum, const litryn_publishing_view *graph,
-                      litryn_document_semantics *semantics, litryn_publishing *built,
-                      litryn_publication_compiled *out, litryn_publication_compile_report *report,
-                      litryn_result *failed)
+                      litryn_document_semantics *semantics, litryn_publication_compiled *out,
+                      litryn_publication_compile_report *report, litryn_result *failed)
 {
     const size_t count = graph->sequence_count;
     if (q->expected_count != count || (count && !q->expected_counts) ||
@@ -561,8 +517,12 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     }
     /* The last places of pages written in paginate text are tried with the counts; a different
      * number of such pages has no last places to try. */
-    if (written_pages(graph) != q->expected_after_count ||
-        (q->expected_after_count && !q->expected_after))
+    size_t written = 0;
+    for (size_t at = 0; at < graph->page_count; ++at)
+    {
+        written += graph->pages[at].inserted != 0;
+    }
+    if (written != q->expected_after_count || (written && !q->expected_after))
     {
         return false;
     }
@@ -583,7 +543,7 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     }
     bool exact = false, estimated = false, again = false;
     litryn_result r = speculate_at(allocator, q, minimum, graph, semantics, q->expected_counts,
-                                   count, built, estimate, &estimated, out, report, &exact);
+                                   count, estimate, &estimated, out, report, &exact);
     if (!exact && mark && litryn_story_store_restore(store, mark) != LITRYN_OK && r == LITRYN_OK)
     {
         r = LITRYN_ERROR_OUT_OF_MEMORY;
@@ -592,8 +552,8 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
         memcmp(estimate, q->expected_counts, count * sizeof(unsigned)))
     {
         again = true;
-        r = speculate_at(allocator, q, minimum, graph, semantics, estimate, count, NULL, NULL,
-                         &estimated, out, report, &exact);
+        r = speculate_at(allocator, q, minimum, graph, semantics, estimate, count, NULL, &estimated,
+                         out, report, &exact);
         if (!exact && mark && litryn_story_store_restore(store, mark) != LITRYN_OK &&
             r == LITRYN_OK)
         {
@@ -727,73 +687,6 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
     return LITRYN_OK;
 }
 
-/* What the route reads of the minimum graph before it composes, which the graph at any counts
- * gives as well (litryn_publication_compile_request.counted): whether a story with calls needs
- * document semantics, whether a flow continues, the uses of artworks holding text, and the pages
- * written in paginate text. Each is a source's: semantics read the source stories, the counts
- * add pages and their frames, and written_pages counts what the minimum graph places. */
-static bool counted_reads_equal(const litryn_publishing *a, const litryn_publishing *b)
-{
-    litryn_publishing_view x, y;
-    return litryn_publishing_get(a, &x) == LITRYN_OK && litryn_publishing_get(b, &y) == LITRYN_OK &&
-           !litryn_publishing_semantics(a)->calls == !litryn_publishing_semantics(b)->calls &&
-           x.sequence_count == y.sequence_count && x.grown_count == y.grown_count &&
-           x.text_uses == y.text_uses && x.anchor_wrap_count == y.anchor_wrap_count &&
-           written_pages(&x) == written_pages(&y);
-}
-
-/* The speculation with the caller's graph at the last ready counts (`built`, owned), standing for
- * the minimum graph: true when its composition is kept, as *out. A story with calls reads
- * document semantics collected on the minimum graph, so only a source with none takes it. The
- * graph is destroyed unless kept. Under verify the minimum graph is built as well, and a
- * difference in what the route reads of it is the oracle's refusal in *failed. */
-static bool speculate_counted(litryn_allocator allocator,
-                              const litryn_publication_compile_request *q,
-                              const litryn_document_request *document, litryn_publishing *built,
-                              litryn_publication_compiled *out,
-                              litryn_publication_compile_report *report, litryn_result *failed)
-{
-    litryn_publishing_view graph;
-    bool kept = litryn_publishing_get(built, &graph) == LITRYN_OK &&
-                !litryn_publishing_semantics(built)->calls;
-    if (kept && q->pages == LITRYN_PUBLICATION_REUSE_VERIFY)
-    {
-        litryn_publishing_report minimum = {0};
-        const litryn_result r = litryn_preview_graph_composing(
-            allocator, document->document.source, document->document.source_id,
-            document->document.authored, NULL, q->libraries, !document->untrusted, NULL, &minimum);
-        if (r != LITRYN_OK || minimum.outcome != LITRYN_PUBLISHING_READY ||
-            !counted_reads_equal(minimum.result, built))
-        {
-            *failed = r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-            kept = false;
-        }
-        litryn_publishing_destroy(minimum.result);
-    }
-    if (kept)
-    {
-        report->graph = LITRYN_PUBLISHING_READY;
-        report->stage = LITRYN_PUBLICATION_COMPILE_SIZING;
-        report->continuing = graph.sequence_count != 0 || graph.grown_count != 0;
-        litryn_document_request with = *document;
-        with.document.publishing = built;
-        litryn_publication_compile_request taking = *q;
-        taking.graph_counted = true;
-        kept = (report->continuing || graph.text_uses) &&
-               speculate(allocator, &taking, &with, &graph, NULL, built, out, report, failed);
-    }
-    if (!kept || out->graph != built)
-    {
-        litryn_publishing_destroy(built);
-    }
-    if (!kept)
-    {
-        *report = (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX},
-                                                      .speculation = report->speculation};
-    }
-    return kept;
-}
-
 /* One composition of the whole publication with a page table, its text going around the objects
  * in text with a wrap where `wraps` stand them (none on the first): sizing and production read the
  * same values, so a paginate's page count follows the text those values make. */
@@ -806,17 +699,6 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     litryn_document_request document = q->document;
     document.document.story = 0;
     document.document.pages = pages;
-    litryn_result failed = LITRYN_OK;
-    const bool counted = q->counted && q->counted->result && !wraps;
-    if (counted)
-    {
-        litryn_publishing *built = q->counted->result;
-        *q->counted = (litryn_publishing_report){0};
-        if (speculate_counted(allocator, q, &document, built, out, report, &failed))
-        {
-            return LITRYN_OK;
-        }
-    }
     litryn_publishing_report minimum = {0};
     litryn_result r = LITRYN_OK;
     if (q->minimum && q->minimum->result && !wraps)
@@ -892,9 +774,9 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
                                                               &report->pictures)
                            : r;
     }
-    /* With the caller's counted graph the speculation has run. */
-    if (r == LITRYN_OK && !counted && (report->continuing || graph.text_uses) &&
-        speculate(allocator, q, &document, &graph, semantics, NULL, out, report, &failed))
+    litryn_result failed = LITRYN_OK;
+    if (r == LITRYN_OK && (report->continuing || graph.text_uses) &&
+        speculate(allocator, q, &document, &graph, semantics, out, report, &failed))
     {
         litryn_document_semantics_release(semantics);
         litryn_publishing_destroy(graph_owner);
@@ -1133,24 +1015,9 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         return r;
     }
     litryn_semantic_pages pages = {0};
-    litryn_publication_compile_request stopped = *q;
     for (unsigned pass = 1;; ++pass)
     {
-        r = compile_once(allocator, &stopped, &pages, out, report);
-        /* A story stopped at fewer pages than another's sources asked for (PUBLISHING "Pending
-         * pages") composes again with that stop, the stories that hold it kept; past a few such
-         * passes every page is exact. */
-        size_t lowest = SIZE_MAX;
-        size_t highest = 0;
-        while (r == LITRYN_OK && stopped.exact_pages &&
-               (litryn_native_publication_stops(out->publication, &lowest, &highest),
-                lowest < highest))
-        {
-            litryn_publication_compiled_destroy(out);
-            litryn_publication_compile_report_release(report);
-            stopped.exact_pages = ++stopped.stop_passes < 3 ? highest : 0;
-            r = compile_once(allocator, &stopped, &pages, out, report);
-        }
+        r = compile_once(allocator, q, &pages, out, report);
         report->page_passes = pass;
         if (r != LITRYN_OK)
         {

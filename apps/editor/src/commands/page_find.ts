@@ -144,7 +144,7 @@ async function pageFind(context: CommandContext, arg: unknown): Promise<Outcome>
     const { services } = context;
     const ticket = (latest.get(services) ?? 0) + 1;
     latest.set(services, ticket);
-    const blocked = await settle(services, 'whole');
+    const blocked = await settle(services, 'page');
     if (blocked) return refused(blocked);
     let f = await matchesShown(context, request.query, ticket);
     if (!f) return { kind: 'ok' };
@@ -153,7 +153,7 @@ async function pageFind(context: CommandContext, arg: unknown): Promise<Outcome>
         const after = await replaceShown(context, f, request.query, all);
         if (after === null) return refused(say('find.changed'));
         if (!all) selectAfter.set(services, after);
-        const landed = await settle(services, 'whole');
+        const landed = await settle(services, 'page');
         if (landed) return refused(landed);
         f = await matchesShown(context, request.query, ticket);
         if (!f) return { kind: 'ok' };

@@ -153,11 +153,9 @@ struct litryn_live_session
     litryn_u64 book_revision, book_generation;
     bool book_valid;
     snapshot good, candidate;
-    /* The graph font selection built for this preparation, handed to the compile rather than
-     * built again: at the occurrences its speculation tries first when font_counted (its
-     * request's `counted`), else with no occurrence counts (its `minimum`). */
+    /* The graph font selection built for this preparation, with no occurrence counts: the
+     * compile's own minimum graph, handed to it rather than built again. */
     litryn_publishing_report font_graph;
-    bool font_counted;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
      * revision it was composed from; 0 when not recorded. */
@@ -231,7 +229,6 @@ struct litryn_live_session
     litryn_u64 flow_revision;
     bool flow_valid;
     bool flow_ready; /* flow_counts came from a ready composition, whatever its revision. */
-    bool flow_calls; /* That composition evaluated calls for document semantics. */
     /* flow_count of them, then flow_after_count places of pages written inside paginate text, in
      * flow_capacity (DEVELOPMENT "No artificial limits": no table). */
     unsigned *flow_counts;
@@ -3160,107 +3157,26 @@ static void face_key(const litryn_publishing_font *f, unsigned char key[FACE_KEY
     }
 }
 
-/* The last ready composition's occurrences, which the compile's speculation tries first. Cache-off
- * stays the independent cold route. */
-static void expected_fields(const litryn_live_session *s, litryn_publication_compile_request *q)
-{
-    const bool ready = s->flow_ready && s->policy.native->reuse_plans;
-    q->expected_counts = ready ? s->flow_counts : NULL;
-    q->expected_count = ready ? s->flow_count : 0;
-    q->expected_after = ready ? s->flow_counts + s->flow_count : NULL;
-    q->expected_after_count = ready ? s->flow_after_count : 0;
-    q->expected_marks = ready ? s->flow_marks.marks : NULL;
-    q->expected_mark_count = ready ? s->flow_marks.count : 0;
-    q->expected_grown = ready ? s->flow_grown : NULL;
-    q->expected_grown_count = ready ? s->flow_grown_count : 0;
-    q->expected_places = s->flow_places;
-    q->expected_place_count = s->flow_place_count;
-    q->expected_placed = ready;
-    q->expected_wraps = s->flow_valid && s->flow_wrap_count && s->policy.native->reuse_plans;
-}
-
-/* The graph at the occurrences the compile's speculation tries first, for a complete
- * publication whose last ready composition continued a flow, grew a frame or placed text, stood
- * no object with a wrap and evaluated no calls: its composition then reads no other graph
- * (litryn_publication_compile_request.counted). The control takes the minimum graph. */
-static litryn_result fonts_graph(litryn_live_session *s, bool complete, bool trusted,
-                                 litryn_publishing_report *out)
-{
-    litryn_publication_compile_request q = {0};
-    expected_fields(s, &q);
-    litryn_publishing_occurrences at;
-    litryn_publication_compile_expected(&q, &at);
-    s->font_counted = complete && q.expected_placed && !q.expected_wraps && !s->flow_calls &&
-                      (q.expected_count || q.expected_grown_count || q.expected_place_count) &&
-                      !s->policy.native->paragraph_edits_full;
-    if (s->font_counted)
-    {
-        const litryn_result r = litryn_preview_graph_composing(
-            s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), &at,
-            s->libraries, trusted, NULL, out);
-        /* Counts that no longer fit the source refuse as invalid (a flow added or taken away):
-         * the minimum graph then stands, and says what refuses. */
-        if ((r != LITRYN_OK && r != LITRYN_ERROR_INVALID_ARGUMENT) ||
-            (r == LITRYN_OK && out->outcome == LITRYN_PUBLISHING_READY))
-        {
-            return r;
-        }
-        litryn_publishing_destroy(out->result);
-        *out = (litryn_publishing_report){0};
-        s->font_counted = false;
-    }
-    return litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
-                                          document_authored(s), NULL, s->libraries, trusted, NULL,
-                                          out);
-}
-
-/* Under verify, the faces the minimum graph declares must be those the counted graph read. */
-static litryn_result fonts_counted_verify(litryn_live_session *s, bool trusted,
-                                          const litryn_publishing_view *counted)
-{
-    litryn_publishing_report minimum = {0};
-    litryn_result r = litryn_preview_graph_composing(
-        s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), NULL,
-        s->libraries, trusted, NULL, &minimum);
-    litryn_publishing_view view = {0};
-    r = r == LITRYN_OK && minimum.outcome == LITRYN_PUBLISHING_READY
-            ? litryn_publishing_get(minimum.result, &view)
-            : (r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r);
-    r = r == LITRYN_OK && view.font_count != counted->font_count ? LITRYN_ERROR_INVALID_ARGUMENT
-                                                                 : r;
-    for (size_t k = 0; r == LITRYN_OK && k < counted->font_count; ++k)
-    {
-        unsigned char a[FACE_KEY], b[FACE_KEY];
-        face_key(&counted->fonts[k], a);
-        face_key(&view.fonts[k], b);
-        r = memcmp(a, b, FACE_KEY) ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
-    }
-    litryn_publishing_destroy(minimum.result);
-    return r;
-}
-
 /* Which faces this source composes with: what it declares, else the host's. Bytes are found by
- * digest, so two families of one file and a restored Undo reuse one provider. Declared faces do
- * not depend on occurrence counts, so the graph a complete publication composes with serves
- * (fonts_graph). */
-static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_live_report *report)
+ * digest, so two families of one file and a restored Undo reuse one provider. */
+static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *report)
 {
+    /* Declared faces do not depend on occurrence counts, so the minimum graph serves. */
     s->faces_kept = false;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     litryn_publishing_report graph = {0};
     bool trusted = false;
     litryn_result r = lua_reached_trusted(s, &trusted);
-    r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &graph) : r;
+    r = r == LITRYN_OK
+            ? litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
+                                             document_authored(s), NULL, s->libraries, trusted,
+                                             NULL, &graph)
+            : r;
     litryn_publishing_view view = {0};
     if (r == LITRYN_OK && graph.result)
     {
         r = litryn_publishing_get(graph.result, &view);
-    }
-    if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY && s->font_counted &&
-        s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
-    {
-        r = fonts_counted_verify(s, trusted, &view);
     }
     if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY)
     {
@@ -3584,21 +3500,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             return created;
         }
     }
-    /* The edit's end and the caret's ends, whose pages are exact as the viewport's are
-     * (PUBLISHING "Pending pages"). */
-    size_t sources[3];
-    size_t source_count = 0;
-    if (s->local.stated && s->local.edited && s->local.revision == request.revision)
-    {
-        sources[source_count++] = s->local.end;
-    }
-    if (s->post.revision == request.revision &&
-        s->post.source_id.value == request.document.source_id.value)
-    {
-        sources[source_count++] = s->post.start;
-        sources[source_count++] = s->post.start + s->post.length;
-    }
-    litryn_publication_compile_request q = {
+    const litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
         .publication = report->publication,
@@ -3615,12 +3517,6 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .stories = s->stories,
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
-        .exact_pages = s->policy.native->exact_pages,
-        .exact_sources = source_count ? sources : NULL,
-        .exact_source_count = source_count,
-        .painted_pages = litryn_publication_retention_painted(
-            s->retention,
-            litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts))),
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
         .local = s->local.stated && s->local.revision == request.revision
@@ -3632,11 +3528,25 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                                        ? s->policy.native->capture_limits->inspection.part_regions
                                        : 0,
         .libraries = s->libraries,
-        .minimum = s->font_graph.result && s->policy.native->reuse_plans && !s->font_counted
-                       ? &s->font_graph
-                       : NULL,
-        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
-    expected_fields(s, &q);
+        /* Cache-off stays the independent cold route. */
+        .expected_counts = s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts : NULL,
+        .expected_count = s->flow_ready && s->policy.native->reuse_plans ? s->flow_count : 0,
+        .expected_after =
+            s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts + s->flow_count : NULL,
+        .expected_after_count =
+            s->flow_ready && s->policy.native->reuse_plans ? s->flow_after_count : 0,
+        .expected_marks =
+            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.marks : NULL,
+        .expected_mark_count =
+            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.count : 0,
+        .expected_grown = s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown : NULL,
+        .expected_grown_count =
+            s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown_count : 0,
+        .expected_places = s->flow_places,
+        .expected_place_count = s->flow_place_count,
+        .expected_placed = s->flow_ready && s->policy.native->reuse_plans,
+        .expected_wraps = s->flow_valid && s->flow_wrap_count && s->policy.native->reuse_plans,
+        .minimum = s->font_graph.result && s->policy.native->reuse_plans ? &s->font_graph : NULL};
     litryn_publication_compiled compiled = {0};
     litryn_publication_compile_report c = {0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &c);
@@ -3969,7 +3879,6 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             s->flow_revision = s->state.revision;
             s->flow_valid = true;
             s->flow_ready = flow->outcome == LITRYN_NATIVE_FLOW_READY;
-            s->flow_calls = c.semantic_calls != 0;
         }
         else if (c.sized)
         {
@@ -4308,7 +4217,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     }
     if (r == LITRYN_OK)
     {
-        r = fonts_select(s, !story_id, &report);
+        r = fonts_select(s, &report);
     }
     litryn_publishing_report graph = {0};
     size_t story = SIZE_MAX;

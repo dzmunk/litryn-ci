@@ -1114,15 +1114,6 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
-    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
-    // plus one, carried to every worker request after it; 0 when not stated.
-    function viewportOf(body) {
-        if (body.viewport === undefined) return;
-        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
-            throw Error('Invalid viewport');
-        worker.viewport = body.viewport;
-    }
-
     async function post(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
@@ -1137,8 +1128,6 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
-            worker.viewport = 0;
-            viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
             // untrusted document composes too, each Lua call a needs-trust stand-in.
@@ -1164,7 +1153,6 @@ export async function createEditorHost({
         }
         if (body.writer !== writer || body.page !== writerPage || !writer)
             return refuse(403, 'Writer lease revoked or required');
-        viewportOf(body);
         if (route === 'release') {
             writer = null;
             writerPage = null;
@@ -2516,17 +2504,6 @@ export async function createEditorHost({
             } else if (route === 'render') {
                 if (body.sections !== undefined && typeof body.sections !== 'boolean')
                     throw Error('Invalid native update request');
-                // Completing the shown publication (PUBLISHING "Pending pages"): exact through
-                // `complete` pages, 0 every page; only a whole publication's sections have any.
-                if (
-                    body.complete !== undefined &&
-                    (!Number.isSafeInteger(body.complete) ||
-                        body.complete < 0 ||
-                        body.sections !== true ||
-                        updateMode !== 'sections' ||
-                        (body.story !== undefined ? body.story : selectedStory))
-                )
-                    throw Error('Invalid completion request');
                 if (id(body.revision) !== BigInt(current.revision))
                     throw Error('Stale render request');
                 if (body.context !== undefined || body.region !== undefined)
@@ -2546,25 +2523,13 @@ export async function createEditorHost({
                 if (body.story !== undefined) selectedStory = body.story;
                 const sections = body.sections === true && updateMode === 'sections';
                 previewCurrent = false;
-                const stop = Buffer.alloc(8);
-                if (body.complete !== undefined) stop.writeBigUInt64BE(BigInt(body.complete));
                 adopt(
                     await worker.request(
-                        selectedStory
-                            ? OP.prepare_story
-                            : body.complete !== undefined
-                              ? OP.complete
-                              : sections
-                                ? OP.prepare_sections
-                                : OP.prepare,
+                        selectedStory ? OP.prepare_story : sections ? 19 : 6,
                         document,
                         0,
                         current.revision,
-                        selectedStory
-                            ? storyPayload(selectedStory, sections)
-                            : body.complete !== undefined
-                              ? stop
-                              : Buffer.alloc(0),
+                        selectedStory ? storyPayload(selectedStory, sections) : Buffer.alloc(0),
                     ),
                     true,
                 );
