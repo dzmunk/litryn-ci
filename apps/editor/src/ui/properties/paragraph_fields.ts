@@ -6,15 +6,7 @@ import { type KitField, type KitTextField } from '../kit/field';
 import { numberField } from '../kit/number_field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { selectField } from '../kit/select_field';
-import { sliderNumber } from '../kit/slider_number';
-import {
-    ALIGNMENTS,
-    HYPHEN_PENALTY_ENDS,
-    OFF_ON,
-    PARTS,
-    part,
-    rangeRow,
-} from './composition_properties';
+import { ALIGNMENTS, OFF_ON, PARTS, part, rangeRow } from './composition_properties';
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
 
@@ -124,17 +116,9 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
         }),
     );
     protrusion.element.dataset.testKey = 'protrusion';
-    const penalty = (name: ParagraphField, label: string, slider = false) => {
+    const penalty = (name: ParagraphField, label: string) => {
         const field = add(name, label, (onCommit) =>
-            slider
-                ? sliderNumber({
-                      label,
-                      step: 10,
-                      test: 'paragraph.value',
-                      ...HYPHEN_PENALTY_ENDS,
-                      onCommit,
-                  })
-                : numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
+            numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
         );
         field.element.dataset.testKey = name;
         return field.element;
@@ -144,7 +128,7 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
         ...rows,
         protrusion.element,
         penalty('scoring.line-penalty', 'Line penalty'),
-        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty', true),
+        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty'),
     ];
 }
 

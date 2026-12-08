@@ -122,10 +122,6 @@ typedef struct composition_context
      * NULL without them: an indented first line's opening cluster hangs nowhere. */
     const litryn_layout_unit *line_indents;
     size_t indent_count;
-    /* Each paragraph's drop cap's lines (litryn_paragraph_flow.cap_lines), NULL without caps: the
-     * lines after its first stand beside it and hang nothing at its side. */
-    const unsigned char *cap_lines;
-    size_t cap_count;
 } composition_context;
 
 /* Whether the cluster at `byte` opens paragraph pi on a first line its first-line indent moves,
@@ -135,20 +131,6 @@ static bool indented_opening(const composition_context *c, size_t pi, size_t byt
 {
     return c->line_indents && pi < c->indent_count && pi < c->shaped.paragraph_count &&
            c->line_indents[2 * pi] && byte == c->shaped.paragraphs[pi].logical_start;
-}
-
-/* Whether line `line` of paragraph pi stands beside its drop cap, whose side (its paragraph's
- * start: the right in right-to-left text) then hangs nothing (TEXT_COMPOSITION "Optical margin
- * alignment"). */
-static bool beside_cap(const composition_context *c, size_t pi, size_t line)
-{
-    return line && c->cap_lines && pi < c->cap_count && line < c->cap_lines[pi];
-}
-
-/* Whether paragraph pi is right to left: its drop cap stands at its right. */
-static bool right_to_left(const composition_context *c, size_t pi)
-{
-    return pi < c->shaped.paragraph_count && (c->shaped.paragraphs[pi].base_level & 1u);
 }
 
 /* A paragraph's drop cap: its runs, [*first, *end), empty without one. */
@@ -320,15 +302,17 @@ static litryn_result hyphenate_zone(const composition_context *c, size_t pi,
 
 /* A paragraph's scoring (TEXT_COMPOSITION "Scoring"): its line and hyphen penalties, a `\\-` break
  * costing what an automatic one does, as in TeX; a line ending in a hyphen after another four times
- * a hyphen's cost and the second-last line ending in one twice it; and no fitness demerits. */
+ * a hyphen's cost and the second-last line ending in one twice it; no fitness demerits; and, where
+ * justified, a first pass without automatic hyphens. */
 static litryn_paragraph_scoring paragraph_scoring(const litryn_composition_spec *p)
 {
-    const litryn_u64 hyphen = p->scoring[1];
+    const litryn_u64 hyphen = litryn_composition_hyphen_penalty(p);
     return (litryn_paragraph_scoring){.line_penalty = p->scoring[0],
                                       .authored_discretionary_penalty = (litryn_u32)hyphen,
                                       .automatic_hyphenation_penalty = (litryn_u32)hyphen,
                                       .double_discretionary_demerits = 4 * hyphen * hyphen,
-                                      .final_discretionary_demerits = 2 * hyphen * hyphen};
+                                      .final_discretionary_demerits = 2 * hyphen * hyphen,
+                                      .unhyphenated_first = p->justify};
 }
 
 static size_t paragraph_at(const composition_context *c, size_t byte)
@@ -385,10 +369,6 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
     litryn_result s = litryn_prose_fitting((void *)p, q, out);
     const litryn_line_compose_view *v = q->composition;
     const litryn_line_compose_line *line = &v->lines[q->line];
-    if (beside_cap(user, line->paragraph, q->line_in_paragraph))
-    {
-        *(right_to_left(user, line->paragraph) ? &out->right : &out->left) = 0;
-    }
     for (size_t i = 0; s == LITRYN_OK && i < line->visual_cluster_count; ++i)
     {
         /* A drop cap at its line's start hangs nowhere (as litryn_prose_fitting finds edges). */
@@ -487,9 +467,7 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
     if (!p->protrusion ||
         (q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT &&
          in_cap(user, q->paragraph, q->geometry.logical_start)) ||
-        indented_opening(user, q->paragraph, q->geometry.logical_start) ||
-        (beside_cap(user, q->paragraph, q->line_in_paragraph) &&
-         (q->geometry.side == LITRYN_MARGIN_PROTRUSION_RIGHT) == right_to_left(user, q->paragraph)))
+        indented_opening(user, q->paragraph, q->geometry.logical_start))
     {
         *out = (litryn_margin_protrusion_limit){0};
         return LITRYN_OK;
@@ -581,15 +559,6 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
         in_cap(user, q->paragraph, q->right.logical_start))
     {
         out->allowance.right = 0; /* Nor at a right-to-left one's, its right end. */
-    }
-    /* A line beside a drop cap hangs nothing at the cap's side, which the edges alone do not
-     * tell: such an allowance is left to the line's own fitting. */
-    const composition_context *c = user;
-    if (s == LITRYN_OK && c->cap_lines && q->paragraph < c->cap_count &&
-        c->cap_lines[q->paragraph] > 1 &&
-        (right_to_left(c, q->paragraph) ? out->allowance.right : out->allowance.left))
-    {
-        *out = (litryn_fitting_intrinsic_certificate){0};
     }
     return s;
 }
@@ -4950,8 +4919,6 @@ shaping:
         litryn_hyphenation_destroy(was_hyphens);
         was_hyphens = NULL;
         phase(q, &r, LITRYN_TEXT_LAYOUT_COMPOSE);
-        context.cap_lines = q->frames ? frames.flow.cap_lines : NULL;
-        context.cap_count = q->frames ? frames.flow.cap_count : 0;
         /* Value identity of the immutable product environment. Shape/run keys,
          * candidates and paragraph inputs are compared independently by the store. */
         litryn_paragraph_optimizer_request oq = {
@@ -5095,8 +5062,6 @@ shaping:
             faces = NULL;
             face_count = face_capacity = 0;
             context.caps = false;
-            context.cap_lines = NULL;
-            context.cap_count = 0;
             context.faces = NULL;
             context.face_count = 0;
             goto shaping;

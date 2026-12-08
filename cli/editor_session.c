@@ -3294,7 +3294,7 @@ static size_t composition_changed(const litryn_composition_resolution *inherited
     {
         /* What the target has for this field with the set's others written: a value one field
          * resolves by another (the hyphen penalty a style leaves unset follows its alignment,
-         * litryn_composition_settle) is read as the target would then resolve it. */
+         * litryn_composition_hyphen_penalty) is read as the target would then resolve it. */
         litryn_composition_spec target = inherited->spec;
         for (size_t j = 0; j < count; ++j)
         {
@@ -5713,8 +5713,10 @@ static litryn_result composition_record(litryn_editor_session *s, const litryn_e
     bool same = old.present == desired.present;
     if (given)
     {
-        /* Each spec's hyphen penalty is settled, by alignment where it is not written. */
-        same = !memcmp(old.scoring, desired.scoring, sizeof(old.scoring)) &&
+        /* The hyphen penalty as each resolves it, by alignment where it is not written. */
+        same = old.scoring[0] == desired.scoring[0] &&
+               litryn_composition_hyphen_penalty(&old) ==
+                   litryn_composition_hyphen_penalty(&desired) &&
                old.justify == desired.justify && old.placement == desired.placement &&
                old.hyphenation == desired.hyphenation && old.protrusion == desired.protrusion &&
                old.direction == desired.direction && old.composer == desired.composer &&
