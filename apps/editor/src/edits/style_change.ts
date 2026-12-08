@@ -100,7 +100,7 @@ function paragraphValue(change: ParagraphChange, field: StyleField, text: string
         const span = text === 'all' ? 0 : count(text, 2, MOST_COLUMNS);
         if (span === null) return say('edits.span');
         change.count = span;
-    } else if (field.kind === 'choice' || field.kind === 'check') {
+    } else if (field.kind === 'choice') {
         if (!BOOLEAN.includes(text)) return say('edits.listed-value');
         change.count = text === 'true' ? 1 : 0;
     } else {

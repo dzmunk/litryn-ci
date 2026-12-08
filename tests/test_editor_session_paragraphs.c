@@ -1382,11 +1382,10 @@ static bool list_options_editing(const litryn_live_policy *policy, test_allocato
         CHECK(stop_target(session, item, false, &a));
         litryn_vector json;
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
-        static const char read[] =
-            "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":null,\"style\":\"\","
-            "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
-            "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
-            "\"counted\":null}";
+        static const char read[] = "{\"scopes\":[{\"own\":true,\"cell\":false,\"style\":\"\","
+                                   "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
+                                   "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
+                                   "\"counted\":null}";
         if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
@@ -1459,7 +1458,7 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
         static const char read[] =
             "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
-            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null}}";
+            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]]}}";
         const size_t tail = sizeof(read) - 1;
         if (json.length < tail || memcmp((const char *)json.data + json.length - tail, read, tail))
         {
@@ -1566,112 +1565,6 @@ static bool counted_label_style_editing(const litryn_live_policy *policy,
     CHECK(bytes_are(session, labelled));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
-    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
-    litryn_editor_session_destroy(session);
-    CHECK(!memory->live_count);
-    return true;
-}
-
-/* Whether `json` holds `text`. */
-static bool holds(const litryn_vector *json, const char *text)
-{
-    const size_t n = strlen(text);
-    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
-    {
-        if (!memcmp((const char *)json->data + i, text, n))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The first stop whose paragraph's fields hold `read`, which the first paragraph's do not. */
-static bool caption_stop(litryn_editor_session *session, const char *read, size_t *caption)
-{
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    *caption = 0;
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    for (size_t i = 0; i < geometry.count * 2 && !*caption; ++i)
-    {
-        litryn_native_edit_stop stop;
-        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
-                LITRYN_OK ||
-            stop.after)
-        {
-            continue;
-        }
-        litryn_live_edit_target a;
-        CHECK(stop_target(session, stop.logical, false, &a));
-        litryn_vector json;
-        CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
-        const bool shown = holds(&json, read);
-        CHECK(stop.logical || (!shown && holds(&json, "\"counted\":null")));
-        *caption = shown ? stop.logical : 0;
-        litryn_vector_destroy(&json);
-    }
-    CHECK(*caption);
-    return true;
-}
-
-/* A caption's label separator (LANGUAGE §8): read from, and written into, the `for: \\caption`
- * style, its text spelled as a String; one checked edit, one Undo step. Only in a caption. */
-static bool caption_separator_editing(const litryn_live_policy *policy,
-                                      test_allocator_state *memory, litryn_u64 identity)
-{
-#define HEAD "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
-#define TAIL \
-    "\\document(style: basic)\n" \
-    "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n" \
-    "\\figure{\\rectangle(width:1in,height:1in,fill:black)\\caption{Ford.}}\n\nHigh water.}\n"
-    static const char source[] = HEAD "\\style(for:\\caption,label-separator:\": \")\n" TAIL;
-    static const char dashed[] = HEAD "\\style(for:\\caption,label-separator:\" - \")\n" TAIL;
-    static const char bare[] = HEAD TAIL;
-#undef HEAD
-#undef TAIL
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
-                                                  source, sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    size_t sequence = 1;
-    bool committed = false;
-    litryn_vector page;
-    CHECK(proof_of(session, &page));
-    litryn_vector_destroy(&page);
-    /* The first stop whose paragraph is the caption reads its captions' separator; "Notes."
-     * reads none. */
-    static const char read[] = "\"caption\":[[\"label-separator\",\"\\\": \\\"\",";
-    size_t caption = 0;
-    CHECK(caption_stop(session, read, &caption));
-    litryn_editor_command separator = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
-                                       .frame_fields = 6,
-                                       .frame_columns = 4,
-                                       .text = " - ",
-                                       .length = 3};
-    CHECK(own_fields(session, &sequence, caption, separator, &committed) && committed);
-    CHECK(bytes_are(session, dashed));
-    CHECK(proof_of(session, &page));
-    litryn_vector_destroy(&page);
-    /* Its label is a byte longer now. */
-    CHECK(caption_stop(session, "\"caption\":[[\"label-separator\",\"\\\" - \\\"\",", &caption));
-    /* Outside a caption, or out of range, it changes nothing. */
-    CHECK(own_fields(session, &sequence, 0, separator, &committed) && !committed);
-    litryn_editor_command wrong = separator;
-    wrong.text = "0123456789abcdef";
-    wrong.length = 16;
-    CHECK(own_fields(session, &sequence, caption, wrong, &committed) && !committed);
-    CHECK(bytes_are(session, dashed));
-    litryn_editor_command removed = separator;
-    removed.text = NULL;
-    removed.length = 0;
-    CHECK(own_fields(session, &sequence, caption, removed, &committed) && committed);
-    CHECK(bytes_are(session, bare));
-    CHECK(undo_once(session, &sequence) && bytes_are(session, dashed));
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
@@ -1845,10 +1738,9 @@ static bool paragraph_fields_editing(void)
             CHECK(stop_target(session, 0, false, &a));
             litryn_vector json;
             CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
-            static const char read[] =
-                "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
-                "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
-                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
+            static const char read[] = "{\"scopes\":[{\"own\":true,\"cell\":false,\"style\":"
+                                       "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
+                                       "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
             if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
             {
                 fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
@@ -1926,7 +1818,6 @@ static bool paragraph_fields_editing(void)
         CHECK(counted_options_editing(&policy, &memory, 2381 + reuse));
         CHECK(counted_label_style_editing(&policy, &memory, 2403 + reuse));
         CHECK(counted_long_value_editing(&policy, &memory, 2405 + reuse));
-        CHECK(caption_separator_editing(&policy, &memory, 2407 + reuse));
     }
     session_native = saved;
     puts("PASS a paragraph's own fields set, moved into its style or a new one and cleared, and "

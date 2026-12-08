@@ -3647,20 +3647,6 @@ static bool refusals_name_their_problem(void)
          "body:", LITRYN_PUBLISHING_HINT_BODY_OPTION},
         /* The later paginate keeps its text and loses the id. */
         {"\\paginate(s){x}\n\\paginate(s){y}\n", "s){y", LITRYN_PUBLISHING_HINT_ELEMENT_ID},
-        /* A numbering format's fault is located at its own bytes (LANGUAGE §8): a placeholder
-         * its elements do not take, an unclosed brace, a lone `}`, and on a page anything but
-         * text before one `{n}`; `{{` and `}}` are braces, an escape is its spelling. */
-        {"\\style(for: \\heading, numbering: \"{{x}} {1}.{p}\")\n", "{p}",
-         LITRYN_PUBLISHING_HINT_NUMBERING_FORMAT},
-        {"\\style(for: \\figure, numbering: \"Fig. {n\")\n", "{n\"",
-         LITRYN_PUBLISHING_HINT_NUMBERING_FORMAT},
-        {"\\style(for: \\list, numbering: \"{p}{n}} \")\n", "} \"",
-         LITRYN_PUBLISHING_HINT_LIST_FORMAT},
-        {"\\style(for: \\heading, numbering: \"\\u{7B}x}\")\n", "\\u{7B}x}",
-         LITRYN_PUBLISHING_HINT_NUMBERING_FORMAT},
-        {"\\paginate(numbering: \"A{{1}}-{n}{tab}\"){x}\n", "{tab}",
-         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
-        {"\\paginate(numbering: \"A-{1}\"){x}\n", "{1}", LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
     };
 
     bool passed = true;
@@ -6447,14 +6433,6 @@ static bool counter_style_plans(void)
          "label)\n"},
         {"\\style(label)\n\\style(for:\\figure,label-style:label)\n\\paginate(t){A}\n", 2, 0, "", 3,
          "", "\\style(label)\n\\paginate(t){A}\n"},
-        /* A caption's label separator, in a for: \\caption style. */
-        {"\\paginate(t){A}\n", 8, 0, "", 4, ": ",
-         "\\paginate(t){A}\n\\style(for: \\caption, label-separator: \": \")\n"},
-        {"\\style(for:\\caption,label-separator:\": \",italic:true)\n\\paginate(t){A}\n", 8, 0, "",
-         4, " \\ ",
-         "\\style(for:\\caption,label-separator:\" \\\\ \",italic:true)\n\\paginate(t){A}\n"},
-        {"\\paginate(t){A}\n\\style(for: \\caption, label-separator: \"\")\n", 8, 0, "", 4, "",
-         "\\paginate(t){A}\n"},
         {"\\style(for:\\heading(level:1),font-size:14pt)\n\\paginate(t){A}\n", 1, 1, "", 0,
          "Chapter {n}",
          "\\style(for:\\heading(level:1),numbering:\"Chapter {n}\",font-size:14pt)\n"
@@ -6513,7 +6491,8 @@ static bool counter_style_plans(void)
         {2, 0, "", 0, "Fig. {n", LITRYN_ERROR_INVALID_ARGUMENT},
         {1, 0, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT}, /* A heading has a level. */
         {1, 7, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT},
-        {4, 1, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT},      /* A table has none. */
+        {4, 1, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT}, /* A table has none. */
+        {8, 0, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT},
         {4, 0, "plate", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT}, /* Only figures. */
         {2, 0, "two words", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT},
         {4, 0, "", 2, "x", LITRYN_ERROR_INVALID_ARGUMENT}, /* A mark style is a note's. */
@@ -6521,10 +6500,6 @@ static bool counter_style_plans(void)
         {4, 0, "", 1, "7", LITRYN_ERROR_INVALID_ARGUMENT},
         {4, 0, "", 1, "page", LITRYN_ERROR_INVALID_ARGUMENT},
         {4, 0, "", 3, "1", LITRYN_ERROR_INVALID_ARGUMENT},
-        {2, 0, "", 4, ": ", LITRYN_ERROR_INVALID_ARGUMENT}, /* A separator is a caption's. */
-        {8, 0, "", 0, "arabic", LITRYN_ERROR_INVALID_ARGUMENT},
-        {8, 0, "", 4, "0123456789abcdef", LITRYN_ERROR_INVALID_ARGUMENT},
-        {8, 0, "", 4, "a\tb", LITRYN_ERROR_INVALID_ARGUMENT},
     };
 
     for (size_t i = 0; i < sizeof(others) / sizeof(*others); ++i)
@@ -6542,48 +6517,8 @@ static bool counter_style_plans(void)
     destroy(&f);
     CHECK(outcome("\\style(for:\\figure,numbering:\"{q}\")\n", LITRYN_PUBLISHING_UNSUPPORTED));
     puts("PASS counter style plans: every numbered kind's numbering, reset-at, mark-style and "
-         "label-style, and a caption's label-separator, added to a for: style or declared, "
-         "replaced or removed, misuse refused");
-    return true;
-}
-
-/* An inline format with nothing in its braces is warned of at the whole command (4600), never
- * refused: whitespace is not empty, a body of text is not, an atom's `{}` only ends its name, and
- * a heading keeps its own problem. */
-static bool empty_body_warnings(void)
-{
-    static const char text[] =
-        "\\style(x, italic: true)\n"
-        "\\paginate(t){A \\emph{}B \\strong{} \\strike{} \\underline{}C "
-        "\\color((r: 200, g: 0, b: 0)){}D \\format(x){} \\nobreak{} \\link(to: "
-        "\"https://a.org\"){} "
-        "\\nobreak{ }E \\emph{ } \\strong{F} \\color((r: 9, g: 9, b: 9)){G} \\tab{}H\n\n"
-        "\\footnote{\\emph{}}}\n";
-    static const char *const warned[] = {"\\emph{}B",     "\\strong{} ",        "\\strike{}",
-                                         "\\underline{}", "\\color((r: 200",    "\\format(x)",
-                                         "\\nobreak{} ",  "\\link(to: \"https", "\\emph{}}}"};
-    fixture f = {0};
-    litryn_publishing_report r = {0};
-    CHECK(prepare(&f, text));
-    CHECK(build_named_files(&f, text, &r) && r.result && r.outcome == LITRYN_PUBLISHING_READY);
-    litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK);
-    size_t found = 0;
-    for (size_t i = 0; i < v.warning_count; ++i)
-    {
-        CHECK(v.warnings[i].kind == LITRYN_PUBLISHING_WARNING_EMPTY_BODY);
-        const char *at = text + v.warnings[i].origin.start;
-        CHECK(found < sizeof(warned) / sizeof(*warned) &&
-              !strncmp(at, warned[found], strlen(warned[found])) &&
-              at[v.warnings[i].origin.length - 1] == '}');
-        ++found;
-    }
-    CHECK(found == sizeof(warned) / sizeof(*warned));
-    CHECK(strstr(litryn_publishing_warning_message(LITRYN_PUBLISHING_WARNING_EMPTY_BODY),
-                 "remove it"));
-    litryn_publishing_destroy(r.result);
-    destroy(&f);
-    puts("PASS an inline format with nothing in its braces is warned of at the whole command");
+         "label-style added "
+         "to a for: style or declared, replaced or removed, misuse refused");
     return true;
 }
 
@@ -7648,14 +7583,14 @@ int main(void)
         !transform_style_plans() || !overprint_style_plans() || !text_stroke_style_plans() ||
         !math_font_style_plans() || !graphic_paint_plans() || !graphic_line_plans() ||
         !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
-        !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
-        !semantic_bounds() || !page_numbering_plans() || !numbering_formats_whole() ||
-        !document_identity() || !print_colour_plans() || !paper_and_margins() ||
-        !page_box_by_edge() || !written_pages() || !frame_own_text() || !generated_formatting() ||
-        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
-        !readable_creation() || !sibling_order() || !language_admission() || !subjects_first() ||
-        !flow_geometry() || !generated_rows() || !flow_edits() || !idless_producer_edits() ||
-        !grown_frames() || !generated_page_objects() || !composer_cascade())
+        !style_box_plans() || !counter_style_plans() || !semantic_bounds() ||
+        !page_numbering_plans() || !numbering_formats_whole() || !document_identity() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
+        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
+        !sibling_order() || !language_admission() || !subjects_first() || !flow_geometry() ||
+        !generated_rows() || !flow_edits() || !idless_producer_edits() || !grown_frames() ||
+        !generated_page_objects() || !composer_cascade())
     {
         return 1;
     }

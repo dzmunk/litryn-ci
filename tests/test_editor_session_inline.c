@@ -352,9 +352,8 @@ static bool revealed_edit(litryn_editor_session *session, size_t from, size_t to
     return true;
 }
 
-/* A wrapper's edges and its emptying (EDITING "Inside fixed formatting"), for Strong, a colour,
- * a named format, a prose script, a link, Emphasis, Strike, Underline and \\nobreak, as the
- * session's default and as the
+/* A wrapper's edges and its emptying (EDITING "Inside fixed formatting"), for
+ * Strong, a colour, a named format, a prose script and a link, as the session's default and as the
  * worker runs it. In `a\W{bc}d` (logical: "a" 0-1, "bc" 1-3, "d" 3-4): Delete after `a`, outside
  * the wrapper, deletes `b` and Backspace before `d` deletes `c`, the caret inside the wrapper,
  * where Z then goes; deleting all of its text, as a selection or one key on its last character,
@@ -367,15 +366,8 @@ static bool wrapper_edges_and_emptying(void)
 
     /* Each wrapper's opening, through its `{`. */
     static const char *const wrappers[] = {
-        "\\strong{",
-        "\\color((r: 160, g: 40, b: 20)){",
-        "\\format(lean){",
-        "^{",
-        "\\link(\"https://example.org\"){",
-        "\\emph{",
-        "\\strike{",
-        "\\underline{",
-        "\\nobreak{",
+        "\\strong{", "\\color((r: 160, g: 40, b: 20)){", "\\format(lean){",
+        "^{",        "\\link(\"https://example.org\"){",
     };
 
     enum

@@ -454,18 +454,15 @@ static bool collisions_and_unicode(void)
     return true;
 }
 
-/* \\nobreak text takes no hyphen inside it: a candidate between two of its graphemes is dropped,
- * so a word may still break at either edge of the run (the provider here offers every grapheme
- * boundary). */
+/* \\nobreak text takes no hyphen: a candidate after any of its graphemes is dropped, so a word
+ * may still break before the run. */
 static bool nobreak_runs(void)
 {
     static const struct
     {
         const char *text;
-        size_t count, boundaries[4];
-    } cases[] = {{"\\nobreak{abcd} efgh", 4, {4, 6, 7, 8}},
-                 {"ab\\nobreak{cd}ef", 4, {1, 2, 4, 5}},
-                 {"\\nobreak{ab}cd", 2, {2, 3}}};
+        size_t count, boundaries[3];
+    } cases[] = {{"\\nobreak{abcd} efgh", 3, {6, 7, 8}}, {"ab\\nobreak{cd}ef", 3, {1, 2, 5}}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {

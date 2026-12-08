@@ -163,13 +163,9 @@ Open **Formatting**.
 3. In Source change the numbers in `\color(r: 160, g: 40, b: 20)`: the phrase takes the new
    colour.
 4. Type words before `\nobreak{10 mm}` until it reaches the line's end: it moves to the next line
-   whole. `6\nobreak{ }p.m.` is a space that never breaks. `\nobreak{and/or}` never breaks after
-   its slash; the breaks either side of its braces are the surrounding text's.
+   whole. `6\nobreak{ }p.m.` is a space that never breaks.
 5. In `12\space(thin)500`, change `thin` to `em`, `en`, `hair` or `figure` for another fixed
    width; `wide` is a problem that names the kinds there are.
-6. Select `10 mm` on the page and press Delete: `\nobreak{…}` goes with its text, one Undo step.
-   Undo. In Source write `\emph{}` after `metres`: Problems warns that it formats nothing (4600).
-   Choose **Remove** in its row: it goes, one Undo step.
 
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 [spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline),
@@ -421,16 +417,6 @@ Open **Counters**.
    label`. Click in a level-2 heading's title, type `label` in the Numbering section's **Label
    style** and press Enter: the level-2 style gains `label-style: label` and "1.1" turns dark red
    too, one Undo step.
-7. Each chapter's title stands at a tab stop after "Chapter 1", since its format ends in `{tab}`.
-   Click in **The river** and type `{{{n}}}` in **Numbering**: the chapters read {1} and {2}.
-   Undo. In Source change `{tab}` to `{tab`: Problems locates `{tab` itself (3600) and the
-   chapters show no label, a heading's default. Undo.
-8. Captions read "Figure 1.1: Depths at the weir." since the captions' style says
-   `label-separator: ": "`. Click in a caption: the Numbering section shows **Label separator**
-   `: ` beside **Numbering**. Type ` — ` and press Enter: the style's value changes and every
-   caption reads "Figure 1.1 — …", while the lists at the top keep "Figure 1.1" alone. Undo. In
-   Source write `label-separator: 3` on one `\caption`: Problems locates the `3` (3603) and that
-   caption reads "Figure 1.1. …", the default. Undo.
 
 Rules: [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline). Not implemented:
 restarting a count at each page (`reset-at: page`).
@@ -680,16 +666,11 @@ Rules: [Prose and formatting](LANGUAGE.md#prose-and-formatting).
 Open **Indents**: `start-indent` and `end-indent` narrow a paragraph, and `first-indent` moves its
 first line alone.
 
-1. The document indents first lines 6mm, but the paragraph after the heading starts flush, as
-   books set it; so does the one after the pull quote, whose style says `indent-after: false`. The
-   quote stands between two 15mm indents, and each glossary entry hangs (`start-indent: 12mm,
-   first-indent: -12mm`).
-2. Choose **Type → Edit Style…**, pick **Document** and type `12pt` in **Paragraph › First-line
-   indent**: the indented first lines move, the flush ones stay. Undo.
+1. The `book` paragraphs start 6mm in, the pull quote stands between two 15mm indents, and each
+   glossary entry hangs (`start-indent: 12mm, first-indent: -12mm`).
+2. Choose **Type → Edit Style…**, pick **book** and type `12pt` in **Paragraph › First-line
+   indent**: both first lines move. Undo.
 3. Pick **pull** and type `0` in **End indent**: the quote widens to the right edge. Undo.
-4. Click in the pull quote and, in Properties under **Keeps and breaks**, tick **Indent the next
-   paragraph**: the quote writes `indent-after:true` and the paragraph after it indents. Undo. A
-   heading shows the box clear; the box is offered only on a heading or a block.
 
 Rules: [Indents](LANGUAGE.md#indents).
 

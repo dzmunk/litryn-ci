@@ -646,13 +646,6 @@ static litryn_result read_profile_shape(litryn_authored_profile_projection *proj
                                &name_origin);
         exact = short_form;
     }
-    /* And in `\\nobreak`, which sets no mark and no property: its text kept on one line. */
-    if (status == LITRYN_OK && projection->windowed && !block && !exact && !qualified)
-    {
-        status = name_relation(projection, request, construct, "nobreak", &short_form, &qualified,
-                               &name_origin);
-        exact = short_form;
-    }
     /* A windowed projection plans a link's text in place too: its one target, positional, and
      * its text properties are a short form's (no mark unless a property sets one); deleting all
      * of its text deletes the link (EDITING "Inside fixed formatting"). Its

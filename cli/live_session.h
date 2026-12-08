@@ -524,15 +524,12 @@ litryn_result litryn_live_paragraph_suppliers(litryn_live_session *, litryn_live
 
 /* A paragraph scope round one paragraph (LANGUAGE §6): its call, the style it names ("" for none,
  * the session's publication's until its next edit), whether it is the paragraph's own (it holds
- * no other paragraph) and whether it is a \\cell; `after` its `indent-after` (LANGUAGE §4) as
- * the publication resolved it from its options, its style and its `for:` styles, 1 true and 2
- * false, where it takes one (a heading or a block), and 0 where it takes none. */
+ * no other paragraph) and whether it is a \\cell. */
 typedef struct litryn_live_paragraph_scope
 {
     litryn_authored_handle call;
     const char *style;
     bool own, cell;
-    unsigned char after;
 } litryn_live_paragraph_scope;
 
 /* The written scopes round the one paragraph the target selects, nearest first, appended to *out
@@ -554,12 +551,6 @@ litryn_result litryn_live_paragraph_list(litryn_live_session *, litryn_live_edit
  * authority. */
 litryn_result litryn_live_paragraph_counted(litryn_live_session *, litryn_live_edit_target,
                                             litryn_source_id *, litryn_authored_handle *counted);
-
-/* The \\caption nearest round the one paragraph the target selects (LANGUAGE §8), whose
- * `label-separator:` its `for: \\caption` style writes; an invalid handle as for
- * litryn_live_paragraph_list. Source-only; grants no edit authority. */
-litryn_result litryn_live_paragraph_caption(litryn_live_session *, litryn_live_edit_target,
-                                            litryn_source_id *, litryn_authored_handle *caption);
 
 /* Current adopted publication's explanation records: same association as facts. */
 litryn_result litryn_live_explain(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,

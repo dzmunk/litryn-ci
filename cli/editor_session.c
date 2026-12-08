@@ -1108,12 +1108,11 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
         if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
             (set ? c->frame_fields < 1 || c->frame_fields > 7 : c->frame_fields) ||
             (c->frame_fields == 7 && (c->frame_columns || !c->length)) ||
-            (c->frame_fields == 3 ? c->frame_columns > 9 || (c->length && !c->text) ||
-                                        (c->length && memchr(c->text, 0, c->length))
-             : c->frame_fields >= 4
-                 ? c->frame_columns > (c->frame_fields == 6 ? 4u : 3u) || (c->length && !c->text) ||
-                       (c->length && memchr(c->text, 0, c->length))
-                 : c->length != 0) ||
+            (c->frame_fields == 3   ? c->frame_columns > 9 || (c->length && !c->text) ||
+                                          (c->length && memchr(c->text, 0, c->length))
+             : c->frame_fields >= 4 ? c->frame_columns > 3u || (c->length && !c->text) ||
+                                          (c->length && memchr(c->text, 0, c->length))
+                                    : c->length != 0) ||
             (c->frame_fields == 1 &&
              (c->property.length > 255 || (c->property.length && !c->property.text))) ||
             named != (c->style[0] != 0))
@@ -3901,25 +3900,10 @@ static litryn_result counted_kind_edit(litryn_editor_session *s, const litryn_ed
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT; /* The paragraph stands in no numbered element. */
     }
-    /* A caption's `label-separator:` (field 4) is its `for: \\caption` style's. */
-    litryn_authored_handle caption = litryn_authored_handle_null();
-    if (r == LITRYN_OK && c->frame_columns == 4)
-    {
-        r = litryn_live_paragraph_caption(s->live, c->target, &id, &caption);
-        r = r == LITRYN_OK && !litryn_authored_handle_is_valid(caption)
-                ? LITRYN_ERROR_INVALID_ARGUMENT
-                : r;
-    }
     if (r == LITRYN_OK)
     {
         unsigned command = 0, level = 0;
         const char *kind = counted_kind(entry, &command, &level);
-        if (c->frame_columns == 4)
-        {
-            command = 8;
-            level = 0;
-            kind = NULL;
-        }
         /* Each byte of the value written at most twice (escaped), beside the kind's name. */
         const size_t named = kind ? strlen(kind) : 0;
         char *bytes = NULL;
@@ -6504,13 +6488,6 @@ static bool counter_option(const char *name, bool cell)
            !strcmp(name, "label-style");
 }
 
-/* A `for: \\caption` style's label option. */
-static bool caption_option(const char *name, bool cell)
-{
-    (void)cell;
-    return !strcmp(name, "label-separator");
-}
-
 /* The options `call` writes itself that `admit` names, as JSON pairs of name and value as written
  * (null when it is no UTF-8 text), appended to *out. */
 static litryn_result written_options_json(litryn_editor_session *s, litryn_u64 revision,
@@ -6570,8 +6547,8 @@ static bool paragraph_field(const char *name, bool cell)
     return litryn_live_paragraph_field(name, cell);
 }
 
-static const char *const counted_commands[] = {"",         "heading", "figure",   "list",   "table",
-                                               "footnote", "endnote", "equation", "caption"};
+static const char *const counted_commands[] = {"",      "heading",  "figure",  "list",
+                                               "table", "footnote", "endnote", "equation"};
 
 /* The numbered element round the paragraph at `target` (a heading, a caption's figure, a cell's
  * table, a note, an equation) in the publishing graph built for its revision: `entry` null when
@@ -6626,10 +6603,10 @@ static const char *counted_kind(const litryn_semantic_entry *entry, unsigned *co
 
 /* The numbered element round a paragraph (LANGUAGE §8) as Properties shows it, `,"counted":`
  * then null or its kind (`element`, `level`, a figure's `kind`), its label (`number`), the
- * counter options it writes itself (`own`), those of the `for:` style that sets its kind's
+ * counter options it writes itself (`own`), and those of the `for:` style that sets its kind's
  * options (`style`, null when none does; the planner writes there,
- * litryn_publishing_counter_style), and in a caption its `for: \\caption` style's separator
- * (`caption`). A generated element, or one the graph does not index, is null. */
+ * litryn_publishing_counter_style). A generated element, or one the graph does not index, is null.
+ */
 static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_target target,
                                   litryn_authored_handle counted, litryn_vector *options,
                                   litryn_vector *out, size_t cap)
@@ -6688,7 +6665,7 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
     {
         r = json_put(out, cap,
                      style && litryn_authored_handle_is_valid(style->call) ? "],\"style\":["
-                                                                           : "],\"style\":null");
+                                                                           : "],\"style\":null}");
     }
     if (r == LITRYN_OK && style && litryn_authored_handle_is_valid(style->call))
     {
@@ -6696,34 +6673,8 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
                                  cap);
         if (r == LITRYN_OK)
         {
-            r = json_put(out, cap, "]");
+            r = json_put(out, cap, "]}");
         }
-    }
-    /* In a caption, its `for: \\caption` style's separator (`caption`, [] when no style writes
-     * one; null outside a caption): the planner writes into the first such style. */
-    litryn_authored_handle caption = litryn_authored_handle_null();
-    litryn_source_id caption_id = {0};
-    r = r == LITRYN_OK ? litryn_live_paragraph_caption(s->live, target, &caption_id, &caption) : r;
-    const litryn_publishing_style *captions = NULL;
-    for (size_t i = 0; r == LITRYN_OK && i < view.style_count && !captions; ++i)
-    {
-        const litryn_publishing_style *t = view.styles + i;
-        captions = !strcmp(t->for_command, "caption") && litryn_authored_handle_is_valid(t->call)
-                       ? t
-                       : NULL;
-    }
-    if (r == LITRYN_OK)
-    {
-        r = json_put(out, cap,
-                     !litryn_authored_handle_is_valid(caption) ? ",\"caption\":null}"
-                                                               : ",\"caption\":[");
-    }
-    if (r == LITRYN_OK && litryn_authored_handle_is_valid(caption))
-    {
-        r = captions ? written_options_json(s, revision, id, captions->call, caption_option, false,
-                                            options, out, cap)
-                     : LITRYN_OK;
-        r = r == LITRYN_OK ? json_put(out, cap, "]}") : r;
     }
     litryn_publishing_destroy(graph.result);
     return r;
@@ -6772,11 +6723,8 @@ litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *s,
     const litryn_live_paragraph_scope *scope = scopes.data;
     for (size_t i = 0; r == LITRYN_OK && i < scopes.length; ++i)
     {
-        r = json_put(out, cap, "%s{\"own\":%s,\"cell\":%s,\"after\":%s,\"style\":", i ? "," : "",
-                     scope[i].own ? "true" : "false", scope[i].cell ? "true" : "false",
-                     scope[i].after == 1   ? "true"
-                     : scope[i].after == 2 ? "false"
-                                           : "null");
+        r = json_put(out, cap, "%s{\"own\":%s,\"cell\":%s,\"style\":", i ? "," : "",
+                     scope[i].own ? "true" : "false", scope[i].cell ? "true" : "false");
         if (r == LITRYN_OK)
         {
             r = json_text(out, cap, scope[i].style, strlen(scope[i].style));
@@ -7264,7 +7212,6 @@ static const char *const placement_fields[LITRYN_PUBLISHING_PARAGRAPH_FIELDS] = 
     "hyphenate-capitalized",
     "hyphenate-zone",
     "keep-together",
-    "indent-after",
 };
 
 static litryn_result explain_suppliers(const litryn_editor_session *s, litryn_u64 revision,
