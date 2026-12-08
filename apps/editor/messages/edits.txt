@@ -73,6 +73,8 @@ edits.points Enter a length in points, to four decimals, such as 1.5pt.
 edits.language-tag Enter a language tag, such as de or en-GB.
 edits.percentage Enter a percentage from {range}, to {decimals} decimal places.
 edits.percentage-whole Enter a whole percentage from {range}.
+edits.protrusion-amounts Give each row its characters and a left or right hang: a percentage from 0 to 100, to one decimal place.
+edits.amounts-in-source Written in Source as {value}: edit it there.
 edits.paragraph-style-only This is set in the paragraph's style: choose Edit Style.
 edits.start-number Start at a whole number from 1, or leave the field empty to continue the count.
 edits.style-name A mark style is a declared style's name: a letter, then letters, digits and hyphens.
