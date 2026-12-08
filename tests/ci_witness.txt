@@ -1,7 +1,0 @@
-editor_viewport_browser firefox 30
-editor_publishing_browser google-chrome 18
-editor_format_browser google-chrome 12
-editor_format_browser firefox 12
-editor_pages_browser firefox 12
-editor_components_browser firefox 12
-editor_phone_keyboard_browser google-chrome 12

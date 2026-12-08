@@ -16,29 +16,6 @@ const evaluate = (file) =>
             maxBuffer: 1048576,
         }),
     );
-// At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") only the
-// evaluations named here run, the long article three times over in place of four (still past the
-// diagnostics' line allowance): together they reach every line and branch of src/ and cli/ the
-// whole corpus does. Every generator still draws each of its stories, so those that run are those
-// of the full size.
-const reduced = process.env.LITRYN_TEST_SIZE === 'reduced';
-const sanitizerRuns = new Set([
-    'uniform-report',
-    'automatic-paragraph',
-    'long-unequal',
-    'accented NFD 5 2.4in',
-    ...[0, 1].map((k) => `wrap-generated-${k}`),
-    'wrap-both-4',
-    ...[0, 1, 2, 3].map((k) => `wrap-shows-${k}`),
-    ...[3, 6, 7].map((k) => `wrap-placed-${k}`),
-    ...[0, 1, 2, 5, 7].map((k) => `wrap-noted-${k}`),
-    ...[2, 4, 5, 7].map((k) => `wrap-edged-${k}`),
-    ...[2, 3, 5].map((k) => `shaped-generated-${k}`),
-    ...[1, 3].map((k) => `path-generated-${k}`),
-    ...[3, 4, 7, 9, 11, 12, 13, 15].map((k) => `objects-generated-${k}`),
-    'formatting-leaves',
-]);
-const runs = (name) => !reduced || sanitizerRuns.has(name);
 const cases = [
     {
         name: 'uniform-report',
@@ -70,7 +47,6 @@ const cases = [
     },
 ];
 for (const { name, file, sha256, pages, lines } of cases) {
-    if (!runs(name)) continue;
     const source = await fs.readFile(file),
         hash = createHash('sha256').update(source).digest('hex');
     assert.equal(hash, sha256, name);
@@ -104,10 +80,9 @@ try {
     ];
     // The same article four times over, through frames of unequal measure, composes and equals
     // the complete search.
-    if (runs('long-unequal')) {
+    {
         const file = path.join(directory, 'long-unequal.litryn');
-        const copies = reduced ? 3 : 4;
-        await fs.writeFile(file, stories.replace(article, Array(copies).fill(article).join(' ')));
+        await fs.writeFile(file, stories.replace(article, Array(4).fill(article).join(' ')));
         const result = evaluate(file);
         assert.equal(result.final.status, 0);
         assert(result.reference.equal);
@@ -122,8 +97,6 @@ try {
         for (const text of [words, words.normalize('NFD')])
             for (const copies of [5])
                 for (const width of ['1.4in', '1.9in', '2.4in']) {
-                    const name = `accented ${text === words ? 'NFC' : 'NFD'} ${copies} ${width}`;
-                    if (!runs(name)) continue;
                     const file = path.join(directory, 'accented.litryn');
                     await fs.writeFile(
                         file,
@@ -132,6 +105,7 @@ try {
                             `\\block(body){${Array(copies).fill(text).join(' ')}}}\n`,
                     );
                     const result = evaluate(file);
+                    const name = `accented ${text === words ? 'NFC' : 'NFD'} ${copies} ${width}`;
                     assert.equal(result.final.status, 0, name);
                     assert(result.reference.equal, name);
                     console.log(JSON.stringify({ name, ...result }));
@@ -195,7 +169,6 @@ try {
                 `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                     `${paragraphs.join('\n\n')}}`,
             );
-            if (!runs(`wrap-generated-${k}`)) continue;
             const file = path.join(directory, `wrap-generated-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -246,7 +219,6 @@ try {
                 `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                     `${paragraphs.join('\n\n')}}`,
             );
-            if (!runs(`wrap-both-${k}`)) continue;
             const file = path.join(directory, `wrap-both-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -299,7 +271,6 @@ try {
                 Array.from({ length: 10 + next(26) }, () => words[next(words.length)]).join(' '),
             );
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('.\n\n')}.}`);
-            if (!runs(`wrap-shows-${k}`)) continue;
             const file = path.join(directory, `wrap-shows-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -354,7 +325,6 @@ try {
                 }
                 lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('.\n\n')}.}`);
             }
-            if (!runs(`wrap-placed-${k}`)) continue;
             const file = path.join(directory, `wrap-placed-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -421,7 +391,6 @@ try {
                 }
                 lines.push(`\\story(s,through:[f0,f1]){${text}}`);
             }
-            if (!runs(`wrap-noted-${k}`)) continue;
             const file = path.join(directory, `wrap-noted-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -467,7 +436,6 @@ try {
                 `\\group(anchor:${next(2) ? 'top' : 'bottom'},width:0.8in,height:0.4in){\\tag}`,
             );
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('\n\n')}}`);
-            if (!runs(`wrap-edged-${k}`)) continue;
             const file = path.join(directory, `wrap-edged-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -528,7 +496,6 @@ try {
                     `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                         `${paragraphs.join('.\n\n')}.}`,
                 );
-                if (!runs(`shaped-generated-${k}`)) continue;
                 const shaped = path.join(directory, `shaped-generated-${k}.litryn`);
                 await fs.writeFile(shaped, lines.join('\n') + '\n');
                 const generated = evaluate(shaped);
@@ -573,7 +540,6 @@ try {
                     Array.from({ length: 6 + next(18) }, () => words[next(words.length)]).join(' '),
                 );
                 lines.push(`\\story(s,through:[${through}]){${paragraphs.join('.\n\n')}.}`);
-                if (!runs(`path-generated-${k}`)) continue;
                 const along = path.join(directory, `path-generated-${k}.litryn`);
                 await fs.writeFile(along, lines.join('\n') + '\n');
                 const generated = evaluate(along);
@@ -653,7 +619,6 @@ try {
                 return w.join(' ') + '.';
             });
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('\n\n')}}`);
-            if (!runs(`objects-generated-${k}`)) continue;
             const file = path.join(directory, `objects-generated-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -662,7 +627,6 @@ try {
         }
     }
     for (const [name, text, stage] of hostile) {
-        if (!runs(name)) continue;
         const file = path.join(directory, `${name}.litryn`);
         await fs.writeFile(file, text);
         const first = evaluate(file),
