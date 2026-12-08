@@ -264,6 +264,12 @@ try {
             await click(hook('edit.undo'));
             await until(example);
             await shape((p) => level(p, BODY, 12));
+            // The field works out arithmetic typed into it: twice the 12 it holds.
+            await fill(increment, '*2');
+            await b.key('Enter');
+            await until(wide);
+            await click(hook('edit.undo'));
+            await until(example);
             console.log(`PASS ${stage}`);
 
             // View → Baseline grid lines draws the grid down every frame, on screen only: lines

@@ -270,8 +270,8 @@ typography shortcuts write through 18 and 59.
 | 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
 | 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
 | 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
-| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style. Mixed selections are read-only. |
-| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options. Mixed selections are read-only. |
+| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
 
@@ -553,8 +553,7 @@ History decides typed text's Undo steps from the typed characters alone, however
 insertions of one typing run, each where the last ended, are one step until a word ends: spaces and
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
-restores the word typed over. Text typed at once after a deletion took formatting away is written in
-it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
+restores the word typed over.
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -942,9 +941,17 @@ refusal under the field) and loading (`aria-busy`, inert), and its keyboard beha
 traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
 Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
 Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
-Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
-steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
-comes from, offering Reset only for one written here. Controls report through callbacks and never
+Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
+`/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
+term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
+the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
+leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
+the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
+restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and
+opens the document's swatches, None where the paint may be absent, and a hex field; an icon group
+is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
+its header, its fields dimmed while off. A provenance marker says where a value comes from,
+offering Reset only for one written here. Controls report through callbacks and never
 write source. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 

@@ -689,14 +689,13 @@ const paragraphChange = (body) => {
         'hyphenate-capitalized',
         'hyphenate-zone',
         'keep-together',
-        'indent-after',
     ];
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
     // Hyphenation's word rules (LANGUAGE §6): counts, a limit and a Boolean (a
     // zone is a length, below); markers are written from the Outline. Keeping a
-    // paragraph's lines together and indenting the next paragraph are Booleans.
+    // paragraph's lines together is a Boolean.
     const hyphenation = is(
         'hyphenate-min-word',
         'hyphenate-before',
@@ -704,7 +703,6 @@ const paragraphChange = (body) => {
         'hyphenate-limit',
         'hyphenate-capitalized',
         'keep-together',
-        'indent-after',
     );
     // Indents (LANGUAGE §4), the lanes' gutter and a hyphenation zone are
     // lengths; a first-line indent may be negative.
@@ -779,7 +777,6 @@ const paragraphChange = (body) => {
                                         'baseline-grid-align',
                                         'hyphenate-capitalized',
                                         'keep-together',
-                                        'indent-after',
                                     )
                                   ? 1
                                   : field >= 4
@@ -1686,7 +1683,7 @@ export async function createEditorHost({
                     // stroke and of its top and bottom edges, the marker, marker gap or
                     // numbering or label style of the list round it, the numbering, start, style
                     // or label style of the numbered element round it, or the numbering,
-                    // reset-at, mark-style or label-style of that element's kind (in its `for:` style), or a caption's label-separator (in its `for: \caption` style), spelled as source writes it
+                    // reset-at, mark-style or label-style of that element's kind (in its `for:` style), spelled as source writes it
                     // ('' removes), or an option bound to a shared value: written as an
                     // expression reading it.
                     const action = [
@@ -1716,13 +1713,9 @@ export async function createEditorHost({
                                     body.counted.field,
                                 )
                               : body.countedKind !== undefined
-                                ? [
-                                      'numbering',
-                                      'reset-at',
-                                      'mark-style',
-                                      'label-style',
-                                      'label-separator',
-                                  ].indexOf(body.countedKind.field)
+                                ? ['numbering', 'reset-at', 'mark-style', 'label-style'].indexOf(
+                                      body.countedKind.field,
+                                  )
                                 : [
                                       'fill',
                                       'corner',

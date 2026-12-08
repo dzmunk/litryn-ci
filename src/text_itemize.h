@@ -105,10 +105,6 @@ typedef struct litryn_text_paragraph
     bool continues_lead;
     /* A blank line, separator or heading came between this paragraph and the one before. */
     bool separated_before;
-    /* It takes no first indent its scope inherits (LANGUAGE §4): the first paragraph of its text,
-     * or the one directly after an element whose `indent-after` is false, figures, notes and
-     * anchored objects passed over. */
-    bool unindented;
     /* An empty story's caret line: a PERSISTENT_EMPTY record with a zero-length marker
      * at the story's interior. No source marker exists, and it paints nothing. */
     bool transient;
