@@ -67,7 +67,7 @@ try {
                     `[document.querySelector(${jsHook('properties.action-error')})?.textContent??'',document.querySelector(${jsHook('status.notice')})?.textContent??'',document.activeElement?.getAttribute('aria-label')??document.activeElement?.id]`,
                 );
                 throw Error(
-                    `${error.message}: said ${JSON.stringify(said)}; expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
+                    `${error.message}: said ${JSON.stringify(said)}; focus ${JSON.stringify(await focusLog())}; expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
                 );
             }
             try {
@@ -81,17 +81,36 @@ try {
                 );
             }
         };
+        // Keys typed while an edit lands go on through the continuation, which holds until the
+        // page its last edit brought is placed; a move or a click on a turned frame meanwhile is
+        // refused (EDITOR_APP "One keyboard owner"). Those wait for the page to take them.
+        const takesKeys = () =>
+            b.wait(() =>
+                b.evaluate(
+                    `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview;return p.inputReady(p.publication)&&!window.litrynEditorFrame.continuing(w)})()`,
+                ),
+            );
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() => shown(selector));
             await b.clickElement(selector);
         };
+        // A control given the keyboard before keys are pressed to it: focus does not move to one
+        // Properties holds disabled while it reads the selection, so it is asked until it holds.
+        const focused = async (selector) => {
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return document.activeElement===e})()`,
+                ),
+            );
+        };
         // A select changed with the keyboard, from its value to the one asked over its enabled
         // options: each key is a change, so only the keys between them are pressed.
         const choose = async (selector, value) => {
-            await b.reveal(selector);
+            await focused(selector);
             const [from, to] = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();const o=[...e.options].filter(o=>!o.disabled);return [o.findIndex(o=>o.value===e.value),o.findIndex(o=>o.value===${JSON.stringify(value)})]})()`,
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});const o=[...e.options].filter(o=>!o.disabled);return [o.findIndex(o=>o.value===e.value),o.findIndex(o=>o.value===${JSON.stringify(value)})]})()`,
             );
             assert(from >= 0 && to >= 0, `${selector} offers ${value}`);
             for (let i = from; i < to; i++) await b.key('ArrowDown');
@@ -114,6 +133,19 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-object=${JSON.stringify(id)}] rect');if(!o)return null;o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2}})()`,
             );
+        // A click on a frame's handle with the select tool, taken: a press made while the page
+        // updates waits (its handle busy) and selects when the page is current, and only then does
+        // Properties show that frame.
+        const pick = async (id) => {
+            await b.wait(async () => (await handle(id)) !== null);
+            const at = await handle(id);
+            await b.click(at.x, at.y);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const o=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object=${JSON.stringify(id)}]');return !!o&&!o.hasAttribute('aria-busy')&&o.getAttribute('aria-pressed')==='true'})()`,
+                ),
+            );
+        };
         // The page's painted glyphs as the preview installed them: their matrices, how many are
         // turned (a matrix with an off-diagonal part) and how many sheared (its columns, the
         // glyph's axes, not square: skew and ribbon).
@@ -134,6 +166,12 @@ try {
             }
         });
         await b.evaluate('window.confirm=()=>true');
+        // Each focus change in the editor from here, with the code that made it (a focus the
+        // page takes blurs the editor's element first): what a failure reports.
+        await b.evaluate(
+            `(()=>{const log=[];window.__litrynFocus=log;const name=(t)=>t&&((t.tagName||String(t)).toLowerCase()+(t.id?'#'+t.id:'')+(t.dataset?.test?'['+t.dataset.test+']':''));for(const type of ['focusin','focusout'])window.addEventListener(type,(e)=>{log.push([Math.round(performance.now()),type,name(e.target),name(e.relatedTarget),String(Error().stack).split('\\n').slice(1,9).join(' < ')]);if(log.length>40)log.shift()},true)})()`,
+        );
+        const focusLog = () => b.evaluate('window.__litrynFocus?.slice(-8)');
         await ready();
 
         stage = 'the Text on a path example opens from the gallery, its glyphs turned';
@@ -148,9 +186,7 @@ try {
         stage =
             'the greeting selected shows Along harbour-arc, Path side Top and Path align Descender';
         await click(hook('tool.select'));
-        await b.wait(async () => (await handle('arch')) !== null);
-        const at = await handle('arch');
-        await b.click(at.x, at.y);
+        await pick('arch');
         await b.wait(() => shown(hook('frame.shape')));
         const inspected = () =>
             b.evaluate(
@@ -192,9 +228,7 @@ try {
         // One option at a time (a select changes at each key), each written before the next, the
         // greeting selected again for each (an edit's new publication clears the selection).
         const select = async (id, selector, value) => {
-            await b.wait(async () => (await handle(id)) !== null);
-            const at = await handle(id);
-            await b.click(at.x, at.y);
+            await pick(id);
             await b.wait(
                 async () =>
                     (await b.evaluate(
@@ -229,9 +263,7 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'Shape: Along quay-line, one Undo step';
-        await b.wait(async () => (await handle('arch')) !== null);
-        const again = await handle('arch');
-        await b.click(again.x, again.y);
+        await pick('arch');
         await b.wait(
             async () =>
                 (await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).value`)) ===
@@ -276,8 +308,7 @@ try {
         await select('quay', hook('frame.shape'), 'along:quay-line');
         const leaving = (await state()).cursor;
         // Home on the closed select: its first option, Rectangle, one change.
-        await b.reveal(hook('frame.shape'));
-        await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).focus()`);
+        await focused(hook('frame.shape'));
         await b.key('Home');
         await b.key('Tab');
         const boxed = (text) =>
@@ -287,7 +318,9 @@ try {
         try {
             await b.wait(async () => boxed(await source()));
         } catch (error) {
-            throw Error(`${error.message}: ${JSON.stringify(await source())}`);
+            throw Error(
+                `${error.message}: focus ${JSON.stringify(await focusLog())}; ${JSON.stringify(await source())}`,
+            );
         }
         await ready();
         assert.equal((await state()).cursor, leaving + 1, 'one history step');
@@ -303,6 +336,7 @@ try {
             `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-object="berth"] rect');const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/4,y:a.y+r.y+r.height/6}})()`,
         );
         await textTool();
+        await takesKeys();
         await b.click(berth.x, berth.y);
         const caretState = () =>
             b.evaluate(
@@ -328,6 +362,7 @@ try {
             `(()=>{const m=${JSON.stringify(first)},n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelector('svg.page'),c=s.getScreenCTM(),a=f.getBoundingClientRect();return {x:a.x+c.a*x+c.c*y+c.e,y:a.y+c.b*x+c.d*y+c.f}})()`,
         );
         await textTool();
+        await takesKeys();
         await b.click(inside.x, inside.y);
         const caretLine = () =>
             b.evaluate(
@@ -336,7 +371,9 @@ try {
         try {
             await b.wait(async () => (await caretLine()).story === '@arch');
         } catch (error) {
-            throw Error(`${error.message}: ${JSON.stringify(await caretLine())}`);
+            throw Error(
+                `${error.message}: ${JSON.stringify(await caretLine())}; focus ${JSON.stringify(await focusLog())}`,
+            );
         }
         const placed = await caretLine();
         assert(placed.selection && placed.line, JSON.stringify(placed));
@@ -386,12 +423,25 @@ try {
         await until(typed);
         for (let i = 0; i < 4; i++) await b.key('Backspace');
         await until(example);
+        await takesKeys();
         for (let i = 0; i < 3; i++) await b.key('ArrowRight', ['Shift']);
-        await b.wait(async () =>
+        const ranges = () =>
             b.evaluate(
-                `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return d.querySelectorAll('polygon[data-native-edit=range]').length===3})()`,
-            ),
-        );
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,s=w.litrynPreview.selectionState();return {polygons:w.document.querySelectorAll('polygon[data-native-edit=range]').length,story:s.story,selection:s.nativeSelection,framesKnown:s.framesKnown,active:w.document.activeElement?.id,said:document.querySelector(${jsHook('canvas.error')}).textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent}})()`,
+            );
+        try {
+            await b.wait(async () => (await ranges()).polygons === 3);
+        } catch (error) {
+            // What the selection holds: the X typed over it, and the greeting's text after.
+            const seen = await ranges();
+            await b.type('X');
+            await b.wait(async () => (await source()) !== example).catch(() => {});
+            const after = await source();
+            const at = after.indexOf('\\frame(arch');
+            throw Error(
+                `${error.message}: ${JSON.stringify(seen)}; focus ${JSON.stringify(await focusLog())}; typed over it: ${JSON.stringify(after.slice(at, at + 120))}`,
+            );
+        }
         await b.type('X');
         await until(
             example.replace('{Welcome\nto the old harbour}', '{Xcome\nto the old harbour}'),
@@ -409,6 +459,7 @@ try {
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('path[data-rule]')].map(p=>p.getAttribute('d').split(' L ').length)`,
             );
         await b.wait(async () => (await rules()).length === 1);
+        await takesKeys();
         await b.click(inside.x, inside.y);
         await b.wait(async () => (await caretLine()).story === '@arch');
         for (let i = 0; i < 3; i++) await b.key('ArrowRight', ['Shift']);
@@ -524,6 +575,7 @@ try {
             );
         };
         await textTool();
+        await takesKeys();
         await b.click(inside.x, inside.y);
         await b.wait(async () => (await caretLine()).story === '@arch');
         // One key typed with the reply held (in Firefox, keys typed one by one would each wait
@@ -558,6 +610,7 @@ try {
             `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===1&&g.ink&&g.matrix[1]!==0&&g.matrix[2]===0&&g.matrix[0]>0);g.sort((a,b)=>a.matrix[4]-b.matrix[4]);return g.length>8?g[4].matrix:null})()`,
         );
         assert(swellGlyph, 'turned glyphs of the swell');
+        await takesKeys();
         const onSwell = await b.evaluate(
             `(()=>{const m=${JSON.stringify(swellGlyph)},n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,lx=m[4]+0.02*tx,ly=m[5]-0.06,r=15*Math.PI/180,x=Math.cos(r)*lx+Math.sin(r)*ly+20/25.4,y=-Math.sin(r)*lx+Math.cos(r)*ly+30/25.4,f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[1];s.scrollIntoView({block:'center'});const c=s.getScreenCTM(),a=f.getBoundingClientRect();return {x:a.x+c.a*x+c.c*y+c.e,y:a.y+c.b*x+c.d*y+c.f}})()`,
         );
@@ -565,7 +618,9 @@ try {
         try {
             await b.wait(async () => (await caretLine()).story === '@swell');
         } catch (error) {
-            throw Error(`${error.message}: ${JSON.stringify(await caretLine())}`);
+            throw Error(
+                `${error.message}: ${JSON.stringify(await caretLine())}; focus ${JSON.stringify(await focusLog())}`,
+            );
         }
         // Vertical in the group (skew), turned with the group on the screen.
         const swellCaret = await b.evaluate(
