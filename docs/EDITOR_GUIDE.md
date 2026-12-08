@@ -102,7 +102,9 @@ Open: **File → New…**, **Create document**.
    stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
-   brings every character back.
+   brings every character back, the caret after them on the page, which keeps the keyboard.
+   Ctrl+Y redoes it, the caret where the deletion left it. In Source, Ctrl+Z selects there
+   instead, and the page's caret moves to the same place.
 3. Double-click `Hvordan` to select the word, Ctrl+click it for the sentence, triple-click it
    for the paragraph; Ctrl+Shift+Right extends word by word, Ctrl+A selects the story's text. On
    a phone, tap to place the caret and hold a finger on a word to select it, then drag a handle.
@@ -117,7 +119,7 @@ Open: **File → New…**, **Create document**.
    never reformatted.
 
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
-[literal spaces](EDITING.md#literal-spaces).
+[Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).
 
 ### Empty, unplaced and unowned sources
 

@@ -182,9 +182,10 @@ try {
                     `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
+        // The listing's paint, without the page's caret, which Undo leaves at the restored text.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
             );
         await click(hook('file.examples'));
         await clickExample(b, 'Code and literal text');

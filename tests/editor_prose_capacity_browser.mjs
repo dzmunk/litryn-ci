@@ -4,7 +4,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    downloadCheck,
     clickExample,
     withEditorBrowser,
     awaitPublication,
@@ -184,17 +183,19 @@ for (const row of selected) {
             check(pages > 1, 'Complete later pages exist');
             // Source navigation asks the native source-reveal query for an exact fresh stop.
             // Expected source positions below are assertions only, never submitted patches.
+            // The page holds the keyboard with its caret: a reveal has landed. A caret alone may be
+            // the one an Undo left there, while the keyboard is still in Source.
+            const pageHoldsKeyboard = () =>
+                b.evaluate(
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return document.activeElement===f&&!!f.contentWindow.litrynPreview.observe().nativeSelection&&f.contentDocument.activeElement?.getAttribute('aria-label')==='Committed native text input';})()`,
+                );
             const reveal = async (paragraph) => {
                 await openSourcePane(b);
                 await click(hook('source.editor'));
                 await caretAtOffset(b, paragraphStart(row.source, paragraph));
                 await click(hook('selection.reveal-document'));
                 await ready();
-                await wait(() =>
-                    b.evaluate(
-                        `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
-                    ),
-                );
+                await wait(pageHoldsKeyboard);
             };
             for (const paragraph of [0, 50]) {
                 await reveal(paragraph);
@@ -216,11 +217,7 @@ for (const row of selected) {
             await caretToStoryEnd(b, row.source);
             await click(hook('selection.reveal-document'));
             await ready();
-            await wait(() =>
-                b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
-                ),
-            );
+            await wait(pageHoldsKeyboard);
             const start = Date.now();
             for (let i = 0; i < 40; i++) {
                 await b.type('x');
@@ -278,14 +275,18 @@ for (const row of selected) {
                     ? hook('file.save-source')
                     : hook('file.download-source'),
             );
-            const whole = downloadCheck(
-                b.downloadDir,
-                beforeFiles,
-                '.litryn',
-                Buffer.byteLength(row.source),
-            );
-            let downloadedFile;
-            await wait(async () => !!(downloadedFile = await whole()));
+            let downloaded;
+            await wait(async () => {
+                downloaded = (await fs.readdir(b.downloadDir)).find(
+                    (n) => n.endsWith('.litryn') && !beforeFiles.has(n),
+                );
+                return (
+                    downloaded &&
+                    (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
+                        Buffer.byteLength(row.source)
+                );
+            });
+            const downloadedFile = path.join(b.downloadDir, downloaded);
             check(
                 (await fs.readFile(downloadedFile, 'utf8')) === row.source,
                 'Exact source Download',

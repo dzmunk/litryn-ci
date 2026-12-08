@@ -3020,7 +3020,10 @@ static bool moved(size_t now, size_t was, deltas *d, size_t kind)
 }
 
 /* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
- * of one kind, their authorities moved by one delta (authority) and of one kind. */
+ * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
+ * object's stops are its construct's two ends, so its whole origin moves by the line's source
+ * delta with its length kept: a footnote whose body changed shows the same marker, its end moved.
+ */
 static bool same_target(const litryn_forward_targets *t, const litryn_forward_targets *pt, size_t g,
                         size_t h, deltas *d)
 {
@@ -3038,6 +3041,13 @@ static bool same_target(const litryn_forward_targets *t, const litryn_forward_ta
     const litryn_visual_authority *ay = pt->authorities.data;
     if (g >= t->targets.length || h >= pt->targets.length || tx[g].kind != ty[h].kind ||
         !moved(tx[g].authority, ty[h].authority, d, 2))
+    {
+        return false;
+    }
+    if (tx[g].kind == LITRYN_FORWARD_TARGET_OBJECT &&
+        (tx[g].marker_origin.source_entry != ty[h].marker_origin.source_entry ||
+         tx[g].marker_origin.length != ty[h].marker_origin.length ||
+         !moved(tx[g].marker_origin.start, ty[h].marker_origin.start, d, 3)))
     {
         return false;
     }

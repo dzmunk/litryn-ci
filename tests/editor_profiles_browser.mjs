@@ -3,7 +3,6 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    downloadCheck,
     awaitPublication,
     check,
     clickExample,
@@ -156,14 +155,19 @@ try {
                     ? hook('file.save-source')
                     : hook('file.download-source'),
             );
-            const whole = downloadCheck(
-                b.downloadDir,
-                files,
-                '.litryn',
-                Buffer.from(source, 'base64').length,
-            );
             let file;
-            await b.wait(async () => !!(file = await whole()));
+            await b.wait(async () => {
+                file = (await fs.readdir(b.downloadDir)).find(
+                    (n) => n.endsWith('.litryn') && !files.has(n),
+                );
+                return (
+                    !!file &&
+                    !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
+                    (await fs.stat(path.join(b.downloadDir, file))).size ===
+                        Buffer.from(source, 'base64').length
+                );
+            });
+            file = path.join(b.downloadDir, file);
             check(
                 (await fs.readFile(file)).toString('base64') === source,
                 'Profile download preserves exact source',

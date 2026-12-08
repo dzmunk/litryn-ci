@@ -302,6 +302,10 @@ const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *,
 litryn_result litryn_live_apply(litryn_live_session *session, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
                                 litryn_live_update *out);
+/* The caret an Undo or Redo just committed as `revision` leaves at the end of the restored bytes
+ * [start, end), for its publication to place (EDITING "Undo and Redo"). */
+void litryn_live_restored_caret(litryn_live_session *session, litryn_u64 revision, size_t start,
+                                size_t end);
 
 /* Another file of the book a transaction edits: a file the bank holds, whose bytes must have
  * `digest` (SHA-256), and its ascending edits against those bytes. */

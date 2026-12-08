@@ -1647,6 +1647,21 @@ const litrynBuildPreview = async (
                     if (geometry.stop(stop).target !== target)
                         throw Error('Relocation target mismatch');
                     setRange(stop, data.native.relocationFocus ?? stop, false, activate);
+                    // Undo and Redo's caret may stand anywhere: this view scrolls to it, and
+                    // only this view (scrollIntoView would scroll the editor round the frame too).
+                    const caret = data.native.relocationReveal
+                        ? root.querySelector('[data-native-edit=caret]')?.getBoundingClientRect()
+                        : null;
+                    if (caret) {
+                        const { clientWidth: width, clientHeight: height } =
+                            document.documentElement;
+                        const by = (low, high, extent) =>
+                            low < 0 ? low : high > extent ? Math.min(low, high - extent) : 0;
+                        window.scrollBy(
+                            by(caret.left, caret.right, width),
+                            by(caret.top, caret.bottom, height),
+                        );
+                    }
                     performance.mark('litryn-caret-placed');
                 } catch (error) {
                     editClear();
@@ -1720,12 +1735,12 @@ const litrynBuildPreview = async (
                 }),
             );
             if (markRequest) drawMarks();
-            // The caret or range is painted in its frame now, and stays the same selection: a
-            // word the keyboard is composing at it goes on (its input holds while the selection
-            // does).
             if (nativeSelection && !editController)
                 try {
-                    geometry.editRange(nativeSelection.anchor, nativeSelection.focus);
+                    nativeSelection = geometry.editRange(
+                        nativeSelection.anchor,
+                        nativeSelection.focus,
+                    );
                 } catch {
                     const focus = nativeSelection.focus;
                     editClear();
