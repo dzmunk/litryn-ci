@@ -1123,7 +1123,21 @@ export async function createEditorHost({
         worker.viewport = body.viewport;
     }
 
+    let diagFlying = [];
     async function post(route, body) {
+        const diagEntry = `${route}${body?.kind ? ':' + body.kind : ''}${body?.complete !== undefined ? ':complete' : ''}@${body?.revision}/${body?.document}`;
+        diagFlying.push(diagEntry);
+        try {
+            return await postInner(route, body);
+        } catch (error) {
+            if (error.status === 409)
+                console.error(`DIAG409 ${(performance.now() | 0)} refused ${diagEntry} (${error.message}) host doc ${document} rev ${current?.revision} flying [${diagFlying.join(' | ')}]`);
+            throw error;
+        } finally {
+            diagFlying.splice(diagFlying.indexOf(diagEntry), 1);
+        }
+    }
+    async function postInner(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
                 throw Error('Invalid writer identity');
