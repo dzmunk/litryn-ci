@@ -1,8 +1,8 @@
 -- Keeps: which lines stay together across pages. Each heading keeps its line with the first two
 -- lines of the paragraph after it (keep-with-next: 2), so no heading ends a page with one line of
 -- its text below it. The notice keeps all of its lines on one page (keep-together: true): it does
--- not fit at the foot of the first page, so it opens the second whole; without the keep three of
--- its lines would stay. Leading and the notice's indents are in em, of each paragraph's own
+-- not fit at the foot of the first page, so it opens the second whole; without the keep its last
+-- line alone would go on. Leading and the notice's indents are in em, of each paragraph's own
 -- font size: the headings, larger, are set further apart.
 \document(font-size: 10pt, leading: 1.3em, align: justify)
 \style(for: \heading, keep-with-next: 2)

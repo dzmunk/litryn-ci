@@ -3738,11 +3738,11 @@ static bool nudged_tables(void)
         char plain[2048], nudged[2048], name[64];
         const char *at = strchr(cases[i].body, '@');
         snprintf(plain, sizeof(plain),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
+                 "\\paginate(t, width: 5in, height: 4in, columns: %s, margin: "
                  "1in){A.\n\n%.*s%s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         snprintf(nudged, sizeof(nudged),
-                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "\\paginate(t, width: 5in, height: 4in, columns: %s, margin: 1in){A.\n\n%.*sx: "
                  "0.125in, y: -0.0625in, %s\n\nB.}\n",
                  i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
         bytes a = {0}, b = {0};
@@ -7295,9 +7295,8 @@ static bool text_wrap_layout(void)
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds)\n}\n"
         "\\story(s,through:[a]){A.\n\n\\list{\\item{One}\\item{Two}}}\n",
-        /* An object at a column's top moving lines into a wrap (3160), no keep moving a line. */
-        "\\document(orphans:0,widows:0)\n" EDGE_STORY(
-            "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
+        /* An object at a column's top moving lines into a wrap (3160). */
+        EDGE_STORY("\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
         /* A wrap reaching into the footnotes at its column's foot: at the note's text. */
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)\n}\n"

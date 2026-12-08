@@ -2034,11 +2034,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                       field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
                       field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED ||
                       field == LITRYN_PUBLISHING_KEEP_TOGETHER ||
-                      field == LITRYN_PUBLISHING_INDENT_AFTER ||
-                      field == LITRYN_PUBLISHING_BALANCE_LINES) &&
+                      field == LITRYN_PUBLISHING_INDENT_AFTER) &&
                      choice > 1) ||
-                    /* `hyphenate-across`: 0 true, 1 false, 2 spread. */
-                    (field == LITRYN_PUBLISHING_HYPHENATE_ACROSS && choice > 2) ||
                     (field == LITRYN_PUBLISHING_BREAK_BEFORE && choice > 5) ||
                     ((inherit || (field >= LITRYN_PUBLISHING_PARAGRAPH_LENGTHS && !indent)) &&
                      (numerator || denominator != 1)) ||
