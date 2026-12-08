@@ -401,6 +401,7 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 | Unequal measures | partial | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Window of lines" | placement states kept within the window of lines until the last measure change; a keystroke in a long paragraph crossing measures composes it again |
 | Capacity witnesses | works | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Capacity" | `flow_capacity`, `report_capacity`, `wrap_capacity`, `editor_capacity_browser` on both routes and browsers; compile lays out 1,000 pages and 1,543-page flows |
 | Wasm route capacity | partial | [EDITOR_APP](EDITOR_APP.md) "Browser-owned execution" | no fixed heap cap; the 32-bit 4 GiB heap is the platform width; the report on this route is not remeasured |
+| Native program speed | works (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Native builds" | the documented editor and product build is Clang Release of the programs alone with ThinLTO; the `product` and macOS lanes build it and require byte-identical example PDFs; GCC builds, every test tree and the hosted server's build link without it |
 | App load budget | works | [EDITOR_APP](EDITOR_APP.md#loading) | none |
 
 ## Validation

@@ -6,7 +6,8 @@ ci_lanes.py scope [--lanes "LANE ..."] [--scope full|auto] [--base REV]
     assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
     what the change from BASE (default HEAD^) to HEAD can affect: nothing for documents
     alone, the editor ctest when no C, header or build file changed, else the editor
-    ctest, the Clang build and both sanitizer lanes. Prints `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
+    ctest, the Clang build, the product build and both sanitizer lanes. Prints
+    `lanes=[...]` (a JSON list) for GITHUB_OUTPUT.
 ci_lanes.py ctest --build DIR --shards N --index I --costs FILE --log FILE
         [--select ARG]... [--run ARG]...
     one shard of a configured tree's CTest selection (`ctest --show-only` with the --select
@@ -54,6 +55,7 @@ LANES = [
     "sanitizer",
     "editor-gcc",
     "editor-clang",
+    "product",
     "editor-makefiles",
     "editor-sanitizer",
     "providers",
@@ -66,7 +68,7 @@ LANES = [
 # A selected lane brings the lanes its job needs (ci.yml `needs:`), so a selection never skips it.
 REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"]}
 AUTO_CTEST = ["editor-gcc"]
-AUTO_FULL = ["editor-gcc", "editor-clang", "sanitizer", "editor-sanitizer"]
+AUTO_FULL = ["editor-gcc", "editor-clang", "product", "sanitizer", "editor-sanitizer"]
 DOCUMENT = re.compile(r"^docs/|\.md$")
 BUILD_INPUT = re.compile(
     r"\.(c|h|cmake|in)$|(^|/)CMakeLists\.txt$|^(src|cli|include|dependencies|wasm|cmake)/"
