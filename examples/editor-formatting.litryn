@@ -1,0 +1,12 @@
+
+\paginate(text){
+Formatting lives in the source. This paragraph shows \strong{strong text}, \emph{emphasis}, \strike{struck text} and \strong{\strike{struck strong text}} side by side.
+
+\strike{A struck phrase that runs past the end of a line keeps one stroke on each line it reaches, while its words keep their spacing, kerning and ligatures.} The words after it are not struck.
+
+Two short forms each set one property: \underline{an underlined phrase} draws a line from the face's underline metrics, made and taken away as a strike is, and \color(r: 160, g: 40, b: 20){a coloured phrase} takes its colour's parts as options. The words of either edit like any other text.
+
+Spacing is written too. \nobreak{10 mm} never splits across a line, and neither does the space in 6\nobreak{ }p.m., which is how a non-breaking space is written. A fixed-width space keeps digits grouped: 12\space(thin)500 metres, and \space(em)an em space or \space(figure)a figure space never stretch when the line is justified.
+
+Select words in either pane and use Strong, Emphasis, Underline or Strike. Each change is one step in the shared history, so Undo removes it again.
+}
