@@ -151,9 +151,7 @@ static const char *const paragraph_names[] = {"leading",
                                               "hyphenate-limit",
                                               "hyphenate-capitalized",
                                               "hyphenate-zone",
-                                              "keep-together",
-                                              "balance-lines",
-                                              "hyphenate-across"};
+                                              "keep-together"};
 static const char *const composition_names[] = {"composer",     "align",         "hyphenate",
                                                 "word-spacing", "glyph-scaling", "letter-spacing",
                                                 "protrusion",   "scoring",       "direction"};

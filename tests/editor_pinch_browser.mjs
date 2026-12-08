@@ -139,12 +139,10 @@ try {
             assert(top < at.y && top + placed.caret.height > at.y, 'the caret spans its line');
         }
         const caretShare = share(placed);
-        // The wheel turns at a whole pixel, the point a wheel event can name in either browser.
-        const point = { x: Math.round(at.x), y: Math.round(at.y) };
-        const local = { x: point.x - before.frame.x, y: point.y - before.frame.y };
+        const local = { x: at.x - before.frame.x, y: at.y - before.frame.y };
         const fx = (local.x - before.left) / before.width,
             fy = (local.y - before.top) / before.height;
-        for (let i = 0; i < 6; ++i) await b.wheel(point.x, point.y, -10, ['Control']);
+        for (let i = 0; i < 6; ++i) await b.wheel(at.x, at.y, -10, ['Control']);
         const turned = Date.now();
         const midway = await caretBox();
         const during = await page();

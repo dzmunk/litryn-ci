@@ -12,6 +12,5 @@ static const struct
     {"report", "A story with heading styles on one flow; pages grow with the text."},
     {"fixed-page", "One page of placed frames and a rule; no generated pages."},
     {"editorial", "Fixed cover with an image, a growing body flow and a fixed back page."},
-    {"book", "Bound A5 pages with sides; chapters open on a right-hand page."},
 };
 #endif

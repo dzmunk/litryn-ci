@@ -32,8 +32,6 @@ edits.reference-outside Put the caret outside what it refers to.
 edits.target-no-id This entry has no id, and its id is written in Source.
 edits.hyphen-caret Put the caret inside the word, where it may break.
 edits.hyphen-before-hyphen The word already breaks at this hyphen.
-edits.break-caret Put the caret where the next paragraph is to start.
-edits.break-in-text A break stands between paragraphs: put the caret outside formatting, a link or a note.
 
 # A style or a list option given to the heading, list, figure or object at the caret.
 edits.choose-named-style Choose a named style.

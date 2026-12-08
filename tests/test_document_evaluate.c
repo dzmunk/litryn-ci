@@ -2325,11 +2325,8 @@ static bool publishing_paragraph_styles(void)
                            : 0u));
                 if (masks[test] & (1u << pi))
                 {
-                    /* A heading's built-in look: keep-with-next and balanced lines. */
-                    const unsigned keep = para->heading_level
-                                              ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                                    1u << LITRYN_PUBLISHING_BALANCE_LINES
-                                              : 0u;
+                    const unsigned keep =
+                        para->heading_level ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT : 0u;
                     CHECK(p->specified == (7u | keep) &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.numerator == 13 &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.denominator == 36 &&
@@ -2341,9 +2338,8 @@ static bool publishing_paragraph_styles(void)
                 else if (para->heading_level != 0 && (test == 6 || test == 8))
                 {
                     /* A native heading after the block keeps its own native keep-with-next and
-                     * balanced lines and nothing of the block's style. */
-                    CHECK(p->specified == (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                           1u << LITRYN_PUBLISHING_BALANCE_LINES));
+                     * nothing of the block's style. */
+                    CHECK(p->specified == 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT);
                 }
                 else
                     CHECK(!p->specified);

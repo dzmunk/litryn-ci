@@ -47,15 +47,12 @@ static litryn_result place_line(builder *b, size_t paragraph, size_t ordinal,
     const litryn_layout_unit height = line->above + line->below; /* Checked by the loop. */
     size_t first = 0, last = 0;
     litryn_layout_unit demand = 0;
-    litryn_optimizer_cut_cursor(b, paragraph, ordinal, &b->cursor);
     for (;;)
     {
         litryn_optimizer_skip_full(b, &b->cursor);
         litryn_layout_unit top;
-        const litryn_paragraph_vertical v = {
-            .above = line->above, .below = line->below, .ascent = line->ascent};
-        TRY(litryn_optimizer_grid_top(b, paragraph, ordinal, b->cursor.region, b->cursor.used, v,
-                                      &top));
+        TRY(litryn_optimizer_grid_top(b, paragraph, ordinal, b->cursor.region, b->cursor.used,
+                                      line->above, &top));
         const bool placeable = litryn_optimizer_note_demand(
             b, &b->cursor, selected->selected.logical_start, selected->selected.consumed_boundary,
             &first, &last, &demand);
@@ -170,11 +167,8 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
             !litryn_optimizer_same_band(b, pi))
         {
             size_t cause = pi;
-            /* The loop's widow cuts stand (place_line); a trial's own broken keep moves its
-             * group, as the loop did before it cut. */
-            litryn_optimizer_cut cut;
             const litryn_paragraph_keep_reason broken =
-                f->keep_count ? litryn_optimizer_keep_violation(b, group, pi, &cause, &cut)
+                f->keep_count ? litryn_optimizer_keep_violation(b, group, pi, &cause)
                               : LITRYN_PARAGRAPH_KEEP_NONE;
             if (broken != LITRYN_PARAGRAPH_KEEP_NONE)
             {
@@ -406,7 +400,7 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
     }
     /* No fewer columns' worth than the lines' total, and none shorter than the tallest line. A
      * split paragraph's lines stand side by side: each counts its share of its lanes. */
-    litryn_layout_unit total = 0, tallest = 0, rise = 0;
+    litryn_layout_unit total = 0, tallest = 0;
     for (size_t i = t.first_line; i < text; ++i)
     {
         const litryn_layout_unit height = ls[i].flow.above + ls[i].flow.below;
@@ -414,20 +408,12 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
         const unsigned lanes = paragraph < f->split_count ? f->split_lanes[paragraph] : 0;
         total += lanes ? height / (litryn_layout_unit)lanes : height; /* Each fits: no overflow. */
         tallest = height > tallest ? height : tallest;
-        /* A column's first line stands no higher than its body floor puts it (first_floors). */
-        const litryn_layout_unit floor =
-            paragraph < f->floor_count ? f->first_floors[paragraph] : -1;
-        if (floor >= 0 && floor < ls[i].flow.above && ls[i].flow.above - floor > rise)
-        {
-            rise = ls[i].flow.above - floor;
-        }
     }
     const litryn_layout_unit columns = (litryn_layout_unit)(t.end - t.first);
     litryn_layout_unit lowest = total / columns + (total % columns != 0);
     lowest = lowest > tallest ? lowest : tallest;
-    /* Each column's first line may stand higher than its height, by its floor at most, or by an
-     * explicit first baseline anywhere: from the least. */
-    lowest = f->first_kinds ? 1 : lowest - rise > 0 ? lowest - rise : 1;
+    /* A column's first line may stand higher than its height (first_kinds): from the least. */
+    lowest = f->first_kinds ? 1 : lowest;
     if (lowest >= frame.extent)
     {
         return LITRYN_OK;

@@ -28,7 +28,7 @@ The document model and composition are [PUBLISHING](PUBLISHING.md); edit authori
 
 `python3 tools/validate.py native_publication --build-dir build-native-publication` builds the chain
 offline; [Standalone compile](VALIDATION.md#standalone-compile) is the walkthrough. The command's
-baseline (12pt serif, en-US, leading 1.2em, 6pt after a paragraph) is host policy,
+baseline (12pt serif, en-US, struts 10pt above and 3pt below, 6pt after a paragraph) is host policy,
 not a language default. `--evaluate` authorizes Lua; opening the output runs neither Lua nor
 JavaScript.
 

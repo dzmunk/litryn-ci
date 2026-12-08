@@ -135,10 +135,8 @@ litryn_result litryn_edit_deletion_body(const litryn_authored_paragraph_text_req
                                         litryn_authored_edit_capability *capability,
                                         litryn_authored_edit_measurement *measurement);
 
-/* Prove one indexed root-Content neighbor is a supported Paragraph or a marker: an empty
- * paragraph's `\\blankline{}` or a `\\break` between paragraphs, which Backspace after it or Delete
- * before it removes whole. Shared by vacancy and selected-break planning; no gap/newline admission
- * implied. */
+/* Prove one indexed root-Content neighbor is a supported Paragraph or blank marker.
+ * Shared by vacancy and selected-break planning; no gap/newline admission implied. */
 litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request *request,
                                          litryn_authored_handle body, size_t index,
                                          litryn_authored_handle *child,
