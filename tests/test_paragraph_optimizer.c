@@ -1034,8 +1034,8 @@ static bool path_regions(const litryn_paragraph_optimizer_request *q, litryn_lin
             if (region == f->region_count || v.above + v.below <= f->regions[region].extent - used)
             {
                 if (positions)
-                    positions[i] =
-                        (litryn_paragraph_flow_line){region, used, v.above, v.below, 0, 0};
+                    positions[i] = (litryn_paragraph_flow_line){region,   used, v.above, v.below,
+                                                                v.ascent, 0,    0};
                 used += v.above + v.below;
                 break;
             }
@@ -2217,7 +2217,7 @@ static litryn_result region_height(void *user, const litryn_line_compose_view *v
                                    litryn_paragraph_vertical *out)
 {
     (void)user;
-    *out = (litryn_paragraph_vertical){12, 8};
+    *out = (litryn_paragraph_vertical){12, 8, 0};
     const litryn_line_compose_line *l = &v->lines[line];
     for (size_t i = 0; i < l->display_length; ++i)
         if (*litryn_line_compose_text(v, l->display_start + i) == 'Q')
@@ -2275,7 +2275,8 @@ static litryn_result native_region_height(void *user, const litryn_line_compose_
         return status;
     if (r.outcome != LITRYN_LINE_GEOMETRY_READY)
         return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = (litryn_paragraph_vertical){r.line.above_baseline, r.line.below_baseline};
+    *out = (litryn_paragraph_vertical){r.line.above_baseline, r.line.below_baseline,
+                                       r.line.content_ascent};
     return LITRYN_OK;
 }
 #endif
@@ -2287,7 +2288,7 @@ static litryn_result refused_region_height(void *user, const litryn_line_compose
     (void)line;
     if (*(unsigned *)user == 0)
         return LITRYN_ERROR_OUT_OF_MEMORY;
-    *out = (litryn_paragraph_vertical){-1, 0};
+    *out = (litryn_paragraph_vertical){-1, 0, 0};
     return LITRYN_OK;
 }
 
@@ -2339,7 +2340,7 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
     if (line >= v->line_count || v->lines[line].paragraph >= 3)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     *out = (litryn_paragraph_vertical){(litryn_layout_unit)metrics->words[v->lines[line].paragraph],
-                                       8};
+                                       8, 0};
     return LITRYN_OK;
 }
 
@@ -4488,7 +4489,7 @@ static bool grid_lines(void)
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &l, &h));
         CHECK(s.bv.paragraph_count == 4);
-        litryn_paragraph_vertical metrics = {12, 8};
+        litryn_paragraph_vertical metrics = {12, 8, 0};
         /* Balanced in columns that hold all ten lines. */
         const litryn_layout_unit extent = variant == 1 ? 400 : 100;
         litryn_paragraph_region regions[2] = {{55, extent}, {55, extent}};
@@ -5701,9 +5702,27 @@ static bool explicit_region_transitions(void)
     return true;
 }
 
+/* Keeps over regions of 20-unit lines (LANGUAGE §6). 0: widows 2 with orphans 2, no line to give,
+ * moves the paragraph on. 1: orphans 2 in a region of one line stand aside. 2: keep-with-next
+ * moves both paragraphs on. 3: a widow in a region of one line stands aside. 4: after a page
+ * break, the same. 5: widows 2 with orphans 0 takes a line from the region before. */
 static bool kept_regions(void)
 {
-    for (unsigned scenario = 0; scenario < 5; ++scenario)
+    /* Per scenario, each line's region and top. */
+    static const struct
+    {
+        size_t floor, region[5];
+        litryn_layout_unit top[5];
+    } expected[] = {
+        {1, {1, 1, 1}, {0, 20, 40}},
+        {0, {0, 1, 1}, {0, 0, 20}},
+        {1, {1, 1, 1, 1, 1}, {0, 20, 40, 60, 80}},
+        {0, {0, 0, 1}, {0, 20, 0}},
+        {0, {1, 1, 2}, {0, 20, 0}},
+        {0, {0, 1, 1}, {0, 0, 20}},
+    };
+
+    for (unsigned scenario = 0; scenario < 6; ++scenario)
     {
         setup s = {0};
         backend b = {.concat = true};
@@ -5722,7 +5741,7 @@ static bool kept_regions(void)
                                                    {55, 100}};
         litryn_paragraph_keep keeps[2] = {{0}};
         keeps[0].minimum_after = scenario == 0 || scenario >= 3 ? 2 : 0;
-        keeps[0].minimum_before = scenario == 1 || scenario == 3 ? 2 : 0;
+        keeps[0].minimum_before = scenario <= 1 || scenario == 3 ? 2 : 0;
         keeps[0].with_next = scenario == 2;
         litryn_paragraph_flow flow = {.regions = regions,
                                       .region_count = scenario == 4 ? 4 : 2,
@@ -5747,13 +5766,13 @@ static bool kept_regions(void)
             litryn_paragraph_optimizer_report r;
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &r, &v) && v.line_count == (scenario == 2 ? 5u : 3u));
-            const size_t destination = scenario == 4 ? 3 : scenario == 3 ? 2 : 1;
-            CHECK(v.paragraphs[0].start_region_floor == destination);
+            CHECK(v.paragraphs[0].start_region_floor == expected[scenario].floor);
             for (size_t n = 0; n < v.line_count; ++n)
             {
-                CHECK(v.lines[n].flow.region == destination &&
-                      v.lines[n].flow.block_start == (litryn_layout_unit)n * 20 &&
-                      v.lines[n].selected.measure == (scenario == 4 ? 55 : 65));
+                const size_t region = expected[scenario].region[n];
+                CHECK(v.lines[n].flow.region == region &&
+                      v.lines[n].flow.block_start == expected[scenario].top[n] &&
+                      v.lines[n].selected.measure == regions[region].measure);
             }
             CHECK(differential(&q, true, false, NULL));
             {
@@ -5774,7 +5793,10 @@ static bool kept_regions(void)
                     CHECK(litryn_paragraph_optimizer_get(saved.result, &actual) == LITRYN_OK &&
                           value_fingerprint(&actual) == value_fingerprint(&v) &&
                           saved.reuse_hits == (warm ? flow.keep_count : 0u));
-                    CHECK(saved.work.edges > 0);
+                    /* Warm, a paragraph a keep moved is searched again where it starts before
+                     * the keep moves it; one no keep moves is found whole. */
+                    const bool moved = expected[scenario].floor || scenario == 5;
+                    CHECK(warm && !moved ? saved.work.edges == 0 : saved.work.edges > 0);
                     litryn_paragraph_optimizer_destroy(saved.result);
                 }
                 /* Changing the constraints must re-evaluate placement, even

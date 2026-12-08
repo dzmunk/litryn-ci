@@ -833,14 +833,29 @@ inputs, and warm and cold runs give the same layout.
   spacing accumulates. Spacing values replace the defaults, zero included, and adjacent spacing adds.
   Leading is a minimum extent split 10:3 about the baseline, ties-even Q31.32; text is never clipped, and
   a positive leading rounding to zero refuses.
-- **Keeps** inherit independently; a paragraph wholly in one region is exempt and the last demands no
-  successor. The composer tries the current position, then moves the whole violating keep group
-  monotonically through finite regions, recomposing at their widths: a bounded deterministic rule that
-  never relaxes a constraint, explicit breaks restricting destinations. Impossible groups stay overset;
+- **Keeps** inherit independently; `orphans` and `widows` are 2 where no style writes them, 0 or 1 for
+  none. A paragraph wholly in one region is exempt and the last demands no successor. The composer
+  tries the current position. A widow is mended first by a *cut*: the paragraph's line that would
+  start the run before the widow's late enough to leave it its lines starts the widow's region
+  instead, so the run before ends early and the paragraph, not its group, is set again
+  (`work.widow_cuts`); a paragraph's cuts only move earlier. Where the run before could not spare the
+  lines and keep its own rule, and for orphans, keep-with-next and keep-together, the whole violating
+  keep group moves monotonically through finite regions, recomposing at their widths, explicit breaks
+  restricting destinations; a move clears the group's cuts. Orphans and widows stand aside where
+  the region holds fewer lines than the rule asks (a path's one, a small frame's), for the widow
+  after such a region's run, and for a group at its region's top whose next region is no taller;
+  the paragraph records what it does not keep (`unkept`), for composition warnings, and placement's
+  own check of the lines applies the same exemptions. Keep floors and cuts are placement: a
+  position-free plan's key holds neither, its stored placement both, and a local edit's later
+  paragraphs, placed from the cursor it leaves, restore with theirs. Impossible groups stay overset;
   in a paginate a pass placing no more lines than the one before stops growth, the group set from the
   end of the pages the text before it uses and the rest left out, problem 3091 at the paragraph holding
   its first unplaced line. Missing destinations leave the rest overset; nothing restarts the suffix or
   invents paint.
+- **Hyphens across regions**: a paragraph with `hyphenate-across` whose placed lines end at an
+  automatic hyphen before a later column, frame or page (only before a page turn for `spread`, from
+  `region_starts`) is composed again without that hyphen, a bounded number of times; its plan is never
+  position-free, so it is keyed where it stands (PARAGRAPH_OPTIMIZATION "Ragged lines").
 - **Balanced columns**: after its paragraph loop the optimizer balances the frame holding the last line
   when it balances, has two or more columns and nothing is overset. Its columns share one measure (the
   column width rounded once), so balancing re-places the selected lines and never re-breaks them: a
@@ -872,7 +887,10 @@ inputs, and warm and cold runs give the same layout.
 - **Frame alignment and first baseline.** `vertical-align` moves a frame's placed lines once, after
   every check, and no consumer moves them again; the column boxes stay. `first-baseline` is composition:
   a column's first line may stand above its top, which the check accepts only there; hit regions, cells
-  and gap placements stop at the column's top.
+  and gap placements stop at the column's top. With `ascent`, the default, a column's first line drops
+  its own extra leading (`first_floors`, per paragraph, in the reuse key; TEXT_COMPOSITION "Line
+  geometry"), so every body column's first baseline stands alike; column balance bounds its search
+  below by the most any band's first lines rise.
 
 The finite-region optimizer selects widths jointly with candidate height and flow state, with a
 complete-path oracle, keeping virtual overset lines and verifying them on replay. One measure throughout

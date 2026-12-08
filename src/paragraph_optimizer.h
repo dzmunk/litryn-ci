@@ -47,7 +47,23 @@ typedef struct litryn_paragraph_scoring
      * pass does: a paragraph its ranges set within tolerance without hyphens takes none
      * (PARAGRAPH_OPTIMIZATION "Tolerance passes"). Authored breaks stay admitted. */
     bool unhyphenated_first;
+    /* `balance-lines` (LANGUAGE §6), for a ragged paragraph: each line costs
+     * LITRYN_PARAGRAPH_BALANCE_DEMERITS more, so the fewest lines win, and its last and forced
+     * lines' shortfall is scored as a soft line's, so among those lines the most even win; a line
+     * ending at an automatic hyphen costs LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS more, so it
+     * breaks a word only to save a line. */
+    bool balance;
+    /* `hyphenate-across` (LANGUAGE §6) in a flow: 0 none; 1 no automatic hyphen ends a line whose
+     * next line stands in a later region; 2 none where that region starts a page that is not a
+     * right page (a page turn). The paragraph is composed again without such a hyphen
+     * (PARAGRAPH_OPTIMIZATION "Ragged lines"). */
+    unsigned char across;
 } litryn_paragraph_scoring;
+
+/* Per line of a balanced paragraph: more than any line's demerits within its tolerance passes. */
+#define LITRYN_PARAGRAPH_BALANCE_DEMERITS UINT64_C(4294967296)
+/* Per automatic hyphen of a balanced paragraph: more than any evenness gains, less than a line. */
+#define LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS UINT64_C(1073741824)
 
 /* Independently owned selected-plan values. Opt-in only for callbacks whose
  * complete deterministic environment is named by reuse_identity. No lower owner,
@@ -108,9 +124,12 @@ typedef struct litryn_paragraph_region
     litryn_layout_unit measure, extent;
 } litryn_paragraph_region;
 
+/* A line's extents about its baseline, its strut's or its content's where that reaches further,
+ * and `ascent`, its content's own height above the baseline (its faces' ascent, its objects'
+ * heights) without the strut, which a column's first line stands by (first_floors). */
 typedef struct litryn_paragraph_vertical
 {
-    litryn_layout_unit above, below;
+    litryn_layout_unit above, below, ascent;
 } litryn_paragraph_vertical;
 
 typedef litryn_result (*litryn_paragraph_vertical_fn)(void *, const litryn_line_compose_view *,
@@ -414,6 +433,18 @@ typedef struct litryn_paragraph_flow
     const unsigned char *first_kinds;
     const litryn_layout_unit *first_lengths, *first_metrics;
     size_t first_count;
+    /* Optional, floor_count the input paragraphs (LANGUAGE "Frame alignment"): where first_kinds
+     * is NULL or names ascent, a line standing at a region's top as above, on no path (also
+     * beside wraps, in shaped regions and with objects at a column's edge, whose move keeps it
+     * as it stood), has its baseline the larger of its paragraph's floor, the body text's leading
+     * above the baseline, and its content's own ascent below that top
+     * (litryn_paragraph_vertical.ascent), when that is less than its own height above the baseline:
+     * its own extra leading is dropped there, so it only rises; a negative floor stands its lines
+     * by their own height (an object's, a note's). NULL: every line by its own height, as when each
+     * floor is at least its paragraph's strut above the baseline. Immutable; enters reuse per
+     * paragraph. */
+    const litryn_layout_unit *first_floors;
+    size_t floor_count;
     /* Optional footnotes (LANGUAGE §8), all or none. note_bodies, count the input paragraphs,
      * is zero for the text's own paragraphs and k + 1 for those of note k's body (its marker
      * included), which are the last paragraphs, notes in order, and are set with no spacing.
@@ -547,6 +578,7 @@ typedef struct litryn_paragraph_flow_line
 {
     size_t region; /* region_count is the virtual overset suffix. */
     litryn_layout_unit block_start, above, below;
+    litryn_layout_unit ascent; /* Its content's own (litryn_paragraph_vertical.ascent). */
     size_t lane; /* A split paragraph's lane in its region, from the first (split_lanes); else 0. */
     /* A note line's area (litryn_paragraph_optimizer_view.areas) plus one, block_start then
      * counted from the area's top; zero for every other line and a note line not placed. */
@@ -895,6 +927,9 @@ typedef struct litryn_paragraph_optimizer_paragraph
      * paragraph. cause is the input paragraph whose constraint failed. */
     litryn_paragraph_keep_reason floor_reason;
     size_t floor_cause;
+    /* An `orphans` or `widows` its lines do not keep: a region that holds fewer lines than the
+     * rule asks, or a group at its region's top that moving gains nothing (LANGUAGE §6). */
+    litryn_paragraph_keep_reason unkept;
     litryn_paragraph_optimizer_mode mode;
     litryn_u64 demerits, overflow;
     litryn_u32 demerit_parts; /* 65536ths beyond demerits (litryn_paragraph_ragged_demerits). */
@@ -921,6 +956,10 @@ typedef struct litryn_paragraph_optimizer_work
     size_t edges, materialized_edges, refused_edges;
     size_t prefix_comparisons, reconstructions, discretionaries, spacing_calls;
     size_t replay_lines;
+    /* Paragraphs composed again without a hyphen `hyphenate-across` bars, or back with it. */
+    size_t across_recompositions;
+    /* Keep groups set again with a widow cut (litryn_optimizer_cut). */
+    size_t widow_cuts;
 } litryn_paragraph_optimizer_work;
 
 typedef enum litryn_paragraph_optimizer_outcome

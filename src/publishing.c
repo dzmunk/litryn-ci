@@ -707,6 +707,10 @@ static void inherit_paragraph(litryn_publishing_paragraph *resolved,
     {
         resolved->keep_together = declared->keep_together;
     }
+    if (missing & (1u << LITRYN_PUBLISHING_BALANCE_LINES))
+    {
+        resolved->balance_lines = declared->balance_lines;
+    }
     if (missing & (1u << LITRYN_PUBLISHING_ORPHANS))
     {
         resolved->orphans = declared->orphans;
@@ -6498,6 +6502,30 @@ static litryn_result paragraph_style(collector *c, const litryn_authored_handle 
         TRY(flag(c, values[LITRYN_PUBLISHING_KEEP_TOGETHER], &out->keep_together));
         out->specified |= 1u << LITRYN_PUBLISHING_KEEP_TOGETHER;
     }
+    if (litryn_authored_handle_is_valid(values[LITRYN_PUBLISHING_BALANCE_LINES]))
+    {
+        TRY(flag(c, values[LITRYN_PUBLISHING_BALANCE_LINES], &out->balance_lines));
+        out->specified |= 1u << LITRYN_PUBLISHING_BALANCE_LINES;
+    }
+    if (litryn_authored_handle_is_valid(values[LITRYN_PUBLISHING_HYPHENATE_ACROSS]))
+    {
+        /* `true`, `false` or `spread` (LANGUAGE §6). */
+        const litryn_authored_handle value = values[LITRYN_PUBLISHING_HYPHENATE_ACROSS];
+        litryn_authored_node_info n;
+        TRY(node(c, value, &n));
+        const char *name = "";
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(symbol(c, value, &name));
+        }
+        bool across = true;
+        if (strcmp(name, "spread"))
+        {
+            TRY(flag(c, value, &across));
+        }
+        out->hyphenate_across = (unsigned char)(!strcmp(name, "spread") ? 2U : across ? 0U : 1U);
+        out->specified |= 1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS;
+    }
     for (size_t i = LITRYN_PUBLISHING_ORPHANS; i <= LITRYN_PUBLISHING_WIDOWS; ++i)
     {
         if (litryn_authored_handle_is_valid(values[i]))
@@ -7008,7 +7036,9 @@ static const char *const style_paragraph_names[] = {"leading",
                                                     "hyphenate-limit",
                                                     "hyphenate-capitalized",
                                                     "hyphenate-zone",
-                                                    "keep-together"};
+                                                    "keep-together",
+                                                    "balance-lines",
+                                                    "hyphenate-across"};
 
 /* A binding's name when it is one plain segment, else "". */
 static litryn_result option_key(collector *c, litryn_authored_handle binding, const char **out)
@@ -19626,6 +19656,10 @@ static litryn_result element_site_collect(collector *c, litryn_authored_handle h
 {
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(c->authored, h, &construct));
+    if (construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+    {
+        return litryn_vector_append(&c->element_sites, &h, 1); /* Its side (element_paragraphs). */
+    }
     if (construct.core_form != LITRYN_AUTHORED_CORE_HEADING &&
         construct.core_form != LITRYN_AUTHORED_CORE_LIST &&
         construct.core_form != LITRYN_AUTHORED_CORE_ITEM &&
@@ -19662,6 +19696,44 @@ static litryn_result element_site_collect(collector *c, litryn_authored_handle h
     return LITRYN_OK;
 }
 
+/* A `\\break(left)` or `\\break(right)` needs pages with sides, as a side `break-before` does
+ * (LANGUAGE "\\break"); any other kind, or a malformed call, is typography's to read. */
+static litryn_result break_side(collector *c, litryn_authored_handle h,
+                                litryn_authored_node_info call)
+{
+    for (size_t i = 0; i < call.entry_count && !c->model->binding; ++i)
+    {
+        litryn_authored_entry entry, value;
+        litryn_authored_node_info target, kind;
+        TRY(litryn_authored_result_entry(c->authored, h, i, &entry));
+        if (omitted(c, entry.target) || entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
+        {
+            continue;
+        }
+        TRY(node(c, entry.target, &target));
+        if (target.entry_count != 1 || target.issue_count)
+        {
+            continue;
+        }
+        TRY(litryn_authored_result_entry(c->authored, entry.target, 0, &value));
+        TRY(node(c, value.target, &kind));
+        if (value.kind != LITRYN_AUTHORED_ENTRY_VALUE || kind.kind != LITRYN_AUTHORED_SYMBOL ||
+            kind.flags || kind.issue_count)
+        {
+            continue;
+        }
+        const char *spelled = "";
+        TRY(name(c, value.target, &spelled));
+        if (!strcmp(spelled, "left") || !strcmp(spelled, "right"))
+        {
+            litryn_authored_origin at;
+            TRY(whole(c, value.target, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_BREAK_SIDE);
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Each collected element's paragraph properties, read as a style's (paragraph_style), each value
  * refused where it is written; a malformed binding is left to typography, which locates it. */
 static litryn_result element_paragraphs(collector *c)
@@ -19673,6 +19745,11 @@ static litryn_result element_paragraphs(collector *c)
         litryn_authored_construct_info construct;
         TRY(node(c, sites[s], &call));
         TRY(litryn_authored_result_construct(c->authored, sites[s], &construct));
+        if (construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+        {
+            TRY(break_side(c, sites[s], call));
+            continue;
+        }
         litryn_authored_handle paragraph[LITRYN_PUBLISHING_PARAGRAPH_FIELDS];
         for (size_t i = 0; i < LITRYN_PUBLISHING_PARAGRAPH_FIELDS; ++i)
         {
@@ -26701,7 +26778,9 @@ static const char *const paragraph_field_names[] = {"leading",
                                                     "hyphenate-limit",
                                                     "hyphenate-capitalized",
                                                     "hyphenate-zone",
-                                                    "keep-together"};
+                                                    "keep-together",
+                                                    "balance-lines",
+                                                    "hyphenate-across"};
 _Static_assert(sizeof(paragraph_field_names) / sizeof(*paragraph_field_names) ==
                    LITRYN_PUBLISHING_PARAGRAPH_FIELDS,
                "one name per paragraph field");
@@ -26754,9 +26833,10 @@ litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *p,
         /* A side break needs pages with sides (LANGUAGE §4 rule 7). */
         (field == LITRYN_PUBLISHING_BREAK_BEFORE && (choice > 5 || (choice >= 4 && !p->binding))) ||
         ((field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
-          field == LITRYN_PUBLISHING_KEEP_TOGETHER ||
+          field == LITRYN_PUBLISHING_KEEP_TOGETHER || field == LITRYN_PUBLISHING_BALANCE_LINES ||
           field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED) &&
          choice > 1) ||
+        (field == LITRYN_PUBLISHING_HYPHENATE_ACROSS && choice > 2) ||
         (field >= LITRYN_PUBLISHING_ORPHANS && field < LITRYN_PUBLISHING_DROP_CAP && choice > 8) ||
         /* Hyphenation's word rules (LANGUAGE §6): counts, and capitals as a Boolean (a zone is
          * a length, below). Keep-with-next is any count of lines. */
@@ -26784,11 +26864,13 @@ litryn_result litryn_publishing_paragraph_spelling(const litryn_publishing *p,
         }
     }
     static const char *const breaks[] = {"none", "column", "frame", "page", "left", "right"};
+    static const char *const across[] = {"true", "false", "spread"};
     const int written =
-        field == LITRYN_PUBLISHING_BREAK_BEFORE ? snprintf(spelling, 64, "%s", breaks[choice])
+        field == LITRYN_PUBLISHING_BREAK_BEFORE       ? snprintf(spelling, 64, "%s", breaks[choice])
+        : field == LITRYN_PUBLISHING_HYPHENATE_ACROSS ? snprintf(spelling, 64, "%s", across[choice])
         : field == LITRYN_PUBLISHING_BASELINE_GRID_ALIGN ||
                 field == LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED ||
-                field == LITRYN_PUBLISHING_KEEP_TOGETHER
+                field == LITRYN_PUBLISHING_KEEP_TOGETHER || field == LITRYN_PUBLISHING_BALANCE_LINES
             ? snprintf(spelling, 64, "%s", choice ? "true" : "false")
         : field == LITRYN_PUBLISHING_SPAN && !choice ? snprintf(spelling, 64, "all")
         : !paragraph_length_field(field)
@@ -26853,6 +26935,10 @@ litryn_result litryn_publishing_style_paragraph(const litryn_publishing *p,
                    ? style->paragraph.baseline_grid_align == (choice != 0)
                : field == LITRYN_PUBLISHING_KEEP_TOGETHER
                    ? style->paragraph.keep_together == (choice != 0)
+               : field == LITRYN_PUBLISHING_BALANCE_LINES
+                   ? style->paragraph.balance_lines == (choice != 0)
+               : field == LITRYN_PUBLISHING_HYPHENATE_ACROSS
+                   ? style->paragraph.hyphenate_across == choice
                : field == LITRYN_PUBLISHING_ORPHANS  ? style->paragraph.orphans == choice
                : field == LITRYN_PUBLISHING_DROP_CAP ? style->paragraph.drop_cap == choice
                : field == LITRYN_PUBLISHING_DROP_CAP_LETTERS

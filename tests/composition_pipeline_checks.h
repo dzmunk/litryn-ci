@@ -3665,9 +3665,9 @@ static bool frame_composition_pipeline(void)
     }
     frames.break_before = NULL;
     frames.break_count = 0;
-    /* Each frame fits one actual native line. Two-line split minima must
-     * leave the complete five-line paragraph honestly overset, under either
-     * composer; no stale glyphs or invented geometry survive the retries. */
+    /* Each frame fits one actual native line. Two-line split minima ask more than a frame holds,
+     * so they stand aside (LANGUAGE §6): each frame takes its line and the rest is overset, under
+     * either composer, never moved off the frames. */
     litryn_publishing_flow_keep keep = {.minimum_before = 2, .minimum_after = 2};
     frames.keeps = &keep;
     frames.keep_count = 1;
@@ -3678,10 +3678,11 @@ static bool frame_composition_pipeline(void)
         frames.composer_count = 1;
         litryn_text_layout_report kept;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &kept) == LITRYN_OK &&
-              kept.display && kept.overset && kept.placed_lines == 0 && kept.selected_lines == 5);
+              kept.display && kept.overset && kept.placed_lines == 2 && kept.selected_lines == 5);
         litryn_text_display_view kv;
         CHECK(litryn_text_display_get(kept.display, &kv) == LITRYN_OK && kv.framed && kv.overset &&
-              kv.line_count == 0 && kv.draw_count == 0 && kv.page_count == 2);
+              kv.line_count == 2 && kv.page_count == 2 && kv.lines[0].page == 0 &&
+              kv.lines[1].page == 1);
         litryn_text_display_destroy(kept.display);
     }
     frames.line_oriented = NULL;
