@@ -48,37 +48,6 @@ const compositionPairs = (pairs) => {
     });
     return bytes;
 };
-// A `protrusion-amounts` list's entries (LANGUAGE §6), each its characters and a left and a
-// right Ratio from 0% to 100% to 0.1% ('50%', '50.5%'), one or both: a u64 left and a u64 right in
-// thousandths, 65535 for a side not set, then the characters as a wire name. None refuses.
-const UNSET = 65535n;
-const thousandths = (ratio) => {
-    if (ratio === undefined) return UNSET;
-    const m = typeof ratio === 'string' ? /^(\d{1,3})(?:\.(\d))?%$/.exec(ratio) : null;
-    const t = m ? BigInt(m[1]) * 10n + BigInt(m[2] ?? '0') : -1n;
-    if (t < 0n || t > 1000n) throw Error('Invalid protrusion amount');
-    return t;
-};
-const amountEntries = (entries) => {
-    if (!Array.isArray(entries) || !entries.length) throw Error('Invalid protrusion amounts');
-    return Buffer.concat(
-        entries.map((entry) => {
-            const sides = Buffer.alloc(16);
-            const left = thousandths(entry?.left),
-                right = thousandths(entry?.right);
-            if (
-                (left === UNSET && right === UNSET) ||
-                typeof entry.characters !== 'string' ||
-                !entry.characters ||
-                [...entry.characters].some((c) => c < ' ' || c === '\x7f')
-            )
-                throw Error('Invalid protrusion amounts');
-            sides.writeBigUInt64BE(left);
-            sides.writeBigUInt64BE(right, 8);
-            return Buffer.concat([sides, wireName(entry.characters)]);
-        }),
-    );
-};
 // A name on the wire (EDITOR_APP "Names"): its byte length as a u64, then its UTF-8 bytes zero
 // padded to a multiple of eight, however long.
 export const wireName = (value) => {
@@ -1145,6 +1114,15 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
+    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
+    // plus one, carried to every worker request after it; 0 when not stated.
+    function viewportOf(body) {
+        if (body.viewport === undefined) return;
+        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
+            throw Error('Invalid viewport');
+        worker.viewport = body.viewport;
+    }
+
     async function post(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
@@ -1159,6 +1137,8 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
+            worker.viewport = 0;
+            viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
             // untrusted document composes too, each Lua call a needs-trust stand-in.
@@ -1184,6 +1164,7 @@ export async function createEditorHost({
         }
         if (body.writer !== writer || body.page !== writerPage || !writer)
             return refuse(403, 'Writer lease revoked or required');
+        viewportOf(body);
         if (route === 'release') {
             writer = null;
             writerPage = null;
@@ -1676,22 +1657,12 @@ export async function createEditorHost({
                         body.kind === 'story-composition') &&
                     route === 'command'
                 ) {
-                    // A style's `protrusion-amounts` list travels as its entries after the
-                    // field's words, its value word 0.
-                    const listed =
-                        body.kind === 'style-composition' &&
-                        body.field === 'protrusion-amounts' &&
-                        Array.isArray(body.value);
                     const field = compositionField(body.field),
-                        wire =
-                            body.inherit || listed
-                                ? 0
-                                : compositionWireValue(body.field, body.value);
+                        wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
                     if (
                         field < 0 ||
                         typeof body.inherit !== 'boolean' ||
-                        (body.inherit ? body.value !== undefined : wire === null) ||
-                        (listed && body.inherit)
+                        (body.inherit ? body.value !== undefined : wire === null)
                     )
                         throw Error('Invalid style composition intention');
                     const tail = Buffer.alloc(24);
@@ -1713,11 +1684,7 @@ export async function createEditorHost({
                         payload = Buffer.concat([storyId(body.story), tail]);
                     } else {
                         op = OP.style_composition;
-                        payload = Buffer.concat([
-                            styleId(body.style),
-                            tail,
-                            listed ? amountEntries(body.value) : Buffer.alloc(0),
-                        ]);
+                        payload = Buffer.concat([styleId(body.style), tail]);
                     }
                 } else if (body.kind === 'style-property' && route === 'command') {
                     const { tail, text } = propertyChange(body);
@@ -1749,7 +1716,6 @@ export async function createEditorHost({
                         body.counted,
                         body.countedKind,
                         body.bound,
-                        body.amounts,
                     ].filter((v) => v !== undefined);
                     const owned = body.list ?? body.counted ?? body.countedKind;
                     const option =
@@ -1805,8 +1771,8 @@ export async function createEditorHost({
                     body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
                     // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
                     // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
-                    // option bound to a shared value: its name, `:` and the value's, 8 its
-                    // `protrusion-amounts` list's entries) and which option.
+                    // option bound to a shared value: its name, `:` and the value's) and
+                    // which option.
                     const head = Buffer.alloc(24);
                     head.writeBigUInt64BE(BigInt(action));
                     let tail = Buffer.alloc(40),
@@ -1825,9 +1791,6 @@ export async function createEditorHost({
                     } else if (body.bound !== undefined) {
                         text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
                         head.writeBigUInt64BE(7n, 8);
-                    } else if (body.amounts !== undefined) {
-                        text = amountEntries(body.amounts);
-                        head.writeBigUInt64BE(8n, 8);
                     } else if (body.box !== undefined || owned !== undefined) {
                         text = Buffer.from((body.box ?? owned).value, 'utf8');
                         head.writeBigUInt64BE(
@@ -2553,6 +2516,17 @@ export async function createEditorHost({
             } else if (route === 'render') {
                 if (body.sections !== undefined && typeof body.sections !== 'boolean')
                     throw Error('Invalid native update request');
+                // Completing the shown publication (PUBLISHING "Pending pages"): exact through
+                // `complete` pages, 0 every page; only a whole publication's sections have any.
+                if (
+                    body.complete !== undefined &&
+                    (!Number.isSafeInteger(body.complete) ||
+                        body.complete < 0 ||
+                        body.sections !== true ||
+                        updateMode !== 'sections' ||
+                        (body.story !== undefined ? body.story : selectedStory))
+                )
+                    throw Error('Invalid completion request');
                 if (id(body.revision) !== BigInt(current.revision))
                     throw Error('Stale render request');
                 if (body.context !== undefined || body.region !== undefined)
@@ -2572,13 +2546,25 @@ export async function createEditorHost({
                 if (body.story !== undefined) selectedStory = body.story;
                 const sections = body.sections === true && updateMode === 'sections';
                 previewCurrent = false;
+                const stop = Buffer.alloc(8);
+                if (body.complete !== undefined) stop.writeBigUInt64BE(BigInt(body.complete));
                 adopt(
                     await worker.request(
-                        selectedStory ? OP.prepare_story : sections ? 19 : 6,
+                        selectedStory
+                            ? OP.prepare_story
+                            : body.complete !== undefined
+                              ? OP.complete
+                              : sections
+                                ? OP.prepare_sections
+                                : OP.prepare,
                         document,
                         0,
                         current.revision,
-                        selectedStory ? storyPayload(selectedStory, sections) : Buffer.alloc(0),
+                        selectedStory
+                            ? storyPayload(selectedStory, sections)
+                            : body.complete !== undefined
+                              ? stop
+                              : Buffer.alloc(0),
                     ),
                     true,
                 );

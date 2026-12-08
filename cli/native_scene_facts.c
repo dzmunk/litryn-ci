@@ -101,14 +101,6 @@ static litryn_result facts_display(facts_writer *w, const litryn_text_display_vi
               (litryn_u64)l->left_protrusion, (litryn_u64)l->right_protrusion, l->first_cluster,
               l->cluster_count, l->first_glyph, l->glyph_count, (litryn_u64)b->left,
               (litryn_u64)b->top, (litryn_u64)b->right, (litryn_u64)b->bottom, b->page, b->order);
-        /* Which amounts set its hangs (TEXT_COMPOSITION "Optical margin alignment") only where
-         * the face's own data or a `protrusion-amounts` table set one, so facts without them
-         * stay. */
-        if (l->left_source >= LITRYN_MARGIN_PROTRUSION_FONT ||
-            l->right_source >= LITRYN_MARGIN_PROTRUSION_FONT)
-        {
-            FACTS(l->left_source, l->right_source);
-        }
     }
     size_t page = 0;
     for (size_t i = 0; i < v->cluster_count; ++i)
@@ -689,6 +681,10 @@ litryn_result litryn_native_scene_facts(const litryn_native_scene *s, const litr
 {
     REQUIRE(s && source && authored && publishing && out && cap &&
             litryn_allocator_is_valid(allocator));
+    if (litryn_native_scene_stopped(s))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_publishing_view model;
     TRY(scene_model(s, source, authored, publishing, &model));
     facts_writer w = {.cap = cap};

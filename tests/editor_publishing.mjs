@@ -55,6 +55,7 @@ const session = createSessionService({
         installedUrl: '',
         installationUrl: '',
         base: () => null,
+        pendingPages: () => null,
         prepareFrame: (url) => prepared.push(url),
         retire() {
             retired++;
@@ -548,6 +549,9 @@ const panelPorts = {
         selections.push(args);
         return selectGate.promise;
     },
+    holdCompletion: () => {},
+    // Output completes pages left pending first (PUBLISHING "Pending pages"): none are here.
+    completePages: async () => {},
 };
 const panel = createPublishing(panelPorts);
 const panelElement = element('publishing-panel');
@@ -2349,6 +2353,7 @@ console.log(
     const reply = { ...proofReply(), preflight: { pages: 3, blocked: 2, flags: [0, 5, 2] } };
     proofGate = deferred();
     click('preflight');
+    await drain(); // The proof asks once pending pages are complete.
     assert.deepEqual(proofCalls.at(-1), [{ kind: 'preflight' }, '1', '1', '7']);
     proofGate.resolve(reply);
     await drain();
@@ -2382,6 +2387,7 @@ console.log(
     proofGate = deferred();
     element('publishing-proof-page').value = '1';
     click('proof-svg');
+    await drain();
     element('publishing-proof-page').value = '2';
     assert.deepEqual(proofCalls.at(-1), [{ kind: 'svg', page: 0 }, '1', '1', '7']);
     panelPorts.current = proofState('2');
@@ -2395,6 +2401,7 @@ console.log(
     await refresh();
     proofGate = deferred();
     click('proof-pdf');
+    await drain();
     panelPorts.current = proofState('1', '1', '9');
     panel.refreshPublishing();
     proofGate.resolve({ ...proofReply(), proof: encoded });

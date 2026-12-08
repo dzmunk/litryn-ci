@@ -1069,9 +1069,6 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `letter-spacing.desired` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `letter-spacing.max` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `protrusion` | a Boolean | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `protrusion-amounts.characters` | a nonempty String: each character of it takes its entry's left and right; required | required | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `protrusion-amounts.left` | a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at a line's left edge; an entry sets left, right or both | the face's own amount, else microtype's | ratio: the edge cluster's unexpanded advance | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `protrusion-amounts.right` | a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at a line's right edge; an entry sets left, right or both | the face's own amount, else microtype's | ratio: the edge cluster's unexpanded advance | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.line-penalty` | a whole number from 0 to 1000000 | `10` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1265,16 +1262,8 @@ start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines))
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
 `protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
-into the margin, as InDesign's optical margin alignment does: by the font's own amounts where it
-carries them (its OpenType `lfbd` and `rtbd`), otherwise by microtype's. A line set to its end hangs
-at its end, and a centred line at both edges, its optical width centred
-([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)). `protrusion-amounts` is a
-list of entries that set those amounts for the characters they list, before the font's and
-microtype's, as `protrusion-amounts: [(characters: ".,", right: 70%), (characters: "“‘", left:
-50%)]`: each entry's `left` and `right` are Ratios of the character's advance from 0% to 100% to
-0.1%, written one or both, and a side it leaves out keeps the font's or microtype's amount. A later
-entry wins for a character both list; the list applies only where `protrusion` is on, and a
-style's list replaces its base's whole.
+into the margin by microtype's amounts, as InDesign's optical margin alignment does
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
 
 ##### Hyphenation
 
