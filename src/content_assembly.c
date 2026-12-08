@@ -746,12 +746,10 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                      call.core_form == LITRYN_AUTHORED_CORE_CONTENTS ||
                      call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
                      call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
-                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION ||
-                     call.core_form == LITRYN_AUTHORED_CORE_BREAK)
+                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION)
             {
                 /* Generated leaf: typography resolves its text; no call, no Content. A figure's
-                 * picture is a leaf too: its figure reads it, and its body is never text; a
-                 * \\break holds none, typography reads its kind. */
+                 * picture is a leaf too: its figure reads it, and its body is never text. */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);

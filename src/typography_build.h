@@ -131,10 +131,7 @@ typedef struct litryn_typography_shape
     litryn_authored_handle own_style;  /* The value of its `style:` option, or null. */
     litryn_typography_literal literal; /* \verb or \verbatim whitespace display. */
     bool nobreak;                      /* \nobreak: no line break inside its text. */
-    /* \break(kind): the next paragraph's transition (litryn_publishing_paragraph.break_before,
-     * 1 column to 5 right); zero for any other. */
-    unsigned char break_kind;
-    unsigned char position; /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
+    unsigned char position;            /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
     /* Generated text: a whole \ref/\page-number, or a heading/caption prefix, as many bytes as
      * it holds at generated_at in its builder's `generated`. */
     size_t generated_at, generated_length;

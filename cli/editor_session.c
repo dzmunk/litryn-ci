@@ -7391,8 +7391,6 @@ static const char *const placement_fields[LITRYN_PUBLISHING_PARAGRAPH_FIELDS] = 
     "hyphenate-capitalized",
     "hyphenate-zone",
     "keep-together",
-    "balance-lines",
-    "hyphenate-across",
 };
 
 static litryn_result explain_suppliers(const litryn_editor_session *s, litryn_u64 revision,

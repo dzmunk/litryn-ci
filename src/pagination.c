@@ -1452,10 +1452,9 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
     TRY(litryn_publishing_get(r->view.publishing, &model));
     const litryn_publishing_frame *frame =
         c->box.frame < model.frame_count ? &model.frames[c->box.frame] : NULL;
-    const bool top = frame && !used && !c->region.top && !c->area_of &&
-                     !(pi < plan->split_count && plan->splits[pi].lanes) &&
-                     !(pi < plan->anchor_count && plan->anchors[pi]);
-    if (top && frame->first_baseline && plan->first_metrics)
+    if (frame && frame->first_baseline && !used && !c->region.top && !c->area_of &&
+        plan->first_metrics && !(pi < plan->split_count && plan->splits[pi].lanes) &&
+        !(pi < plan->anchor_count && plan->anchors[pi]))
     {
         if (frame->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH)
         {
@@ -1470,19 +1469,6 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
             stand = plan->first_metrics[3 * p->input_paragraph + frame->first_baseline - 1];
         }
     }
-    else if (top && !frame->first_baseline && !frame->along && plan->first_floors &&
-             plan->first_floors[p->input_paragraph] >= 0)
-    {
-        /* Ascent: its own extra leading dropped (litryn_paragraph_flow.first_floors), never
-         * standing lower. */
-        litryn_line_geometry_view geometry;
-        TRY(litryn_line_geometry_get(blocks->geometry, &geometry));
-        const litryn_layout_unit floor = plan->first_floors[p->input_paragraph];
-        const litryn_layout_unit ascent =
-            geometry.lines[blocks->lines[i].input_line].content_ascent;
-        const litryn_layout_unit least = ascent > floor ? ascent : floor;
-        stand = least < above ? least : above;
-    }
     if (g.increment && pi < plan->grid_count && plan->grid_align[pi])
     {
         TRY(litryn_layout_grid_place(g.increment, g.start, g.tolerance, c->region.top, used, stand,
@@ -1493,8 +1479,7 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
 }
 
 /* Whether a line may stand above column `column`'s top: its first, by a first baseline. */
-static bool first_risen(const litryn_publishing_flow_result *r,
-                        const litryn_publishing_flow_plan *plan, size_t column)
+static bool first_risen(const litryn_publishing_flow_result *r, size_t column)
 {
     litryn_publishing_view model;
     if (column >= r->columns.length || litryn_publishing_get(r->view.publishing, &model))
@@ -1503,9 +1488,8 @@ static bool first_risen(const litryn_publishing_flow_result *r,
     }
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    return c->box.frame < model.frame_count &&
-           (model.frames[c->box.frame].first_baseline || plan->first_floors) && !c->used &&
-           !c->area_of;
+    return c->box.frame < model.frame_count && model.frames[c->box.frame].first_baseline &&
+           !c->used && !c->area_of;
 }
 
 /* Text wrap, placed apart from the optimizer: the blocks of column `column`,
@@ -1905,7 +1889,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 consume_spacing(r, &column, input->block_start - previous, i);
             TRY(add(virtual_used, remainder, &virtual_used));
             if (selected.column < column || selected.column > r->columns.length ||
-                (selected.block_start < 0 && !first_risen(r, plan, selected.column)) ||
+                (selected.block_start < 0 && !first_risen(r, selected.column)) ||
                 (selected.column < r->columns.length && (selected.column >= thread) != note))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT; /* Text in the thread, notes in areas. */
@@ -2411,27 +2395,10 @@ static litryn_result place_plan(litryn_publishing_flow_result *r,
     return s;
 }
 
-/* Whether column `column` holds `lines` lines `height` high from its top: a path's holds one.
- * An orphans or widows rule a column holds too few lines for does not apply there (LANGUAGE §6). */
-static bool column_holds(const litryn_publishing_flow_result *r, size_t column, size_t lines,
-                         litryn_layout_unit height)
-{
-    const litryn_publishing_flow_column *c = (const litryn_publishing_flow_column *)r->columns.data;
-    if (column >= r->columns.length || c[column].chord_count)
-    {
-        return lines <= 1;
-    }
-    const litryn_layout_unit extent = c[column].box.bottom - c[column].box.top;
-    return height <= 0 || (litryn_layout_unit)lines <= extent / height;
-}
-
 /* Check physical placement, independently of the optimizer's retry decisions.
  * Virtual lines have no paint; a finite chain predecessor cannot be left behind
  * when the following paragraph becomes virtual. Empty paragraphs preserve a
- * chain only when their own with-next declaration continues it. An orphans or widows rule stands
- * aside where its column holds too few lines (and a widow after such a column's run), and for a
- * paragraph that starts where its group opens at a column's top when the next column is no taller:
- * there moving gains nothing, nor, for a widow, does the run before it have lines to give. */
+ * chain only when their own with-next declaration continues it. */
 static litryn_result check_keeps(const litryn_publishing_flow_result *r,
                                  const litryn_block_layout_view *blocks,
                                  const litryn_publishing_flow_plan *plan)
@@ -2439,10 +2406,8 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
     const litryn_publishing_flow_line *lines = r->lines.data;
     size_t previous = SIZE_MAX;
     size_t kept = 0; /* The lines of this paragraph kept in the previous one's column. */
-    /* Whether the current keep group opened at its column's top (keep-together), and that column.
-     */
+    /* Whether the current keep group opened at its column's top (keep-together). */
     bool top = false;
-    size_t top_column = SIZE_MAX;
     /* A footnote's lines keep nothing: they go where their marks take them. */
     const size_t keeps = plan->note_count && plan->note_paragraph < plan->keep_count
                              ? plan->note_paragraph
@@ -2458,16 +2423,7 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
             if (previous == SIZE_MAX)
             {
                 top = !first || lines[first - 1].column != lines[first].column;
-                const size_t c = lines[first].column;
-                const litryn_publishing_flow_column *cs = r->columns.data;
-                top_column = top && c < r->columns.length &&
-                                     (c + 1 >= r->columns.length ||
-                                      cs[c + 1].box.bottom - cs[c + 1].box.top <=
-                                          cs[c].box.bottom - cs[c].box.top)
-                                 ? c
-                                 : SIZE_MAX;
             }
-            const bool opens = lines[first].column == top_column;
             if (keep.together && !top && lines[first].column != SIZE_MAX &&
                 lines[first].column != lines[end - 1].column)
             {
@@ -2486,28 +2442,9 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
                 ++count;
                 if (i + 1 == end || lines[i].column != lines[i + 1].column)
                 {
-                    const size_t asked =
-                        i + 1 < end && count < keep.minimum_before            ? keep.minimum_before
-                        : count < i + 1 - first && count < keep.minimum_after ? keep.minimum_after
-                                                                              : 0;
-                    const size_t at = i + 1 - count;
-                    /* After an earlier run, that run's column keeps its own rule. */
-                    size_t from = at;
-                    while (from > first && lines[from - 1].column == lines[at - 1].column)
-                    {
-                        --from;
-                    }
-                    const size_t before = from == first ? keep.minimum_before : keep.minimum_after;
-                    const bool forced = at != first && !column_holds(r, lines[from].column, before,
-                                                                     lines[from].block_end -
-                                                                         lines[from].block_start);
-                    /* At the group's top, an orphan stands, and a widow the run before cannot
-                     * give lines to. */
-                    const bool stands = opens && (at == first || at - from <= asked - count ||
-                                                  at - from - (asked - count) < before);
-                    if (lines[i].column != SIZE_MAX && asked && !stands && !forced &&
-                        column_holds(r, lines[i].column, asked,
-                                     lines[at].block_end - lines[at].block_start))
+                    if (lines[i].column != SIZE_MAX &&
+                        ((i + 1 < end && count < keep.minimum_before) ||
+                         (count < i + 1 - first && count < keep.minimum_after)))
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }

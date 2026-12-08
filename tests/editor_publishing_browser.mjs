@@ -219,11 +219,9 @@ try {
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)+(${after}?n(at+40):0)!==${position})continue;const left=q(at+48),right=q(at+64),svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(left+(right-left)*(${after}?.8:.2),(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing native caption edge');})()`,
                 );
             stage = 'named-story-style';
-            // A character's cell on the caption's last line: a frame's first line stands by its
-            // ascent, without its extra leading (LANGUAGE "Frame alignment"); a later one keeps it.
             const nativeCellHeight = () =>
                 b.evaluate(
-                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;let last=-1;for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&(last<0||v.getBigInt64(at+56,true)>v.getBigInt64(last+56,true)))last=at;}if(last<0)throw Error('Missing native character');return String(v.getBigInt64(last+72,true)-v.getBigInt64(last+56,true));})()`,
+                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)!==0)continue;return String(v.getBigInt64(at+72,true)-v.getBigInt64(at+56,true));}throw Error('Missing native first character');})()`,
                 );
             const oldHeight = BigInt(await nativeCellHeight());
             await applyStyle(b, 'caption', 'story');

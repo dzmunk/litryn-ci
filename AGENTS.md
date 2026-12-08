@@ -109,7 +109,7 @@ Focused validation reduces iteration cost; it does not weaken the final acceptan
   reserved vocabulary needing no setup: `\heading`, `\quote`, `\list`/`\item`, `\link`,
   `\ref`, `\contents`, `\verb`/`\verbatim`, `\figure`/`\caption`, `\table`/`\row`/`\cell`,
   `\footnote`/`\endnote`/`\endnotes`, `\equation`, `\page-number`, `\page-count`, and the
-  text atoms `\space`, `\newline`, `\tab`, `\nobreak`, `\blankline` and `\break`; LANGUAGE §3 holds the
+  text atoms `\space`, `\newline`, `\tab`, `\nobreak` and `\blankline`; LANGUAGE §3 holds the
   full list of reserved commands and owns their forms;
   appearance comes from named styles, generated numbers and markers stay read-only;
   generated Content keeps real forwarding proof. New source forms must belong to

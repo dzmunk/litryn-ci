@@ -204,14 +204,8 @@ async function moved(file, plans, inserted = phrase) {
     }
 }
 
-// Three lines' worth: a page a widow ended a line early takes one line in, its later pages unmoved.
-const lines3 = phrase.repeat(3);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
-    for (const [, total, matched, , lines, cells, arrived, bytes] of await moved(
-        file,
-        'on',
-        lines3,
-    )) {
+    for (const [, total, matched, , lines, cells, arrived, bytes] of await moved(file, 'on')) {
         assert(
             matched < total - 1,
             `${file}: the insertion changes later pages (${matched}/${total})`,
@@ -224,7 +218,7 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
         console.log(`${file}: ${arrived} of ${bytes} packet bytes arrived`);
         assert(arrived * 5 < bytes, `${file}: ${arrived} of ${bytes} packet bytes arrived`);
     }
-    for (const counts of await moved(file, 'off', lines3)) {
+    for (const counts of await moved(file, 'off')) {
         assert.equal(counts[4], 0, `${file}: cold`);
         assert.equal(counts[5], 0, `${file}: cold cells`);
     }
