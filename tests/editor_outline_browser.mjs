@@ -46,7 +46,7 @@ try {
         const current = () => b.wait(() => app.snapshot().preview === 'current');
         const outline = (label) =>
             b.evaluate(
-                `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.list', ' button')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
+                `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
             );
         await b.evaluate('window.confirm=()=>true');
         await click(hook('file.examples'));
@@ -67,6 +67,28 @@ try {
         );
         check(selected.includes('Installing'), `Reveal selected the owner: ${selected}`);
         check(app.snapshot().projection === original, 'Navigation changes no source');
+
+        // Promote and Demote step the heading under the caret by one level (1, the default,
+        // unwritten), within 1 to 6: one source edit and one Undo step each.
+        const promoted = original.replace(
+            '\\heading(install, level: 2){Installing}',
+            '\\heading(install){Installing}',
+        );
+        check(promoted !== original, 'The example has the level 2 heading');
+        await click(hook('outline.promote'));
+        await b.wait(() => app.snapshot().projection === promoted);
+        await current();
+        await click(hook('edit.undo'));
+        await b.wait(() => app.snapshot().projection === original);
+        await current();
+        await click(hook('outline.demote'));
+        await b.wait(() =>
+            app.snapshot().projection.includes('\\heading(install, level: 3){Installing}'),
+        );
+        await current();
+        await click(hook('edit.undo'));
+        await b.wait(() => app.snapshot().projection === original);
+        await current();
 
         // Why here? answers from composition; with nothing moving it says so.
         await click(hook('structure.why'));
@@ -302,11 +324,12 @@ try {
                     `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,at=v.state.doc.toString().indexOf('The harbour wakes'),h=v.state.selection.main.head;return at>=0&&h>at&&h<at+17&&v.state.selection.main.empty})()`,
                 ),
             );
-            const ref = await b.evaluate(
-                `(()=>{const li=[...document.querySelectorAll(${jsHook('outline.list', ' li')})].find((x)=>x.textContent.includes('Harbour notes')),e=li?.querySelector(${jsHook('outline.reference')});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
+            // The heading's row menu, opened where the row stands, leaves the caret in the text.
+            const menu = await b.evaluate(
+                `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes('Harbour notes'));if(!e)return false;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));return true;})()`,
             );
-            check(!!ref, 'The id-less heading offers Ref');
-            await b.click(ref.x, ref.y);
+            check(menu, 'The id-less heading has a row menu');
+            await click(hook('outline.reference'));
             await b.wait(() =>
                 app.snapshot().projection.includes('\\heading(harbour-notes){Harbour notes}'),
             );

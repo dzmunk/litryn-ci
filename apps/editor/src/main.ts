@@ -31,6 +31,7 @@ import { browserStorage, loadPreferences, savePreferences } from './state/prefer
 import { createStore } from './state/store';
 import { createRecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createDock } from './ui/dock/dock';
+import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
 import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
@@ -132,6 +133,12 @@ function mountProperties(ui: UiContext) {
     element('dock-slot').replaceWith(createDock(ui).root);
 }
 
+// The left panel's Pages, Layers and Outline stand in its tabs.
+function mountLeftPanel(ui: UiContext) {
+    const [pages, layers, outline] = ['left-pages', 'layers', 'outline-panel'].map(element);
+    createLeftPanel(ui, element('pages-panel'), { pages, layers, outline });
+}
+
 // The Edit Style and New Style dialogs load when first wanted; the style Edit Style shows is read
 // at each revision while it is open.
 function mountStyleDialogs(ui: UiContext) {
@@ -164,6 +171,12 @@ function mountStyleDialogs(ui: UiContext) {
         );
         void references.then((d) => d.open(pick));
     });
+    let info: Promise<{ open(): void }> | null = null;
+    events.on('open-dialog', (name) => {
+        if (name !== 'document-info') return;
+        info ??= import('./ui/dialogs/document_info').then((m) => m.createDocumentInfo(ui));
+        void info.then((d) => d.open());
+    });
     let creator: Promise<{ open(fromSelection: boolean): void }> | null = null;
     events.on('open-dialog', (name) => {
         if (name !== 'new-style' && name !== 'new-style-from-selection') return;
@@ -195,6 +208,7 @@ function createCommands(): Registry {
             switchPane: () => owners.ui.switchPane(),
             sourcePane: (open) => owners.ui.showSource(open),
             zoom: (value) => owners.ui.setZoom(value),
+            stepPage: (by) => owners.ui.stepPage(by),
             workspace: writers.workspace,
             state: () => store.get(),
             events,
@@ -217,6 +231,7 @@ function createRoot(): RootPorts {
         // The page's find bar stands over the pages.
         element('document-pane').append(createPageFind(ui).root);
         mountProperties(ui);
+        mountLeftPanel(ui);
         mountStyleDialogs(ui);
         wirePageButtons(commands, events);
     }
