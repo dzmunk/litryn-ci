@@ -1,0 +1,192 @@
+-- Text wrap: a rectangle, an ellipse, a line, a path or an image on a page, directly or in a
+-- group (the jetty), takes wrap: bounds, jump or jump-column, and the text of every frame on its
+-- page goes around it.
+-- bounds keeps each line beside the object's box, on its wider side (wrap-side: largest, the
+-- default), or on the side wrap-side names, left or right, or on both sides: wrap-side: both sets
+-- text left of it and on past it to its right, each line running from the left stretch into the
+-- right one. wrap-gap keeps that much space around it, one length or a record of top, right,
+-- bottom and left. jump keeps every line off its height: the text goes on below it; jump-column
+-- ends its column there. A line whose room beside the object is narrower than a quarter of the
+-- column goes down past it. wrap-ignore: true on a frame lets every wrap pass. Move a shape and
+-- the text goes around it where it now stands; nothing is reflowed but the stories on its page.
+-- Under a group that clips (the cropped photograph of the quay), an object wraps what shows of
+-- it: its box within the clip's. A group takes a wrap of its own (the lighthouse): around
+-- everything it shows, its children's boxes together; so does a use of an artwork (the bollard),
+-- around everything its artwork shows there.
+-- A wrap inside an artwork wraps wherever the artwork is placed, by a use or as a decoration (the
+-- compass's needle on the tide notes' first page), and a decoration's own wrap goes around what
+-- its artwork shows on every page it decorates (the tide tab on the later pages). The needle's
+-- side is the compass's choice input, wrap-side: side with side: \choice([left, right]): left
+-- unless a use or a decoration written as a call gives right, \compass(side: right). The
+-- needle's group turns by the compass's angle input, rotation: heading with heading: 0deg: the
+-- tide notes give heading: 30deg, and the needle's wrap goes around its turned box.
+-- wrap: outline follows the object's own outline instead of its box (the breakwater, a triangle
+-- at the second column's left edge): each line keeps beside the outline across its own height,
+-- so the lines lengthen as the outline narrows toward its tip. On a PNG with transparency it
+-- follows the pixels that show (the star on the last page): each pixel row from its first visible
+-- pixel to its last, so the lines close in beside the star's arms and open out between them.
+-- Footnotes beside a wrap stand at their column's foot as anywhere else, across the whole measure:
+-- their area takes no wrap (the note on the tide board, at the foot of the tide notes' first
+-- page). A wrap reaching down into the notes is refused: move the object up clear of them.
+-- An object at a column's top or bottom moves that column's lines, which are set where they were
+-- written: beside a wrap it may move only lines no wrap meets there or where they move to (the
+-- gauge's figure on the quay page, at its column's top, moves only the lines above the gauge
+-- house); a move that would take lines into a wrap, or lines set beside one, is refused at it.
+\let(sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), weed: (r: 40, g: 120, b: 70))
+\document(font-size: 10pt, leading: 13pt, space-after: 5pt)
+\artwork(bollard){
+  \ellipse(width: 8mm, height: 4mm, fill: rust)
+  \rectangle(x: 2mm, y: 2mm, width: 4mm, height: 10mm, fill: rust)
+}
+\artwork(compass, inputs: (side: \choice([left, right]), heading: 0deg)){
+  \ellipse(x: 92mm, y: 22mm, width: 20mm, height: 20mm, stroke: rust)
+  \group(rotation: heading, origin: (x: 102mm, y: 32mm)){
+    \rectangle(x: 101mm, y: 18mm, width: 2mm, height: 28mm, fill: rust, wrap: bounds,
+               wrap-gap: 2mm, wrap-side: side)
+  }
+}
+\artwork(gauge){
+  \rectangle(width: 40mm, height: 14mm, fill: sand)
+  \rectangle(x: 18mm, y: 1mm, width: 4mm, height: 12mm, fill: rust)
+}
+\artwork(tide){
+  \rectangle(x: 112mm, y: 26mm, width: 18mm, height: 40mm, fill: sand)
+}
+\page(harbour, size: a5){
+  \frame(text, x: 18mm, y: 18mm, width: 112mm, height: 174mm, columns: 2, gutter: 6mm){
+The harbour is sheltered by two breakwaters, the north one running out from the lighthouse
+and the south one from the old customs house. Between their heads the fairway is buoyed on
+both sides, red cans to port and green cones to starboard going in, and the pilots keep to it
+on every tide.
+
+Inside, the water is deep along the quay and shoals towards the slipway, where the fishing
+boats are drawn up at night. The sand-coloured block across the columns is the harbour office;
+the text of both columns goes around it, a little away from its edges, on its wider side.
+
+The green buoy stands at the edge of the first column, and the text keeps to its right. The
+rust-coloured bar is the fuel jetty: no line is set beside it, and the text goes on below it.
+The sand-coloured mooring post at the top of the first column has
+wrap-side: both: each line beside it runs on from its left to its right.
+
+The tide table is posted on the office door. High water at the bar comes an hour before it does
+at the quay, and the pilots board outside the breakwater heads in all but the worst weather,
+the launch waiting in the lee of the north head until the ship has slowed to take it alongside.
+
+The photograph of the quay is cropped by its group: the text keeps clear of the part that shows,
+not of the whole picture. The lighthouse is a group with one wrap around its lamp and tower; the
+bollard, a use of an artwork, has a wrap of its own.
+}
+  \rectangle(x: 60mm, y: 40mm, width: 35mm, height: 30mm, fill: sand, wrap: bounds,
+             wrap-gap: 3mm)
+  \ellipse(x: 18mm, y: 110mm, width: 25mm, height: 25mm, fill: weed, wrap: bounds,
+           wrap-side: right, wrap-gap: 2mm)
+  \group{\rectangle(x: 18mm, y: 150mm, width: 50mm, height: 10mm, fill: rust, wrap: jump)}
+  \ellipse(x: 44mm, y: 23mm, width: 9mm, height: 12mm, fill: sand, wrap: bounds,
+           wrap-side: both, wrap-gap: 1.5mm)
+  \group(x: 98mm, y: 80mm, width: 32mm, height: 18mm, clip: bounds){
+    \image("resources/harbour.jpg", x: -30mm, y: -8mm, width: 62mm, wrap: bounds, wrap-gap: 2mm,
+      sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
+  }
+  \group(wrap: bounds, wrap-gap: 2mm){
+    \ellipse(x: 113mm, y: 118mm, width: 14mm, height: 10mm, fill: sand)
+    \rectangle(x: 116mm, y: 126mm, width: 8mm, height: 22mm, fill: rust)
+  }
+  \bollard(x: 20mm, y: 172mm, wrap: bounds, wrap-side: right, wrap-gap: 1.5mm)
+  \path(x: 77mm, y: 103mm, fill: weed, wrap: outline, wrap-gap: 1.5mm){\to(x: 0mm, y: 16mm)
+    \to(x: 18mm, y: 16mm) \close}
+}
+\paginate(tide-notes, size: a5, margin: 18mm,
+          decorations: (first: [\compass(heading: 30deg)], rest: [\tide(wrap: bounds, wrap-gap: 3mm)])){
+The tide notes run on from the harbour page. On this first page the compass stands at the top
+right: only its needle has a wrap, written inside the artwork, so the lines beside the needle
+keep to its left while the ring is drawn over the margin and wraps nothing. A wrap inside an
+artwork goes wherever the artwork is placed, by a use on a page or as a decoration, and it
+reaches every frame on that page, its artwork's own included.
+
+High water at the bar comes about an hour before it does at the quay, and the spring tides,
+which follow the full and the new moon by a day or two, run a metre higher than the neaps. The
+pilots board outside the breakwater heads on the flood, when the ebb no longer sets across the
+fairway, and they leave the ship again in the lee of the north head once she has turned for her
+berth. In a south-westerly gale the bar breaks at low water, and the harbour master closes the
+port to anything drawing more than three metres until the flood has made for two hours.
+
+The later pages carry the tide tab, a sand-coloured strip standing in the right margin and a
+little into the text. It is a decoration with its own wrap, written in the paginate's
+decorations: as \verb{\tide(wrap: bounds, wrap-gap: 3mm)}, so on every page it decorates, however
+many the text needs, the lines beside it keep 3mm to its left, and they take the whole measure again
+below it. Add text and the paginate takes more pages; each new page is decorated, and wrapped,
+the same way.
+
+The tide gauge at the end of the quay is read every hour by the watchman, who chalks the height
+on the board beside the office door and enters it in the log. When the gauge and the tables
+disagree by more than a hand's breadth the harbour master is called, for a surge is coming in
+ahead of the weather or the wind has been holding the water out of the bay. The fishermen read
+the board before they go down to the boats, and the pilots telephone for it when a deep ship is
+expected on the morning tide.\footnote{The board is wiped at every high water. The heights are in metres
+above chart datum, the lowest the tide is expected to fall, so a negative figure means the water
+has gone out further than the tables allow for.}
+
+Below the gauge, the steps down to the water are cut into the quay wall, worn into hollows by
+two centuries of boots, and slippery with weed below the half-tide mark. A ring is let into the
+wall at every second step, so that a boat can lie alongside at any height of the tide, and a
+ladder of iron rungs runs down beside them for the crews of the larger boats, who come ashore
+at low water when the steps are out of reach.
+
+The lifeboat house stands at the head of the slipway, its doors facing straight down the
+harbour so that the boat can be launched on any tide. The crew are fishermen and harbour men,
+called by maroons fired from the roof, and the boat is usually afloat within ten minutes of the
+call. A board inside the doors lists every service the station has made since it opened, with
+the names of the vessels helped and the lives saved, the oldest entries in gilt that has faded
+almost to the colour of the wood.
+
+Beyond the lifeboat house the quay ends at the old fort, whose guns once covered the harbour
+mouth and whose walls now shelter the boatyard. The yard builds and mends the open boats of the
+inshore fleet, larch on oak in the old way, and in winter, when the boats are hauled out, the
+shed is full of hulls turned over on trestles, their seams being caulked and their bottoms
+tarred against the coming season.
+}
+\page(quay, size: a5){
+  \frame(quay-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm){
+The quay runs from the lifeboat house to the fort, its granite facing laid in courses that step
+back a little at every tide mark. The gauge stands at its far end, where the water is deepest at
+low tide, and the figure of it is anchored at the top of this column: it is written after this
+paragraph, and the lines of this paragraph move down below it.
+
+\figure(anchor: top){\group(width: 40mm, height: 14mm, alt: "The tide gauge"){\gauge}
+\caption{The tide gauge at the end of the quay.}}
+
+The sand-coloured block lower down is the gauge house, with a wrap: the lines beside it keep to
+its left. The figure moves only the lines above it in the text, and none of them reaches the gauge
+house, so the lines are set where they fall. Set the figure at the column's bottom instead and the
+lines written after it would move up beside the gauge house, where they were not set: that is
+refused at the figure.
+
+The watchman's hut beside the gauge house has a stove, a bench and a telephone to the harbour
+office. In winter the watch is kept from it through the night, the gauge read by lamplight every
+hour and the height chalked on the board at first light. The fishermen call in on their way down
+to the boats, and the talk is of the weather, the tide and the price of fish at the market across
+the bay, where the boats land their catch when the harbour here is closed by a southerly gale.
+
+The quay's steps and rings are numbered from the lifeboat house, so that a boat can be told where
+to lie by number, and the harbour master keeps a book of which boats use which rings through the
+season.
+}
+  \rectangle(x: 88mm, y: 118mm, width: 42mm, height: 32mm, fill: sand, wrap: bounds, wrap-gap: 3mm)
+}
+\page(beacon, size: a5){
+  \frame(beacon-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm){
+The star on the beacon at the end of the north breakwater is painted on its daymark, and its
+picture here is a PNG with transparent corners. Its wrap is its outline: the text keeps clear of
+the pixels that show, row by row from the first to the last, not of the picture's square. The
+lines beside its upper arm stop short of its tip and start again just past it; level with its
+side arms they part widely; between its lower arms they reach in toward its centre on both sides.
+The beacon is lit at dusk by the harbour master's lad, who rows out to it on the last of the
+ebb with a can of oil and a box of wicks, and it burns until the morning watch puts it out. In
+a fog the bell beside it is rung by hand from the end of the breakwater, two strokes every half
+minute, and the boats feeling their way in steer by it until they can see the lamp on the north
+head. When the star was last repainted the yard used the old stencil, cut from a sheet of copper
+in the year the beacon was built, and the points came out as sharp as they were then.
+}
+  \image("resources/star.png", x: 56mm, y: 34mm, width: 36mm, wrap: outline, wrap-side: both,
+         wrap-gap: 1.5mm)
+}
