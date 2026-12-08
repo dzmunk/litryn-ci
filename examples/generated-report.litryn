@@ -125,7 +125,7 @@ end
 \paginate(report){
 \contents(depth: 2)
 
-\heading(survey, level: 1, numbering: arabic){The river survey}
+\heading(survey, numbering: arabic){The river survey}
 Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach) beside it, and the data behind \link(sec-quay){the last one} is new this year; \ref(summary) lists all three, and \ref(mean-depth) gives their mean depth.
 
 \section(key: reach){The comment under each generated heading is authored here and edits like any other text.}
@@ -138,6 +138,6 @@ Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach
 
 \figure(overview){\bars\caption{All three findings, one bar each}}
 
-\heading(after, level: 1, numbering: arabic){After the survey}
+\heading(after, numbering: arabic){After the survey}
 Numbers keep counting across what was generated: this heading is written by hand.
 }

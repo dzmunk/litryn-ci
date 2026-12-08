@@ -369,7 +369,7 @@ const exists = (at) =>
     const starters = path.resolve('examples/starters');
     let result = run(['new']);
     assert.equal(result.status, 0);
-    for (const name of ['blank', 'book', 'editorial', 'fixed-page', 'report'])
+    for (const name of ['blank', 'editorial', 'fixed-page', 'report'])
         assert.match(result.stdout, new RegExp(`^  ${name}\\b`, 'm'));
     // Each with the description the editor's File > New shows: one catalogue for both.
     const catalogue = JSON.parse(await fs.readFile(path.join(starters, 'starters.json'), 'utf8'));

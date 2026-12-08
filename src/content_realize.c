@@ -712,11 +712,6 @@ static litryn_result enter(builder *b, frame *f)
             &b->typography, f->node, f->context, &f->shape, &f->context);
         b->typography.note_collected = false;
         TRY(built);
-        if (f->shape.break_kind)
-        {
-            /* \\break(kind): the next paragraph of the text starts there (LANGUAGE "\\break"). */
-            TRY(litryn_text_flow_break(&b->flow, f->shape.break_kind));
-        }
     }
     else if (!f->authored && !occurrence.forward)
     {

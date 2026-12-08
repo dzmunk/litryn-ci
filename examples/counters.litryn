@@ -6,16 +6,19 @@
 -- style: chart-label, reads "Chart 2.1". The list's first step opens with a heading: block
 -- content stands in an item as anywhere, and the heading is in the outline and the bookmarks.
 -- label-style: styles a label alone, never the text after it: "Chapter 1", "Figure 1.1" and
--- "Plate I" (for: \figure is every kind's) are in the label style, bold and dark red.
+-- "Plate I" (for: \figure is every kind's) are in the label style, bold and dark red. {tab} in
+-- the chapters' format sets each title at the heading's next tab stop, and {{ and }} would write
+-- a brace. The captions' label-separator: puts a colon between label and text ("Figure 1.1:
+-- Depths at the weir."); the contents lists show the label alone.
 \document(font-size: 11pt, leading: 15pt, space-after: 6pt)
 
 \style(label, font-weight: 700, color: (r: 140, g: 30, b: 30))
-\style(for: \heading(level: 1), numbering: "Chapter {n}", label-style: label, break-before: page)
+\style(for: \heading(level: 1), numbering: "Chapter {n}{tab}", label-style: label, break-before: page)
 \style(for: \heading(level: 2), numbering: arabic, reset-at: none)
 \style(for: \figure, numbering: "Figure {1}.{n}", reset-at: \heading(level: 1), label-style: label)
 \style(for: \figure(kind: plate), numbering: "Plate {n:I}", reset-at: none)
 \style(chart-label, numbering: "Chart {1}.{n}")
-\style(for: \caption, font-size: 9pt, italic: true)
+\style(for: \caption, font-size: 9pt, italic: true, label-separator: ": ")
 
 \artwork(chart){\rectangle(width: 2in, height: 0.75in,
   fill: (r: 40, g: 70, b: 120))}

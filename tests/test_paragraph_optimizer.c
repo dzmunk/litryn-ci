@@ -954,9 +954,8 @@ static bool automatic(void)
 typedef struct oracle_score
 {
     /* The tolerance passes (PARAGRAPH_OPTIMIZATION "Tolerance passes"): over each mandatory
-     * segment (a flow's paragraph is one), the first pass that admits it, 0 (with
-     * unhyphenated_first, every line WITHIN and no automatic hyphen) to 3 (a line BEYOND), summed.
-     * The least sum is each segment at its least, as the passes select. */
+     * segment (a flow's paragraph is one), the furthest any of its lines is from tolerance, 0 to
+     * 2, summed. The least sum is each segment at its least, as the passes select. */
     unsigned tolerance;
     uint64_t score, overflow;
     size_t automatic, discretionary, lines;
@@ -1034,8 +1033,8 @@ static bool path_regions(const litryn_paragraph_optimizer_request *q, litryn_lin
             if (region == f->region_count || v.above + v.below <= f->regions[region].extent - used)
             {
                 if (positions)
-                    positions[i] = (litryn_paragraph_flow_line){region,   used, v.above, v.below,
-                                                                v.ascent, 0,    0};
+                    positions[i] =
+                        (litryn_paragraph_flow_line){region, used, v.above, v.below, 0, 0};
                 used += v.above + v.below;
                 break;
             }
@@ -1267,7 +1266,6 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         int fitness = 1;
         bool previous = false;
         unsigned segment_tolerance = 0;
-        bool segment_automatic = false;
         for (size_t i = 0; i < count; ++i)
         {
             bool terminal = lines[i].end == LITRYN_LINEFLOW_PARAGRAPH_END;
@@ -1349,20 +1347,12 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                                       : (uint64_t)(target > 0 ? target : 0) / 4;
                     level = wanted <= allowed ? 0 : wanted - allowed <= allowed ? 1 : 2;
                 }
-                /* With unhyphenated_first, a first pass takes WITHIN lines and no automatic
-                 * hyphen. */
-                ++level;
                 segment_tolerance = level > segment_tolerance ? level : segment_tolerance;
-                segment_automatic = segment_automatic || auto_break;
                 if (!q->line_oriented && (lines[i].end != LITRYN_LINEFLOW_SOFT_WRAP) &&
                     (!(q->flow || q->line_measure_count) || i + 1 == count))
                 {
-                    if (q->scoring.unhyphenated_first && segment_tolerance == 1 &&
-                        !segment_automatic)
-                        segment_tolerance = 0;
                     score.tolerance += segment_tolerance;
                     segment_tolerance = 0;
-                    segment_automatic = false;
                 }
             }
             if (q->start_aligned && demand >= 0)
@@ -2217,7 +2207,7 @@ static litryn_result region_height(void *user, const litryn_line_compose_view *v
                                    litryn_paragraph_vertical *out)
 {
     (void)user;
-    *out = (litryn_paragraph_vertical){12, 8, 0};
+    *out = (litryn_paragraph_vertical){12, 8};
     const litryn_line_compose_line *l = &v->lines[line];
     for (size_t i = 0; i < l->display_length; ++i)
         if (*litryn_line_compose_text(v, l->display_start + i) == 'Q')
@@ -2275,8 +2265,7 @@ static litryn_result native_region_height(void *user, const litryn_line_compose_
         return status;
     if (r.outcome != LITRYN_LINE_GEOMETRY_READY)
         return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = (litryn_paragraph_vertical){r.line.above_baseline, r.line.below_baseline,
-                                       r.line.content_ascent};
+    *out = (litryn_paragraph_vertical){r.line.above_baseline, r.line.below_baseline};
     return LITRYN_OK;
 }
 #endif
@@ -2288,7 +2277,7 @@ static litryn_result refused_region_height(void *user, const litryn_line_compose
     (void)line;
     if (*(unsigned *)user == 0)
         return LITRYN_ERROR_OUT_OF_MEMORY;
-    *out = (litryn_paragraph_vertical){-1, 0, 0};
+    *out = (litryn_paragraph_vertical){-1, 0};
     return LITRYN_OK;
 }
 
@@ -2340,7 +2329,7 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
     if (line >= v->line_count || v->lines[line].paragraph >= 3)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     *out = (litryn_paragraph_vertical){(litryn_layout_unit)metrics->words[v->lines[line].paragraph],
-                                       8, 0};
+                                       8};
     return LITRYN_OK;
 }
 
@@ -4489,7 +4478,7 @@ static bool grid_lines(void)
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &l, &h));
         CHECK(s.bv.paragraph_count == 4);
-        litryn_paragraph_vertical metrics = {12, 8, 0};
+        litryn_paragraph_vertical metrics = {12, 8};
         /* Balanced in columns that hold all ten lines. */
         const litryn_layout_unit extent = variant == 1 ? 400 : 100;
         litryn_paragraph_region regions[2] = {{55, extent}, {55, extent}};
@@ -5702,27 +5691,9 @@ static bool explicit_region_transitions(void)
     return true;
 }
 
-/* Keeps over regions of 20-unit lines (LANGUAGE §6). 0: widows 2 with orphans 2, no line to give,
- * moves the paragraph on. 1: orphans 2 in a region of one line stand aside. 2: keep-with-next
- * moves both paragraphs on. 3: a widow in a region of one line stands aside. 4: after a page
- * break, the same. 5: widows 2 with orphans 0 takes a line from the region before. */
 static bool kept_regions(void)
 {
-    /* Per scenario, each line's region and top. */
-    static const struct
-    {
-        size_t floor, region[5];
-        litryn_layout_unit top[5];
-    } expected[] = {
-        {1, {1, 1, 1}, {0, 20, 40}},
-        {0, {0, 1, 1}, {0, 0, 20}},
-        {1, {1, 1, 1, 1, 1}, {0, 20, 40, 60, 80}},
-        {0, {0, 0, 1}, {0, 20, 0}},
-        {0, {1, 1, 2}, {0, 20, 0}},
-        {0, {0, 1, 1}, {0, 0, 20}},
-    };
-
-    for (unsigned scenario = 0; scenario < 6; ++scenario)
+    for (unsigned scenario = 0; scenario < 5; ++scenario)
     {
         setup s = {0};
         backend b = {.concat = true};
@@ -5741,7 +5712,7 @@ static bool kept_regions(void)
                                                    {55, 100}};
         litryn_paragraph_keep keeps[2] = {{0}};
         keeps[0].minimum_after = scenario == 0 || scenario >= 3 ? 2 : 0;
-        keeps[0].minimum_before = scenario <= 1 || scenario == 3 ? 2 : 0;
+        keeps[0].minimum_before = scenario == 1 || scenario == 3 ? 2 : 0;
         keeps[0].with_next = scenario == 2;
         litryn_paragraph_flow flow = {.regions = regions,
                                       .region_count = scenario == 4 ? 4 : 2,
@@ -5766,13 +5737,13 @@ static bool kept_regions(void)
             litryn_paragraph_optimizer_report r;
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &r, &v) && v.line_count == (scenario == 2 ? 5u : 3u));
-            CHECK(v.paragraphs[0].start_region_floor == expected[scenario].floor);
+            const size_t destination = scenario == 4 ? 3 : scenario == 3 ? 2 : 1;
+            CHECK(v.paragraphs[0].start_region_floor == destination);
             for (size_t n = 0; n < v.line_count; ++n)
             {
-                const size_t region = expected[scenario].region[n];
-                CHECK(v.lines[n].flow.region == region &&
-                      v.lines[n].flow.block_start == expected[scenario].top[n] &&
-                      v.lines[n].selected.measure == regions[region].measure);
+                CHECK(v.lines[n].flow.region == destination &&
+                      v.lines[n].flow.block_start == (litryn_layout_unit)n * 20 &&
+                      v.lines[n].selected.measure == (scenario == 4 ? 55 : 65));
             }
             CHECK(differential(&q, true, false, NULL));
             {
@@ -5793,10 +5764,7 @@ static bool kept_regions(void)
                     CHECK(litryn_paragraph_optimizer_get(saved.result, &actual) == LITRYN_OK &&
                           value_fingerprint(&actual) == value_fingerprint(&v) &&
                           saved.reuse_hits == (warm ? flow.keep_count : 0u));
-                    /* Warm, a paragraph a keep moved is searched again where it starts before
-                     * the keep moves it; one no keep moves is found whole. */
-                    const bool moved = expected[scenario].floor || scenario == 5;
-                    CHECK(warm && !moved ? saved.work.edges == 0 : saved.work.edges > 0);
+                    CHECK(saved.work.edges > 0);
                     litryn_paragraph_optimizer_destroy(saved.result);
                 }
                 /* Changing the constraints must re-evaluate placement, even
@@ -7063,6 +7031,54 @@ static bool justified_last_lines(void)
     return true;
 }
 
+/* A segment with an automatic hyphenation break whose penalty exceeds the line penalty is searched
+ * first without such breaks, which selects only where its best path costs less than any hyphen
+ * would (PARAGRAPH_OPTIMIZATION "Tolerance passes"): at every measure the lines are the
+ * exhaustive search's and the complete traversal's, which searches in the passes alone; some
+ * measure selects without a hyphen and some needs one; and a penalty at most the line penalty
+ * never searches without them. */
+static bool hyphen_free_first(void)
+{
+    setup s = {0};
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+    language l = {.words = {0, 9}, .lengths = {8, 8}, .boundaries = {4, 13}, .count = 2};
+    spacing p = {.stretch = 20, .shrink = 10};
+    CHECK(prepare(&s, "abcdefgh ijklmnop qr st", 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    size_t selected = 0, rejected = 0;
+    for (int64_t measure = 60; measure <= 240; measure += 5)
+        for (unsigned penalty = 0; penalty < 2; ++penalty)
+        {
+            litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, measure);
+            q.scoring.automatic_hyphenation_penalty = penalty ? 100 : 10;
+            litryn_paragraph_optimizer_report r, complete;
+            litryn_paragraph_optimizer_view v, cv;
+            CHECK(optimize(&q, &r, &v));
+            CHECK(exhaustive(&s, &q, &v));
+            const litryn_paragraph_interactive_options traversal = {.complete_traversal = true};
+            CHECK(litryn_paragraph_optimizer_build_interactive(
+                      litryn_allocator_system(), &q, &traversal, &complete) == LITRYN_OK &&
+                  complete.result &&
+                  litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
+            CHECK(value_fingerprint(&cv) == value_fingerprint(&v) &&
+                  !complete.interactive.hyphen_free_segments);
+            const litryn_paragraph_interactive_work *w = &r.interactive;
+            CHECK(penalty ? w->hyphen_free_segments == 1 : !w->hyphen_free_segments);
+            selected += w->hyphen_free_selected;
+            rejected += w->hyphen_free_segments && !w->hyphen_free_selected &&
+                        v.paragraphs[0].automatic_hyphens;
+            CHECK(!w->hyphen_free_selected || !v.paragraphs[0].automatic_hyphens);
+            litryn_paragraph_optimizer_destroy(complete.result);
+            litryn_paragraph_optimizer_destroy(r.result);
+        }
+    CHECK(selected && rejected);
+    printf("PASS hyphen-free first search: %zu selected, %zu hyphenated\n", selected, rejected);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    return true;
+}
+
 static bool optimizer_suite(shard_selection *selection)
 {
     if (shard_selected(selection) && !measured_search())
@@ -7072,10 +7088,10 @@ static bool optimizer_suite(shard_selection *selection)
             return false;
     if (shard_selected(selection) &&
         (!equal_score_tie() || !long_keep_with_next() || !fitness_penalty() ||
-         !terminal_and_plan_validation() || !penalties() || !patches() || !prefix_identity() ||
-         !failures() || !locality() || !greedy_equivalence() || !long_paragraph(64) ||
-         !arithmetic() || !global() || !automatic() || !oracle_matrix() || !hyphenate_limits() ||
-         !justified_last_lines()))
+         !terminal_and_plan_validation() || !penalties() || !hyphen_free_first() || !patches() ||
+         !prefix_identity() || !failures() || !locality() || !greedy_equivalence() ||
+         !long_paragraph(64) || !arithmetic() || !global() || !automatic() || !oracle_matrix() ||
+         !hyphenate_limits() || !justified_last_lines()))
         return false;
 #ifdef LITRYN_TEST_HARFBUZZ
     if (shard_selected(selection) &&

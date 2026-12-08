@@ -3,9 +3,9 @@
 // change writes it. Literal data only.
 import { MOST_COLUMNS } from './pages';
 
-/** What a field takes: an exact length, a whole number in a range, one of its choices, the
- * option's spelling as text, or a composition value. */
-type StyleFieldKind = 'length' | 'count' | 'choice' | 'text' | 'composition';
+/** What a field takes: an exact length, a whole number in a range, one of its choices, true or
+ * false as a checkbox, the option's spelling as text, or a composition value. */
+type StyleFieldKind = 'length' | 'count' | 'choice' | 'check' | 'text' | 'composition';
 /** Which change writes it: a character property, a paragraph field, a composition field, or a
  * part of the paragraph box. */
 type StyleTarget = 'property' | 'paragraph' | 'composition' | 'box';
@@ -157,7 +157,8 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     paragraph('Keeps and breaks', 'keep-together', 'Keep lines together', 'choice', {
         choices: OFF_ON,
     }),
-    paragraph('Paragraph', 'balance-lines', 'Balance ragged lines', 'choice', { choices: OFF_ON }),
+    // A heading's or a block's (LANGUAGE §4): Properties shows it only on one.
+    paragraph('Keeps and breaks', 'indent-after', 'Indent the next paragraph', 'check'),
     composition('Composition', 'composer', 'Composer', {
         choices: [
             { value: '0', label: 'Paragraph' },
@@ -177,13 +178,6 @@ export const STYLE_FIELDS: readonly StyleField[] = [
         choices: OFF_ON,
     }),
     paragraph('Composition', 'hyphenate-zone', 'Hyphenation zone', 'length'),
-    paragraph('Composition', 'hyphenate-across', 'Hyphenate across', 'choice', {
-        choices: [
-            { value: 'true', label: 'Columns and pages' },
-            { value: 'spread', label: 'Columns, not a page turn' },
-            { value: 'false', label: 'Neither' },
-        ],
-    }),
     composition('Composition', 'word-spacing.min', 'Word spacing min (%)'),
     composition('Composition', 'word-spacing.desired', 'Word spacing desired (%)'),
     composition('Composition', 'word-spacing.max', 'Word spacing max (%)'),

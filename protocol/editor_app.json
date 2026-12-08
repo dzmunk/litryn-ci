@@ -1,5 +1,5 @@
 {
-  "version": 171,
+  "version": 172,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -364,7 +364,7 @@
     "publishing_page": 296,
     "publishing_story": 24,
     "publishing_frame": 264,
-    "publishing_style": 1200,
+    "publishing_style": 1184,
     "publishing_instance": 120,
     "publishing_graphic": 256,
     "publishing_image": 368,

@@ -1538,9 +1538,8 @@ static litryn_result thread_topology(builder *b)
                 column->used >= 0 && column->used <= box->bottom - box->top - column->reserve);
         litryn_layout_unit previous = box->top;
         /* A column's first line may rise above its top by its frame's first baseline
-         * (`first-baseline`, litryn_publishing_flow_plan.first_metrics, first_floors), its
-         * baseline in it. */
-        const bool rising = !column->area_of;
+         * (`first-baseline`, litryn_publishing_flow_plan.first_metrics), its baseline in it. */
+        const bool rising = !column->area_of && b->model.frames[box->frame].first_baseline;
         /* A split paragraph's lines in a lane (litryn_publishing_flow_split) run down their lane
          * from its band's top; what follows starts below the band, at `below`. */
         litryn_layout_unit band = INT64_MIN, below = box->top;

@@ -28,7 +28,7 @@ The document model and composition are [PUBLISHING](PUBLISHING.md); edit authori
 
 `python3 tools/validate.py native_publication --build-dir build-native-publication` builds the chain
 offline; [Standalone compile](VALIDATION.md#standalone-compile) is the walkthrough. The command's
-baseline (12pt serif, en-US, leading 1.2em, 6pt after a paragraph) is host policy,
+baseline (12pt serif, en-US, struts 10pt above and 3pt below, 6pt after a paragraph) is host policy,
 not a language default. `--evaluate` authorizes Lua; opening the output runs neither Lua nor
 JavaScript.
 
@@ -391,8 +391,7 @@ glyph turned on a path, with unit direction (tx, ty), takes
 `matrix(s·h·tx, s·h·ty, s·ty, −s·tx, x, y)` (s = size/UPEM, h the expansion ratio). Outlines are
 named `g` and face × 2³² + glyph, a variable instance `v` and its instance code (TYPESETTING:
 face-value bits 32 to 55; bits from 56 name no outline), so an unchanged page's SVG stays
-byte-identical. PDF writes each outline once as a form in design units, its `/BBox` the control box
-plus an em rounded outward , an empty glyph's `[0 0 0 0]` and empty.
+byte-identical. PDF shows glyphs in their [fonts](#pdf-fonts).
 
 Standalone SVG writes a `<use>` per glyph with a `data-draw="3 …"` tuple of its exact decimal draw
 fields (`src/text_svg.c`): line, face, glyph, position, sizes, UPEM, expansion, logical interval,
@@ -418,7 +417,7 @@ separators and field order.
   the shear (c + b, d - a), written wherever they change. Vertical scale v or slant (LANGUAGE "Named
   styles") is the draw style's `lean`, block axis (-tan(slant)·v, v), written as a shear;
   `litryn_text_draw_style_matrix` serves SVG, the PDF `cm`, hulls and the editor alike. A leaning
-  glyph is upright for editing; the PDF text layer keeps only its line's turn.
+  glyph is upright for editing.
 - **Stroked** ([text strokes](#text-strokes)): width in layout units, colour and join.
 - **Gradient** ([gradient text](#gradient-text)): the shade's place in the element's
   `data-gradients`, its shades in first-use order, each its form, geometry in page inches and stops.
@@ -474,8 +473,8 @@ A `text-stroke` reaches capture as span list `strokes`: colour resolved by layou
 (overprinting for `stroke` or `both`), width (materialized once, 1pt unwritten) and join, in each
 glyph's draw style and so in equality, signatures and the paint key. The pen is a page-space width
 whatever the glyph's expansion or turn: each writer strokes the outline through the glyph's matrix
-in page coordinates. PDF strokes the outline after the glyph (`/gN Do`) at miter limit 4, in the
-overprint state when it overprints; SVG writes a `path[data-text-stroke]`; the canvas strokes
+in page coordinates. PDF strokes the glyph (render mode 2, [PDF fonts](#pdf-fonts)) at miter limit
+4, in the overprint state when it overprints; SVG writes a `path[data-text-stroke]`; the canvas strokes
 `Path2D.addPath` and grows ink boxes by the pen. Effects cover the stroke
 ([PUBLISHING](PUBLISHING.md#processing-order)). Bounds and selection read the outline.
 
@@ -486,7 +485,7 @@ Typography resolves a gradient colour once per style into the result's table
 into the view (`gradients`), compared by content; a publication concatenates its parts' tables. The
 gradient spans the line's frame (a shaped frame's outline bounds), given by the scene
 (`litryn_text_svg_line.box`), so frame fill and text share one span. PDF clips to each glyph's
-outline and shades it (`/tgN`); SVG fills a `path[data-text-gradient]` over an unfilled `<use>`; the
+shown glyphs (render mode 7) and shades them (`/tgN`); SVG fills a `path[data-text-gradient]` over an unfilled `<use>`; the
 canvas uses a `CanvasGradient`.
 
 ### Drawn graphics
@@ -584,27 +583,69 @@ The preview is integer arithmetic (`src/ink.h`), equal on every host and in Wasm
 management, Lab going through XYZ under D50 and the Bradford-adapted sRGB matrix. It is not a proof
 of print. Facts record spot inks, the profile's bytes and every non-sRGB ink and overprint.
 
-### PDF text layer
+### PDF fonts
 
-Outlines paint; a Type 3 font drawing nothing is what readers select and extract, after the page's
-paint, in **reading order** (`reading-order:`, else declaration; omitted stories, then furniture).
-Order moves no pixel.
+Text is shown in the faces it was set in (`src/text_svg_pdf_fonts.c`). Each face value a shown
+glyph is drawn in, its resource and variable instance, is one font, embedded as a subset by the
+pinned HarfBuzz subsetter ([TYPESETTING](TYPESETTING.md)): the glyphs shown, a variable face pinned
+to its instance; layout, hinting, colour, bitmap and `cmap` tables dropped; a face whose OS/2
+`fsType` forbids subsetting embedded whole. A TrueType program is a `CIDFontType2` (`/FontFile2`,
+`/CIDToGIDMap /Identity`), a CFF one (CFF2 written as CID-keyed CFF) a `CIDFontType0`
+(`/FontFile3 /CIDFontType0C`), under a `Type0` font with `/Identity-H`: a two-byte code is a glyph
+of the subset. Its name is six capitals from the program's digest, `+` and the PostScript name; its
+descriptor reads the subset's `head`, `post`, `OS/2` and `hhea`. Equal input writes equal bytes.
 
-- **Position:** each cluster at its own size and baseline, scaled across exactly the extent it
-  paints; clusters left to right within a line, readers applying bidi.
-- **Unicode:** a code per distinct cluster text through ToUnicode (a ligature reads as its letters);
-  a hyphen a break inserted reads as U+00AD (ISO 32000-1 14.8.2.2); code 0 is reserved at half an
-  em, from which readers guess the font's scale.
-- **Maths:** an equation's maths, or unbreakable inline maths, is one U+FFFC; breakable inline maths
-  a U+FFFC per piece and space. Its marked content holds `/Span << /ActualText … >>` of the notation
-  as written, its element a `Formula`; broken, the first line reads the whole notation and
+- **Width:** a reader finds words by the boxes widths give glyphs, so a glyph that reads as text is
+  as wide as from where it stands to its cluster's right edge, kerning and tracking included, in
+  millionths of an em; a space keeps the font's width. A glyph read as more than one text or width
+  (a kerned letter, a space that is also an object's U+FFFC) takes the same code in another variant
+  of the font: a `Type0` and descendant of its own, with its own `/W` and ToUnicode, sharing the
+  descriptor and program.
+- **Position:** `Tf` sets the materialized size, `Tz` a glyph's expansion (100 × its ratio), and a
+  line's `Tm` its first glyph's origin and axes (turn, slant and vertical scale as
+  `litryn_text_draw_style_matrix` gives them). Each later glyph is moved from where the widths leave
+  the pen by a `TJ` adjustment in millionths of an em, one millionth left to the next move, so it
+  stands within two millionths of an em of its place; off the baseline (scripts, maths) by `Ts`. Spacing, tracking and
+  justification are those moves and expansion is `Tz` alone, never folded together. A turned
+  cluster (a path, a ribbon, a turned cell) takes its own `Tm`.
+- **Unicode:** ToUnicode maps a code to its cluster's text, on the glyph standing at the cluster's
+  left (a ligature reads as its letters); the cluster's other glyphs read as nothing. A zero-width
+  cluster (a mark set on its own) reads with the cluster on its line whose text it continues. A
+  hyphen a break inserted reads as U+00AD (ISO 32000-1 14.8.2.2).
+- **Paint:** fill is render mode 0 in the text's colour, a `text-stroke` mode 2 with its width in
+  user space, its join and miter limit 4; overprinting fill, stroke or both is `/ov`, `/ovf` or
+  `/ovs`. Gradient text clips (mode 7) and its shade fills the clip (`/tgN sh`). A glyph with no
+  outline shows in whatever text object is open.
+- **Outlines:** a font expresses every glyph but one case: a stroke on gradient text, which mode 2
+  would paint under the shade, is the glyph's outline stroked as a path over it (`/Artifact`). A
+  hard shade's copy of text is paint ([PUBLISHING](PUBLISHING.md#processing-order)), not text.
+- **Maths:** an equation's maths, or unbreakable inline maths, reads as one U+FFFC; breakable
+  inline maths a U+FFFC per piece and space. `/Span << /ActualText … >>` holds its notation as
+  written, its element a `Formula`; broken, the first line reads the whole notation and
   continuations an empty ActualText.
-- **Scope:** lines take their scopes' maps and clips; opacity and masks move nothing, so text stays
-  in the page's stream; a masked line is offered, one under an empty clip or zero opacity is not, a
-  partly clipped one stays whole. Furniture repeats per page.
+- **Scope:** lines take their scopes' maps and clips and are shown inside them, in a group's form;
+  one under an empty clip or at zero opacity paints nothing and is not shown; a partly clipped one
+  keeps its whole text. Furniture repeats per page.
 
-Evidence: `litryn.composition_output` (`pdftotext -raw` and `-bbox`; `pdftoppm` across reading
-orders).
+### PDF text order
+
+Readers take text in content order, so the page's stream is ordered for reading where paint allows
+(`src/text_svg_pdf_order.c`); order moves no pixel. Reading order is `reading-order:`, else
+declaration; omitted stories, then furniture.
+
+- **Within a line:** clusters that read as text left to right, run by run of the marked-content
+  sequence they read in, readers applying bidi; each run's other glyphs (a mark, a part of a
+  conjunct, a formula's notation) before them, outside the span a formula's text replaces. A line
+  keeps its paint order when a glyph would move past one it overlaps in a different paint (stroke,
+  colour, gradient or ink).
+- **On a page:** a line with its rules, a graphic and a scope (its contents ordered within it, its
+  box theirs under its clip and map) are blocks keyed by reading order; a figure's graphic takes
+  its line's key, a keyless block the next one's. A block moves before an earlier one only when that
+  one reads later and their boxes do not meet: what overlaps keeps paint order. Rules and graphics
+  are `/Artifact`.
+
+`pdftotext -raw` follows this order. Evidence: `litryn.composition_output` (`pdftotext -raw` and
+`-bbox`; `pdftoppm` across reading orders).
 
 ### PDF links
 
@@ -636,18 +677,18 @@ PDF/UA or another certification; no validator has run.
 | `\table`, `\row`, `\cell` | `Table` with `Caption`, `THead`, `TBody`, `TFoot`, rows `TR`; header cells `TH` with `/A << /O /Table /Scope /Column >>`, others `TD`; `/RowSpan`, `/ColSpan`, no element for a covered position; empty cells kept |
 | A picture with `alt: ""` | `/Artifact`; a caption stays text |
 | An anchored `\group` or `\image` on its own lines or in a margin | With non-empty `alt`, a `Figure` with `/Alt` and `/BBox` in reading order; else `/Artifact` |
-| One in its line (or an artwork use, a Lua visual, a margin note written in it) | With `alt`, a `Figure` among its paragraph's text (inside its `Link`), `/BBox` where it paints (none in a turned cell); else marked content of the `P`, U+FFFC in the text layer |
+| One in its line (or an artwork use, a Lua visual, a margin note written in it) | With `alt`, a `Figure` among its paragraph's text (inside its `Link`), `/BBox` where it paints (none in a turned cell); else marked content of the `P`, reading as U+FFFC |
 | `\link`, `\ref` | `Link` with `MCR`s and an `OBJR` per annotation |
 | A run in another `language:` | `Span` with `/Lang` (inside its `Link`); a note's mark splits it |
 | `\footnote` | `Note` where its mark stands: the mark `Lbl`, then its paragraphs; the set number `/Artifact << /Type /Pagination >>` |
 | `\endnote`, `\endnotes` | An `LI` of the collecting `L`, number `Lbl`, paragraphs `LBody` |
 | `\( … \)`, `\equation` maths | `Formula` with the notation as `/Alt`; an equation's `P` holds it and its number; MathML as associated file (`/AF`, PDF 2.0): `formula-N.mml`, `/AFRelationship /Supplement`, `application/mathml+xml` presentation MathML (`math_mathml.c`), the TeX as its `application/x-tex` annotation |
 | Repeated furniture, repeated header and footer rows | `/Artifact << /Type /Pagination >>` |
-| Page tree shapes and images, glyph outlines, rules | `/Artifact` |
+| Page tree shapes and images, rules, a stroke drawn as an outline | `/Artifact` |
 | A `non-printing:` layer | Nothing |
 
-The tree is reading order, then source order; a paragraph across pages is one element. The text
-layer is the marked content, a sequence per run of link state and per maths object, in the page's
+The tree is reading order, then source order; a paragraph across pages is one element. The text is
+the marked content, a sequence per run of link state and per maths object, in the page's
 stream; a figure in a transparency group is marked in that form (its `/StructParents`, the `MCR`'s
 `/Stm`). `/StructParents` per page and form, `/StructParent` per annotation, one `/ParentTree`;
 nothing unplaced, clipped empty or transparent is in the tree. The table is the whole profile: no
@@ -707,7 +748,7 @@ option; an image's `\image` once a file; a placed page's once a version a page).
 ### PDF output size
 
 Every generated stream goes through core's deflate (`src/deflate.c`, RFC 1951 in RFC 1950's
-wrapper): contents, forms, the Type 3 procedure, ToUnicode, MathML, written ICC profiles and decoded
+wrapper): contents, forms, font programs, ToUnicode, MathML, written ICC profiles and decoded
 samples, with `/FlateDecode` only where smaller. JPEG, a PNG's own zlib stream and iCCP, and placed
 PDF pages pass through; XMP stays uncompressed. The compressor (zlib level 6's parameters, each
 block the smallest of dynamic Huffman, fixed or stored) is deterministic however its input is split;

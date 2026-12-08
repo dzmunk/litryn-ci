@@ -127,7 +127,7 @@ static const struct
     {3088u, "the baseline grid is a positive length, its start a length from zero down the frame, and baseline-grid-align true or false: baseline-grid: 12pt, baseline-grid-align: true", LITRYN_PROBLEM_CLASS_OPTION},
     {3089u, "a table's header rows, and its footer rows with them, repeat in every column the table continues in and leave room there for a row: repeat fewer rows (header-rows, footer-rows), or give the column more height", LITRYN_PROBLEM_CLASS_LAYOUT},
     {3090u, "a footnote is set at the foot of a column of a story's frames, and its text has no break or span: set the footnote in such text without them, or write \\endnote", LITRYN_PROBLEM_CLASS_LAYOUT},
-    {3091u, "this text fits at the top of no column, however many pages are added: its keeps (keep-with-next, a drop cap's lines, an object at a column's top or bottom with the line after it) or the first lines of its footnotes need more room than a column gives; lower them, shorten the notes or the object, or give the columns more height", LITRYN_PROBLEM_CLASS_LAYOUT},
+    {3091u, "this text fits at the top of no column, however many pages are added: its keeps (orphans, widows, keep-with-next, a drop cap's lines, an object at a column's top or bottom with the line after it) or the first lines of its footnotes need more room than a column gives; lower them, shorten the notes or the object, or give the columns more height", LITRYN_PROBLEM_CLASS_LAYOUT},
     {3092u, "this JPEG's coding is not implemented: baseline and progressive Huffman coding at 8 bits with 1, 3 or 4 components is, four with an Adobe marker; save it again as such (not arithmetic, lossless, hierarchical or 12-bit JPEG)", LITRYN_PROBLEM_CLASS_FILE},
     {3093u, "this image's embedded colour profile cannot be used: it is damaged or incomplete, is not for the image's colours (a grey profile for grey, RGB for colour, CMYK for CMYK), or is a kind PDF does not carry (a device link, an abstract or named-colour profile, a version after 4); save it again with a working profile, or none", LITRYN_PROBLEM_CLASS_FILE},
     {3095u, "a group's blend is one of normal, multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color and luminosity: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
@@ -253,7 +253,7 @@ static const struct
     {3317u, "the document is configured once, by its first \\document: move these options into that one", LITRYN_PROBLEM_CLASS_DECLARATION},
     {3318u, "a heading stands in a paragraph's text or among its blocks, not inside a formatting command: move it out", LITRYN_PROBLEM_CLASS_TEXT},
     {3319u, "a listing stands in a paragraph's text or among its blocks, not inside a formatting command: move it out", LITRYN_PROBLEM_CLASS_TEXT},
-    {3320u, "a list, figure, table, \\block, \\contents, \\endnotes or \\break stands in a paragraph's text or among its blocks, not inside a formatting command, and an object anchored off its line stands alone on its lines: move it out, or put it on lines of its own", LITRYN_PROBLEM_CLASS_TEXT},
+    {3320u, "a list, figure, table, \\block, \\contents or \\endnotes stands in a paragraph's text or among its blocks, not inside a formatting command, and an object anchored off its line stands alone on its lines: move it out, or put it on lines of its own", LITRYN_PROBLEM_CLASS_TEXT},
     {3321u, "an \\item stands in a \\list, a \\caption in a \\figure or \\table, a \\row in a \\table and a \\cell in a \\row: move it into one", LITRYN_PROBLEM_CLASS_TEXT},
     {3322u, "only `|` separates a row's cells: a cell of paragraphs is written \\cell{...}", LITRYN_PROBLEM_CLASS_TEXT},
     {3324u, "this command is not written in this form: give it the options and body its form takes", LITRYN_PROBLEM_CLASS_OBJECT},
@@ -293,7 +293,10 @@ static const struct
     {3416u, "this record lacks a field its option needs, as a tab stop its at:: give it, as the option's section shows", LITRYN_PROBLEM_CLASS_OPTION},
     {3418u, "a table in a footnote is not implemented, and its cells are set as plain paragraphs of the note: write the table after the note, or write \\endnote", LITRYN_PROBLEM_CLASS_LAYOUT},
     {3419u, "an object at its column's top or bottom written in a table's cell is not implemented, and it stands at its anchor line: anchor it above, or write it after the table", LITRYN_PROBLEM_CLASS_LAYOUT},
-    {3700u, "\\break(left) and \\break(right) need a binding, so that pages have sides: give \\document a binding, or write \\break(page)", LITRYN_PROBLEM_CLASS_OPTION},
+    {3600u, "a numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3601u, "a list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3602u, "a page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
+    {3603u, "label-separator is a String of at most 15 bytes with no control character, as \": \", the text between a caption's label and its text: write one", LITRYN_PROBLEM_CLASS_OPTION},
     {4001u, "this shape has no fill and no stroke, so it paints nothing: give it fill: or stroke:", LITRYN_PROBLEM_CLASS_NONE},
     {4002u, "no text or object uses this style: name it where it applies, or give it for:", LITRYN_PROBLEM_CLASS_NONE},
     {4003u, "this frame reaches past its page's bleed, where output trims it away: move it or make it smaller", LITRYN_PROBLEM_CLASS_NONE},
@@ -311,6 +314,7 @@ static const struct
     {4066u, "this text's words could not be found, because its script's word list (Thai, Lao, Khmer or Burmese) could not be had, so it breaks only at its spaces until it can: the list is asked for again when the editor is back online", LITRYN_PROBLEM_CLASS_NONE},
     {4067u, "this Han text's language names no region, so it is set in the Simplified Chinese face by default: give it a language (ja, ko, zh-Hans, zh-Hant or zh-HK) so its characters take their region's forms", LITRYN_PROBLEM_CLASS_NONE},
     {4068u, "this editor has been updated: save, then reload to continue with the new version", LITRYN_PROBLEM_CLASS_NONE},
+    {4600u, "this formats nothing, since nothing is written in its braces: remove it", LITRYN_PROBLEM_CLASS_NONE},
 };
 
 /* The row holding `code`, or the table's length. */

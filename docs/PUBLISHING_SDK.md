@@ -448,7 +448,7 @@ input beyond the identities below. **Trace:** `editor_project`, `compile_refusal
 | Profile `format`, `version` | Reject an unsupported profile |
 | `language` `version` | Source language identity, the only one that refuses |
 | `layout`: `profile`, `coordinates`, `rounding`, `defaults` | Layout semantics identity; a difference warns |
-| `defaults`: `family`, `fontSize`, `language`, `fontStyle`, `fontWeight`, `leading`, `paragraph`, `flowBody`, `composition`, `images`, `color`, `orientation` | States engine defaults as data; compared, never read for meaning |
+| `defaults`: `family`, `fontSize`, `language`, `fontStyle`, `fontWeight`, `minimumStrut`, `paragraph`, `flowBody`, `composition`, `images`, `color`, `orientation` | States engine defaults as data; compared, never read for meaning |
 | `composition`: `scoring`, `alignment`, `hyphenation`, `protrusion`, `wordSpacing`, `glyphScaling`, `letterSpacing` (each `min`, `desired`, `max`), `overrides` and `scoring`'s `linePenalty`, `autoHyphenPenalty` | Same; range parts are exact source values |
 | `resources`: `fonts` (`role`, `sha256`, `face`, `instance`), `fontLicense`, `hyphenation`, `words` (`script`, `sha256`), `providers` (`harfbuzz`, `liang`, `png`), `evaluation` (`language`, `quantities`, `trust`, `ambientInputs`, `scripts`) | Resource identity; a difference warns |
 | `build` `inputs` | Exact build identity for proof reproduction |

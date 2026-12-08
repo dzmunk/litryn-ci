@@ -473,23 +473,9 @@ static litryn_result collect_placements(litryn_allocator a, litryn_native_presen
 
 /* The box row of input paragraph i (LANGUAGE §6): its own, or for a list's marker its item's,
  * in whose run it hangs; zero for none. */
-/* The context of the story's text as a whole, the document's style and the story's text style
- * over the defaults: the outermost below the root around its first paragraph, else the root. */
-static const litryn_typography_context *body_context(const litryn_text_itemization_view *iv)
-{
-    size_t at = iv->paragraph_count ? iv->paragraphs[0].context : 0;
-    const litryn_typography_context *context = litryn_typography_context_at(iv->typography, at);
-    while (context && at && context->parent && context->parent < at)
-    {
-        at = context->parent;
-        context = litryn_typography_context_at(iv->typography, at);
-    }
-    return context;
-}
-
 /* A paragraph length as layout units (LANGUAGE §6): an em part resolves against the font size
  * of the paragraph's own context (relative values inherit as written), the magnitude only; zero
- * is zero. SIZE_MAX: the body text's (body_context). */
+ * is zero. */
 static litryn_result paragraph_length(const litryn_text_itemization_view *iv, size_t paragraph,
                                       litryn_quantity_length q, litryn_layout_unit *out)
 {
@@ -499,7 +485,7 @@ static litryn_result paragraph_length(const litryn_text_itemization_view *iv, si
         const litryn_typography_context *context =
             paragraph < iv->paragraph_count
                 ? litryn_typography_context_at(iv->typography, iv->paragraphs[paragraph].context)
-                : body_context(iv);
+                : litryn_typography_context_at(iv->typography, 0);
         if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -516,22 +502,6 @@ static litryn_result paragraph_length(const litryn_text_itemization_view *iv, si
     }
     *out = 0;
     return q.absolute.numerator ? litryn_layout_from_length(q, out) : LITRYN_OK;
-}
-
-/* `leading`'s default (LANGUAGE §6): 1.2em of the paragraph's own font size. */
-static const litryn_quantity_length default_leading = {.absolute = {0, 1, false},
-                                                       .em = {6, 5, false}};
-
-/* A line's strut for a leading: ten thirteenths of it above the baseline, the rest below. */
-static litryn_result leading_strut(litryn_layout_unit leading, litryn_line_geometry_strut *out)
-{
-    if (leading <= 0)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_layout_scale_ratio(leading, 10, 13, &out->above_baseline));
-    out->below_baseline = leading - out->above_baseline;
-    return LITRYN_OK;
 }
 
 /* An object at its column's top or bottom, or a margin note, and its caption stand apart from a
@@ -4536,8 +4506,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_struts = {0};
     litryn_vector frame_composers = {0};
     litryn_vector frame_breaks = {0};
-    litryn_vector frame_floors = {0}; /* Per paragraph: its first floor (first_floors). */
-    bool has_floors = false;
     litryn_vector frame_keeps = {0};
     litryn_vector frame_placements = {0};
     litryn_vector stood = {0}; /* litryn_text_layout_stand_in: paragraphs set without lanes. */
@@ -4564,7 +4532,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
          has_lanes = false, has_cells = false, has_spans = false, has_grid = false,
          has_roles = false, has_row_spans = false, has_anchors = false, has_turns = false,
          has_nudges = false;
-    litryn_line_geometry_strut story_strut = {0}, body_strut = {0};
+    litryn_line_geometry_strut story_strut = {0};
     bool has_story_strut = false;
     /* The story's last view, which a realization that took the last one's is taken from. */
     const litryn_evaluated_view *last_view =
@@ -4632,8 +4600,17 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK && (paragraph->specified & (1u << LITRYN_PUBLISHING_LEADING)) &&
             !paragraph->lengths[LITRYN_PUBLISHING_LEADING].em.numerator)
         {
-            s = leading_strut(lengths[LITRYN_PUBLISHING_LEADING], &story_strut);
-            has_story_strut = s == LITRYN_OK;
+            const litryn_layout_unit leading = lengths[LITRYN_PUBLISHING_LEADING];
+            if (s == LITRYN_OK && leading <= 0)
+            {
+                s = LITRYN_ERROR_LIMIT;
+            }
+            if (s == LITRYN_OK)
+            {
+                s = litryn_layout_scale_ratio(leading, 10, 13, &story_strut.above_baseline);
+                story_strut.below_baseline = leading - story_strut.above_baseline;
+                has_story_strut = s == LITRYN_OK;
+            }
         }
         /* The virtual measure an unplaced story composes against, for its diagnostics:
          * the first page's body, or the language's flow body with no page at all. */
@@ -4665,17 +4642,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             litryn_layout_unit leading = 0;
             s = paragraph_length(&iv, SIZE_MAX, paragraph->lengths[LITRYN_PUBLISHING_LEADING],
                                  &leading);
-            s = s == LITRYN_OK ? leading_strut(leading, &story_strut) : s;
+            s = s != LITRYN_OK ? s
+                : leading > 0
+                    ? litryn_layout_scale_ratio(leading, 10, 13, &story_strut.above_baseline)
+                    : LITRYN_ERROR_LIMIT;
+            story_strut.below_baseline = leading - story_strut.above_baseline;
             has_story_strut = s == LITRYN_OK;
-        }
-        /* The body text's strut (LANGUAGE "Frame alignment"): the story's leading, else the
-         * default, 1.2em of the document's font size. */
-        body_strut = story_strut;
-        if (s == LITRYN_OK && !has_story_strut)
-        {
-            litryn_layout_unit leading = 0;
-            s = paragraph_length(&iv, SIZE_MAX, default_leading, &leading);
-            s = s == LITRYN_OK ? leading_strut(leading, &body_strut) : s;
         }
         if (s == LITRYN_OK)
         {
@@ -4711,15 +4683,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_vector_reserve(&frame_breaks, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_init(&frame_floors, a, sizeof(litryn_layout_unit),
-                                   _Alignof(litryn_layout_unit));
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&frame_floors, iv.paragraph_count);
         }
         if (s == LITRYN_OK)
         {
@@ -4910,10 +4873,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             litryn_line_geometry_strut strut = story_strut;
             if (s == LITRYN_OK && !has_story_strut)
             {
-                /* The default leading, 1.2em of the paragraph's own font size (LANGUAGE §6). */
-                litryn_layout_unit leading = 0;
-                s = paragraph_length(&iv, i, default_leading, &leading);
-                s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
+                s = litryn_native_strut(NULL, NULL, &strut);
             }
             /* A marker shares its item's first line, and so its strut: the item's leading. The
              * markers of an item opening with a list (LANGUAGE §12) all share the line after
@@ -4938,7 +4898,11 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     s = paragraph_length(&iv, line_of, leads->lengths[LITRYN_PUBLISHING_LEADING],
                                          &leading);
                 }
-                s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
+                s = s != LITRYN_OK ? s
+                    : leading > 0
+                        ? litryn_layout_scale_ratio(leading, 10, 13, &strut.above_baseline)
+                        : LITRYN_ERROR_LIMIT;
+                strut.below_baseline = leading - strut.above_baseline;
             }
             if (s == LITRYN_OK && footnote_body(&iv, i))
             {
@@ -5044,6 +5008,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 s = paragraph_length(&iv, i, f, &first);
                 first =
                     (f.absolute.numerator ? f.absolute.negative : f.em.negative) ? -first : first;
+                /* The first paragraph of a text, or one directly after a heading or an element
+                 * whose `indent-after` is false, takes no positive first indent its scope
+                 * inherits; a hang stays (LANGUAGE §4). */
+                first = iv.paragraphs[i].unindented && first > 0 ? 0 : first;
             }
             if (s == LITRYN_OK && !hanging &&
                 (local->specified & (1u << LITRYN_PUBLISHING_END_INDENT)))
@@ -5375,31 +5343,13 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 s = litryn_layout_from_length(iv.paragraphs[i].object_height, &height);
                 strut = (litryn_line_geometry_strut){height, 0};
             }
-            /* At a column's top its line stands by the body text's leading above the baseline,
-             * or its content's ascent where that is more, never lower than by its own height
-             * (LANGUAGE "Frame alignment"); an object's, a note's or a table's by its own height.
-             * Without a paragraph whose own leading reaches higher, every line stands by its own
-             * height alike. */
-            const litryn_layout_unit floor =
-                iv.paragraphs[i].object || here.table || footnote_body(&iv, i)
-                    ? -1
-                    : body_strut.above_baseline;
-            has_floors |= floor >= 0 && floor < strut.above_baseline;
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_append(&frame_floors, &floor, 1);
-            }
             /* A generated marker is one short line placed against its item. */
-            /* Its composer (LANGUAGE §6): its own composition's, else the story's; a ragged
-             * paragraph balancing its lines weighs them all at once, by the paragraph's. */
+            /* Its composer (LANGUAGE §6): its own composition's, else the story's. */
             const litryn_composition_spec *own = &iv.paragraphs[i].paragraph_composition;
-            const litryn_composition_spec *chosen = own->present ? own : &composition;
-            const litryn_publishing_paragraph *defaults = iv.paragraphs[i].paragraph_defaults;
-            const bool balanced = defaults &&
-                                  (defaults->specified & (1u << LITRYN_PUBLISHING_BALANCE_LINES)) &&
-                                  defaults->balance_lines && !(chosen->present && chosen->justify);
-            const bool composer = hanging || (!balanced && chosen->present &&
-                                              chosen->composer == LITRYN_COMPOSER_LINE);
+            const bool composer =
+                hanging || (own->present ? own->composer == LITRYN_COMPOSER_LINE
+                                         : composition.present &&
+                                               composition.composer == LITRYN_COMPOSER_LINE);
             if (s == LITRYN_OK)
             {
                 s = litryn_vector_append(&frame_indents, &indent, 1);
@@ -5433,18 +5383,15 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
             if (s == LITRYN_OK)
             {
-                /* Orphans and widows are 2 unless written (LANGUAGE §6); 0 turns them off. */
-                const unsigned orphans = (1u << LITRYN_PUBLISHING_ORPHANS),
-                               widows = (1u << LITRYN_PUBLISHING_WIDOWS);
                 const litryn_publishing_flow_keep keep = {
                     .minimum_before =
-                        (unsigned char)(local->specified & orphans       ? local->orphans
-                                        : paragraph->specified & orphans ? paragraph->orphans
-                                                                         : 2u),
+                        (unsigned char)(local->specified & (1u << LITRYN_PUBLISHING_ORPHANS)
+                                            ? local->orphans
+                                            : paragraph->orphans),
                     .minimum_after =
-                        (unsigned char)(local->specified & widows       ? local->widows
-                                        : paragraph->specified & widows ? paragraph->widows
-                                                                        : 2u),
+                        (unsigned char)(local->specified & (1u << LITRYN_PUBLISHING_WIDOWS)
+                                            ? local->widows
+                                            : paragraph->widows),
                     .with_next = local->specified & (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT)
                                      ? local->keep_with_next
                                      : paragraph->keep_with_next,
@@ -5613,8 +5560,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         frames.composer_count = frame_composers.length;
         frames.break_before = frame_breaks.data;
         frames.break_count = frame_breaks.length;
-        frames.first_floors =
-            has_floors && frame_floors.length == iv.paragraph_count ? frame_floors.data : NULL;
         if (has_keeps)
         {
             frames.keeps = frame_keeps.data;
@@ -6479,7 +6424,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_struts);
     litryn_vector_destroy(&frame_composers);
     litryn_vector_destroy(&frame_breaks);
-    litryn_vector_destroy(&frame_floors);
     litryn_vector_destroy(&frame_keeps);
     litryn_vector_destroy(&frame_placements);
     litryn_vector_destroy(&stood);
