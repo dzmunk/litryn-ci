@@ -147,120 +147,12 @@ async function sendRender(s: Session) {
  * work and of a composition runs it. */
 export async function pump(s: Session) {
     const { state, deps } = s;
-    awaitQuiet(s);
     if (state.disconnected) return releaseWaits(s);
     if (state.busy || state.querying || deps.source.composing || !state.current) return;
     if (state.pending.length) await sendSource(s);
     else if (state.wantedRender && !state.historyWaiting && !state.trustWaiting)
         await sendRender(s);
     else releaseWaits(s);
-}
-
-// Pages left pending (PUBLISHING "Pending pages") are completed once the session has been quiet
-// this long, in batches that double the exact pages, the last one whole: a batch runs between
-// requests, so input waits at most for the one in flight. How often it looks again while the
-// publication it answers installs, and how many times.
-export const QUIET = 250;
-const LOOK = 25;
-const LOOKS = 400;
-
-/** Restarts the wait for quiet: every turn of the pump is activity. */
-function awaitQuiet(s: Session) {
-    const { completion } = s.state;
-    clearTimeout(completion.timer);
-    completion.looks = LOOKS;
-    completion.timer = window.setTimeout(() => void completeBatch(s), QUIET);
-}
-
-/** Whether nothing waits on the session: no input, request, render or query. */
-function quiet({ state, deps }: Session) {
-    return (
-        !state.busy &&
-        !state.querying &&
-        !state.disconnected &&
-        !deps.source.composing &&
-        !!state.current &&
-        !state.pending.length &&
-        !state.wantedRender &&
-        !state.renderSchedule.pending &&
-        !state.historyWaiting &&
-        !state.trustWaiting &&
-        !deps.input.active &&
-        !deps.input.holding
-    );
-}
-
-/** Asks for the next batch of the shown publication's pending pages, while all is quiet. */
-async function completeBatch(s: Session) {
-    const { state, deps } = s;
-    state.completion.timer = 0;
-    if (!quiet(s)) return;
-    if (window.litrynCompletionHeld || state.completion.held()) {
-        state.completion.timer = window.setTimeout(() => void completeBatch(s), QUIET);
-        return;
-    }
-    const pending = deps.publication.pendingPages();
-    if (pending && state.completion.failed === state.current!.artifact?.publication) return;
-    if (!pending) {
-        // The publication may still be installing: look again, for a while.
-        if (!deps.publication.upToDate() && state.completion.looks-- > 0)
-            state.completion.timer = window.setTimeout(() => void completeBatch(s), LOOK);
-        return;
-    }
-    const twice = Math.max(1, pending.exact) * 2;
-    await sendCompletion(s, twice >= pending.pages ? 0 : twice);
-}
-
-/** One completing publication of the current revision, exact through `stop` pages (0: every
- * page), adopted as a render's. */
-async function sendCompletion(s: Session, stop: number) {
-    const { state, deps } = s;
-    const current = state.current!;
-    state.busy = true;
-    state.busyYields = true;
-    deps.status();
-    const before = current.artifact?.publication ?? null;
-    try {
-        adopt(
-            s,
-            await deps.post('render', {
-                document: current.document,
-                revision: current.revision,
-                sections: true,
-                complete: stop,
-            }),
-        );
-    } catch (error) {
-        deps.message(shown(error));
-    } finally {
-        // A completion that left the shown publication as it was is not asked for again.
-        state.completion.failed = state.current?.artifact?.publication === before ? before : null;
-        state.busy = false;
-        state.busyYields = false;
-        deps.status();
-        void pump(s);
-    }
-}
-
-/** Completes the shown publication's pending pages at once, for what reads every page (export,
- * print, save, Find, a page it goes to): waits for the session to settle, then asks for every
- * page and waits for that publication to be shown. Refuses as the wait for the page does. */
-export async function completePages(s: Session) {
-    const { state, deps } = s;
-    const until = performance.now() + 30000;
-    for (;;) {
-        await sourceBarrier(s);
-        if (state.disconnected) throw refusal('session.lost-text-kept');
-        if (!state.current) throw refusal('editor.no-document');
-        if (deps.publication.upToDate() && !state.querying) {
-            if (!deps.publication.pendingPages()) return;
-            await sendCompletion(s, 0);
-            if (state.completion.failed) throw refusal('editor.still-updating');
-        } else if (!state.wantedRender && !state.busy && state.current.preview !== 'current')
-            throw refusal('editor.not-current');
-        if (performance.now() > until) throw refusal('editor.still-updating');
-        await new Promise<void>((resolve) => setTimeout(resolve, LOOK));
-    }
 }
 
 /** Waits until every queued intention is acknowledged; refuses while that cannot happen. */

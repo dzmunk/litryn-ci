@@ -189,7 +189,7 @@ typedef struct litryn_text_display_line
 
 typedef struct litryn_text_display_local
 {
-    size_t paragraph, count; /* The paragraphs [paragraph, paragraph + count) changed. */
+    size_t paragraph;
     litryn_u64 plan_generation;
 } litryn_text_display_local;
 
@@ -249,24 +249,6 @@ typedef struct litryn_text_display_request
      * page at its index, is then that page: the signer takes its signature unsigned (with
      * `verify`, signs it and refuses a difference). */
     const struct litryn_text_display_local *local;
-    /* Optional: only pages [0, exact_pages) are captured; every later page is pending
-     * (PUBLISHING "Pending pages"): its lines are placed but hold no records, and its page and
-     * line signatures are empty, so no later display takes anything from it. Zero, or the page
-     * count or more: every page. */
-    size_t exact_pages;
-    /* Optional, with exact_pages: byte offsets of the caller's own Source (authored entry 0), the
-     * edit's end and the caret's ends, each of whose page is exact too: the furthest page of a line
-     * holding its logical position (an offset in markup takes the text before it). An offset
-     * outside this text's own origins adds none. */
-    const size_t *exact_sources;
-    size_t exact_source_count;
-    /* With exact_sources: a later text's stop reads this one's (litryn_text_display_view
-     * .sources_exact), so they are found even when every page is exact; otherwise only while some
-     * page would be pending. */
-    bool sources_read_later;
-    /* With exact_pages: the pages, from the first, that the caller holds a last paint of. A page
-     * past them has none to keep, so a capture of more pages holds every page. */
-    size_t painted_pages;
 } litryn_text_display_request;
 
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
@@ -379,9 +361,7 @@ typedef struct litryn_text_display_view
     const size_t *source_lines;
     /* Original publishing frame index per paint line; no geometry-based inference. */
     const size_t *line_frames;
-    /* Framed only, indexed by paint line. Each order is the line's reading ordinal; in a stopped
-     * display an exact line's is its rank among the exact lines' (PUBLISHING "Pending pages"). */
-    const litryn_line_box *line_boxes;
+    const litryn_line_box *line_boxes; /* Framed only, indexed by paint line. */
     /* With a split paragraph's lines in lanes, whose line boxes are their lanes'
      * (litryn_publishing_ flow_line), each line's column box, indexed alike; else NULL: the line
      * boxes are columns. */
@@ -412,16 +392,6 @@ typedef struct litryn_text_display_view
      * give them (a line of a paragraph composed again, whose signature names its new plan), or
      * SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
-    /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
-     * draws [0, exact_draws) have records; a later page is pending: placed (its page, line and
-     * line boxes are exact) but holding no records or rules. A whole display's are its counts. */
-    size_t exact_pages, exact_lines, exact_clusters, exact_draws;
-    /* Asked to stop, it holds every page because a later page has no last paint to keep. */
-    bool unpainted;
-    /* With exact sources (litryn_text_display_request): one past the furthest page holding a line
-     * at one of them, 0 when none is in this text or when they were not looked for (every page
-     * exact, no later text reading them); exact_pages is at least this. */
-    size_t sources_exact;
 } litryn_text_display_view;
 
 /* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces. */
@@ -659,12 +629,6 @@ litryn_result litryn_text_display_get(const litryn_text_display *, litryn_text_d
  * behind the signature; it costs a pass over the two pages' records. */
 litryn_result litryn_text_display_pages_equal(const litryn_text_display *a, size_t pa,
                                               const litryn_text_display *b, size_t pb, bool *equal);
-
-/* Whether every exact page of a stopped display (`part`) holds the records of the same page of
- * `whole`, the same text captured whole: its line orders against whole's ranked among the exact
- * lines (PUBLISHING "Pending pages"). The independent check of a stopped capture. */
-litryn_result litryn_text_display_prefix_equal(litryn_allocator, const litryn_text_display *part,
-                                               const litryn_text_display *whole, bool *equal);
 
 /* Whether two displays hold equal records throughout: the independent check that taking pages
  * from a previous display left what building them would. */

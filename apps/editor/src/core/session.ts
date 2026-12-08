@@ -11,14 +11,7 @@ import { adopt } from './session_adopt';
 import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
 import * as queries from './session_queries';
-import {
-    completePages,
-    inSlot,
-    pump,
-    queueSource,
-    scheduleRender,
-    sourceBarrier,
-} from './session_queue';
+import { inSlot, pump, queueSource, scheduleRender, sourceBarrier } from './session_queue';
 import {
     type Intent,
     type Session,
@@ -57,11 +50,6 @@ export interface SessionService extends Fields {
     pump(): Promise<void>;
     command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
     sourceBarrier(): Promise<void>;
-    /** Completes the shown publication's pending pages, for what reads every page
-     * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
-    completePages(): Promise<void>;
-    /** What holds completion back while it is true: it is asked again once quiet. */
-    holdCompletion(held: () => boolean): void;
     /** Resolves once no query holds the host slot. */
     waitSlot(): Promise<void>;
     /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
@@ -229,7 +217,6 @@ export function createSessionService(deps: SessionDeps): SessionService {
         renderSchedule: { value: state.renderSchedule, enumerable: true },
         queryWaiters: { value: state.queryWaiters, enumerable: true },
         barrierWaiters: { value: state.barrierWaiters, enumerable: true },
-        holdCompletion: { value: (held: () => boolean) => void (state.completion.held = held) },
         ...methods(s),
     }) as SessionService;
 }
@@ -247,7 +234,6 @@ function methods(s: Session): PropertyDescriptorMap {
         pump: value(() => pump(s)),
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
         sourceBarrier: value(() => sourceBarrier(s)),
-        completePages: value(() => completePages(s)),
         waitSlot: value(async () => {
             while (s.state.querying) await waitQuery(s);
         }),

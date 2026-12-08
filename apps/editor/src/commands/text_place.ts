@@ -60,7 +60,7 @@ export async function textPlace(context: CommandContext): Promise<Place | string
  * whether the page has a place for it (generated text and syntax have none). */
 export async function showOnPage(context: CommandContext, from: number, to: number) {
     const { services } = context;
-    if (await settle(services, 'whole')) return false;
+    if (await settle(services, 'page')) return false;
     const { session } = services;
     const revision = session.current!.revision;
     const result = await session.ask(() =>
