@@ -900,7 +900,6 @@ export async function createEditorHost({
         writerPage = null,
         document = 1n,
         name = 'Untitled.litryn',
-        busy = false,
         artifact = null,
         previewCurrent = false;
     let lastOpen = null,
@@ -1123,13 +1122,34 @@ export async function createEditorHost({
         worker.viewport = body.viewport;
     }
 
-    async function post(route, body) {
+    // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
+    // waits for its turn and is served after, in the order made, never refused for it. `serve`
+    // holds the turn across several of its own requests (an exchange's command and render). A
+    // request made with none being served starts at once, reaching the worker in the same turn.
+    let serving = 0,
+        last = Promise.resolve();
+    function serve(run) {
+        const start = async () => {
+            try {
+                return await run(dispatch);
+            } finally {
+                serving--;
+            }
+        };
+        const turn = serving++ ? last.then(start) : start();
+        last = turn.then(
+            () => {},
+            () => {},
+        );
+        return turn;
+    }
+    const post = (route, body) => serve((served) => served(route, body));
+    async function dispatch(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
                 throw Error('Invalid writer identity');
             if (typeof body.page !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.page))
                 throw Error('Invalid page identity');
-            if (busy) return refuse(409, 'Native work is finishing. Retry connection.');
             if (writerPage && writerPage !== body.page && body.takeover !== true)
                 return refuse(
                     409,
@@ -1142,24 +1162,17 @@ export async function createEditorHost({
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
             // untrusted document composes too, each Lua call a needs-trust stand-in.
-            {
-                busy = true;
-                try {
-                    previewCurrent = false;
-                    adopt(
-                        await worker.request(
-                            selectedStory ? OP.prepare_story : OP.prepare,
-                            document,
-                            0,
-                            current.revision,
-                            selectedStory ? storyPayload(selectedStory, false) : Buffer.alloc(0),
-                        ),
-                        true,
-                    );
-                } finally {
-                    busy = false;
-                }
-            }
+            previewCurrent = false;
+            adopt(
+                await worker.request(
+                    selectedStory ? OP.prepare_story : OP.prepare,
+                    document,
+                    0,
+                    current.revision,
+                    selectedStory ? storyPayload(selectedStory, false) : Buffer.alloc(0),
+                ),
+                true,
+            );
             return snapshot();
         }
         if (body.writer !== writer || body.page !== writerPage || !writer)
@@ -1170,7 +1183,6 @@ export async function createEditorHost({
             writerPage = null;
             return { released: true };
         }
-        if (busy) return refuse(409, 'A native command is in flight');
         if (route === 'embedding-licensed') {
             // The restricted fonts whose embedding the person holds a licence for, by their
             // files' SHA-256s (LANGUAGE "Fonts"): the whole list, the host's like trust and
@@ -1181,20 +1193,15 @@ export async function createEditorHost({
             )
                 throw Error('Invalid embedding licences');
             const digests = [...new Set(body.digests)];
-            busy = true;
-            try {
-                const reply = await worker.request(
-                    OP.embedding_licensed,
-                    document,
-                    0,
-                    current.revision,
-                    Buffer.concat(digests.map((d) => Buffer.from(d, 'hex'))),
-                    digests.length,
-                );
-                if (reply.status) throw Error('Embedding licences refused');
-            } finally {
-                busy = false;
-            }
+            const reply = await worker.request(
+                OP.embedding_licensed,
+                document,
+                0,
+                current.revision,
+                Buffer.concat(digests.map((d) => Buffer.from(d, 'hex'))),
+                digests.length,
+            );
+            if (reply.status) throw Error('Embedding licences refused');
             return snapshot();
         }
         const lifecycle = route === 'open' || route === 'new';
@@ -1203,1380 +1210,1336 @@ export async function createEditorHost({
             !(lifecycle && lastOpen?.from === body.document && lastOpen.sequence === body.sequence)
         )
             return refuse(409, 'Document changed');
-        busy = true;
-        try {
-            if (route === 'rename') {
-                // Host filename metadata only: never a path, source edit or history step.
-                const version = id(body.nameVersion),
-                    revision = id(body.revision),
-                    next = body.name;
-                if (
-                    typeof next !== 'string' ||
-                    !next.isWellFormed() ||
-                    !next.length ||
-                    Buffer.byteLength(next) > 128 ||
-                    /[\\/:\x00-\x1f\x7f]/.test(next) ||
-                    next !== next.trim() ||
-                    !next.endsWith('.litryn')
-                )
-                    throw Error(
-                        'Use a filename ending in .litryn, without path separators, at most 128 UTF-8 bytes',
-                    );
-                const repeat =
-                    lastRename?.version === version &&
-                    lastRename.revision === revision &&
-                    lastRename.name === next &&
-                    nameVersion === version + 1n;
-                if (!repeat) {
-                    if (version !== nameVersion || revision !== BigInt(current.revision))
-                        return refuse(409, 'Document name or revision changed');
-                    if (nameVersion === UINT64) throw Error('Name version exhausted');
-                    name = next;
-                    lastRename = { version, revision, name: next };
-                    nameVersion++;
-                }
-            } else if (route === 'open' || route === 'new') {
-                let bytes;
-                if (route === 'new') {
-                    // New always copies the blank starter: one empty \paginate.
-                    bytes = starter;
-                } else {
-                    bytes = base64Decode(body.bytes);
-                    if (!bytes) throw Error('Invalid uploaded bytes');
-                }
-                if (document === UINT64) throw Error('Document limit');
-                if (body.profile !== undefined) {
-                    if (!portable) throw Error(projectError);
-                    if (route !== 'open' || typeof body.profile !== 'string')
-                        throw Error('Invalid project profile intention.');
-                    // Only the language gates acceptance; a layout, resource or build
-                    // difference is stated by the client and never rewrites anything.
-                    compareProjectProfile(Buffer.from(body.profile, 'base64'), portable.profile);
-                }
-                for (const group of ['libraries', 'assets', 'catalogue'])
-                    if (
-                        body[group] !== undefined &&
-                        (route !== 'open' || !Array.isArray(body[group]))
-                    )
-                        throw Error('Invalid project files');
-                // The release's faces a project carries: one this release has (same path and
-                // bytes) is handed to the engine, so it needs no fetch; another release's is
-                // named, and this release's face of that family is used.
-                const releaseDiffers = [];
-                for (const face of body.catalogue ?? []) {
-                    if (
-                        typeof face?.path !== 'string' ||
-                        typeof face.family !== 'string' ||
-                        typeof face.version !== 'string' ||
-                        typeof face.bytes !== 'string'
-                    )
-                        throw Error('Invalid project files');
-                    const bytes = base64Decode(face.bytes);
-                    if (!bytes) throw Error('Invalid project files');
-                    const known = [...(manifest.catalogue ?? []), manifest.mathFont].find(
-                        (release) => release?.path === face.path,
-                    );
-                    if (known && known.sha256 === (await digest(bytes)))
-                        supplyRelease?.(known, bytes);
-                    else if (!releaseDiffers.includes(`${face.family} ${face.version}`))
-                        releaseDiffers.push(`${face.family} ${face.version}`);
-                }
-                // Libraries first, then the files images and fonts name: the bank's order.
-                const files = [...(body.libraries ?? []), ...(body.assets ?? [])];
-                // One file of a book (LANGUAGE §7): the main file is one of these files.
-                if (
-                    body.book !== undefined &&
-                    (route !== 'open' ||
-                        typeof body.book !== 'string' ||
-                        typeof body.bookPath !== 'string' ||
-                        body.bookPath === body.book ||
-                        !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(body.bookPath) ||
-                        body.bookPath.split('/').some((part) => part === '.' || part === '..') ||
-                        !(body.libraries ?? []).some((file) => file?.path === body.book))
-                )
-                    throw Error('Invalid book');
-                const payload = files.length ? openFilesPayload(bytes, files) : bytes;
-                const operation = files.length ? OP.open_with_files : OP.open;
-                const sequence = id(body.sequence),
-                    revision = id(body.revision),
-                    newName =
-                        route === 'new'
-                            ? 'Untitled.litryn'
-                            : String(body.name || 'Document.litryn').slice(0, 128);
-                const fingerprint = await digest(
-                    Buffer.concat([
-                        Buffer.from(
-                            JSON.stringify([
-                                route,
-                                operation,
-                                body.document,
-                                body.sequence,
-                                body.revision,
-                                newName,
-                                body.book ?? null,
-                                body.bookPath ?? null,
-                            ]),
-                        ),
-                        payload,
-                    ]),
+        if (route === 'rename') {
+            // Host filename metadata only: never a path, source edit or history step.
+            const version = id(body.nameVersion),
+                revision = id(body.revision),
+                next = body.name;
+            if (
+                typeof next !== 'string' ||
+                !next.isWellFormed() ||
+                !next.length ||
+                Buffer.byteLength(next) > 128 ||
+                /[\\/:\x00-\x1f\x7f]/.test(next) ||
+                next !== next.trim() ||
+                !next.endsWith('.litryn')
+            )
+                throw Error(
+                    'Use a filename ending in .litryn, without path separators, at most 128 UTF-8 bytes',
                 );
-                const repeat =
-                    lastOpen?.from === body.document && lastOpen.sequence === body.sequence;
-                if (repeat && lastOpen.fingerprint !== fingerprint)
-                    throw Error('Lifecycle identity reused with different contents');
-                const target = repeat ? lastOpen.target : document + 1n;
-                const candidate = await worker.request(
-                    operation,
-                    target,
-                    sequence,
-                    revision,
+            const repeat =
+                lastRename?.version === version &&
+                lastRename.revision === revision &&
+                lastRename.name === next &&
+                nameVersion === version + 1n;
+            if (!repeat) {
+                if (version !== nameVersion || revision !== BigInt(current.revision))
+                    return refuse(409, 'Document name or revision changed');
+                if (nameVersion === UINT64) throw Error('Name version exhausted');
+                name = next;
+                lastRename = { version, revision, name: next };
+                nameVersion++;
+            }
+        } else if (route === 'open' || route === 'new') {
+            let bytes;
+            if (route === 'new') {
+                // New always copies the blank starter: one empty \paginate.
+                bytes = starter;
+            } else {
+                bytes = base64Decode(body.bytes);
+                if (!bytes) throw Error('Invalid uploaded bytes');
+            }
+            if (document === UINT64) throw Error('Document limit');
+            if (body.profile !== undefined) {
+                if (!portable) throw Error(projectError);
+                if (route !== 'open' || typeof body.profile !== 'string')
+                    throw Error('Invalid project profile intention.');
+                // Only the language gates acceptance; a layout, resource or build
+                // difference is stated by the client and never rewrites anything.
+                compareProjectProfile(Buffer.from(body.profile, 'base64'), portable.profile);
+            }
+            for (const group of ['libraries', 'assets', 'catalogue'])
+                if (body[group] !== undefined && (route !== 'open' || !Array.isArray(body[group])))
+                    throw Error('Invalid project files');
+            // The release's faces a project carries: one this release has (same path and
+            // bytes) is handed to the engine, so it needs no fetch; another release's is
+            // named, and this release's face of that family is used.
+            const releaseDiffers = [];
+            for (const face of body.catalogue ?? []) {
+                if (
+                    typeof face?.path !== 'string' ||
+                    typeof face.family !== 'string' ||
+                    typeof face.version !== 'string' ||
+                    typeof face.bytes !== 'string'
+                )
+                    throw Error('Invalid project files');
+                const bytes = base64Decode(face.bytes);
+                if (!bytes) throw Error('Invalid project files');
+                const known = [...(manifest.catalogue ?? []), manifest.mathFont].find(
+                    (release) => release?.path === face.path,
+                );
+                if (known && known.sha256 === (await digest(bytes))) supplyRelease?.(known, bytes);
+                else if (!releaseDiffers.includes(`${face.family} ${face.version}`))
+                    releaseDiffers.push(`${face.family} ${face.version}`);
+            }
+            // Libraries first, then the files images and fonts name: the bank's order.
+            const files = [...(body.libraries ?? []), ...(body.assets ?? [])];
+            // One file of a book (LANGUAGE §7): the main file is one of these files.
+            if (
+                body.book !== undefined &&
+                (route !== 'open' ||
+                    typeof body.book !== 'string' ||
+                    typeof body.bookPath !== 'string' ||
+                    body.bookPath === body.book ||
+                    !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(body.bookPath) ||
+                    body.bookPath.split('/').some((part) => part === '.' || part === '..') ||
+                    !(body.libraries ?? []).some((file) => file?.path === body.book))
+            )
+                throw Error('Invalid book');
+            const payload = files.length ? openFilesPayload(bytes, files) : bytes;
+            const operation = files.length ? OP.open_with_files : OP.open;
+            const sequence = id(body.sequence),
+                revision = id(body.revision),
+                newName =
+                    route === 'new'
+                        ? 'Untitled.litryn'
+                        : String(body.name || 'Document.litryn').slice(0, 128);
+            const fingerprint = await digest(
+                Buffer.concat([
+                    Buffer.from(
+                        JSON.stringify([
+                            route,
+                            operation,
+                            body.document,
+                            body.sequence,
+                            body.revision,
+                            newName,
+                            body.book ?? null,
+                            body.bookPath ?? null,
+                        ]),
+                    ),
                     payload,
+                ]),
+            );
+            const repeat = lastOpen?.from === body.document && lastOpen.sequence === body.sequence;
+            if (repeat && lastOpen.fingerprint !== fingerprint)
+                throw Error('Lifecycle identity reused with different contents');
+            const target = repeat ? lastOpen.target : document + 1n;
+            const candidate = await worker.request(operation, target, sequence, revision, payload);
+            lastOpen = { from: body.document, sequence: body.sequence, target, fingerprint };
+            if (candidate.status) {
+                // The current document is unchanged; a refused file is named.
+                adopt(candidate);
+                return {
+                    ...snapshot(),
+                    refusedFile:
+                        candidate.refusedFile === null
+                            ? null
+                            : (files[candidate.refusedFile]?.path ?? null),
+                    refusalProblem: candidate.refusalProblem,
+                };
+            }
+            if (!candidate.replayed) {
+                document = target;
+                name = newName;
+                nameVersion = 0n;
+                lastRename = null;
+                artifact = null;
+                previewCurrent = false;
+                adopt(candidate);
+                if (files.length) libraryGeneration++;
+                bookContext = null;
+                if (body.book !== undefined) await joinBook();
+                if (route === 'new') adopt(await worker.request(8, document, 1, current.revision));
+            } else {
+                adopt(candidate);
+                // A repeated Open names the same book (the fingerprint holds it): joining
+                // again changes nothing natively.
+                if (body.book !== undefined) await joinBook();
+            }
+            if (releaseDiffers.length) return { ...snapshot(), releaseDiffers };
+            async function joinBook() {
+                // It composes its whole book from now on, editing only its own bytes.
+                const book = Buffer.from(body.book),
+                    own = Buffer.from(body.bookPath),
+                    head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(book.length));
+                const joined = await worker.request(
+                    OP.book_context,
+                    document,
+                    0,
+                    current.revision,
+                    Buffer.concat([head, book, own]),
                 );
-                lastOpen = { from: body.document, sequence: body.sequence, target, fingerprint };
-                if (candidate.status) {
-                    // The current document is unchanged; a refused file is named.
-                    adopt(candidate);
-                    return {
-                        ...snapshot(),
-                        refusedFile:
-                            candidate.refusedFile === null
-                                ? null
-                                : (files[candidate.refusedFile]?.path ?? null),
-                        refusalProblem: candidate.refusalProblem,
-                    };
-                }
-                if (!candidate.replayed) {
-                    document = target;
-                    name = newName;
-                    nameVersion = 0n;
-                    lastRename = null;
-                    artifact = null;
-                    previewCurrent = false;
-                    adopt(candidate);
-                    if (files.length) libraryGeneration++;
-                    bookContext = null;
-                    if (body.book !== undefined) await joinBook();
-                    if (route === 'new')
-                        adopt(await worker.request(8, document, 1, current.revision));
+                if (joined.status) throw Error('Book refused');
+                adopt(joined);
+                bookContext = { main: body.book, path: body.bookPath };
+            }
+        } else if (
+            route === 'command' ||
+            route === 'format-state' ||
+            route === 'composition-state' ||
+            route === 'paragraph-settings' ||
+            route === 'style-settings' ||
+            route === 'story-settings' ||
+            route === 'reveal'
+        ) {
+            const sequence = route === 'command' ? id(body.sequence) : 0n,
+                revision = id(body.revision);
+            let op,
+                payload = Buffer.alloc(0),
+                count = 0;
+            if (route === 'composition-state') op = 15;
+            else if (route === 'paragraph-settings') {
+                op = OP.paragraph_settings;
+                // A source caret or range: its UTF-16 from and to, which the
+                // worker maps to the page's target and names in the reply's reveal.
+                const source = body.source;
+                if (source !== undefined) {
+                    if (
+                        !Number.isSafeInteger(source?.from) ||
+                        !Number.isSafeInteger(source?.to) ||
+                        source.from < 0 ||
+                        source.to < source.from
+                    )
+                        throw Error('Invalid source selection');
+                    payload = Buffer.alloc(16);
+                    payload.writeBigUInt64BE(BigInt(source.from));
+                    payload.writeBigUInt64BE(BigInt(source.to), 8);
                 } else {
-                    adopt(candidate);
-                    // A repeated Open names the same book (the fingerprint holds it): joining
-                    // again changes nothing natively.
-                    if (body.book !== undefined) await joinBook();
-                }
-                if (releaseDiffers.length) return { ...snapshot(), releaseDiffers };
-                async function joinBook() {
-                    // It composes its whole book from now on, editing only its own bytes.
-                    const book = Buffer.from(body.book),
-                        own = Buffer.from(body.bookPath),
-                        head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(BigInt(book.length));
-                    const joined = await worker.request(
-                        OP.book_context,
-                        document,
-                        0,
-                        current.revision,
-                        Buffer.concat([head, book, own]),
-                    );
-                    if (joined.status) throw Error('Book refused');
-                    adopt(joined);
-                    bookContext = { main: body.book, path: body.bookPath };
-                }
-            } else if (
-                route === 'command' ||
-                route === 'format-state' ||
-                route === 'composition-state' ||
-                route === 'paragraph-settings' ||
-                route === 'style-settings' ||
-                route === 'story-settings' ||
-                route === 'reveal'
-            ) {
-                const sequence = route === 'command' ? id(body.sequence) : 0n,
-                    revision = id(body.revision);
-                let op,
-                    payload = Buffer.alloc(0),
-                    count = 0;
-                if (route === 'composition-state') op = 15;
-                else if (route === 'paragraph-settings') {
-                    op = OP.paragraph_settings;
-                    // A source caret or range: its UTF-16 from and to, which the
-                    // worker maps to the page's target and names in the reply's reveal.
-                    const source = body.source;
-                    if (source !== undefined) {
-                        if (
-                            !Number.isSafeInteger(source?.from) ||
-                            !Number.isSafeInteger(source?.to) ||
-                            source.from < 0 ||
-                            source.to < source.from
-                        )
-                            throw Error('Invalid source selection');
-                        payload = Buffer.alloc(16);
-                        payload.writeBigUInt64BE(BigInt(source.from));
-                        payload.writeBigUInt64BE(BigInt(source.to), 8);
-                    } else {
-                        if (!Array.isArray(body.target) || body.target.length !== 10)
-                            throw Error('Missing native selection');
-                        payload = Buffer.alloc(80);
-                        body.target.forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
-                    }
-                } else if (route === 'style-settings') {
-                    op = OP.style_settings;
-                    payload = styleId(body.style);
-                } else if (route === 'story-settings') {
-                    op = OP.story_settings;
-                    payload = storyId(body.story);
-                } else if (body.kind === 'style-create' && route === 'command') {
-                    // A new style holding exactly these values: lengths exact in inches, the rest
-                    // as its paragraph and composition intentions write them.
-                    const values = body.settings ?? {};
-                    const names = [
-                        'font-size',
-                        'language',
-                        'font-weight',
-                        'italic',
-                        'leading',
-                        'space-before',
-                        'space-after',
-                        'break-before',
-                        'keep-with-next',
-                        'orphans',
-                        'widows',
-                    ];
-                    if (
-                        typeof values !== 'object' ||
-                        Array.isArray(values) ||
-                        Object.keys(values).some((key) => !names.includes(key))
-                    )
-                        throw Error('Invalid new style values');
-                    const breaks = ['none', 'column', 'frame', 'page', 'left', 'right'];
-                    const count = (v, max) => {
-                        if (!Number.isInteger(v) || v < 0 || v > max)
-                            throw Error('Invalid new style value');
-                        return BigInt(v);
-                    };
-                    const head = Buffer.alloc(136);
-                    let written = 0n;
-                    names.forEach((name, k) => {
-                        if (values[name] !== undefined) written |= 1n << BigInt(k);
-                    });
-                    head.writeBigUInt64BE(written);
-                    ['font-size', 'leading', 'space-before', 'space-after'].forEach((name, i) => {
-                        if (values[name] !== undefined)
-                            frameLengths({ x: values[name] })
-                                .bytes.subarray(0, 16)
-                                .copy(head, 8 + i * 16);
-                        else head.writeBigUInt64BE(1n, 16 + i * 16);
-                    });
-                    if (values.italic !== undefined && typeof values.italic !== 'boolean')
-                        throw Error('Invalid new style value');
-                    const breakBefore =
-                        values['break-before'] === undefined
-                            ? 0
-                            : breaks.indexOf(values['break-before']);
-                    if (breakBefore < 0) throw Error('Invalid new style value');
-                    [
-                        values['font-weight'] === undefined
-                            ? 0n
-                            : count(values['font-weight'], 1000),
-                        values.italic ? 1n : 0n,
-                        BigInt(breakBefore),
-                        count(values['keep-with-next'] ?? 0, 8),
-                        count(values.orphans ?? 0, 8),
-                        count(values.widows ?? 0, 8),
-                    ].forEach((v, i) => head.writeBigUInt64BE(v, 72 + i * 8));
-                    const language = Buffer.from(values.language ?? '', 'utf8');
-                    if (
-                        values.language !== undefined &&
-                        (typeof values.language !== 'string' || !language.length)
-                    )
-                        throw Error('Invalid new style language');
-                    const fields = compositionPairs(body.composition ?? []);
-                    head.writeBigUInt64BE(BigInt(fields.length / 16), 120);
-                    head.writeBigUInt64BE(BigInt(language.length), 128);
-                    op = OP.style_create;
-                    payload = Buffer.concat([objectId(body.style), head, fields, language]);
-                } else if (body.kind === 'frame-fit' && route === 'command') {
-                    // Snapshot action on the frame's finite thread; native measures and plans.
-                    const action = ['fit', 'extend'].indexOf(body.action);
-                    if (action < 0) throw Error('Choose Fit or Extend.');
-                    const value = Buffer.alloc(8);
-                    value.writeBigUInt64BE(BigInt(action));
-                    op = OP.frame_fit;
-                    payload = Buffer.concat([objectId(body.frame), value]);
-                } else if (body.kind === 'flow-set' && route === 'command') {
-                    const field = [
-                        'width',
-                        'height',
-                        'margin.top',
-                        'margin.right',
-                        'margin.bottom',
-                        'margin.left',
-                        'gutter',
-                        'columns',
-                        'column-balance',
-                        'bleed.top',
-                        'bleed.right',
-                        'bleed.bottom',
-                        'bleed.left',
-                        'size',
-                    ].indexOf(body.field);
-                    if (
-                        field < 0 ||
-                        // `size:`: a named paper 1 to 8 (a3 … tabloid) or 0 for none, in the
-                        // columns word.
-                        (field === 13
-                            ? !Number.isInteger(body.columns) ||
-                              body.columns < 0 ||
-                              body.columns > 8 ||
-                              body.value !== undefined ||
-                              body.balance !== undefined
-                            : field === 8
-                              ? typeof body.balance !== 'boolean' ||
-                                body.columns !== undefined ||
-                                body.value !== undefined
-                              : body.balance !== undefined ||
-                                (field === 7
-                                    ? !Number.isInteger(body.columns) ||
-                                      body.columns < 1 ||
-                                      body.columns > MOST_COLUMNS ||
-                                      body.value !== undefined
-                                    : body.columns !== undefined || body.value === undefined))
-                    )
-                        throw Error('Invalid flow change');
-                    const tail = Buffer.alloc(32);
-                    tail.writeBigUInt64BE(BigInt(field));
-                    frameLengths({ x: body.value ?? { numerator: '0', denominator: '1' } })
-                        .bytes.subarray(0, 16)
-                        .copy(tail, 8);
-                    // `column-balance` rides in the columns word: 1 on, 0 off; a length's typed
-                    // unit in its bits 8 to 15.
-                    tail.writeBigUInt64BE(
-                        BigInt(field === 8 ? +body.balance : (body.columns ?? 0)) |
-                            unitCode(body, field < 7 || (field > 8 && field < 13)),
-                        24,
-                    );
-                    op = OP.flow_set;
-                    payload = Buffer.concat([producerId(body.flow), tail]);
-                } else if (body.kind === 'page-tree' && route === 'command') {
-                    op = OP.page_tree;
-                    const subjects = treeSubjects(body);
-                    count = subjects.length;
-                    payload = treePayload(body, subjects);
-                } else if (body.kind === 'frame-properties' && route === 'command') {
-                    if (
-                        !Number.isInteger(body.columns) ||
-                        body.columns < 1 ||
-                        body.columns > MOST_COLUMNS ||
-                        typeof body.columnBalance !== 'boolean'
-                    )
-                        throw Error('Invalid frame properties');
-                    op = OP.frame_properties;
-                    const tail = Buffer.alloc(16);
-                    tail.writeBigUInt64BE(BigInt(body.columns));
-                    tail.writeBigUInt64BE(BigInt(+body.columnBalance), 8);
-                    payload = Buffer.concat([objectId(body.frame), tail]);
-                } else if (body.kind === 'frame-geometry' && route === 'command') {
-                    const object = objectId(body.frame),
-                        values = signedFrameLengths(body.values);
-                    if (!values.fields) throw Error('No frame fields selected');
-                    op = OP.frame_geometry;
-                    const fields = Buffer.alloc(8);
-                    // The fields, and their typed unit in bits 8 to 15.
-                    fields.writeBigUInt64BE(BigInt(values.fields) | unitCode(body, true));
-                    payload = Buffer.concat([object, fields, values.bytes]);
-                } else if (body.kind === 'frame-thread' && route === 'command') {
-                    if (!Array.isArray(body.order)) throw Error('Invalid frame order');
-                    op = OP.frame_thread;
-                    count = body.order.length;
-                    payload = Buffer.concat([
-                        objectId(body.story),
-                        ...body.order.map((value) => objectId(value)),
-                    ]);
-                } else if (body.kind === 'image-edit' && route === 'command') {
-                    op = OP.image_edit;
-                    payload = imagePayload(body);
-                } else if (body.kind === 'graphic-edit' && route === 'command') {
-                    op = OP.graphic_edit;
-                    payload = graphicPayload(body);
-                } else if (body.kind === 'owner-decorations' && route === 'command') {
-                    // A declared page or a flow, then its artworks in paint order.
-                    if (!Array.isArray(body.decorations)) throw Error('Invalid decorations');
-                    op = OP.owner_decorations;
-                    count = body.decorations.length;
-                    payload = Buffer.concat([
-                        producerId(body.owner),
-                        ...body.decorations.map((value) => objectId(value)),
-                    ]);
-                } else if (body.kind === 'page-order' && route === 'command') {
-                    // Units: declared pages and declared flows, in page order.
-                    if (!Array.isArray(body.order) || !body.order.length)
-                        throw Error('Invalid page order');
-                    op = OP.page_order;
-                    count = body.order.length;
-                    payload = Buffer.concat(body.order.map((value) => producerId(value)));
-                } else if (
-                    (body.kind === 'frame-create' || body.kind === 'frame-auto') &&
-                    route === 'command'
-                ) {
-                    const values = signedFrameLengths(body.values);
-                    if (
-                        values.fields !== 63 ||
-                        !Number.isInteger(body.columns) ||
-                        body.columns < 1 ||
-                        body.columns > MOST_COLUMNS
-                    )
-                        throw Error('Invalid complete frame geometry');
-                    op = body.kind === 'frame-auto' ? OP.frame_auto : OP.frame_create;
-                    const tail = Buffer.alloc(8);
-                    // Columns in bits 0 to 31, and the lengths' typed unit in bits 32 to 39.
-                    tail.writeBigUInt64BE(BigInt(body.columns) | (unitCode(body, true) << 24n));
-                    payload = Buffer.concat([
-                        body.kind === 'frame-auto' ? wireName('') : objectId(body.frame),
-                        pageId(body.pageId),
-                        objectId(body.story, body.kind === 'frame-auto'),
-                        objectId(body.after, true),
-                        values.bytes,
-                        tail,
-                    ]);
-                } else if (body.kind === 'page-create' && route === 'command') {
-                    op = OP.page_create;
-                    payload = pageId(body.pageId);
-                } else if (
-                    (body.kind === 'text-style' || body.kind === 'paragraph-style') &&
-                    route === 'command'
-                ) {
                     if (!Array.isArray(body.target) || body.target.length !== 10)
-                        throw Error('Invalid native style selection');
-                    op = body.kind === 'paragraph-style' ? OP.paragraph_style : OP.text_style;
-                    const target = Buffer.alloc(80);
-                    body.target.forEach((v, i) => target.writeBigUInt64BE(id(v), i * 8));
-                    payload = Buffer.concat([target, objectId(body.style)]);
-                } else if (
-                    (body.kind === 'style-composition' ||
-                        body.kind === 'paragraph-composition' ||
-                        body.kind === 'story-composition') &&
-                    route === 'command'
-                ) {
-                    const field = compositionField(body.field),
-                        wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
-                    if (
-                        field < 0 ||
-                        typeof body.inherit !== 'boolean' ||
-                        (body.inherit ? body.value !== undefined : wire === null)
-                    )
-                        throw Error('Invalid style composition intention');
-                    const tail = Buffer.alloc(24);
-                    tail.writeBigUInt64BE(BigInt(field));
-                    tail.writeBigUInt64BE(body.inherit ? 1n : 0n, 8);
-                    tail.writeBigUInt64BE(compositionWord(wire), 16);
-                    if (body.kind === 'paragraph-composition') {
-                        if (!Array.isArray(body.target) || body.target.length !== 10)
-                            throw Error('Current paragraph target required');
-                        const target = Buffer.alloc(80);
-                        body.target.forEach((value, i) =>
-                            target.writeBigUInt64BE(id(value), 8 * i),
-                        );
-                        op = OP.paragraph_composition;
-                        payload = Buffer.concat([target, tail]);
-                    } else if (body.kind === 'story-composition') {
-                        // The composition its text starts from: its wrapping \block's.
-                        op = OP.story_composition;
-                        payload = Buffer.concat([storyId(body.story), tail]);
-                    } else {
-                        op = OP.style_composition;
-                        payload = Buffer.concat([styleId(body.style), tail]);
-                    }
-                } else if (body.kind === 'style-property' && route === 'command') {
-                    const { tail, text } = propertyChange(body);
-                    op = OP.style_property;
-                    payload = Buffer.concat([styleId(body.style), tail, text]);
-                } else if (body.kind === 'paragraph-fields' && route === 'command') {
-                    // A paragraph's own fields (LANGUAGE §6) as one checked edit: one set or
-                    // removed, all removed, all moved into its style, or all moved into a new
-                    // style it takes. A set names a text property, a paragraph field, one of
-                    // its box's fill, corner, inset and box-width or a paint or width of its
-                    // stroke and of its top and bottom edges, the marker, marker gap or
-                    // numbering or label style of the list round it, the numbering, start, style
-                    // or label style of the numbered element round it, or the numbering,
-                    // reset-at, mark-style or label-style of that element's kind (in its `for:` style), or a caption's label-separator (in its `for: \caption` style), spelled as source writes it
-                    // ('' removes), or an option bound to a shared value: written as an
-                    // expression reading it.
-                    const action = [
-                        'set',
-                        'clear',
-                        'update-style',
-                        'new-style',
-                        'remove-style',
-                    ].indexOf(body.action);
-                    const set = [
-                        body.property,
-                        body.paragraph,
-                        body.box,
-                        body.list,
-                        body.counted,
-                        body.countedKind,
-                        body.bound,
-                    ].filter((v) => v !== undefined);
-                    const owned = body.list ?? body.counted ?? body.countedKind;
-                    const option =
-                        body.list !== undefined
-                            ? ['marker', 'marker-gap', 'numbering', 'label-style'].indexOf(
-                                  body.list.field,
-                              )
-                            : body.counted !== undefined
-                              ? ['numbering', 'start', 'style', 'label-style'].indexOf(
-                                    body.counted.field,
-                                )
-                              : body.countedKind !== undefined
-                                ? [
-                                      'numbering',
-                                      'reset-at',
-                                      'mark-style',
-                                      'label-style',
-                                      'label-separator',
-                                  ].indexOf(body.countedKind.field)
-                                : [
-                                      'fill',
-                                      'corner',
-                                      'inset',
-                                      'box-width',
-                                      'stroke',
-                                      'stroke-width',
-                                      'rule-top',
-                                      'rule-top-width',
-                                      'rule-bottom',
-                                      'rule-bottom-width',
-                                  ].indexOf(body.box?.field);
-                    if (
-                        !Array.isArray(body.target) ||
-                        body.target.length !== 10 ||
-                        action < 0 ||
-                        set.length !== (action === 0 ? 1 : 0) ||
-                        (action === 3) !== (body.style !== undefined) ||
-                        (body.box !== undefined &&
-                            (option < 0 ||
-                                typeof body.box.value !== 'string' ||
-                                body.box.value.includes('\0'))) ||
-                        (owned !== undefined &&
-                            (option < 0 ||
-                                typeof owned.value !== 'string' ||
-                                owned.value.includes('\0'))) ||
-                        (body.bound !== undefined &&
-                            (!/^[a-z][a-z0-9-]*$/.test(body.bound.field) ||
-                                typeof body.bound.value !== 'string' ||
-                                !/^[A-Za-z0-9_.\-+*/% ()]{1,200}$/.test(body.bound.value)))
-                    )
-                        throw Error('Invalid paragraph fields intention');
+                        throw Error('Missing native selection');
+                    payload = Buffer.alloc(80);
+                    body.target.forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
+                }
+            } else if (route === 'style-settings') {
+                op = OP.style_settings;
+                payload = styleId(body.style);
+            } else if (route === 'story-settings') {
+                op = OP.story_settings;
+                payload = storyId(body.story);
+            } else if (body.kind === 'style-create' && route === 'command') {
+                // A new style holding exactly these values: lengths exact in inches, the rest
+                // as its paragraph and composition intentions write them.
+                const values = body.settings ?? {};
+                const names = [
+                    'font-size',
+                    'language',
+                    'font-weight',
+                    'italic',
+                    'leading',
+                    'space-before',
+                    'space-after',
+                    'break-before',
+                    'keep-with-next',
+                    'orphans',
+                    'widows',
+                ];
+                if (
+                    typeof values !== 'object' ||
+                    Array.isArray(values) ||
+                    Object.keys(values).some((key) => !names.includes(key))
+                )
+                    throw Error('Invalid new style values');
+                const breaks = ['none', 'column', 'frame', 'page', 'left', 'right'];
+                const count = (v, max) => {
+                    if (!Number.isInteger(v) || v < 0 || v > max)
+                        throw Error('Invalid new style value');
+                    return BigInt(v);
+                };
+                const head = Buffer.alloc(136);
+                let written = 0n;
+                names.forEach((name, k) => {
+                    if (values[name] !== undefined) written |= 1n << BigInt(k);
+                });
+                head.writeBigUInt64BE(written);
+                ['font-size', 'leading', 'space-before', 'space-after'].forEach((name, i) => {
+                    if (values[name] !== undefined)
+                        frameLengths({ x: values[name] })
+                            .bytes.subarray(0, 16)
+                            .copy(head, 8 + i * 16);
+                    else head.writeBigUInt64BE(1n, 16 + i * 16);
+                });
+                if (values.italic !== undefined && typeof values.italic !== 'boolean')
+                    throw Error('Invalid new style value');
+                const breakBefore =
+                    values['break-before'] === undefined
+                        ? 0
+                        : breaks.indexOf(values['break-before']);
+                if (breakBefore < 0) throw Error('Invalid new style value');
+                [
+                    values['font-weight'] === undefined ? 0n : count(values['font-weight'], 1000),
+                    values.italic ? 1n : 0n,
+                    BigInt(breakBefore),
+                    count(values['keep-with-next'] ?? 0, 8),
+                    count(values.orphans ?? 0, 8),
+                    count(values.widows ?? 0, 8),
+                ].forEach((v, i) => head.writeBigUInt64BE(v, 72 + i * 8));
+                const language = Buffer.from(values.language ?? '', 'utf8');
+                if (
+                    values.language !== undefined &&
+                    (typeof values.language !== 'string' || !language.length)
+                )
+                    throw Error('Invalid new style language');
+                const fields = compositionPairs(body.composition ?? []);
+                head.writeBigUInt64BE(BigInt(fields.length / 16), 120);
+                head.writeBigUInt64BE(BigInt(language.length), 128);
+                op = OP.style_create;
+                payload = Buffer.concat([objectId(body.style), head, fields, language]);
+            } else if (body.kind === 'frame-fit' && route === 'command') {
+                // Snapshot action on the frame's finite thread; native measures and plans.
+                const action = ['fit', 'extend'].indexOf(body.action);
+                if (action < 0) throw Error('Choose Fit or Extend.');
+                const value = Buffer.alloc(8);
+                value.writeBigUInt64BE(BigInt(action));
+                op = OP.frame_fit;
+                payload = Buffer.concat([objectId(body.frame), value]);
+            } else if (body.kind === 'flow-set' && route === 'command') {
+                const field = [
+                    'width',
+                    'height',
+                    'margin.top',
+                    'margin.right',
+                    'margin.bottom',
+                    'margin.left',
+                    'gutter',
+                    'columns',
+                    'column-balance',
+                    'bleed.top',
+                    'bleed.right',
+                    'bleed.bottom',
+                    'bleed.left',
+                    'size',
+                ].indexOf(body.field);
+                if (
+                    field < 0 ||
+                    // `size:`: a named paper 1 to 8 (a3 … tabloid) or 0 for none, in the
+                    // columns word.
+                    (field === 13
+                        ? !Number.isInteger(body.columns) ||
+                          body.columns < 0 ||
+                          body.columns > 8 ||
+                          body.value !== undefined ||
+                          body.balance !== undefined
+                        : field === 8
+                          ? typeof body.balance !== 'boolean' ||
+                            body.columns !== undefined ||
+                            body.value !== undefined
+                          : body.balance !== undefined ||
+                            (field === 7
+                                ? !Number.isInteger(body.columns) ||
+                                  body.columns < 1 ||
+                                  body.columns > MOST_COLUMNS ||
+                                  body.value !== undefined
+                                : body.columns !== undefined || body.value === undefined))
+                )
+                    throw Error('Invalid flow change');
+                const tail = Buffer.alloc(32);
+                tail.writeBigUInt64BE(BigInt(field));
+                frameLengths({ x: body.value ?? { numerator: '0', denominator: '1' } })
+                    .bytes.subarray(0, 16)
+                    .copy(tail, 8);
+                // `column-balance` rides in the columns word: 1 on, 0 off; a length's typed
+                // unit in its bits 8 to 15.
+                tail.writeBigUInt64BE(
+                    BigInt(field === 8 ? +body.balance : (body.columns ?? 0)) |
+                        unitCode(body, field < 7 || (field > 8 && field < 13)),
+                    24,
+                );
+                op = OP.flow_set;
+                payload = Buffer.concat([producerId(body.flow), tail]);
+            } else if (body.kind === 'page-tree' && route === 'command') {
+                op = OP.page_tree;
+                const subjects = treeSubjects(body);
+                count = subjects.length;
+                payload = treePayload(body, subjects);
+            } else if (body.kind === 'frame-properties' && route === 'command') {
+                if (
+                    !Number.isInteger(body.columns) ||
+                    body.columns < 1 ||
+                    body.columns > MOST_COLUMNS ||
+                    typeof body.columnBalance !== 'boolean'
+                )
+                    throw Error('Invalid frame properties');
+                op = OP.frame_properties;
+                const tail = Buffer.alloc(16);
+                tail.writeBigUInt64BE(BigInt(body.columns));
+                tail.writeBigUInt64BE(BigInt(+body.columnBalance), 8);
+                payload = Buffer.concat([objectId(body.frame), tail]);
+            } else if (body.kind === 'frame-geometry' && route === 'command') {
+                const object = objectId(body.frame),
+                    values = signedFrameLengths(body.values);
+                if (!values.fields) throw Error('No frame fields selected');
+                op = OP.frame_geometry;
+                const fields = Buffer.alloc(8);
+                // The fields, and their typed unit in bits 8 to 15.
+                fields.writeBigUInt64BE(BigInt(values.fields) | unitCode(body, true));
+                payload = Buffer.concat([object, fields, values.bytes]);
+            } else if (body.kind === 'frame-thread' && route === 'command') {
+                if (!Array.isArray(body.order)) throw Error('Invalid frame order');
+                op = OP.frame_thread;
+                count = body.order.length;
+                payload = Buffer.concat([
+                    objectId(body.story),
+                    ...body.order.map((value) => objectId(value)),
+                ]);
+            } else if (body.kind === 'image-edit' && route === 'command') {
+                op = OP.image_edit;
+                payload = imagePayload(body);
+            } else if (body.kind === 'graphic-edit' && route === 'command') {
+                op = OP.graphic_edit;
+                payload = graphicPayload(body);
+            } else if (body.kind === 'owner-decorations' && route === 'command') {
+                // A declared page or a flow, then its artworks in paint order.
+                if (!Array.isArray(body.decorations)) throw Error('Invalid decorations');
+                op = OP.owner_decorations;
+                count = body.decorations.length;
+                payload = Buffer.concat([
+                    producerId(body.owner),
+                    ...body.decorations.map((value) => objectId(value)),
+                ]);
+            } else if (body.kind === 'page-order' && route === 'command') {
+                // Units: declared pages and declared flows, in page order.
+                if (!Array.isArray(body.order) || !body.order.length)
+                    throw Error('Invalid page order');
+                op = OP.page_order;
+                count = body.order.length;
+                payload = Buffer.concat(body.order.map((value) => producerId(value)));
+            } else if (
+                (body.kind === 'frame-create' || body.kind === 'frame-auto') &&
+                route === 'command'
+            ) {
+                const values = signedFrameLengths(body.values);
+                if (
+                    values.fields !== 63 ||
+                    !Number.isInteger(body.columns) ||
+                    body.columns < 1 ||
+                    body.columns > MOST_COLUMNS
+                )
+                    throw Error('Invalid complete frame geometry');
+                op = body.kind === 'frame-auto' ? OP.frame_auto : OP.frame_create;
+                const tail = Buffer.alloc(8);
+                // Columns in bits 0 to 31, and the lengths' typed unit in bits 32 to 39.
+                tail.writeBigUInt64BE(BigInt(body.columns) | (unitCode(body, true) << 24n));
+                payload = Buffer.concat([
+                    body.kind === 'frame-auto' ? wireName('') : objectId(body.frame),
+                    pageId(body.pageId),
+                    objectId(body.story, body.kind === 'frame-auto'),
+                    objectId(body.after, true),
+                    values.bytes,
+                    tail,
+                ]);
+            } else if (body.kind === 'page-create' && route === 'command') {
+                op = OP.page_create;
+                payload = pageId(body.pageId);
+            } else if (
+                (body.kind === 'text-style' || body.kind === 'paragraph-style') &&
+                route === 'command'
+            ) {
+                if (!Array.isArray(body.target) || body.target.length !== 10)
+                    throw Error('Invalid native style selection');
+                op = body.kind === 'paragraph-style' ? OP.paragraph_style : OP.text_style;
+                const target = Buffer.alloc(80);
+                body.target.forEach((v, i) => target.writeBigUInt64BE(id(v), i * 8));
+                payload = Buffer.concat([target, objectId(body.style)]);
+            } else if (
+                (body.kind === 'style-composition' ||
+                    body.kind === 'paragraph-composition' ||
+                    body.kind === 'story-composition') &&
+                route === 'command'
+            ) {
+                const field = compositionField(body.field),
+                    wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
+                if (
+                    field < 0 ||
+                    typeof body.inherit !== 'boolean' ||
+                    (body.inherit ? body.value !== undefined : wire === null)
+                )
+                    throw Error('Invalid style composition intention');
+                const tail = Buffer.alloc(24);
+                tail.writeBigUInt64BE(BigInt(field));
+                tail.writeBigUInt64BE(body.inherit ? 1n : 0n, 8);
+                tail.writeBigUInt64BE(compositionWord(wire), 16);
+                if (body.kind === 'paragraph-composition') {
+                    if (!Array.isArray(body.target) || body.target.length !== 10)
+                        throw Error('Current paragraph target required');
                     const target = Buffer.alloc(80);
                     body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
-                    // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
-                    // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
-                    // option bound to a shared value: its name, `:` and the value's) and
-                    // which option.
-                    const head = Buffer.alloc(24);
-                    head.writeBigUInt64BE(BigInt(action));
-                    let tail = Buffer.alloc(40),
-                        text = Buffer.alloc(0),
-                        named = action === 3 ? objectId(body.style) : wireName('');
-                    if (body.property !== undefined) {
-                        ({ tail, text } = propertyChange(body.property));
-                        head.writeBigUInt64BE(1n, 8);
-                    } else if (body.paragraph !== undefined) {
-                        const change = paragraphChange(body.paragraph);
-                        tail = change.tail;
-                        // A first line's style set names it where a new style's name goes.
-                        if (change.lined && !body.paragraph.inherit)
-                            named = styleId(body.paragraph.name);
-                        head.writeBigUInt64BE(2n, 8);
-                    } else if (body.bound !== undefined) {
-                        text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
-                        head.writeBigUInt64BE(7n, 8);
-                    } else if (body.box !== undefined || owned !== undefined) {
-                        text = Buffer.from((body.box ?? owned).value, 'utf8');
-                        head.writeBigUInt64BE(
-                            body.box !== undefined
-                                ? 3n
-                                : body.list !== undefined
-                                  ? 4n
-                                  : body.counted !== undefined
-                                    ? 5n
-                                    : 6n,
-                            8,
-                        );
-                        head.writeBigUInt64BE(BigInt(option), 16);
-                    }
-                    op = OP.paragraph_fields;
-                    payload = Buffer.concat([target, head, tail, named, text]);
-                } else if (body.kind === 'style-paragraph' && route === 'command') {
-                    const { tail, lined } = paragraphChange(body);
-                    op = OP.style_paragraph;
-                    // The first line's style is named after the words, a style id of its own.
-                    payload = Buffer.concat(
-                        lined && !body.inherit
-                            ? [styleId(body.style), tail, styleId(body.name)]
-                            : [styleId(body.style), tail],
-                    );
-                } else if (body.kind === 'figure-set' && route === 'command') {
-                    const field = [
-                        'width',
-                        'height',
-                        'alt',
-                        'label',
-                        'anchor',
-                        'align',
-                        'span',
-                    ].indexOf(body.field);
-                    if (
-                        field < 0 ||
-                        !Number.isInteger(body.figure) ||
-                        body.figure < 0 ||
-                        typeof body.value !== 'string'
-                    )
-                        throw Error('Invalid figure change');
-                    const head = Buffer.alloc(16);
-                    head.writeBigUInt64BE(BigInt(body.figure));
-                    head.writeBigUInt64BE(BigInt(field), 8);
-                    op = OP.figure_set;
-                    payload = Buffer.concat([head, Buffer.from(body.value, 'utf8')]);
-                } else if (body.kind === 'document-identity' && route === 'command') {
-                    // One field of the document's identity, or its CMYK profile, written into
-                    // \document.
-                    const field = [
-                        'title',
-                        'author',
-                        'description',
-                        'keywords',
-                        'cmyk-profile',
-                        'baseline-grid',
-                        'baseline-grid-start',
-                        'paper',
-                        'slug',
-                    ].indexOf(body.field);
-                    if (field < 0 || typeof body.value !== 'string')
-                        throw Error('Invalid document identity');
-                    const head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(BigInt(field));
-                    op = OP.document_identity;
-                    payload = Buffer.concat([head, Buffer.from(body.value, 'utf8')]);
-                } else if (body.kind === 'hyphenate-exceptions' && route === 'command') {
-                    // One language's hyphenation exceptions written into \document: field 9,
-                    // its tag, NUL, then its words as typed.
-                    if (
-                        typeof body.language !== 'string' ||
-                        !/^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(body.language) ||
-                        typeof body.words !== 'string'
-                    )
-                        throw Error('Invalid hyphenation exceptions');
-                    const head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(9n);
-                    op = OP.document_identity;
-                    payload = Buffer.concat([
-                        head,
-                        Buffer.from(`${body.language}\0${body.words}`, 'utf8'),
-                    ]);
-                } else if (body.kind === 'non-printing' && route === 'command') {
-                    // Which document layers do not print, written into \document: each by its
-                    // index, bottom first from 0, however many.
-                    if (
-                        !Array.isArray(body.layers) ||
-                        !body.layers.every((k) => Number.isSafeInteger(k) && k >= 0)
-                    )
-                        throw Error('Invalid non-printing layers');
-                    op = OP.non_printing;
-                    count = body.layers.length;
-                    payload = Buffer.alloc(8 * count);
-                    body.layers.forEach((k, i) => payload.writeBigUInt64BE(BigInt(k), 8 * i));
-                } else if (body.kind === 'use-input' && route === 'command') {
-                    // One input of a use (LANGUAGE §3): its value's expression, empty for the
-                    // artwork's default.
-                    if (typeof body.expression !== 'string') throw Error('Invalid use input');
-                    op = OP.use_input;
-                    payload = Buffer.concat([
-                        leafId(body.use),
-                        objectId(body.input),
-                        Buffer.from(body.expression, 'utf8'),
-                    ]);
-                } else if (body.kind === 'use-place' && route === 'command') {
-                    // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
-                    // gives: each its name and expression, NUL after each.
-                    if (
-                        !Array.isArray(body.inputs) ||
-                        body.inputs.some(
-                            (pair) =>
-                                !Array.isArray(pair) ||
-                                pair.length !== 2 ||
-                                pair.some(
-                                    (part) =>
-                                        typeof part !== 'string' || !part || part.includes('\0'),
-                                ),
-                        )
-                    )
-                        throw Error('Invalid use placement');
-                    op = OP.use_place;
-                    payload = Buffer.concat([
-                        objectId(body.artwork),
-                        pageId(body.pageId),
-                        ...body.inputs.flat().map((part) => Buffer.from(`${part}\0`, 'utf8')),
-                    ]);
-                } else if (body.kind === 'value-set' && route === 'command') {
-                    if (typeof body.expression !== 'string') throw Error('Invalid shared value');
-                    const expression = Buffer.from(body.expression, 'utf8');
-                    if (!expression.length) throw Error('A shared value is not empty');
-                    op = OP.value_set;
-                    payload = Buffer.concat([objectId(body.value), expression]);
-                } else if (body.kind === 'font-add' && route === 'command') {
-                    // Each face's held font file's project path, with `#` and its index for a
-                    // face of a collection, NUL after each: every one becomes a \font as its face
-                    // describes itself, in one edit.
-                    if (
-                        !Array.isArray(body.paths) ||
-                        !body.paths.length ||
-                        body.paths.some((p) => typeof p !== 'string' || !p || p.includes('\0'))
-                    )
-                        throw Error('Invalid font files');
-                    op = OP.font_add;
-                    payload = Buffer.from(body.paths.map((p) => p + '\0').join(''), 'utf8');
-                } else if (body.kind === 'table-join' && route === 'command') {
-                    // The cells of a source range's first and last characters, and every cell
-                    // between them, joined: its UTF-16 from and to.
-                    if (
-                        !Number.isSafeInteger(body.from) ||
-                        !Number.isSafeInteger(body.to) ||
-                        body.from < 0 ||
-                        body.to < body.from
-                    )
-                        throw Error('Invalid table cells');
-                    op = OP.table_join;
-                    payload = Buffer.alloc(16);
-                    payload.writeBigUInt64BE(BigInt(body.from));
-                    payload.writeBigUInt64BE(BigInt(body.to), 8);
-                } else if (body.kind === 'value-fix' && route === 'command') {
-                    const starts = [...body.starts].sort((a, b) => a - b);
-                    if (
-                        !starts.length ||
-                        starts.length > 16 ||
-                        starts.some((n) => !Number.isSafeInteger(n) || n < 0)
-                    )
-                        throw Error('Invalid field positions');
-                    op = OP.value_fix;
-                    payload = Buffer.alloc(8 * starts.length);
-                    starts.forEach((n, i) => payload.writeBigUInt64BE(BigInt(n), i * 8));
-                } else if (body.kind === 'graphic-paint' && route === 'command') {
-                    // A shape's fill, or a line's stroke, from a swatch: a named colour
-                    // (LANGUAGE §5).
-                    op = OP.graphic_paint;
-                    payload = Buffer.concat([leafId(body.graphic), objectId(body.color)]);
-                } else if (body.kind === 'graphic-line' && route === 'command') {
-                    // One part of a shape's stroke, by its word, its overprint, or its paint as
-                    // CMYK, four shares in percent (LANGUAGE §5).
-                    const part = [
-                        'width',
-                        'dash',
-                        'cap',
-                        'join',
-                        'position',
-                        'start',
-                        'end',
-                        'overprint',
-                        'cmyk',
-                        'wrap',
-                        'wrap-gap',
-                        'wrap-side',
-                    ].indexOf(body.part);
-                    if (
-                        part < 0 ||
-                        typeof body.value !== 'string' ||
-                        !(
-                            body.part === 'cmyk'
-                                ? /^(?:\d{1,3}(?:\.\d{1,2})? ){3}\d{1,3}(?:\.\d{1,2})?$/
-                                : /^[a-z0-9.-]{1,31}$/
-                        ).test(body.value)
-                    )
-                        throw Error('Invalid stroke part');
-                    const head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(BigInt(part + 1));
-                    op = OP.graphic_line;
-                    payload = Buffer.concat([
-                        leafId(body.graphic),
-                        head,
-                        Buffer.from(body.value, 'utf8'),
-                    ]);
-                } else if (body.kind === 'box-edit' && route === 'command') {
-                    // One option of a frame's own paint, or a frame's or rectangle's corner
-                    // (LANGUAGE §5), or one edge's paint or width (§12): a colour's name or
-                    // none, or a length in points. With `style`, the box is a style's paragraph
-                    // box (§6), sixteen fields on, its inset and box-width among them.
-                    const edge = ['top', 'right', 'bottom', 'left'].indexOf(body.edge);
-                    const style = body.style === true;
-                    if (body.style !== undefined && body.style !== true)
-                        throw Error('Invalid box option');
-                    const own =
-                        body.field === 'vertical-align' ||
-                        body.field === 'first-baseline' ||
-                        body.field === 'column-rule'
-                            ? body.edge !== undefined || style
-                                ? -1
-                                : body.field === 'vertical-align'
-                                  ? 30
-                                  : body.field === 'first-baseline'
-                                    ? 31
-                                    : 32
-                            : body.field === 'shape' ||
-                                body.field === 'path-side' ||
-                                body.field === 'path-align' ||
-                                body.field === 'path-effect'
-                              ? body.edge !== undefined || style
-                                  ? -1
-                                  : ['shape', 'path-side', 'path-align', 'path-effect'].indexOf(
-                                        body.field,
-                                    ) + 12
-                              : body.field === 'edge-paint' || body.field === 'edge-width'
-                                ? edge < 0
-                                    ? -1
-                                    : (body.field === 'edge-paint' ? 4 : 8) + edge
-                                : body.edge !== undefined
-                                  ? -1
-                                  : [
-                                        'fill',
-                                        'stroke',
-                                        'stroke-width',
-                                        'corner',
-                                        ...(style ? Array(8).fill(null) : []),
-                                        ...(style ? ['inset', 'box-width'] : []),
-                                    ].indexOf(body.field);
-                    // One corner: 33 + k of a frame or rectangle, 37 + k of a
-                    // style's box, k clockwise from the top left.
-                    const corner = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].indexOf(
-                        body.corner,
-                    );
-                    const field =
-                        body.corner !== undefined
-                            ? body.field !== 'corner' || corner < 0 || body.edge !== undefined
-                                ? -1
-                                : (style ? 37 : 33) + corner
-                            : own < 0
-                              ? -1
-                              : style
-                                ? own + 16
-                                : own;
-                    if (
-                        field < 0 ||
-                        typeof body.value !== 'string' ||
-                        // A frame's shape may be `along:` a declared outline (text on a path).
-                        !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)$/.test(
-                            body.value,
-                        )
-                    )
-                        throw Error('Invalid box option');
-                    const head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(BigInt(field));
-                    op = OP.box_edit;
-                    payload = Buffer.concat([
-                        typeof body.box === 'string' && body.box.startsWith('#')
-                            ? leafId(body.box)
-                            : objectId(body.box),
-                        head,
-                        Buffer.from(body.value, 'utf8'),
-                    ]);
-                } else if (body.kind === 'counter-style' && route === 'command') {
-                    // A numbered kind's counter option in its `for:` style (LANGUAGE §8).
-                    const element = COUNTED.indexOf(body.element) + 1;
-                    const field = ['numbering', 'reset-at', 'mark-style', 'label-style'].indexOf(
-                        body.field ?? 'numbering',
-                    );
-                    const kind = body.figureKind ?? '';
-                    if (
-                        !element ||
-                        field < 0 ||
-                        !Number.isInteger(body.level) ||
-                        body.level < 0 ||
-                        body.level > 6 ||
-                        typeof kind !== 'string' ||
-                        kind.includes('\0') ||
-                        typeof body.value !== 'string'
-                    )
-                        throw Error('Invalid counter style');
-                    const head = Buffer.alloc(24);
-                    head.writeBigUInt64BE(BigInt(element));
-                    head.writeBigUInt64BE(BigInt(body.level), 8);
-                    head.writeBigUInt64BE(BigInt(field), 16);
-                    op = OP.counter_style;
-                    payload = Buffer.concat([
-                        head,
-                        wireName(kind),
-                        Buffer.from(body.value, 'utf8'),
-                    ]);
-                } else if (body.kind === 'page-numbering' && route === 'command') {
-                    // A page producer's numbering: or start: (LANGUAGE §7).
-                    const field = ['numbering', 'start'].indexOf(body.field);
-                    if (field < 0 || typeof body.value !== 'string')
-                        throw Error('Invalid page numbering');
-                    const head = Buffer.alloc(8);
-                    head.writeBigUInt64BE(BigInt(field));
-                    op = OP.page_numbering;
-                    payload = Buffer.concat([
-                        producerId(body.owner),
-                        head,
-                        Buffer.from(body.value, 'utf8'),
-                    ]);
-                } else if (body.kind === 'decoration-field' && route === 'command') {
-                    // A running head or the page count at the end of an artwork frame's text
-                    // (LANGUAGE §8): its heading level (0 any), which and what it shows.
-                    const field = ['running-head', 'page-count'].indexOf(body.field);
-                    const which = ['', 'first', 'last'].indexOf(body.which ?? '');
-                    const show = ['label', 'number', 'title', 'label-title'].indexOf(
-                        body.show ?? 'label',
-                    );
-                    const level = body.level ?? 0;
-                    if (
-                        field < 0 ||
-                        which < 0 ||
-                        show < 0 ||
-                        !Number.isInteger(level) ||
-                        level < 0 ||
-                        level > 6 ||
-                        (field === 1 && (level || which || show))
-                    )
-                        throw Error('Invalid decoration field');
-                    const head = Buffer.alloc(32);
-                    [field, level, which, show].forEach((value, i) =>
-                        head.writeBigUInt64BE(BigInt(value), i * 8),
-                    );
-                    op = OP.decoration_field;
-                    // The artwork's text frame (none: its first) is the rest of the payload.
-                    const frame = objectId(body.frame ?? '', true);
-                    payload = Buffer.concat([
-                        objectId(body.artwork),
-                        head,
-                        frame.subarray(8, 8 + Number(frame.readBigUInt64BE())),
-                    ]);
-                } else if (body.kind === 'label-rename' && route === 'command') {
-                    op = OP.label_rename;
-                    payload = Buffer.concat([objectId(body.from), objectId(body.to)]);
-                } else if (body.kind === 'story-style' && route === 'command') {
-                    op = OP.story_style;
-                    payload = Buffer.concat([storyId(body.story), objectId(body.style, true)]);
-                } else if (body.kind === 'language' && route === 'command') {
-                    if (typeof body.value !== 'string') throw Error('Invalid language intention');
-                    const tag = Buffer.from(body.value, 'utf8');
-                    if (!tag.length) throw Error('Invalid language intention');
-                    if (
-                        body.target !== undefined &&
-                        (!Array.isArray(body.target) || body.target.length !== 10)
-                    )
-                        throw Error('Invalid settings bookmark');
-                    op = 17;
-                    const prefix = Buffer.alloc(body.target ? 88 : 8);
-                    prefix.writeBigUInt64BE(body.target ? 1n : 0n);
-                    body.target?.forEach((v, i) => prefix.writeBigUInt64BE(id(v), 8 + i * 8));
-                    payload = Buffer.concat([prefix, tag]);
-                } else if (body.kind === 'composition' && route === 'command') {
-                    const field = compositionField(body.field),
-                        wire = compositionWireValue(body.field, body.value);
-                    if (field < 0 || wire === null) throw Error('Invalid composition intention');
-                    if (
-                        body.target !== undefined &&
-                        (!Array.isArray(body.target) || body.target.length !== 10)
-                    )
-                        throw Error('Invalid settings bookmark');
-                    op = OP.set_composition;
-                    payload = Buffer.alloc(body.target ? 96 : 16);
-                    payload.writeBigUInt64BE(BigInt(field));
-                    payload.writeBigUInt64BE(compositionWord(wire), 8);
-                    body.target?.forEach((v, i) => payload.writeBigUInt64BE(id(v), 16 + i * 8));
-                } else if (body.kind === 'composition-record' && route === 'command') {
-                    // The document style's composition record: these fields, or none to remove it.
-                    const fields = compositionPairs(body.fields);
-                    if (
-                        body.target !== undefined &&
-                        (!Array.isArray(body.target) || body.target.length !== 10)
-                    )
-                        throw Error('Invalid settings bookmark');
-                    const head = Buffer.alloc(8),
-                        target = Buffer.alloc(body.target ? 80 : 0);
-                    head.writeBigUInt64BE(BigInt(fields.length / 16));
-                    body.target?.forEach((v, i) => target.writeBigUInt64BE(id(v), i * 8));
-                    op = OP.composition_record;
-                    payload = Buffer.concat([head, fields, target]);
-                } else if (body.kind === 'format') {
-                    op =
-                        route === 'reveal'
-                            ? body.component === true
-                                ? 14
-                                : 13
-                            : route === 'format-state'
-                              ? 9
-                              : 10;
-                    if (
-                        typeof body.visual !== 'boolean' ||
-                        ![0, 1, 2, 3, 4, 5].includes(body.wrapper) ||
-                        ![0, 1].includes(body.state) ||
-                        !Array.isArray(body.target) ||
-                        body.target.length !== 10
-                    )
-                        throw Error('Invalid formatting intention');
-                    const fields = [
-                        body.visual ? 1 : 0,
-                        body.wrapper,
-                        body.state,
-                        body.from,
-                        body.to,
-                        ...body.target,
-                    ];
-                    payload = Buffer.alloc(120);
-                    fields.forEach((value, i) =>
-                        payload.writeBigUInt64BE(id(String(value)), i * 8),
-                    );
-                } else if (route === 'format-state') throw Error('Invalid command query');
-                else if (body.kind === 'source') {
-                    op = 2;
-                    payload = encodeChanges(body.changes);
-                    count = body.changes.length;
-                } else if (body.kind === 'undo') op = 4;
-                else if (body.kind === 'redo') op = 5;
-                else if (body.kind === 'trust') op = 8;
-                else if (body.kind === 'export') op = 11;
-                else if (body.kind === 'mark') {
-                    op = 12;
-                    payload = Buffer.alloc(16);
-                    payload.writeBigUInt64BE(id(body.snapshot));
-                    if (typeof body.saved !== 'boolean') throw Error('Invalid checkpoint kind');
-                    payload.writeBigUInt64BE(body.saved ? 1n : 0n, 8);
-                } else if (body.kind === 'visual') {
-                    op = 3;
-                    if (
-                        !Array.isArray(body.target) ||
-                        body.target.length !== 10 ||
-                        !Number.isInteger(body.action) ||
-                        body.action < 0 ||
-                        body.action > 3 ||
-                        typeof body.text !== 'string' ||
-                        !body.text.isWellFormed()
-                    )
-                        throw Error('Invalid visual intention');
-                    const bytes = Buffer.from(body.text, 'utf8');
-                    payload = Buffer.alloc(88 + bytes.length);
-                    [...body.target, String(body.action)].forEach((v, i) =>
-                        payload.writeBigUInt64BE(id(v), i * 8),
-                    );
-                    bytes.copy(payload, 88);
-                } else throw Error('Unknown application command');
-                if (
-                    body.sourceFormat !== undefined &&
-                    body.sourceFormat !== 'readable' &&
-                    body.sourceFormat !== 'compact'
-                )
-                    throw Error('Invalid generated source format');
-                // A typed source edit, inserted text or a deletion names its typing run, whose
-                // insertions, and whose deletions, share Undo steps (EDITOR_APP "Typing and
-                // Undo"); nothing else is typed (Enter is action 1).
-                if (
-                    body.typing !== undefined &&
-                    (!Number.isSafeInteger(body.typing) ||
-                        body.typing < 1 ||
-                        !(body.kind === 'source' || (body.kind === 'visual' && body.action !== 1)))
-                )
-                    throw Error('Invalid typing run');
-                const reply = await worker.request(
-                    op,
-                    document,
-                    sequence,
-                    revision,
-                    payload,
-                    count,
-                    body.sourceFormat === 'compact' ? 1 : 0,
-                    body.typing ?? 0,
-                );
-                if (route !== 'command') {
-                    return {
-                        ...snapshot(),
-                        status: reply.status,
-                        composition: reply.composition,
-                        ...(route === 'paragraph-settings' && !reply.status
-                            ? paragraphScopes(reply.commandSchema)
-                            : {}),
-                        format: reply.format,
-                        postSelection: reply.postSelection,
-                        reveal: reply.reveal,
-                    };
+                    op = OP.paragraph_composition;
+                    payload = Buffer.concat([target, tail]);
+                } else if (body.kind === 'story-composition') {
+                    // The composition its text starts from: its wrapping \block's.
+                    op = OP.story_composition;
+                    payload = Buffer.concat([storyId(body.story), tail]);
+                } else {
+                    op = OP.style_composition;
+                    payload = Buffer.concat([styleId(body.style), tail]);
                 }
-                adopt(reply);
-            } else if (route === 'project-snapshot') {
-                if (!portable) throw Error(projectError);
+            } else if (body.kind === 'style-property' && route === 'command') {
+                const { tail, text } = propertyChange(body);
+                op = OP.style_property;
+                payload = Buffer.concat([styleId(body.style), tail, text]);
+            } else if (body.kind === 'paragraph-fields' && route === 'command') {
+                // A paragraph's own fields (LANGUAGE §6) as one checked edit: one set or
+                // removed, all removed, all moved into its style, or all moved into a new
+                // style it takes. A set names a text property, a paragraph field, one of
+                // its box's fill, corner, inset and box-width or a paint or width of its
+                // stroke and of its top and bottom edges, the marker, marker gap or
+                // numbering or label style of the list round it, the numbering, start, style
+                // or label style of the numbered element round it, or the numbering,
+                // reset-at, mark-style or label-style of that element's kind (in its `for:` style), or a caption's label-separator (in its `for: \caption` style), spelled as source writes it
+                // ('' removes), or an option bound to a shared value: written as an
+                // expression reading it.
+                const action = [
+                    'set',
+                    'clear',
+                    'update-style',
+                    'new-style',
+                    'remove-style',
+                ].indexOf(body.action);
+                const set = [
+                    body.property,
+                    body.paragraph,
+                    body.box,
+                    body.list,
+                    body.counted,
+                    body.countedKind,
+                    body.bound,
+                ].filter((v) => v !== undefined);
+                const owned = body.list ?? body.counted ?? body.countedKind;
+                const option =
+                    body.list !== undefined
+                        ? ['marker', 'marker-gap', 'numbering', 'label-style'].indexOf(
+                              body.list.field,
+                          )
+                        : body.counted !== undefined
+                          ? ['numbering', 'start', 'style', 'label-style'].indexOf(
+                                body.counted.field,
+                            )
+                          : body.countedKind !== undefined
+                            ? [
+                                  'numbering',
+                                  'reset-at',
+                                  'mark-style',
+                                  'label-style',
+                                  'label-separator',
+                              ].indexOf(body.countedKind.field)
+                            : [
+                                  'fill',
+                                  'corner',
+                                  'inset',
+                                  'box-width',
+                                  'stroke',
+                                  'stroke-width',
+                                  'rule-top',
+                                  'rule-top-width',
+                                  'rule-bottom',
+                                  'rule-bottom-width',
+                              ].indexOf(body.box?.field);
                 if (
-                    id(body.revision) !== BigInt(current.revision) ||
-                    body.snapshot !== current.snapshot ||
-                    current.snapshot === '0'
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10 ||
+                    action < 0 ||
+                    set.length !== (action === 0 ? 1 : 0) ||
+                    (action === 3) !== (body.style !== undefined) ||
+                    (body.box !== undefined &&
+                        (option < 0 ||
+                            typeof body.box.value !== 'string' ||
+                            body.box.value.includes('\0'))) ||
+                    (owned !== undefined &&
+                        (option < 0 ||
+                            typeof owned.value !== 'string' ||
+                            owned.value.includes('\0'))) ||
+                    (body.bound !== undefined &&
+                        (!/^[a-z][a-z0-9-]*$/.test(body.bound.field) ||
+                            typeof body.bound.value !== 'string' ||
+                            !/^[A-Za-z0-9_.\-+*/% ()]{1,200}$/.test(body.bound.value)))
                 )
-                    throw Error('Project checkpoint changed before capture');
-                const libraries = await usedLibraries();
-                const { assets, warnings, release } = await usedAssets();
-                const own = await portable.files();
-                const carried = await portable.release(release);
-                const project = await writeProjectEntries({
-                    source: current[SOURCE_PIECES].bytes.whole(),
-                    profile: portable.profile,
-                    fonts: own.fonts,
-                    licenses: [...own.licenses, ...carried.licenses],
-                    libraries,
-                    assets,
-                    catalogue: carried.catalogue,
-                });
-                return {
-                    ...snapshot(),
-                    project: base64Encode(await encodeProject(project)),
-                    projectWarnings: warnings,
-                };
-            } else if (route === 'recovery-files') {
-                if (id(body.revision) !== BigInt(current.revision))
-                    throw Error('Stale recovery source');
-                return { ...snapshot(), recoveryFiles: await projectFiles() };
-            } else if (route === 'preflight' || route === 'proof-export') {
-                const svg = route === 'proof-export' && body.format === 'svg';
-                // PDF/X-4 is dated by the editor's clock, whole seconds.
-                const pdfx = route === 'proof-export' && body.format === 'pdfx';
+                    throw Error('Invalid paragraph fields intention');
+                const target = Buffer.alloc(80);
+                body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
+                // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
+                // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
+                // option bound to a shared value: its name, `:` and the value's) and
+                // which option.
+                const head = Buffer.alloc(24);
+                head.writeBigUInt64BE(BigInt(action));
+                let tail = Buffer.alloc(40),
+                    text = Buffer.alloc(0),
+                    named = action === 3 ? objectId(body.style) : wireName('');
+                if (body.property !== undefined) {
+                    ({ tail, text } = propertyChange(body.property));
+                    head.writeBigUInt64BE(1n, 8);
+                } else if (body.paragraph !== undefined) {
+                    const change = paragraphChange(body.paragraph);
+                    tail = change.tail;
+                    // A first line's style set names it where a new style's name goes.
+                    if (change.lined && !body.paragraph.inherit)
+                        named = styleId(body.paragraph.name);
+                    head.writeBigUInt64BE(2n, 8);
+                } else if (body.bound !== undefined) {
+                    text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
+                    head.writeBigUInt64BE(7n, 8);
+                } else if (body.box !== undefined || owned !== undefined) {
+                    text = Buffer.from((body.box ?? owned).value, 'utf8');
+                    head.writeBigUInt64BE(
+                        body.box !== undefined
+                            ? 3n
+                            : body.list !== undefined
+                              ? 4n
+                              : body.counted !== undefined
+                                ? 5n
+                                : 6n,
+                        8,
+                    );
+                    head.writeBigUInt64BE(BigInt(option), 16);
+                }
+                op = OP.paragraph_fields;
+                payload = Buffer.concat([target, head, tail, named, text]);
+            } else if (body.kind === 'style-paragraph' && route === 'command') {
+                const { tail, lined } = paragraphChange(body);
+                op = OP.style_paragraph;
+                // The first line's style is named after the words, a style id of its own.
+                payload = Buffer.concat(
+                    lined && !body.inherit
+                        ? [styleId(body.style), tail, styleId(body.name)]
+                        : [styleId(body.style), tail],
+                );
+            } else if (body.kind === 'figure-set' && route === 'command') {
+                const field = [
+                    'width',
+                    'height',
+                    'alt',
+                    'label',
+                    'anchor',
+                    'align',
+                    'span',
+                ].indexOf(body.field);
                 if (
-                    route === 'proof-export' &&
-                    ((body.format !== 'pdf' && !svg && !pdfx) ||
-                        (svg
-                            ? !Number.isSafeInteger(body.proofPage) || body.proofPage < 0
-                            : body.proofPage !== undefined) ||
-                        (pdfx
-                            ? !Number.isSafeInteger(body.time) ||
-                              body.time < 0 ||
-                              body.time > 253402300799
-                            : body.time !== undefined) ||
-                        (body.problems !== undefined && body.problems !== true))
+                    field < 0 ||
+                    !Number.isInteger(body.figure) ||
+                    body.figure < 0 ||
+                    typeof body.value !== 'string'
                 )
-                    throw Error('Invalid proof format/page');
-                // Export, then, last, whether a document with problems is written as
-                // it composes (`problems: true`, the user's Export anyway) or refused.
-                const words = route === 'preflight' ? 1 : svg || pdfx ? 3 : 2;
-                const payload = Buffer.alloc(words * 8);
-                payload.writeBigUInt64BE(id(body.publication));
-                if (svg) payload.writeBigUInt64BE(BigInt(body.proofPage), 8);
-                if (pdfx) payload.writeBigUInt64BE(BigInt(body.time), 8);
-                if (words > 1) payload.writeBigUInt64BE(body.problems ? 1n : 0n, (words - 1) * 8);
-                const reply = await worker.request(
-                    route === 'preflight'
-                        ? OP.preflight
-                        : svg
-                          ? OP.proof_svg
-                          : pdfx
-                            ? OP.proof_pdfx
-                            : OP.proof_pdf,
-                    document,
-                    0,
-                    id(body.revision),
-                    payload,
+                    throw Error('Invalid figure change');
+                const head = Buffer.alloc(16);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                head.writeBigUInt64BE(BigInt(field), 8);
+                op = OP.figure_set;
+                payload = Buffer.concat([head, Buffer.from(body.value, 'utf8')]);
+            } else if (body.kind === 'document-identity' && route === 'command') {
+                // One field of the document's identity, or its CMYK profile, written into
+                // \document.
+                const field = [
+                    'title',
+                    'author',
+                    'description',
+                    'keywords',
+                    'cmyk-profile',
+                    'baseline-grid',
+                    'baseline-grid-start',
+                    'paper',
+                    'slug',
+                ].indexOf(body.field);
+                if (field < 0 || typeof body.value !== 'string')
+                    throw Error('Invalid document identity');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(field));
+                op = OP.document_identity;
+                payload = Buffer.concat([head, Buffer.from(body.value, 'utf8')]);
+            } else if (body.kind === 'hyphenate-exceptions' && route === 'command') {
+                // One language's hyphenation exceptions written into \document: field 9,
+                // its tag, NUL, then its words as typed.
+                if (
+                    typeof body.language !== 'string' ||
+                    !/^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(body.language) ||
+                    typeof body.words !== 'string'
+                )
+                    throw Error('Invalid hyphenation exceptions');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(9n);
+                op = OP.document_identity;
+                payload = Buffer.concat([
+                    head,
+                    Buffer.from(`${body.language}\0${body.words}`, 'utf8'),
+                ]);
+            } else if (body.kind === 'non-printing' && route === 'command') {
+                // Which document layers do not print, written into \document: each by its
+                // index, bottom first from 0, however many.
+                if (
+                    !Array.isArray(body.layers) ||
+                    !body.layers.every((k) => Number.isSafeInteger(k) && k >= 0)
+                )
+                    throw Error('Invalid non-printing layers');
+                op = OP.non_printing;
+                count = body.layers.length;
+                payload = Buffer.alloc(8 * count);
+                body.layers.forEach((k, i) => payload.writeBigUInt64BE(BigInt(k), 8 * i));
+            } else if (body.kind === 'use-input' && route === 'command') {
+                // One input of a use (LANGUAGE §3): its value's expression, empty for the
+                // artwork's default.
+                if (typeof body.expression !== 'string') throw Error('Invalid use input');
+                op = OP.use_input;
+                payload = Buffer.concat([
+                    leafId(body.use),
+                    objectId(body.input),
+                    Buffer.from(body.expression, 'utf8'),
+                ]);
+            } else if (body.kind === 'use-place' && route === 'command') {
+                // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
+                // gives: each its name and expression, NUL after each.
+                if (
+                    !Array.isArray(body.inputs) ||
+                    body.inputs.some(
+                        (pair) =>
+                            !Array.isArray(pair) ||
+                            pair.length !== 2 ||
+                            pair.some(
+                                (part) => typeof part !== 'string' || !part || part.includes('\0'),
+                            ),
+                    )
+                )
+                    throw Error('Invalid use placement');
+                op = OP.use_place;
+                payload = Buffer.concat([
+                    objectId(body.artwork),
+                    pageId(body.pageId),
+                    ...body.inputs.flat().map((part) => Buffer.from(`${part}\0`, 'utf8')),
+                ]);
+            } else if (body.kind === 'value-set' && route === 'command') {
+                if (typeof body.expression !== 'string') throw Error('Invalid shared value');
+                const expression = Buffer.from(body.expression, 'utf8');
+                if (!expression.length) throw Error('A shared value is not empty');
+                op = OP.value_set;
+                payload = Buffer.concat([objectId(body.value), expression]);
+            } else if (body.kind === 'font-add' && route === 'command') {
+                // Each face's held font file's project path, with `#` and its index for a
+                // face of a collection, NUL after each: every one becomes a \font as its face
+                // describes itself, in one edit.
+                if (
+                    !Array.isArray(body.paths) ||
+                    !body.paths.length ||
+                    body.paths.some((p) => typeof p !== 'string' || !p || p.includes('\0'))
+                )
+                    throw Error('Invalid font files');
+                op = OP.font_add;
+                payload = Buffer.from(body.paths.map((p) => p + '\0').join(''), 'utf8');
+            } else if (body.kind === 'table-join' && route === 'command') {
+                // The cells of a source range's first and last characters, and every cell
+                // between them, joined: its UTF-16 from and to.
+                if (
+                    !Number.isSafeInteger(body.from) ||
+                    !Number.isSafeInteger(body.to) ||
+                    body.from < 0 ||
+                    body.to < body.from
+                )
+                    throw Error('Invalid table cells');
+                op = OP.table_join;
+                payload = Buffer.alloc(16);
+                payload.writeBigUInt64BE(BigInt(body.from));
+                payload.writeBigUInt64BE(BigInt(body.to), 8);
+            } else if (body.kind === 'value-fix' && route === 'command') {
+                const starts = [...body.starts].sort((a, b) => a - b);
+                if (
+                    !starts.length ||
+                    starts.length > 16 ||
+                    starts.some((n) => !Number.isSafeInteger(n) || n < 0)
+                )
+                    throw Error('Invalid field positions');
+                op = OP.value_fix;
+                payload = Buffer.alloc(8 * starts.length);
+                starts.forEach((n, i) => payload.writeBigUInt64BE(BigInt(n), i * 8));
+            } else if (body.kind === 'graphic-paint' && route === 'command') {
+                // A shape's fill, or a line's stroke, from a swatch: a named colour
+                // (LANGUAGE §5).
+                op = OP.graphic_paint;
+                payload = Buffer.concat([leafId(body.graphic), objectId(body.color)]);
+            } else if (body.kind === 'graphic-line' && route === 'command') {
+                // One part of a shape's stroke, by its word, its overprint, or its paint as
+                // CMYK, four shares in percent (LANGUAGE §5).
+                const part = [
+                    'width',
+                    'dash',
+                    'cap',
+                    'join',
+                    'position',
+                    'start',
+                    'end',
+                    'overprint',
+                    'cmyk',
+                    'wrap',
+                    'wrap-gap',
+                    'wrap-side',
+                ].indexOf(body.part);
+                if (
+                    part < 0 ||
+                    typeof body.value !== 'string' ||
+                    !(
+                        body.part === 'cmyk'
+                            ? /^(?:\d{1,3}(?:\.\d{1,2})? ){3}\d{1,3}(?:\.\d{1,2})?$/
+                            : /^[a-z0-9.-]{1,31}$/
+                    ).test(body.value)
+                )
+                    throw Error('Invalid stroke part');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(part + 1));
+                op = OP.graphic_line;
+                payload = Buffer.concat([
+                    leafId(body.graphic),
+                    head,
+                    Buffer.from(body.value, 'utf8'),
+                ]);
+            } else if (body.kind === 'box-edit' && route === 'command') {
+                // One option of a frame's own paint, or a frame's or rectangle's corner
+                // (LANGUAGE §5), or one edge's paint or width (§12): a colour's name or
+                // none, or a length in points. With `style`, the box is a style's paragraph
+                // box (§6), sixteen fields on, its inset and box-width among them.
+                const edge = ['top', 'right', 'bottom', 'left'].indexOf(body.edge);
+                const style = body.style === true;
+                if (body.style !== undefined && body.style !== true)
+                    throw Error('Invalid box option');
+                const own =
+                    body.field === 'vertical-align' ||
+                    body.field === 'first-baseline' ||
+                    body.field === 'column-rule'
+                        ? body.edge !== undefined || style
+                            ? -1
+                            : body.field === 'vertical-align'
+                              ? 30
+                              : body.field === 'first-baseline'
+                                ? 31
+                                : 32
+                        : body.field === 'shape' ||
+                            body.field === 'path-side' ||
+                            body.field === 'path-align' ||
+                            body.field === 'path-effect'
+                          ? body.edge !== undefined || style
+                              ? -1
+                              : ['shape', 'path-side', 'path-align', 'path-effect'].indexOf(
+                                    body.field,
+                                ) + 12
+                          : body.field === 'edge-paint' || body.field === 'edge-width'
+                            ? edge < 0
+                                ? -1
+                                : (body.field === 'edge-paint' ? 4 : 8) + edge
+                            : body.edge !== undefined
+                              ? -1
+                              : [
+                                    'fill',
+                                    'stroke',
+                                    'stroke-width',
+                                    'corner',
+                                    ...(style ? Array(8).fill(null) : []),
+                                    ...(style ? ['inset', 'box-width'] : []),
+                                ].indexOf(body.field);
+                // One corner: 33 + k of a frame or rectangle, 37 + k of a
+                // style's box, k clockwise from the top left.
+                const corner = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].indexOf(
+                    body.corner,
                 );
-                return {
-                    ...snapshot(),
-                    status: reply.status,
-                    preflight: reply.preflight,
-                    proof: reply.proof,
-                    proofRefusal: reply.proofRefusal,
-                    pdfxWarnings: reply.pdfxWarnings,
-                    proofPublication: reply.publication,
-                };
-            } else if (route === 'layout-facts') {
-                const payload = Buffer.alloc(8);
-                payload.writeBigUInt64BE(id(body.publication));
-                const reply = await worker.request(
-                    OP.layout_facts,
-                    document,
-                    0,
-                    id(body.revision),
-                    payload,
+                const field =
+                    body.corner !== undefined
+                        ? body.field !== 'corner' || corner < 0 || body.edge !== undefined
+                            ? -1
+                            : (style ? 37 : 33) + corner
+                        : own < 0
+                          ? -1
+                          : style
+                            ? own + 16
+                            : own;
+                if (
+                    field < 0 ||
+                    typeof body.value !== 'string' ||
+                    // A frame's shape may be `along:` a declared outline (text on a path).
+                    !/^(?:along:[A-Za-z_][A-Za-z0-9_-]{0,56}|[A-Za-z_][A-Za-z0-9_-]{0,62}|[0-9]{1,4}(?:\.[0-9]{1,4})?)$/.test(
+                        body.value,
+                    )
+                )
+                    throw Error('Invalid box option');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(field));
+                op = OP.box_edit;
+                payload = Buffer.concat([
+                    typeof body.box === 'string' && body.box.startsWith('#')
+                        ? leafId(body.box)
+                        : objectId(body.box),
+                    head,
+                    Buffer.from(body.value, 'utf8'),
+                ]);
+            } else if (body.kind === 'counter-style' && route === 'command') {
+                // A numbered kind's counter option in its `for:` style (LANGUAGE §8).
+                const element = COUNTED.indexOf(body.element) + 1;
+                const field = ['numbering', 'reset-at', 'mark-style', 'label-style'].indexOf(
+                    body.field ?? 'numbering',
                 );
-                return {
-                    ...snapshot(),
-                    status: reply.status,
-                    facts: reply.facts,
-                    factsPublication: reply.publication,
-                };
-            } else if (route === 'library-state') {
-                if (id(body.revision) !== BigInt(current.revision))
-                    throw Error('Stale dependency query');
-                return { ...snapshot(), commandSchema: await libraryState() };
-            } else if (route === 'library-read') {
-                const { files, assets } = JSON.parse(await libraryState());
-                const named = [...files, ...assets.map((asset) => asset.path)];
-                const index = named.indexOf(String(body.path));
-                if (index < 0) throw Error('No such project file');
-                return {
-                    ...snapshot(),
-                    resource: {
-                        sha256: '0'.repeat(64),
-                        bytes: base64Encode(await libraryFile(index)),
-                    },
-                };
-            } else if (route === 'library-supply') {
-                if (typeof body.path !== 'string' || typeof body.bytes !== 'string')
-                    throw Error('Invalid library file');
-                const bytes = base64Decode(body.bytes);
-                if (!bytes) throw Error('Noncanonical library');
-                const reply = await supplyLibrary(body.path, bytes);
-                // A refused image file names its problem; nothing else changes.
-                if (reply.status && reply.refusalProblem)
-                    return {
-                        ...snapshot(),
-                        status: reply.status,
-                        refusalProblem: reply.refusalProblem,
-                    };
-                if (reply.status) throw Error('Library file refused');
-                previewCurrent = false;
-                libraryGeneration++;
-                adopt(reply);
-                return snapshot();
-            } else if (route === 'command-schema') {
-                const reply = await worker.request(
-                    OP.command_schema,
-                    document,
-                    0,
-                    id(body.revision),
+                const kind = body.figureKind ?? '';
+                if (
+                    !element ||
+                    field < 0 ||
+                    !Number.isInteger(body.level) ||
+                    body.level < 0 ||
+                    body.level > 6 ||
+                    typeof kind !== 'string' ||
+                    kind.includes('\0') ||
+                    typeof body.value !== 'string'
+                )
+                    throw Error('Invalid counter style');
+                const head = Buffer.alloc(24);
+                head.writeBigUInt64BE(BigInt(element));
+                head.writeBigUInt64BE(BigInt(body.level), 8);
+                head.writeBigUInt64BE(BigInt(field), 16);
+                op = OP.counter_style;
+                payload = Buffer.concat([head, wireName(kind), Buffer.from(body.value, 'utf8')]);
+            } else if (body.kind === 'page-numbering' && route === 'command') {
+                // A page producer's numbering: or start: (LANGUAGE §7).
+                const field = ['numbering', 'start'].indexOf(body.field);
+                if (field < 0 || typeof body.value !== 'string')
+                    throw Error('Invalid page numbering');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(field));
+                op = OP.page_numbering;
+                payload = Buffer.concat([
+                    producerId(body.owner),
+                    head,
+                    Buffer.from(body.value, 'utf8'),
+                ]);
+            } else if (body.kind === 'decoration-field' && route === 'command') {
+                // A running head or the page count at the end of an artwork frame's text
+                // (LANGUAGE §8): its heading level (0 any), which and what it shows.
+                const field = ['running-head', 'page-count'].indexOf(body.field);
+                const which = ['', 'first', 'last'].indexOf(body.which ?? '');
+                const show = ['label', 'number', 'title', 'label-title'].indexOf(
+                    body.show ?? 'label',
                 );
-                return { ...snapshot(), status: reply.status, commandSchema: reply.commandSchema };
-            } else if (route === 'explain') {
+                const level = body.level ?? 0;
+                if (
+                    field < 0 ||
+                    which < 0 ||
+                    show < 0 ||
+                    !Number.isInteger(level) ||
+                    level < 0 ||
+                    level > 6 ||
+                    (field === 1 && (level || which || show))
+                )
+                    throw Error('Invalid decoration field');
+                const head = Buffer.alloc(32);
+                [field, level, which, show].forEach((value, i) =>
+                    head.writeBigUInt64BE(BigInt(value), i * 8),
+                );
+                op = OP.decoration_field;
+                // The artwork's text frame (none: its first) is the rest of the payload.
+                const frame = objectId(body.frame ?? '', true);
+                payload = Buffer.concat([
+                    objectId(body.artwork),
+                    head,
+                    frame.subarray(8, 8 + Number(frame.readBigUInt64BE())),
+                ]);
+            } else if (body.kind === 'label-rename' && route === 'command') {
+                op = OP.label_rename;
+                payload = Buffer.concat([objectId(body.from), objectId(body.to)]);
+            } else if (body.kind === 'story-style' && route === 'command') {
+                op = OP.story_style;
+                payload = Buffer.concat([storyId(body.story), objectId(body.style, true)]);
+            } else if (body.kind === 'language' && route === 'command') {
+                if (typeof body.value !== 'string') throw Error('Invalid language intention');
+                const tag = Buffer.from(body.value, 'utf8');
+                if (!tag.length) throw Error('Invalid language intention');
                 if (
                     body.target !== undefined &&
                     (!Array.isArray(body.target) || body.target.length !== 10)
                 )
-                    throw Error('Invalid explanation target');
-                const payload = Buffer.alloc(body.target ? 88 : 8);
-                payload.writeBigUInt64BE(id(body.publication));
-                body.target?.forEach((v, i) => payload.writeBigUInt64BE(id(v), 8 + i * 8));
-                const reply = await worker.request(
-                    OP.explain,
-                    document,
-                    0,
-                    id(body.revision),
-                    payload,
-                );
-                return { ...snapshot(), status: reply.status, explanation: reply.commandSchema };
-            } else if (route === 'value-given') {
-                // Each field's value start: the value an expression there gives,
-                // as a fixed value writes it, with its UTF-16 range, or null.
-                const starts = body.starts;
+                    throw Error('Invalid settings bookmark');
+                op = 17;
+                const prefix = Buffer.alloc(body.target ? 88 : 8);
+                prefix.writeBigUInt64BE(body.target ? 1n : 0n);
+                body.target?.forEach((v, i) => prefix.writeBigUInt64BE(id(v), 8 + i * 8));
+                payload = Buffer.concat([prefix, tag]);
+            } else if (body.kind === 'composition' && route === 'command') {
+                const field = compositionField(body.field),
+                    wire = compositionWireValue(body.field, body.value);
+                if (field < 0 || wire === null) throw Error('Invalid composition intention');
                 if (
-                    !Array.isArray(starts) ||
-                    !starts.length ||
-                    starts.some((n) => !Number.isSafeInteger(n) || n < 0)
+                    body.target !== undefined &&
+                    (!Array.isArray(body.target) || body.target.length !== 10)
                 )
-                    throw Error('Invalid value starts');
-                const payload = Buffer.alloc(8 * starts.length);
-                starts.forEach((n, i) => payload.writeBigUInt64BE(BigInt(n), 8 * i));
-                const reply = await worker.request(
-                    OP.value_given,
-                    document,
-                    0,
-                    id(body.revision),
-                    payload,
-                );
-                const given = reply.status ? null : JSON.parse(reply.commandSchema).given;
-                const entry = (g) =>
-                    g === null ||
-                    (Array.isArray(g) &&
-                        g.length === 3 &&
-                        typeof g[0] === 'string' &&
-                        Number.isSafeInteger(g[1]) &&
-                        Number.isSafeInteger(g[2]) &&
-                        g[1] >= 0 &&
-                        g[2] >= g[1]);
+                    throw Error('Invalid settings bookmark');
+                op = OP.set_composition;
+                payload = Buffer.alloc(body.target ? 96 : 16);
+                payload.writeBigUInt64BE(BigInt(field));
+                payload.writeBigUInt64BE(compositionWord(wire), 8);
+                body.target?.forEach((v, i) => payload.writeBigUInt64BE(id(v), 16 + i * 8));
+            } else if (body.kind === 'composition-record' && route === 'command') {
+                // The document style's composition record: these fields, or none to remove it.
+                const fields = compositionPairs(body.fields);
                 if (
-                    given &&
-                    (!Array.isArray(given) || given.length !== starts.length || !given.every(entry))
+                    body.target !== undefined &&
+                    (!Array.isArray(body.target) || body.target.length !== 10)
                 )
-                    throw Error('Invalid value-given reply');
-                return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
-            } else if (route === 'outline') {
-                const reply = await worker.request(OP.outline, document, 0, id(body.revision));
-                return { ...snapshot(), status: reply.status, outline: reply.commandSchema };
-            } else if (route === 'extract-text') {
-                if (!Array.isArray(body.target) || body.target.length !== 10)
-                    throw Error('Invalid clipboard selection');
-                const payload = Buffer.alloc(80);
-                body.target.forEach((value, i) => payload.writeBigUInt64BE(id(value), i * 8));
-                const reply = await worker.request(
-                    OP.extract_text,
-                    document,
-                    0,
-                    id(body.revision),
-                    payload,
-                );
-                return { ...snapshot(), status: reply.status, clipboard: reply.clipboard };
-            } else if (route === 'publishing-state') {
-                const reply = await worker.request(
-                    OP.publishing_state,
-                    document,
-                    0,
-                    id(body.revision),
-                );
-                return { ...snapshot(), status: reply.status, publishing: reply.publishing };
-            } else if (route === 'render') {
-                if (body.sections !== undefined && typeof body.sections !== 'boolean')
-                    throw Error('Invalid native update request');
-                // Completing the shown publication (PUBLISHING "Pending pages"): exact through
-                // `complete` pages, 0 every page; only a whole publication's sections have any.
+                    throw Error('Invalid settings bookmark');
+                const head = Buffer.alloc(8),
+                    target = Buffer.alloc(body.target ? 80 : 0);
+                head.writeBigUInt64BE(BigInt(fields.length / 16));
+                body.target?.forEach((v, i) => target.writeBigUInt64BE(id(v), i * 8));
+                op = OP.composition_record;
+                payload = Buffer.concat([head, fields, target]);
+            } else if (body.kind === 'format') {
+                op =
+                    route === 'reveal'
+                        ? body.component === true
+                            ? 14
+                            : 13
+                        : route === 'format-state'
+                          ? 9
+                          : 10;
                 if (
-                    body.complete !== undefined &&
-                    (!Number.isSafeInteger(body.complete) ||
-                        body.complete < 0 ||
-                        body.sections !== true ||
-                        updateMode !== 'sections' ||
-                        (body.story !== undefined ? body.story : selectedStory))
+                    typeof body.visual !== 'boolean' ||
+                    ![0, 1, 2, 3, 4, 5].includes(body.wrapper) ||
+                    ![0, 1].includes(body.state) ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
                 )
-                    throw Error('Invalid completion request');
-                if (id(body.revision) !== BigInt(current.revision))
-                    throw Error('Stale render request');
-                if (body.context !== undefined || body.region !== undefined)
-                    throw Error('Regional inspection is unsupported');
+                    throw Error('Invalid formatting intention');
+                const fields = [
+                    body.visual ? 1 : 0,
+                    body.wrapper,
+                    body.state,
+                    body.from,
+                    body.to,
+                    ...body.target,
+                ];
+                payload = Buffer.alloc(120);
+                fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+            } else if (route === 'format-state') throw Error('Invalid command query');
+            else if (body.kind === 'source') {
+                op = 2;
+                payload = encodeChanges(body.changes);
+                count = body.changes.length;
+            } else if (body.kind === 'undo') op = 4;
+            else if (body.kind === 'redo') op = 5;
+            else if (body.kind === 'trust') op = 8;
+            else if (body.kind === 'export') op = 11;
+            else if (body.kind === 'mark') {
+                op = 12;
+                payload = Buffer.alloc(16);
+                payload.writeBigUInt64BE(id(body.snapshot));
+                if (typeof body.saved !== 'boolean') throw Error('Invalid checkpoint kind');
+                payload.writeBigUInt64BE(body.saved ? 1n : 0n, 8);
+            } else if (body.kind === 'visual') {
+                op = 3;
                 if (
-                    body.story !== undefined &&
-                    body.story !== null &&
-                    (typeof body.story !== 'string' ||
-                        // A frame's own text is the story `@` and the frame's id.
-                        !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
-                            body.story,
-                        ) ||
-                        body.story.includes('--') ||
-                        ['none', 'auto', 'true', 'false'].includes(body.story))
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10 ||
+                    !Number.isInteger(body.action) ||
+                    body.action < 0 ||
+                    body.action > 3 ||
+                    typeof body.text !== 'string' ||
+                    !body.text.isWellFormed()
                 )
-                    throw Error('Invalid story identity');
-                if (body.story !== undefined) selectedStory = body.story;
-                const sections = body.sections === true && updateMode === 'sections';
-                previewCurrent = false;
-                const stop = Buffer.alloc(8);
-                if (body.complete !== undefined) stop.writeBigUInt64BE(BigInt(body.complete));
-                adopt(
-                    await worker.request(
-                        selectedStory
-                            ? OP.prepare_story
-                            : body.complete !== undefined
-                              ? OP.complete
-                              : sections
-                                ? OP.prepare_sections
-                                : OP.prepare,
-                        document,
-                        0,
-                        current.revision,
-                        selectedStory
-                            ? storyPayload(selectedStory, sections)
-                            : body.complete !== undefined
-                              ? stop
-                              : Buffer.alloc(0),
-                    ),
-                    true,
+                    throw Error('Invalid visual intention');
+                const bytes = Buffer.from(body.text, 'utf8');
+                payload = Buffer.alloc(88 + bytes.length);
+                [...body.target, String(body.action)].forEach((v, i) =>
+                    payload.writeBigUInt64BE(id(v), i * 8),
                 );
-            } else throw Error('Unknown operation');
+                bytes.copy(payload, 88);
+            } else throw Error('Unknown application command');
+            if (
+                body.sourceFormat !== undefined &&
+                body.sourceFormat !== 'readable' &&
+                body.sourceFormat !== 'compact'
+            )
+                throw Error('Invalid generated source format');
+            // A typed source edit, inserted text or a deletion names its typing run, whose
+            // insertions, and whose deletions, share Undo steps (EDITOR_APP "Typing and
+            // Undo"); nothing else is typed (Enter is action 1).
+            if (
+                body.typing !== undefined &&
+                (!Number.isSafeInteger(body.typing) ||
+                    body.typing < 1 ||
+                    !(body.kind === 'source' || (body.kind === 'visual' && body.action !== 1)))
+            )
+                throw Error('Invalid typing run');
+            const reply = await worker.request(
+                op,
+                document,
+                sequence,
+                revision,
+                payload,
+                count,
+                body.sourceFormat === 'compact' ? 1 : 0,
+                body.typing ?? 0,
+            );
+            if (route !== 'command') {
+                return {
+                    ...snapshot(),
+                    status: reply.status,
+                    composition: reply.composition,
+                    ...(route === 'paragraph-settings' && !reply.status
+                        ? paragraphScopes(reply.commandSchema)
+                        : {}),
+                    format: reply.format,
+                    postSelection: reply.postSelection,
+                    reveal: reply.reveal,
+                };
+            }
+            adopt(reply);
+        } else if (route === 'project-snapshot') {
+            if (!portable) throw Error(projectError);
+            if (
+                id(body.revision) !== BigInt(current.revision) ||
+                body.snapshot !== current.snapshot ||
+                current.snapshot === '0'
+            )
+                throw Error('Project checkpoint changed before capture');
+            const libraries = await usedLibraries();
+            const { assets, warnings, release } = await usedAssets();
+            const own = await portable.files();
+            const carried = await portable.release(release);
+            const project = await writeProjectEntries({
+                source: current[SOURCE_PIECES].bytes.whole(),
+                profile: portable.profile,
+                fonts: own.fonts,
+                licenses: [...own.licenses, ...carried.licenses],
+                libraries,
+                assets,
+                catalogue: carried.catalogue,
+            });
+            return {
+                ...snapshot(),
+                project: base64Encode(await encodeProject(project)),
+                projectWarnings: warnings,
+            };
+        } else if (route === 'recovery-files') {
+            if (id(body.revision) !== BigInt(current.revision))
+                throw Error('Stale recovery source');
+            return { ...snapshot(), recoveryFiles: await projectFiles() };
+        } else if (route === 'preflight' || route === 'proof-export') {
+            const svg = route === 'proof-export' && body.format === 'svg';
+            // PDF/X-4 is dated by the editor's clock, whole seconds.
+            const pdfx = route === 'proof-export' && body.format === 'pdfx';
+            if (
+                route === 'proof-export' &&
+                ((body.format !== 'pdf' && !svg && !pdfx) ||
+                    (svg
+                        ? !Number.isSafeInteger(body.proofPage) || body.proofPage < 0
+                        : body.proofPage !== undefined) ||
+                    (pdfx
+                        ? !Number.isSafeInteger(body.time) ||
+                          body.time < 0 ||
+                          body.time > 253402300799
+                        : body.time !== undefined) ||
+                    (body.problems !== undefined && body.problems !== true))
+            )
+                throw Error('Invalid proof format/page');
+            // Export, then, last, whether a document with problems is written as
+            // it composes (`problems: true`, the user's Export anyway) or refused.
+            const words = route === 'preflight' ? 1 : svg || pdfx ? 3 : 2;
+            const payload = Buffer.alloc(words * 8);
+            payload.writeBigUInt64BE(id(body.publication));
+            if (svg) payload.writeBigUInt64BE(BigInt(body.proofPage), 8);
+            if (pdfx) payload.writeBigUInt64BE(BigInt(body.time), 8);
+            if (words > 1) payload.writeBigUInt64BE(body.problems ? 1n : 0n, (words - 1) * 8);
+            const reply = await worker.request(
+                route === 'preflight'
+                    ? OP.preflight
+                    : svg
+                      ? OP.proof_svg
+                      : pdfx
+                        ? OP.proof_pdfx
+                        : OP.proof_pdf,
+                document,
+                0,
+                id(body.revision),
+                payload,
+            );
+            return {
+                ...snapshot(),
+                status: reply.status,
+                preflight: reply.preflight,
+                proof: reply.proof,
+                proofRefusal: reply.proofRefusal,
+                pdfxWarnings: reply.pdfxWarnings,
+                proofPublication: reply.publication,
+            };
+        } else if (route === 'layout-facts') {
+            const payload = Buffer.alloc(8);
+            payload.writeBigUInt64BE(id(body.publication));
+            const reply = await worker.request(
+                OP.layout_facts,
+                document,
+                0,
+                id(body.revision),
+                payload,
+            );
+            return {
+                ...snapshot(),
+                status: reply.status,
+                facts: reply.facts,
+                factsPublication: reply.publication,
+            };
+        } else if (route === 'library-state') {
+            if (id(body.revision) !== BigInt(current.revision))
+                throw Error('Stale dependency query');
+            return { ...snapshot(), commandSchema: await libraryState() };
+        } else if (route === 'library-read') {
+            const { files, assets } = JSON.parse(await libraryState());
+            const named = [...files, ...assets.map((asset) => asset.path)];
+            const index = named.indexOf(String(body.path));
+            if (index < 0) throw Error('No such project file');
+            return {
+                ...snapshot(),
+                resource: {
+                    sha256: '0'.repeat(64),
+                    bytes: base64Encode(await libraryFile(index)),
+                },
+            };
+        } else if (route === 'library-supply') {
+            if (typeof body.path !== 'string' || typeof body.bytes !== 'string')
+                throw Error('Invalid library file');
+            const bytes = base64Decode(body.bytes);
+            if (!bytes) throw Error('Noncanonical library');
+            const reply = await supplyLibrary(body.path, bytes);
+            // A refused image file names its problem; nothing else changes.
+            if (reply.status && reply.refusalProblem)
+                return {
+                    ...snapshot(),
+                    status: reply.status,
+                    refusalProblem: reply.refusalProblem,
+                };
+            if (reply.status) throw Error('Library file refused');
+            previewCurrent = false;
+            libraryGeneration++;
+            adopt(reply);
             return snapshot();
-        } finally {
-            busy = false;
-        }
+        } else if (route === 'command-schema') {
+            const reply = await worker.request(OP.command_schema, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, commandSchema: reply.commandSchema };
+        } else if (route === 'explain') {
+            if (
+                body.target !== undefined &&
+                (!Array.isArray(body.target) || body.target.length !== 10)
+            )
+                throw Error('Invalid explanation target');
+            const payload = Buffer.alloc(body.target ? 88 : 8);
+            payload.writeBigUInt64BE(id(body.publication));
+            body.target?.forEach((v, i) => payload.writeBigUInt64BE(id(v), 8 + i * 8));
+            const reply = await worker.request(OP.explain, document, 0, id(body.revision), payload);
+            return { ...snapshot(), status: reply.status, explanation: reply.commandSchema };
+        } else if (route === 'value-given') {
+            // Each field's value start: the value an expression there gives,
+            // as a fixed value writes it, with its UTF-16 range, or null.
+            const starts = body.starts;
+            if (
+                !Array.isArray(starts) ||
+                !starts.length ||
+                starts.some((n) => !Number.isSafeInteger(n) || n < 0)
+            )
+                throw Error('Invalid value starts');
+            const payload = Buffer.alloc(8 * starts.length);
+            starts.forEach((n, i) => payload.writeBigUInt64BE(BigInt(n), 8 * i));
+            const reply = await worker.request(
+                OP.value_given,
+                document,
+                0,
+                id(body.revision),
+                payload,
+            );
+            const given = reply.status ? null : JSON.parse(reply.commandSchema).given;
+            const entry = (g) =>
+                g === null ||
+                (Array.isArray(g) &&
+                    g.length === 3 &&
+                    typeof g[0] === 'string' &&
+                    Number.isSafeInteger(g[1]) &&
+                    Number.isSafeInteger(g[2]) &&
+                    g[1] >= 0 &&
+                    g[2] >= g[1]);
+            if (
+                given &&
+                (!Array.isArray(given) || given.length !== starts.length || !given.every(entry))
+            )
+                throw Error('Invalid value-given reply');
+            return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'outline') {
+            const reply = await worker.request(OP.outline, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, outline: reply.commandSchema };
+        } else if (route === 'extract-text') {
+            if (!Array.isArray(body.target) || body.target.length !== 10)
+                throw Error('Invalid clipboard selection');
+            const payload = Buffer.alloc(80);
+            body.target.forEach((value, i) => payload.writeBigUInt64BE(id(value), i * 8));
+            const reply = await worker.request(
+                OP.extract_text,
+                document,
+                0,
+                id(body.revision),
+                payload,
+            );
+            return { ...snapshot(), status: reply.status, clipboard: reply.clipboard };
+        } else if (route === 'publishing-state') {
+            const reply = await worker.request(OP.publishing_state, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, publishing: reply.publishing };
+        } else if (route === 'render') {
+            if (body.sections !== undefined && typeof body.sections !== 'boolean')
+                throw Error('Invalid native update request');
+            // Completing the shown publication (PUBLISHING "Pending pages"): exact through
+            // `complete` pages, 0 every page; only a whole publication's sections have any.
+            if (
+                body.complete !== undefined &&
+                (!Number.isSafeInteger(body.complete) ||
+                    body.complete < 0 ||
+                    body.sections !== true ||
+                    updateMode !== 'sections' ||
+                    (body.story !== undefined ? body.story : selectedStory))
+            )
+                throw Error('Invalid completion request');
+            if (id(body.revision) !== BigInt(current.revision)) throw Error('Stale render request');
+            if (body.context !== undefined || body.region !== undefined)
+                throw Error('Regional inspection is unsupported');
+            if (
+                body.story !== undefined &&
+                body.story !== null &&
+                (typeof body.story !== 'string' ||
+                    // A frame's own text is the story `@` and the frame's id.
+                    !/^@?[A-Za-z_][A-Za-z_0-9-]*$|^@@(?:frame|paginate)[1-9][0-9]{0,5}$/.test(
+                        body.story,
+                    ) ||
+                    body.story.includes('--') ||
+                    ['none', 'auto', 'true', 'false'].includes(body.story))
+            )
+                throw Error('Invalid story identity');
+            if (body.story !== undefined) selectedStory = body.story;
+            const sections = body.sections === true && updateMode === 'sections';
+            previewCurrent = false;
+            const stop = Buffer.alloc(8);
+            if (body.complete !== undefined) stop.writeBigUInt64BE(BigInt(body.complete));
+            adopt(
+                await worker.request(
+                    selectedStory
+                        ? OP.prepare_story
+                        : body.complete !== undefined
+                          ? OP.complete
+                          : sections
+                            ? OP.prepare_sections
+                            : OP.prepare,
+                    document,
+                    0,
+                    current.revision,
+                    selectedStory
+                        ? storyPayload(selectedStory, sections)
+                        : body.complete !== undefined
+                          ? stop
+                          : Buffer.alloc(0),
+                ),
+                true,
+            );
+        } else throw Error('Unknown operation');
+        return snapshot();
     }
     return {
         snapshot,
         post,
+        serve,
         get artifact() {
             return artifact;
         },

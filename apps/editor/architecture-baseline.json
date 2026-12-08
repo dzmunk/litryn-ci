@@ -12,7 +12,7 @@
         "layers_panel.ts": {"lines":1641,"function":1606,"dom":75,"hooks":1},
         "outline_panel.ts": {"lines":575,"function":514,"dom":33},
         "publication.ts": {"function":69},
-        "publishing.ts": {"lines":3514,"function":3360,"dom":164},
+        "publishing.ts": {"lines":3550,"function":3396,"dom":164},
         "style.css": {"pixels":69},
         "testing/text_properties_fixture.ts": {"writers":4},
         "ui.ts": {"lines":668,"function":616,"dom":34}

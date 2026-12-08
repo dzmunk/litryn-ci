@@ -58,6 +58,8 @@ export interface SessionDeps {
         PublicationService,
         | 'frame'
         | 'preparedFrame'
+        | 'installation'
+        | 'installed'
         | 'installedUrl'
         | 'installationUrl'
         | 'base'
