@@ -162,7 +162,6 @@ export function createUi(
         busy: () => !ports.current || !!ports.pending.length || ports.sourceComposition,
         showSource: () => showSource(true, 'source'),
         declared,
-        redraw: () => status(),
     };
     function statusNow() {
         ports.mirror();

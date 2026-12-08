@@ -25,31 +25,31 @@ import {
     type DeclaredCommand,
 } from './close_names';
 import type { Problem } from '../protocol';
-import {
-    UNKNOWN_COMMAND,
-    UNKNOWN_OPTION,
-    UNNUMBERED_TARGET,
-    UNTITLED_TARGET,
-    MATH_NAME,
-    UNKNOWN_COMMAND_VALUE,
-    UNKNOWN_VALUE,
-    UNKNOWN_STYLE,
-    VALUE_KIND,
-    VALUE_CONTEXT,
-} from './problem_codes';
 
-export {
-    UNKNOWN_COMMAND,
-    UNKNOWN_OPTION,
-    UNNUMBERED_TARGET,
-    UNTITLED_TARGET,
-    MATH_NAME,
-    UNKNOWN_COMMAND_VALUE,
-    UNKNOWN_VALUE,
-    UNKNOWN_STYLE,
-    VALUE_KIND,
-    VALUE_CONTEXT,
-} from './problem_codes';
+/** A call to no command (2000 + LITRYN_SEMANTIC_UNKNOWN_COMMAND). */
+export const UNKNOWN_COMMAND = 2005;
+/** An option the command does not take (3000 + LITRYN_PUBLISHING_HINT_OPTION_UNKNOWN). */
+export const UNKNOWN_OPTION = 3018;
+/** A `\\ref` asking for the number of a target with none (2000 +
+ * LITRYN_SEMANTIC_UNNUMBERED_TARGET). */
+export const UNNUMBERED_TARGET = 2006;
+/** A `\\ref(show: title)` to a target with none (2000 + LITRYN_SEMANTIC_UNTITLED_TARGET). */
+export const UNTITLED_TARGET = 2007;
+
+/** A name maths has not (3000 + LITRYN_PUBLISHING_HINT_MATH_NAME). */
+export const MATH_NAME = 3150;
+/** A call in a value to no command (3000 + LITRYN_PUBLISHING_HINT_COMMAND_UNKNOWN). */
+export const UNKNOWN_COMMAND_VALUE = 3036;
+/** A name in arithmetic no `\\let` declares (3000 + LITRYN_PUBLISHING_HINT_VALUE_UNKNOWN). */
+export const UNKNOWN_VALUE = 3029;
+/** A style no `\\style` declares (3000 + LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN). */
+export const UNKNOWN_STYLE = 3170;
+/** A value of a kind its option refuses (3000 + LITRYN_PUBLISHING_HINT_VALUE_KIND): at a paint
+ * option's bare name, one naming no paint. */
+export const VALUE_KIND = 3035;
+/** An em or percentage with nothing to resolve it against (3000 +
+ * LITRYN_PUBLISHING_HINT_VALUE_CONTEXT). */
+export const VALUE_CONTEXT = 3034;
 
 /** What a fix does, one word for each: a key the views carry (`data-test-key`). */
 export type FixKind =
@@ -336,4 +336,16 @@ export function problemFixes(
             caret: found.name.from + name.length,
         });
     return fixes;
+}
+
+/** The UTF-16 offset in `text` of the UTF-8 byte offset `byte` (the page's source ranges). */
+export function utf16Offset(text: string, byte: number) {
+    let bytes = 0,
+        i = 0;
+    while (i < text.length && bytes < byte) {
+        const point = text.codePointAt(i)!;
+        bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+        i += point > 0xffff ? 2 : 1;
+    }
+    return i;
 }
