@@ -1,5 +1,5 @@
 import { Buffer } from 'buffer';
-// LITRYNU3: native body + snapshot + packet sections, the page table and their reuse directory; no HTML
+// LITRYNU2: native body + snapshot + packet sections and their reuse directory; no HTML
 // parsing at the host. Views borrow the one bounded response buffer.
 // What the representation holds (DEVELOPMENT "No artificial limits"): no artificial ceiling on a publication's size.
 export const sectionLimit = Number.MAX_SAFE_INTEGER;
@@ -62,62 +62,73 @@ export class SectionView {
         return this.joined;
     }
 }
-// The header's lengths, checked against the sections' length: the page table is what remains
-// between the packet and the directory, its 16-byte head and 40 bytes a page.
-function sectionLengths(head, length) {
-    if (!head.subarray(0, 8).equals(Buffer.from('LITRYNU3')))
+// The header's lengths and the directory, checked as sections() checks them, read from a view
+// without joining it.
+function sectionHead(view) {
+    if (view.length < HEADER || view.length > sectionLimit) throw Error('Invalid native sections');
+    const head = view.slice(0, HEADER);
+    if (!head.subarray(0, 8).equals(Buffer.from('LITRYNU2')))
         throw Error('Invalid native sections');
     const [body, snapshot, packet, complete, directory] = [8, 16, 24, 32, 40].map((at) => {
         const n = head.readBigUInt64BE(at);
         if (n > BigInt(sectionLimit)) throw Error('Native section limit');
         return Number(n);
     });
-    const pages = length - HEADER - body - snapshot - packet - directory;
     if (
         !body ||
         !snapshot ||
         !packet ||
         directory % 16 ||
-        body > length - HEADER ||
-        snapshot > length - HEADER - body ||
-        packet > length - HEADER - body - snapshot ||
-        directory > length - HEADER - body - snapshot - packet ||
-        pages < 16 ||
-        (pages - 16) % 40 ||
+        body > view.length - HEADER ||
+        snapshot > view.length - HEADER - body ||
+        directory > view.length - HEADER - body - snapshot ||
+        packet !== view.length - HEADER - body - snapshot - directory ||
         complete < body + snapshot + packet ||
         complete > sectionLimit - HEADER
     )
         throw Error('Contradictory native sections');
-    return { body, snapshot, packet, pages, complete, directory };
-}
-// The header's lengths and the directory, checked as sections() checks them, read from a view
-// without joining it.
-function sectionHead(view) {
-    if (view.length < HEADER || view.length > sectionLimit) throw Error('Invalid native sections');
-    const head = view.slice(0, HEADER),
-        lengths = sectionLengths(head, view.length),
-        table = HEADER + lengths.body + lengths.snapshot + lengths.packet;
-    if (Number(view.slice(table, table + 8).readBigUInt64BE(0)) * 40 + 16 !== lengths.pages)
-        throw Error('Contradictory native page table');
     return {
         head,
-        ...lengths,
-        directory: view.slice(view.length - lengths.directory, view.length),
+        body,
+        snapshot,
+        packet,
+        complete,
+        directory: view.slice(view.length - directory, view.length),
     };
 }
 export function sections(bytes) {
-    if (!Buffer.isBuffer(bytes) || bytes.length < HEADER || bytes.length > sectionLimit)
+    if (
+        !Buffer.isBuffer(bytes) ||
+        bytes.length < HEADER ||
+        bytes.length > sectionLimit ||
+        !bytes.subarray(0, 8).equals(Buffer.from('LITRYNU2'))
+    )
         throw Error('Invalid native sections');
-    const part = sectionHead(SectionView.of(bytes)),
-        packetAt = HEADER + part.body + part.snapshot,
-        tableAt = packetAt + part.packet;
+    const lengths = [8, 16, 24, 32, 40].map((at) => {
+        const n = bytes.readBigUInt64BE(at);
+        if (n > BigInt(sectionLimit)) throw Error('Native section limit');
+        return Number(n);
+    });
+    const [body, snapshot, packet, complete, directory] = lengths;
+    if (
+        !body ||
+        !snapshot ||
+        !packet ||
+        directory % 16 ||
+        body > bytes.length - HEADER ||
+        snapshot > bytes.length - HEADER - body ||
+        directory > bytes.length - HEADER - body - snapshot ||
+        packet !== bytes.length - HEADER - body - snapshot - directory ||
+        complete < body + snapshot + packet ||
+        complete > sectionLimit - HEADER
+    )
+        throw Error('Contradictory native sections');
     return {
-        body: bytes.subarray(HEADER, HEADER + part.body),
-        snapshot: bytes.subarray(HEADER + part.body, packetAt),
-        packet: bytes.subarray(packetAt, tableAt),
-        pageTable: bytes.subarray(tableAt, tableAt + part.pages),
-        directory: bytes.subarray(bytes.length - part.directory.length),
-        complete: part.complete,
+        body: bytes.subarray(HEADER, HEADER + body),
+        snapshot: bytes.subarray(HEADER + body, HEADER + body + snapshot),
+        packet: bytes.subarray(HEADER + body + snapshot, bytes.length - directory),
+        directory: bytes.subarray(bytes.length - directory),
+        complete,
     };
 }
 export function shell(html) {
@@ -178,15 +189,13 @@ export function snapshotVersion(html, update) {
     }
     if (prefix === '{"version":2,') return 2;
     if (prefix === '{"version":3,') return 3;
-    if (prefix === '{"version":5,') return 5;
+    if (prefix === '{"version":4,') return 4;
     throw Error('Unsupported native snapshot');
 }
-// The directory partitions body, snapshot, packet and page table into units; see
-// evaluated_html.c. The page table is the last unit, the only one of its kind.
+// The directory partitions body, snapshot and packet into units; see evaluated_html.c.
 const PAINT = 1,
     PACKET = 2,
-    SNAPSHOT = 3,
-    PAGES = 4;
+    SNAPSHOT = 3;
 export function sectionUnits(bytes) {
     const view = SectionView.of(bytes),
         part = sectionHead(view),
@@ -195,22 +204,12 @@ export function sectionUnits(bytes) {
     for (let i = 0; i < part.directory.length; i += 16) {
         const kind = Number(part.directory.readBigUInt64BE(i)),
             length = Number(part.directory.readBigUInt64BE(i + 8));
-        if (kind > PAGES || length > view.length - at) throw Error('Invalid native directory');
+        if (kind > SNAPSHOT || length > view.length - at) throw Error('Invalid native directory');
         list.push({ kind, start: at, end: at + length });
         at += length;
     }
     if (at !== view.length - part.directory.length) throw Error('Incomplete native directory');
-    pageTableLast(
-        list.map((u) => u.kind),
-        list.at(-1)?.end - list.at(-1)?.start,
-        part.pages,
-    );
     return list;
-}
-// The page table is the last unit, the only one of its kind, and covers the table exactly.
-function pageTableLast(kinds, last, pages) {
-    if (kinds.at(-1) !== PAGES || last !== pages || kinds.indexOf(PAGES) !== kinds.length - 1)
-        throw Error('Invalid native page table unit');
 }
 // The artifact digest: SHA-256 of the header, directory and every unit's SHA-256, so an
 // unchanged unit is hashed once and its digest travels with it. The browser recomputes
@@ -362,11 +361,11 @@ export function resolveSections(bytes, previous, hash) {
         count += Number(n);
     }
     const directoryLength = count * 16;
-    // The units' total, with the page table, is known once they are resolved: until then each is
-    // bounded by the limit.
-    const bound = sectionLimit - directoryLength;
+    const lengths = [8, 16, 24].map((at) => Number(bytes.readBigUInt64BE(at))),
+        total = HEADER + lengths[0] + lengths[1] + lengths[2] + directoryLength;
+    if (total > sectionLimit) throw Error('Native section limit');
     const head = Buffer.allocUnsafe(HEADER);
-    head.write('LITRYNU3');
+    head.write('LITRYNU2');
     bytes.copy(head, 8, 8, HEADER);
     head.writeBigUInt64BE(BigInt(directoryLength), 40);
     const directory = Buffer.alloc(directoryLength),
@@ -385,8 +384,8 @@ export function resolveSections(bytes, previous, hash) {
         const kind = wire.readUInt16BE(i + 6);
         if (kind !== RUN) {
             const length = wire.readUInt32BE(i + 8) * 4294967296 + wire.readUInt32BE(i + 12);
-            if (kind > PAGES) throw Error('Invalid native directory');
-            if (length > bound - write || length > contentEnd - read)
+            if (kind > SNAPSHOT) throw Error('Invalid native directory');
+            if (length > total - directoryLength - write || length > contentEnd - read)
                 throw Error('Invalid native sections reference');
             const unit = bytes.subarray(read, read + length);
             read += length;
@@ -402,7 +401,8 @@ export function resolveSections(bytes, previous, hash) {
             n = Number(wire.readBigUInt64BE(i + 8)),
             from = previous.starts[first],
             length = previous.starts[first + n] - from;
-        if (length > bound - write) throw Error('Invalid native sections reference');
+        if (length > total - directoryLength - write)
+            throw Error('Invalid native sections reference');
         if (length) pushRange(parts, write, previous.view, from, from + length);
         was.copy(directory, k * 16, first * 16, (first + n) * 16);
         if (digests) previous.digests.copy(digests, k * 32, first * 32, (first + n) * 32);
@@ -414,13 +414,13 @@ export function resolveSections(bytes, previous, hash) {
         reused += length;
     }
     starts[count] = write;
-    const total = write + directoryLength;
-    if (read !== contentEnd) throw Error('Invalid native sections reference');
+    if (read !== contentEnd || write !== total - directoryLength)
+        throw Error('Invalid native sections reference');
     pushPart(parts, write, directory);
     let view = new SectionView(partsDone(parts), total);
     // The joined header must read as complete sections; the units partition them, checked above
-    // unit by unit, the page table last.
-    pageTableLast(kinds, write - starts[count - 1], sectionHead(view).pages);
+    // unit by unit.
+    sectionHead(view);
     // A part keeps the whole buffer that carried it alive, so units referenced across many
     // publications can hold many earlier responses: when the buffers held reach twice the
     // sections (or the parts get many), the sections are joined once into their own buffer, as

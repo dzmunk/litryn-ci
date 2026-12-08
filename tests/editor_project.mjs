@@ -776,13 +776,7 @@ if (!process.argv.includes('--profile-inventory')) {
             },
             position() {},
         },
-        publication: {
-            ...sessionPorts,
-            base: () => null,
-            pendingPages: () => null,
-            upToDate: () => true,
-            retire: () => sessionPorts.retire(),
-        },
+        publication: { ...sessionPorts, base: () => null, retire: () => sessionPorts.retire() },
         input: {
             active: false,
             holding: false,

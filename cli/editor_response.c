@@ -1500,7 +1500,7 @@ static void section_parts(const sections_view *v, size_t *content, const unsigne
     *entries = directory_bytes / 16;
 }
 
-#define SECTION_KINDS 5u
+#define SECTION_KINDS 4u
 
 /* Each unit's index and length, in directory order, for the units of one kind. */
 static size_t directory_units(const unsigned char *directory, size_t entries, unsigned kind,
@@ -1530,15 +1530,15 @@ static size_t directory_units(const unsigned char *directory, size_t entries, un
 static bool plain_matches(const litryn_editor_section_transport *t, const sections_view *v,
                           size_t n, const size_t *index, const size_t *offset, const size_t *length,
                           size_t m, const size_t *old_index, size_t *old_offset,
-                          const size_t *old_length, size_t from, size_t *matches)
+                          const size_t *old_length, size_t *matches)
 {
-    size_t total = from;
+    size_t total = 0;
     for (size_t j = 0; j < m; ++j)
     {
         old_offset[j] = total;
         total += old_length[j];
     }
-    if (!t->plain || total > t->plain_length)
+    if (!t->plain || total != t->plain_length)
     {
         return true;
     }
@@ -1574,7 +1574,7 @@ static bool plain_matches(const litryn_editor_section_transport *t, const sectio
 static bool section_wire(litryn_editor_section_transport *t, const sections_view *v,
                          const litryn_live_snapshot *snapshot)
 {
-    if (!t->held || v->buffer_length < SECTION_HEADER || memcmp(v->buffer, "LITRYNU3", 8))
+    if (!t->held || v->buffer_length < SECTION_HEADER || memcmp(v->buffer, "LITRYNU2", 8))
     {
         return false;
     }
@@ -1619,22 +1619,15 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
     size_t *lengths = offset + slots;
     bool failed = false;
     sections_cursor cursor = {0};
-    size_t plain_from = 0; /* The held page table's place in `plain`, after the kind 0 units. */
     for (unsigned kind = 0; kind < SECTION_KINDS && !failed; ++kind)
     {
         const size_t n = directory_units(directory, entries, kind, index, offset, lengths);
         const size_t m = directory_units(t->directory, old_entries, kind, index + entries,
                                          offset + entries, lengths + entries);
-        /* Kind 0 units and the page table, which the publication states nothing about, are the
-         * held ones where their bytes are. */
-        if (kind == 0 || kind == 4)
+        if (kind == 0)
         {
             failed = !plain_matches(t, v, n, index, offset, lengths, m, index + entries,
-                                    offset + entries, lengths + entries, plain_from, matches);
-            for (size_t j = 0; kind == 0 && j < m; ++j)
-            {
-                plain_from += lengths[entries + j];
-            }
+                                    offset + entries, lengths + entries, matches);
             continue;
         }
         /* What the publication proved equal, by the previous unit's ordinal within its kind. */
@@ -1809,13 +1802,12 @@ static void section_hold(litryn_editor_section_transport *t, const sections_view
         return;
     }
     memcpy(d, directory, entries * 16);
-    /* The kind 0 units' bytes, in order, then the page table's (kind 4, the last unit); without
-     * room or readable bytes none are held, and the next sections send them literally. */
+    /* The kind 0 units' bytes, in order; without room or readable bytes none are held, and the
+     * next sections send them literally. */
     size_t plain = 0;
     for (size_t i = 0; i < entries; ++i)
     {
-        const unsigned kind = directory[i * 16 + 7];
-        plain += kind == 0 || kind == 4 ? (size_t)be64(directory + i * 16 + 8) : 0;
+        plain += directory[i * 16 + 7] == 0 ? (size_t)be64(directory + i * 16 + 8) : 0;
     }
     void *p = NULL;
     if (litryn_allocate(t->allocator, plain ? plain : 1, 1, &p) == LITRYN_OK)
@@ -1826,7 +1818,7 @@ static void section_hold(litryn_editor_section_transport *t, const sections_view
         for (size_t i = 0; p && i < entries; ++i)
         {
             const size_t size = (size_t)be64(directory + i * 16 + 8);
-            if ((directory[i * 16 + 7] == 0 || directory[i * 16 + 7] == 4) && size)
+            if (directory[i * 16 + 7] == 0 && size)
             {
                 const unsigned char *unit = sections_at(v, &cursor, at, size);
                 if (!unit)
@@ -2444,9 +2436,7 @@ bool litryn_editor_write_sections_response(
         result = litryn_editor_session_composition(
             session, litryn_editor_session_state(session).revision, &composition);
     }
-    const bool sections =
-        transport && paint &&
-        (operation == LITRYN_APP_OP_PREPARE_SECTIONS || operation == LITRYN_APP_OP_COMPLETE);
+    const bool sections = transport && paint && operation == LITRYN_APP_OP_PREPARE_SECTIONS;
     const bool sent =
         write_response(session, operation, document, result, receipt, report, paint, live_bytes,
                        peak_bytes, clipboard, clipboard_length, resource, facts, preflight, proof,

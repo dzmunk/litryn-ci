@@ -1155,13 +1155,11 @@ export async function awaitEditorLoaded(browser) {
 
 // A publication's outline, graph, format and location queries follow its adoption, one after
 // another. While one runs, object handles are inert and query-gated controls are disabled, so
-// a gesture landing then does nothing. Wait for a short window with no request in flight and
-// no page left pending (PUBLISHING "Pending pages"), whose completion, once the session is quiet,
-// is a new publication and reads its queries again.
+// a gesture landing then does nothing. Wait for a short window with no request in flight.
 export const queriesQuiet = (browser) =>
     browser.wait(() =>
         browser.evaluate(
-            `(async()=>{if(!window.litrynTestFetches){const c=window.litrynTestFetches={active:0},o=window.fetch;window.fetch=async(...a)=>{c.active++;try{return await o(...a);}finally{c.active--;}};}const pending=()=>!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.();for(let i=0;i<8;i++){if(window.litrynTestFetches.active||pending())return false;await new Promise(r=>setTimeout(r,25));}return true;})()`,
+            `(async()=>{if(!window.litrynTestFetches){const c=window.litrynTestFetches={active:0},o=window.fetch;window.fetch=async(...a)=>{c.active++;try{return await o(...a);}finally{c.active--;}};}for(let i=0;i<8;i++){if(window.litrynTestFetches.active)return false;await new Promise(r=>setTimeout(r,25));}return true;})()`,
         ),
     );
 

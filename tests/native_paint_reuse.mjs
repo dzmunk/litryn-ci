@@ -1372,7 +1372,7 @@ console.log(
     const geometry = await fs.readFile('cli/native_geometry.js', 'utf8');
     const bindStart = geometry.indexOf('for (const a of [...section.attributes])');
     assert(bindStart >= 0);
-    const bindEnd = geometry.indexOf('page.attributes = attributes;', bindStart);
+    const bindEnd = geometry.indexOf('for (const [name, value] of viewport)', bindStart);
     const bind = new Function('section', 'attributes', geometry.slice(bindStart, bindEnd));
     // An attribute owner: its values, the writes made to it, and `attributes` as a section has them.
     const owner = (values) => ({

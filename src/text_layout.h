@@ -294,11 +294,10 @@ typedef struct litryn_text_layout_request
     /* Oracle control: what reuse kept is computed again cold and compared (the shaping a plan
      * store retains: a difference refuses the layout). */
     bool verify_reuse;
-    /* With reuse, optional: only input paragraphs [local_paragraph, local_paragraph +
-     * local_count) changed since the layout the plan store's last generation holds, which had
-     * local_was there (litryn_paragraph_optimizer_request.local_edit). */
+    /* With reuse, optional: only input paragraph local_paragraph changed since the layout the plan
+     * store's last generation holds (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
-    size_t local_paragraph, local_count, local_was;
+    size_t local_paragraph;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */
     void (*observe_phase)(void *, litryn_text_layout_phase);
@@ -315,16 +314,6 @@ typedef struct litryn_text_layout_request
     /* Allocates the display's page chunks, which the next display may share: it must outlive
      * every display referencing them. Zero: the layout's allocator, and nothing is shared. */
     litryn_allocator records;
-    /* Optional: the display captures pages [0, exact_pages) and leaves every later one pending
-     * (litryn_text_display_request.exact_pages); composition and placement are whole. Zero:
-     * every page. */
-    size_t exact_pages;
-    /* Optional, with exact_pages: litryn_text_display_request.exact_sources, sources_read_later
-     * and painted_pages. */
-    const size_t *exact_sources;
-    size_t exact_source_count;
-    bool sources_read_later;
-    size_t painted_pages;
 } litryn_text_layout_request;
 
 typedef struct litryn_text_layout_report
