@@ -2459,8 +2459,12 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     placed.writeBigUInt64BE(11n, 197 * 8);
     placed.writeBigUInt64BE(13n, 198 * 8);
     placed.writeBigUInt64BE(1n, 199 * 8);
+    // Origin 20 (`protrusion-amounts`) past the composer's word.
+    placed.writeBigUInt64BE(21n, 200 * 8);
+    placed.writeBigUInt64BE(60n, 201 * 8);
     const c = decodeResponse(placed, { protocol: 35, op: 57 }).composition;
     assert.deepEqual(c.origins[19], { from: 11, to: 13 });
+    assert.deepEqual(c.origins[20], { from: 21, to: 60 });
     assert.equal(c.composer, 'line');
     assert.deepEqual(c.origins[0], { from: 3, to: 5 });
     assert.deepEqual(c.origins[16], { from: 40, to: 44 });
@@ -2482,10 +2486,11 @@ for (const [at, v] of [
     [223, 6],
     [238, 6],
     [239, 6],
-    [240, 1],
+    [240, 6],
+    [241, 1],
     [242, 1],
     [199, 2],
-    [200, 1],
+    [202, 1],
     [203, 99],
     [204, 1],
     // Field 206 is a refused change's problem: a code outside 3000-3999 is

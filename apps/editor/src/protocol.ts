@@ -92,7 +92,13 @@ export type CompositionState = {
     outcome: number;
     revealable: number;
     origins: { from: number; to: number }[];
+    /** The `protrusion-amounts` list as Source writes it where it is written in this file, read
+     * at the revision of the reading; absent when nothing is written there. */
+    amountsText?: string;
 };
+/** One entry of a `protrusion-amounts` list (LANGUAGE §6): its characters and the Ratios they
+ * hang at a line's left and right edges, '50%' or '50.5%', one or both. */
+export type AmountEntry = { characters: string; left?: string; right?: string };
 type CompositionRange = { min: string; desired: string; max: string };
 export type ExactInches = { numerator: string; denominator: string };
 export type SignedInches = ExactInches & { negative: boolean };
@@ -156,6 +162,7 @@ export const COMPOSITION_FIELDS = [
     'scoring.auto-hyphen-penalty',
     'direction',
     'composer',
+    'protrusion-amounts',
 ] as const;
 export type CompositionField = Exclude<
     (typeof COMPOSITION_FIELDS)[number],
@@ -289,7 +296,8 @@ export type PublishingChange =
           style: string;
           field: CompositionField;
           inherit: boolean;
-          value?: number | string;
+          /** `protrusion-amounts` takes its list's entries; 0 writes the empty list. */
+          value?: number | string | readonly AmountEntry[];
       }
     | ({ kind: 'style-property'; style: string } & PropertyChange)
     | { kind: 'text-style' | 'paragraph-style'; target: string[]; style: string }
@@ -322,6 +330,8 @@ export type PublishingChange =
           /** An option bound to a shared value: `field` written as `value`, an expression
            * reading a `\let` value. */
           bound?: { field: string; value: string };
+          /** Its `protrusion-amounts` list's entries, spelled natively. */
+          amounts?: readonly AmountEntry[];
           style?: string;
       }
     | { kind: 'story-style'; story: string; style: string }

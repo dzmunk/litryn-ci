@@ -1,5 +1,5 @@
 {
-  "version": 177,
+  "version": 174,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -16,8 +16,7 @@
     "revision",
     "count",
     "source_format",
-    "typing",
-    "viewport"
+    "typing"
   ],
   "response": [
     "version",
@@ -220,8 +219,8 @@
     "composition_origin_19_from",
     "composition_origin_19_to",
     "composition_composer",
-    "composition_reserved_6",
-    "composition_reserved_7",
+    "composition_origin_20_from",
+    "composition_origin_20_to",
     "composition_reserved_8",
     "tree_refusal",
     "refused_file",
@@ -260,7 +259,7 @@
     "scope_field_17",
     "scope_field_18",
     "scope_field_19",
-    "scope_reserved_2",
+    "scope_field_20",
     "scope_reserved_3",
     "scope_reserved_4",
     "schema_length",
@@ -349,7 +348,6 @@
     "story_settings": 94,
     "paragraph_fields": 95,
     "source_replacements": 100,
-    "complete": 101,
     "embedding_licensed": 108,
     "value_given": 112,
     "table_join": 113,
@@ -402,7 +400,8 @@
     "scoring.line-penalty",
     "scoring.auto-hyphen-penalty",
     "direction",
-    "composer"
+    "composer",
+    "protrusion-amounts"
   ],
   "formatFlags": {
     "on": 1,

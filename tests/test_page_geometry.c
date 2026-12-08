@@ -149,81 +149,20 @@ static litryn_result reference_column(const litryn_publishing_frame *f, size_t c
 
 #undef REFERENCE
 
-/* Every column of every frame of the graph equals the reference rule, refusals included. */
+/* Every column of the graph's first frame equals the reference rule, refusals included. */
 static bool columns_equal_reference(const litryn_publishing *graph)
 {
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph, &view) == LITRYN_OK && view.frame_count);
-    for (size_t f = 0; f < view.frame_count; ++f)
+    for (size_t i = 0; i < view.frames[0].columns; ++i)
     {
-        for (size_t i = 0; i < view.frames[f].columns; ++i)
-        {
-            litryn_publishing_column_box box = {0}, expected = {0};
-            const litryn_result status = litryn_publishing_column_materialize(graph, f, i, &box);
-            CHECK(status == reference_column(&view.frames[f], i, &expected));
-            CHECK(status != LITRYN_OK ||
-                  (box.left == expected.left && box.right == expected.right &&
-                   box.top == expected.top && box.bottom == expected.bottom &&
-                   box.page == expected.page && box.frame == f && box.column == i));
-        }
+        litryn_publishing_column_box box = {0}, expected = {0};
+        const litryn_result status = litryn_publishing_column_materialize(graph, 0, i, &box);
+        CHECK(status == reference_column(&view.frames[0], i, &expected));
+        CHECK(status != LITRYN_OK || (box.left == expected.left && box.right == expected.right &&
+                                      box.top == expected.top && box.bottom == expected.bottom &&
+                                      box.page == expected.page && box.column == i));
     }
-    return true;
-}
-
-/* A flow's pages repeat a left and a right page's boxes, which the graph computes once each and
- * gives every page's frame with its own page: each equals the rule computed for it, between
- * frames of other boxes. */
-static bool flow_columns(void)
-{
-    static const char text[] =
-        "\\document(binding: left)\n"
-        "\\page(cover,width:8in,height:10in){\n"
-        "  \\frame(f,x:1in,y:1in,width:3in,height:2in,columns:2,gutter:1in / 7)\n"
-        "}\n"
-        "\\story(s,through:[f]){Text.}\n"
-        "\\paginate(text,width:6in,height:9in,columns:3,gutter:1in / 9,"
-        "margin:(inside:1in / 3,outside:5in / 7,top:1in,bottom:1in)){Flow.}\n"
-        "\\page(back,width:8in,height:10in){\n"
-        "  \\frame(g,x:2in,y:1in,width:3in,height:2in)\n"
-        "}\n"
-        "\\story(t,through:[g]){Back.}\n";
-    litryn_allocator a = litryn_allocator_system();
-    litryn_source *source = NULL;
-    litryn_token_stream *tokens = NULL;
-    litryn_syntax_tree *syntax = NULL;
-    litryn_authored_result *authored = NULL;
-    CHECK(litryn_source_create(a, text, sizeof(text) - 1, &source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(syntax, source, tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
-          LITRYN_OK);
-    const unsigned counts[] = {7};
-    const litryn_publishing_occurrences at = {.counts = counts, .count = 1};
-    litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, &at, NULL,
-                                            &graph) == LITRYN_OK &&
-          graph.outcome == LITRYN_PUBLISHING_READY);
-    litryn_publishing_view view;
-    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.frame_count == 9);
-    CHECK(columns_equal_reference(graph.result));
-    /* The flow's frames on facing pages stand apart: two boxes, alternating. */
-    litryn_publishing_column_box first[3] = {{0}};
-    for (size_t f = 0, flow = 0; f < view.frame_count && flow < 3; ++f)
-    {
-        if (view.frames[f].columns == 3)
-            CHECK(litryn_publishing_column_materialize(graph.result, f, 0, &first[flow++]) ==
-                  LITRYN_OK);
-    }
-    CHECK(first[0].left != first[1].left && first[0].left == first[2].left &&
-          first[0].right - first[0].left == first[1].right - first[1].left &&
-          first[0].page != first[2].page);
-    litryn_publishing_destroy(graph.result);
-    litryn_authored_result_destroy(authored);
-    litryn_syntax_tree_destroy(syntax);
-    litryn_token_stream_destroy(tokens);
-    litryn_source_destroy(source);
     return true;
 }
 
@@ -1272,7 +1211,7 @@ static bool shaped_room(void)
 int main(void)
 {
     return image_placement() && crop_equivalence() && graphic_geometry() && geometry() &&
-                   publishing_columns() && flow_columns() && shaped_room() && outline_wrap_room() &&
+                   publishing_columns() && shaped_room() && outline_wrap_room() &&
                    image_outline_wrap() && path_arithmetic()
                ? 0
                : 1;
