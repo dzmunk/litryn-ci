@@ -525,22 +525,9 @@ static inline bool delete_adjacent(litryn_editor_session *session, size_t at, bo
 /* An edit of the range between the stops at logical `from` and `to` (each on its `after` side), as
  * the hosts send it: `text` replacing it (empty: a selection's Delete or Backspace), or Enter.
  * Whether it committed; a refusal leaves the bytes exactly as they were. */
-static inline bool range_edit_run(litryn_editor_session *session, size_t from, bool from_after,
-                                  size_t to, bool to_after, const char *text, bool enter,
-                                  size_t sequence, litryn_u64 typing, bool *committed);
-
 static inline bool range_edit(litryn_editor_session *session, size_t from, bool from_after,
                               size_t to, bool to_after, const char *text, bool enter,
                               size_t sequence, bool *committed)
-{
-    return range_edit_run(session, from, from_after, to, to_after, text, enter, sequence, 0,
-                          committed);
-}
-
-/* As range_edit, typed in the typing run `typing` (EDITOR_APP "Typing and Undo"; 0: none). */
-static inline bool range_edit_run(litryn_editor_session *session, size_t from, bool from_after,
-                                  size_t to, bool to_after, const char *text, bool enter,
-                                  size_t sequence, litryn_u64 typing, bool *committed)
 {
     litryn_live_edit_target a, b;
     CHECK(stop_target(session, from, from_after, &a) && stop_target(session, to, to_after, &b));
@@ -554,7 +541,6 @@ static inline bool range_edit_run(litryn_editor_session *session, size_t from, b
     litryn_editor_command c = {.sequence = sequence,
                                .revision = litryn_editor_session_state(session).revision,
                                .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .typing = enter ? 0 : typing,
                                .target = a,
                                .action = enter ? LITRYN_LIVE_EDIT_PARAGRAPH_BREAK
                                                : LITRYN_LIVE_EDIT_REPLACE_RANGE,
@@ -980,19 +966,8 @@ static inline litryn_live_native_policy worker_policy(bool verify)
  * (evaluated_preview.js deletionSelection): the range to the adjacent stop where the caret has a
  * same-target neighbour, else the collapsed action. Whether it committed; a refusal keeps the
  * bytes. */
-static inline bool key_delete_run(litryn_editor_session *session, litryn_live_edit_target caret,
-                                  bool forward, size_t sequence, litryn_u64 typing,
-                                  bool *committed);
-
 static inline bool key_delete(litryn_editor_session *session, litryn_live_edit_target caret,
                               bool forward, size_t sequence, bool *committed)
-{
-    return key_delete_run(session, caret, forward, sequence, 0, committed);
-}
-
-/* As key_delete, typed in the typing run `typing` (EDITOR_APP "Typing and Undo"; 0: none). */
-static inline bool key_delete_run(litryn_editor_session *session, litryn_live_edit_target caret,
-                                  bool forward, size_t sequence, litryn_u64 typing, bool *committed)
 {
     litryn_live_snapshot snap;
     litryn_native_edit_view geometry;
@@ -1004,7 +979,6 @@ static inline bool key_delete_run(litryn_editor_session *session, litryn_live_ed
     litryn_editor_command c = {.sequence = sequence,
                                .revision = litryn_editor_session_state(session).revision,
                                .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .typing = typing,
                                .target = caret};
     /* As the hosts send it: the key, with the range to its adjacent stop where there is one. */
     c.action = forward ? LITRYN_LIVE_EDIT_DELETE_FORWARD : LITRYN_LIVE_EDIT_DELETE_BACKWARD;

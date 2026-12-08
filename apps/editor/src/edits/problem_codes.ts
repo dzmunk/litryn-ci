@@ -10,9 +10,6 @@ export const UNKNOWN_OPTION = 3018;
 export const UNNUMBERED_TARGET = 2006;
 /** A `\\ref(show: title)` to a target with none (2000 + LITRYN_SEMANTIC_UNTITLED_TARGET). */
 export const UNTITLED_TARGET = 2007;
-/** An inline format with nothing in its braces, `\\emph{}` (4000 +
- * LITRYN_PUBLISHING_WARNING_EMPTY_BODY): the warning stands at the whole command. */
-export const EMPTY_BODY = 4600;
 
 /** A name maths has not (3000 + LITRYN_PUBLISHING_HINT_MATH_NAME). */
 export const MATH_NAME = 3150;

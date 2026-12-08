@@ -1,9 +1,8 @@
 // The Numbering section of Properties for text (LANGUAGE §8 "Counters"): with the caret in a
 // numbered element (a heading, a figure's caption, a table's cell, a note, an equation), the same
 // fields for every kind. Numbering, Restart at, Label style and a note's Mark style are its
-// kind's, written into the kind's `for:` style (or a new one); in a caption, Label separator is
-// its `for: \caption` style's. This one's numbering, Start here at and Style are the element's
-// own, written on it. An empty field removes the option, as Reset does.
+// kind's, written into the kind's `for:` style (or a new one); This one's numbering, Start here at
+// and Style are the element's own, written on it. An empty field removes the option, as Reset does.
 import { listShown } from '../../edits/list_change';
 import type { CountedReading } from '../../protocol';
 import { textField } from '../kit/field';
@@ -24,8 +23,6 @@ export interface CountedFacts {
     /** Each option as written, for the shared-value links, and where its value starts. */
     written: Record<string, string>;
     starts: Record<string, number>;
-    /** Whether the paragraph is a caption, whose separator Label separator shows. */
-    caption: boolean;
 }
 
 const PLURALS: Record<CountedReading['element'], string> = {
@@ -51,29 +48,6 @@ function resetShown(written: string | null) {
     return /^\\heading\(\s*level\s*:\s*([1-6])\s*\)$/.exec(text)?.[1] ?? '';
 }
 
-/** A `label-separator:` String as written, as its field shows it: its text. */
-function separatorShown(written: string) {
-    try {
-        const text: unknown = JSON.parse(written);
-        return typeof text === 'string' ? text : written;
-    } catch {
-        return written;
-    }
-}
-
-/** A caption's separator, its `for: \caption` style's, shown as its text. */
-function captionFacts(facts: CountedFacts, caption: CountedReading['caption']) {
-    const separator = caption?.find(([name]) => name === 'label-separator');
-    const spelled = separator?.[1] ?? null;
-    facts.caption = caption !== null;
-    facts.values['counted.label-separator'] = spelled ? separatorShown(spelled) : '';
-    if (spelled) facts.written['counted.label-separator'] = spelled;
-    if (separator?.[2] !== undefined) facts.starts['counted.label-separator'] = separator[2];
-    facts.origins['counted.label-separator'] = spelled
-        ? { origin: 'overridden', source: 'the style for captions' }
-        : { origin: 'default', source: 'a full stop and a space' };
-}
-
 /** The facts of a reading's numbered element, or null when the paragraph stands in none. */
 export function countedFacts(counted: CountedReading | null): CountedFacts | null {
     if (!counted) return null;
@@ -90,7 +64,6 @@ export function countedFacts(counted: CountedReading | null): CountedFacts | nul
         origins: {},
         written: {},
         starts: {},
-        caption: false,
     };
     const mark = (name: string, options: CountedReading['own'] | null, field: string) => {
         const start = at(options, field);
@@ -109,7 +82,6 @@ export function countedFacts(counted: CountedReading | null): CountedFacts | nul
     kind('counted.reset-at', 'reset-at', resetShown);
     kind('counted.mark-style', 'mark-style', (v) => (v ?? '').trim());
     kind('counted.label-style', 'label-style', (v) => (v ?? '').trim());
-    captionFacts(facts, counted.caption);
     for (const [name, field] of [
         ['counted.own-numbering', 'numbering'],
         ['counted.start', 'start'],
@@ -166,7 +138,6 @@ export function countedFields(actions: FieldActions, bound: Bound[]) {
         ),
         add('counted.mark-style', 'Mark style', text('Mark style', "a style's name")),
         add('counted.label-style', 'Label style', text('Label style', "a style's name")),
-        add('counted.label-separator', 'Label separator', text('Label separator', '". "')),
         add(
             'counted.own-numbering',
             "This one's numbering",
@@ -202,7 +173,6 @@ export function showCounted(
         if (b.name === 'counted.mark-style')
             b.field.element.hidden =
                 counted.element !== 'footnote' && counted.element !== 'endnote';
-        if (b.name === 'counted.label-separator') b.field.element.hidden = !counted.caption;
         if (b.name !== 'counted.style') continue;
         const own = counted.values['counted.style'] ?? '';
         const names = own && !styles.includes(own) ? [...styles, own] : styles;

@@ -89,40 +89,32 @@ static bool egc_boundary(builder *b, size_t byte)
     return false;
 }
 
-/* The context of the text of the grapheme at `index`. */
-static size_t grapheme_context(builder *b, size_t index)
-{
-    const litryn_typesetting_grapheme g = litryn_typesetting_grapheme_at(&b->text, index);
-    return litryn_text_item_get(&b->items,
-                                litryn_typesetting_scalar_at(&b->text, g.first_scalar).item)
-        .context;
-}
-
-/* Whether the graphemes either side of `boundary` (inside this span) are inside one \\nobreak
- * body, whose edges are free (LANGUAGE "its edges stay as they are"). */
-static bool nobreak_inside(builder *b, size_t boundary)
+/* Whether the grapheme ending at `boundary` (inside this span) is \\nobreak text. */
+static bool nobreak_before(builder *b, size_t boundary)
 {
     size_t lo = b->span.first_grapheme;
-    const size_t end = lo + b->span.grapheme_count;
-    size_t hi = end;
+    size_t hi = lo + b->span.grapheme_count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
         ++b->report.work.egc_lookup_steps;
-        const litryn_typesetting_grapheme g = litryn_typesetting_grapheme_at(&b->text, mid);
-        if (g.logical_start + g.logical_length < boundary)
+        const litryn_typesetting_grapheme g_value = litryn_typesetting_grapheme_at(&b->text, mid);
+        const litryn_typesetting_grapheme *g = &g_value;
+        if (g->logical_start + g->logical_length < boundary)
         {
             lo = mid + 1;
         }
-        else if (g.logical_start >= boundary)
+        else if (g->logical_start >= boundary)
         {
             hi = mid;
         }
         else
         {
-            return mid + 1 < end &&
-                   litryn_typography_nobreak_joins(b->items.typography, grapheme_context(b, mid),
-                                                   grapheme_context(b, mid + 1));
+            const litryn_text_item item = litryn_text_item_get(
+                &b->items, litryn_typesetting_scalar_at(&b->text, g->first_scalar).item);
+            const litryn_typography_context *context =
+                litryn_typography_context_at(b->items.typography, item.context);
+            return context && context->nobreak;
         }
     }
     return false;
@@ -178,7 +170,7 @@ static litryn_result emit(void *sink, size_t start, size_t length, size_t bounda
         ++b->report.work.base_duplicates;
         return LITRYN_OK;
     }
-    if (nobreak_inside(b, boundary))
+    if (nobreak_before(b, boundary))
     {
         return LITRYN_OK; /* Inside \\nobreak: its text stays on one line. */
     }

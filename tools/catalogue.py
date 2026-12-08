@@ -166,13 +166,11 @@ BANDS = (
 )
 # Values that are no problem: the empty hint and the ready phase.
 # Enum values that travel under no code of their own: a duplicate label is the one id namespace's
-# problem, 3271 (litryn_semantic_issue_code), and a label's option in error the code its option's
-# (3600, 3601 or 3603).
+# problem, 3271 (litryn_semantic_issue_code).
 NO_PROBLEM = {
     "LITRYN_PUBLISHING_HINT_NONE",
     "LITRYN_LIVE_READY",
     "LITRYN_SEMANTIC_DUPLICATE_LABEL",
-    "LITRYN_SEMANTIC_LABEL_OPTION",
 }
 # What an error's stand-in is, by class (LANGUAGE "Problems and their stand-ins"), written in
 # brackets before its text; a warning (WARNINGS and above) has none, since it never blocks.
