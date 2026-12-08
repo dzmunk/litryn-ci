@@ -1,0 +1,707 @@
+{
+  "project": "LuaJIT",
+  "origin": "https://github.com/LuaJIT/LuaJIT",
+  "commit": "c6ffc141a8762b41703f9287d63d93622a13dd8f",
+  "version": "2.1.1788856981",
+  "commit_timestamp": "2026-09-08T08:43:01Z",
+  "archive_sha256": "ef352d24fc786760a0dc8a26fc3762baf1b83388c40712a08ea72f6fa6fd8f02",
+  "local_modifications": [],
+  "files": {
+    ".gitattributes": {
+      "sha256": "e8ea2fc2674782c10b967b7a4cf8f14523f09aabab4af99faebcb1c9499f02f0"
+    },
+    ".gitignore": {
+      "sha256": "f30157367c8ebe6b9f84d3921b48de2e92d4faa07aaa30da6aa3ec7f74ba584a"
+    },
+    ".relver": {
+      "sha256": "f51bc494dae3a9750e9c5bbbe7002473cc3ea8a288d248008a582967fcf411bb"
+    },
+    "COPYRIGHT": {
+      "sha256": "6cda3076a8c09b31bb1f90da614ea89e7ee194589626eeac613e522849604e47"
+    },
+    "Makefile": {
+      "sha256": "a2c46f47763e3f5e927c9d583ecd0783afafd72f19e7c810439b194d2c6ca94e"
+    },
+    "README": {
+      "sha256": "6c09c8668f297e542f76541bdf50c815529c28d04b669e8b2b64ddf1f6e0879e"
+    },
+    "doc/bluequad-print.css": {
+      "sha256": "99c0b5c41b2749dad5ddb4b26616aa3f9d9a487161c27cb0bcad7a90d543a063"
+    },
+    "doc/bluequad.css": {
+      "sha256": "03b42d02e24e0bcdbb659236c50f3e929839911b2fabf5239bcdd5a65f7bce7f"
+    },
+    "doc/contact.html": {
+      "sha256": "6f435750360560aa4c5420942c6a0702aae5cdd221b1007b8f4df1b9a13f3fe3"
+    },
+    "doc/ext_buffer.html": {
+      "sha256": "0bd53e88636e0105571d1471f8d2d51b800e7564f6d7e68d05d371934e21b220"
+    },
+    "doc/ext_c_api.html": {
+      "sha256": "a2f4b4c2aa8427f98cfe5d088121fa5e07d22b2c3d83573399da865d3203eaca"
+    },
+    "doc/ext_ffi.html": {
+      "sha256": "9d2bdec3727aa2fba65007e83db0e52e6ad4c9d9ad2cb936f8e9b36e70b37801"
+    },
+    "doc/ext_ffi_api.html": {
+      "sha256": "5121c63d47738e7f9d7e04fc965a97c6f0f848876328a55ba7f5d059f49a63a2"
+    },
+    "doc/ext_ffi_semantics.html": {
+      "sha256": "ef1751f0221b5d4e4ddb7d11f1a3fff0b373d8aee92b8ec942f1c1ef543cb197"
+    },
+    "doc/ext_ffi_tutorial.html": {
+      "sha256": "822361609f61d9d8e5bf158eec11ee249b32cc496169fc310de9c81288ed9271"
+    },
+    "doc/ext_jit.html": {
+      "sha256": "c07bfc1f84b0a3ce52e6117a8a16aa462910aba1417605bd14893860146da51e"
+    },
+    "doc/ext_profiler.html": {
+      "sha256": "ba46c9d9c7ffc2c603c1dd3167994bf4b8e59b6e97e3b08f7bb7767e5f364dd9"
+    },
+    "doc/extensions.html": {
+      "sha256": "95e9835231d806c48e730fdcaca3fe9e745cc9ba8eebcc908a075ba7d40dad7c"
+    },
+    "doc/img/contact.png": {
+      "sha256": "9b89eddcb7af5b0cc62a4cba4f878dcde584f378763e4d74621d44130a1ebec0"
+    },
+    "doc/install.html": {
+      "sha256": "15de72a60b49be4828b18545237bdbfa7b5d7fb4d7a7d02600830dd9413774be"
+    },
+    "doc/luajit.html": {
+      "sha256": "0afd22d2fb4c77787a3e972d56af4e516cb8bc47cab4ebfc44b0b92c79ec3692"
+    },
+    "doc/running.html": {
+      "sha256": "ef8428bd640c2f7f3ac76f816407c3764c76f900d8fbc3f58e283309f60fe474"
+    },
+    "dynasm/dasm_arm.h": {
+      "sha256": "ee95a9b8cf0a01397b8d7751e07ed04901236edd1ef1f10ebdc959cce2eff40d"
+    },
+    "dynasm/dasm_arm.lua": {
+      "sha256": "fc6d0efaef77cfec0e161db7835d1b1eb5e4909301fcee878635da109f710c73"
+    },
+    "dynasm/dasm_arm64.h": {
+      "sha256": "6696c2fa2f820836a20282c00f2ea2ba57ff6f6eac8efbcb000a2ca4a38c67e9"
+    },
+    "dynasm/dasm_arm64.lua": {
+      "sha256": "a77b98e0fd4b7936af4396c7e62e893a830e527daac6bba5bb052eb8e1d46333"
+    },
+    "dynasm/dasm_mips.h": {
+      "sha256": "f42e30c80efed6a85ece1c3ab36abd072c8f70252538ff3faa5c5ce0f2975f64"
+    },
+    "dynasm/dasm_mips.lua": {
+      "sha256": "b788895153558fdead64b1bd0dca6a2e995ee317309b5a588da669c69dab0923"
+    },
+    "dynasm/dasm_mips64.lua": {
+      "sha256": "ea99a31caea7e16317bcb639c82297a1c6676ef8a74d58e2c2621349f7cb9959"
+    },
+    "dynasm/dasm_ppc.h": {
+      "sha256": "ca0c633a4d0bafb3ffa4f6c6b01a9cef1e64a480b75fb8976549f314ff9c25d5"
+    },
+    "dynasm/dasm_ppc.lua": {
+      "sha256": "c0db2dcfc50802b04c4b9389f1b10eda716d03e09cb6af2e8a0170507ffa121b"
+    },
+    "dynasm/dasm_proto.h": {
+      "sha256": "6ce9bcf6b3413dc3f1e65fd9ee19d5fb7c2699cb144a6df7dbc3e75b9c8dab43"
+    },
+    "dynasm/dasm_x64.lua": {
+      "sha256": "8d162770544aee5dd66b1cae9f94faccc5ae82d7225f43c708acb4279175c727"
+    },
+    "dynasm/dasm_x86.h": {
+      "sha256": "bcde2830be490ae7cc46e1ad4c0ab0e6935e87a11bfa48710d08b53662fae7b9"
+    },
+    "dynasm/dasm_x86.lua": {
+      "sha256": "9554085064e870e4a0222ca80aed48233c6370f00cff4eee6939ce737945a2c5"
+    },
+    "dynasm/dynasm.lua": {
+      "sha256": "52b44ad1cf29a13c372fea516841bc2fe576c221b00378834d91fc37907967ff"
+    },
+    "etc/luajit.1": {
+      "sha256": "ac1f6e5a9ff302d634bf416368388a1139a290f1ff33c61d9d87db62866424a0"
+    },
+    "etc/luajit.pc": {
+      "sha256": "a11219f90703175f55bac6f006f610c72701c9b9400edd407f72dad62fddcca7"
+    },
+    "src/.gitignore": {
+      "sha256": "790a3129dc8440c74ad6c250529f3dcbd45bb3283374bc1c374da2ff7559bc4b"
+    },
+    "src/Makefile": {
+      "sha256": "051781318dd8b0d9b28529bcc00c7bc364e8bc202088617786b335526eafdd63"
+    },
+    "src/Makefile.dep": {
+      "sha256": "15664e19feac0dbeaa439bc8d73d16a946d9162a104f6e846ea691e7cb7dda50"
+    },
+    "src/host/.gitignore": {
+      "sha256": "d599b4e10adcbde78ded239628e00523810f72ffe179e4fc5be319003202f566"
+    },
+    "src/host/README": {
+      "sha256": "aa1c7605fe840b916f5ec28ffd4cd1ed8bc8425202af77750633c507d0828fc2"
+    },
+    "src/host/buildvm.c": {
+      "sha256": "dcf96fead065751a7906764c16944eeb7ab7b80b70bfc8556e21818087448e46"
+    },
+    "src/host/buildvm.h": {
+      "sha256": "35e06a48d7c272842c5cb8d2777f5356d43dccdb908a5b025cda32604337082f"
+    },
+    "src/host/buildvm_asm.c": {
+      "sha256": "399bdc2186ba2a6a448ed6320132627f8900efc8f70ef16bcc581b51aecd1e3b"
+    },
+    "src/host/buildvm_fold.c": {
+      "sha256": "4f62aad11c6142aac097ee897275eeea9b6e0c4c17ebac4bdedc0478bf39aa27"
+    },
+    "src/host/buildvm_lib.c": {
+      "sha256": "41709b9bd494cdb1cc1c3e005d2e5af732350c4e36c9f57e748df50a2a42a022"
+    },
+    "src/host/buildvm_libbc.h": {
+      "sha256": "c2f759accc3a53e4c536b5a6745ae039319b2f6cf50aa7146b4206ea68cce669"
+    },
+    "src/host/buildvm_peobj.c": {
+      "sha256": "37511a9dccb082a089a6c87a4345f02cee5b3cdcbbc34cb9e450c7f70f0cddcf"
+    },
+    "src/host/genlibbc.lua": {
+      "sha256": "718e093e79a99c6151d9f677ad438d43e4b0ef2e30fa445c50163197b9dc0bc5"
+    },
+    "src/host/genminilua.lua": {
+      "sha256": "00025dc79947b10e79d95e90e96d9920dd15215a1eba0a5d8faa4d8e8b120824"
+    },
+    "src/host/genversion.lua": {
+      "sha256": "19121247f3496e7fe7c177d0f7f759e0ac710f783c6967816a165fd6ef5b9f78"
+    },
+    "src/host/minilua.c": {
+      "sha256": "339c4f324da933ed2fe7439896af7ec6ccb8f159686f972cdb53a240cfd17fc3"
+    },
+    "src/jit/.gitignore": {
+      "sha256": "c9d3064ac1ea13fbca5b59a0203de8cfb09f1dffcb0760ec7f64875591aa0d7f"
+    },
+    "src/jit/bc.lua": {
+      "sha256": "cb3b4e5b50cf27ae4921494bb6d0c33699b50fae034032ef5c86709ab53be20d"
+    },
+    "src/jit/bcsave.lua": {
+      "sha256": "6810972cc5e10d1899d45b5f8bdde00679017b6d10e94d259685fd2343f67f18"
+    },
+    "src/jit/dis_arm.lua": {
+      "sha256": "97457646e34a0365f78fc04f6cb89be02af099b51040d07e8c37058a7365c2c6"
+    },
+    "src/jit/dis_arm64.lua": {
+      "sha256": "a2325517d49949a414350c24c0e5264d3fb5908fb14d02f4c0300b4dc57e2aa2"
+    },
+    "src/jit/dis_arm64be.lua": {
+      "sha256": "e0787c04f39a4a2c803e3a4b332080474b608cbc0c2c1b47d62057ea8ed147d0"
+    },
+    "src/jit/dis_mips.lua": {
+      "sha256": "3c3a8f20233bdc7351e064a7821a8725a61e299185cdda78a6c50d9e4f3ded24"
+    },
+    "src/jit/dis_mips64.lua": {
+      "sha256": "50bf2dacbd7ca538c9d023200721d195de9a675b2c864f224fd44f673e33a8f4"
+    },
+    "src/jit/dis_mips64el.lua": {
+      "sha256": "c582c94a6df204ed9f7a8e473de369cb3e581610907ebe54c8a2a84e32ace215"
+    },
+    "src/jit/dis_mips64r6.lua": {
+      "sha256": "6d17290829f9b1dacf2100ec018312f636ea8e115bfc82231cceb984dde39eb1"
+    },
+    "src/jit/dis_mips64r6el.lua": {
+      "sha256": "30441dd1058c947579095c51c3ffb1134815c9746ba2bea50605ab5800024776"
+    },
+    "src/jit/dis_mipsel.lua": {
+      "sha256": "a356898ea131f61e6bb091994e30ad5d44ded6d1a368498b0c8b67470db139e3"
+    },
+    "src/jit/dis_ppc.lua": {
+      "sha256": "f8fcdefd6c76bce342990aee5382cf089fd1d50fb17327ed1e2e5d1552f81e49"
+    },
+    "src/jit/dis_x64.lua": {
+      "sha256": "5b1cece01582e828d98de2ce8dbe7b6551b30b007945795a7970d82e50e10e56"
+    },
+    "src/jit/dis_x86.lua": {
+      "sha256": "8830549465e4c5635c0b2882ec7ae9f52ed5b33b8f6dc52f109dc2b2b1a0914f"
+    },
+    "src/jit/dump.lua": {
+      "sha256": "8ff144913e2e9ac3483cb318d9d93d6bc28f38ebdf8696953d9684795bf29fe1"
+    },
+    "src/jit/p.lua": {
+      "sha256": "adc9593849aad3d672c62605a7c530a6e5d3e993e79c60c39251770b5d0c8729"
+    },
+    "src/jit/v.lua": {
+      "sha256": "7d574bc2b024dea842b2acd952736434bba23338c465d84f855cc76dbf710011"
+    },
+    "src/jit/zone.lua": {
+      "sha256": "e9f38abaaf4e7a5181de8ec3316390c632422ad773892b875f81195c1e9a1ac8"
+    },
+    "src/lauxlib.h": {
+      "sha256": "7093ea70fb38341d10475814b90961cec22f9643c11e3ea4c2ddc2cd4b03164e"
+    },
+    "src/lib_aux.c": {
+      "sha256": "41581baa1d76aaf99a96c9621a23158aafdbc84c94e24b4bed46fd998d9798f0"
+    },
+    "src/lib_base.c": {
+      "sha256": "9a3e7f81e099abe1024ba69af3dc32d98cf97c96dce59b34000ca9eaa0d4d893"
+    },
+    "src/lib_bit.c": {
+      "sha256": "a892a9d356fd53704bcc3967586d5f72eea0aa35c91b0dae74e1f97304087fdb"
+    },
+    "src/lib_buffer.c": {
+      "sha256": "ea16c7581dc0051b3f2890272183574358702caa30489ab9821cdd13f58d7478"
+    },
+    "src/lib_debug.c": {
+      "sha256": "27c4e1703f72f50614d6d1f7e70634319a8e88d600d5309bdad7895ede2ba6e4"
+    },
+    "src/lib_ffi.c": {
+      "sha256": "2951915ef7366ac19da99a0c77e11304dea0fa4db680fa7c0fd4276bc35c9aef"
+    },
+    "src/lib_init.c": {
+      "sha256": "30806fbde8af216de68a93010cdcf66ec7915608333c4713c019aeb2f50ffe89"
+    },
+    "src/lib_io.c": {
+      "sha256": "48bdf6f41063e146618f685bc51eb02b973a4cd17acb00e9972e2f8258de88fa"
+    },
+    "src/lib_jit.c": {
+      "sha256": "e20d102c8f4b9bc77566b821bcd5d2e610887078c6eabf101726fa716b253da4"
+    },
+    "src/lib_math.c": {
+      "sha256": "cd0f568d16d1a36f82b7aa6ced300da290336e891d01df6147fd39a784bb8d4d"
+    },
+    "src/lib_os.c": {
+      "sha256": "0f186b7ee09530f1b7ce7f7ca9ab95e48d2e70b3fd5c82865c59e19ba875f6ee"
+    },
+    "src/lib_package.c": {
+      "sha256": "e166a14efb611216924b2ed3bbf67a4f427cfc6b048f1c91983d530dbf7dc30e"
+    },
+    "src/lib_string.c": {
+      "sha256": "5308329d3eab8d90070c4071ba5f153f94de30b1a64ac30516c7f521c511f15a"
+    },
+    "src/lib_table.c": {
+      "sha256": "0889591a8861e3daed2be051483d1a7c6eb1b0e8ed29302bc302019e51d94235"
+    },
+    "src/lj_alloc.c": {
+      "sha256": "9ae09d378ce2b8e06bab8bfc0136bd76cf6d7a9d6b8dd60d449c4a0fcf3cd8c5"
+    },
+    "src/lj_alloc.h": {
+      "sha256": "9edba58fcf4155c98bb3eb9410094b7c1e8f1b8183414c4f874017733beae3a2"
+    },
+    "src/lj_api.c": {
+      "sha256": "f45c32e6814fbe20cb5c2eb0500ab5aecd3cdb0408acc5ea8d49aa9071721c36"
+    },
+    "src/lj_arch.h": {
+      "sha256": "080fb2559fd31cd4851f258b1c652ee362cf5810b0dae4ca3a2d93685b34eafc"
+    },
+    "src/lj_asm.c": {
+      "sha256": "e544947a14f008bd8b605a39e98d4ebe25b10d75d55421ccbbef6fa9905853b1"
+    },
+    "src/lj_asm.h": {
+      "sha256": "5081b8ee18a3775cec6ff56cfa8e9dca038488be71a9261435e1e5b96511e8bd"
+    },
+    "src/lj_asm_arm.h": {
+      "sha256": "793856622163195b9754cca1696bc648d6598b5f5e55590a3259d02156807679"
+    },
+    "src/lj_asm_arm64.h": {
+      "sha256": "c7f88734db50d67e3225e5bf3fffcd37495addc51d23715feb4d0a3470574fef"
+    },
+    "src/lj_asm_mips.h": {
+      "sha256": "61328cda59888d1e04d7d6b073ee3286391c2b9957367838f7d029881f01cfd5"
+    },
+    "src/lj_asm_ppc.h": {
+      "sha256": "46d91cb83507531f388225883d22c8d5d27735bef260bb3d4efbe976b144fa12"
+    },
+    "src/lj_asm_x86.h": {
+      "sha256": "054aae9e3c727ebec3ba507b74dc9cd0dabc4c8908d4ee99bc2710c89e486dc2"
+    },
+    "src/lj_assert.c": {
+      "sha256": "1de95362225261dc56d33567e46b48af6b5aca074933d0e08ae26ae1a3c542c1"
+    },
+    "src/lj_bc.c": {
+      "sha256": "1276e3408fa694364a8f2156f97c24560cf883f59da2ff3588c6c7a5e24c9146"
+    },
+    "src/lj_bc.h": {
+      "sha256": "325dfd607ca581e6052f5cc86ad59ee905c937f6dee67e048b864e7d58a93c2f"
+    },
+    "src/lj_bcdump.h": {
+      "sha256": "2e921d97339577e2945e4f6051e7f934b22d87ec8f1118bf3cb465c1c5207bf2"
+    },
+    "src/lj_bcread.c": {
+      "sha256": "653b2572f30ac7847949b3e978f42a2c84487eddaae5566bd4f260091656ab94"
+    },
+    "src/lj_bcwrite.c": {
+      "sha256": "2b64b1544959ca30b3a25bb1dea23bb97641f23142658a73f74a2de4428f1f03"
+    },
+    "src/lj_buf.c": {
+      "sha256": "fe74a8922e5525f74b6184d0af4540ac28ef6fdb5bb5748f249007a1bf48a04f"
+    },
+    "src/lj_buf.h": {
+      "sha256": "de9e87975852a3e6d0821b60b988c21ce24f76942e021297ad65cd538352f683"
+    },
+    "src/lj_carith.c": {
+      "sha256": "a45ba5c5d9cd533d3c3397346ce9015a737c8b1c1dabbfc8a7f7eeba401df4bd"
+    },
+    "src/lj_carith.h": {
+      "sha256": "7517be470e156e20b6b20f6bafe721d20c2431bb68f0722e104f283350a99017"
+    },
+    "src/lj_ccall.c": {
+      "sha256": "44b1a8fb1160b94c34403339ea4c8f21bb0345bf1fd9f08517b6cfdd36e4f7ad"
+    },
+    "src/lj_ccall.h": {
+      "sha256": "b572b9f84caa20056e7fc3c4d1f7eb6cd929cbb75f9f2e91eb00d22dddc8bcdb"
+    },
+    "src/lj_ccallback.c": {
+      "sha256": "dff3f2454d53ed80cce517ff245886000686c6d5b65f19a81e50bbf1657b046f"
+    },
+    "src/lj_ccallback.h": {
+      "sha256": "4a01e88b7c2ecd360a1c482733a63269bec8f54b7bff0fd7455f49c4bb7ef6c2"
+    },
+    "src/lj_cconv.c": {
+      "sha256": "805cff3e8399e5bdaed21101faad471eeb5b630157d414a59b563535ab5a2682"
+    },
+    "src/lj_cconv.h": {
+      "sha256": "03664444dbc3c88f6c67275144d650653f9fc91de57326a4f2d9e7fc6b08b54c"
+    },
+    "src/lj_cdata.c": {
+      "sha256": "025dc53a7e9a7978f89764758a1784af17780d8d4636b3173edefc21c3bc4bad"
+    },
+    "src/lj_cdata.h": {
+      "sha256": "191730935a31fe0309c8a0a63c1a9e80f7a555ecfdfc8a0877bbd28b925387b3"
+    },
+    "src/lj_char.c": {
+      "sha256": "1be9582f89b0209f7b7b0e7f31dd4aec957e25187434cf9751198822674a7dab"
+    },
+    "src/lj_char.h": {
+      "sha256": "3b86cfeaa81c37e05dc24c0799a38fa83b74f698314df5a5084ad6d2b1a0d917"
+    },
+    "src/lj_clib.c": {
+      "sha256": "720ccc11a7ddc9c4a19e75fd4eb859d27189daed7c104a0dbb4d43b3af139e04"
+    },
+    "src/lj_clib.h": {
+      "sha256": "259e2bf334b7154585b38efdfd3cdecad52e2f7c491f8f65bd3c11612ae3ffe4"
+    },
+    "src/lj_cparse.c": {
+      "sha256": "23ef0bee093e76be00b4fff6acdd4e7a70aeab5aebd9f902e6e1e20eb4a21a81"
+    },
+    "src/lj_cparse.h": {
+      "sha256": "b2ddcf619370a53128e7a69c293d36e0f08a2620b51d2a60acf61ca75746a776"
+    },
+    "src/lj_crecord.c": {
+      "sha256": "d705a64f0bcce3a5dd01a6c3b20bef30498edd55f83d5de5b270cff8d2491972"
+    },
+    "src/lj_crecord.h": {
+      "sha256": "5db1264d9262bceee30634b33423c087b7f4f02abca319b6fae47f300707db08"
+    },
+    "src/lj_ctype.c": {
+      "sha256": "369751a4ad985c3a549969302507787c0a95b0b6cfb9fdc9c29f0bdd7488c8d8"
+    },
+    "src/lj_ctype.h": {
+      "sha256": "35a6109638edb52becbd2cad491660a0aab82bf149e38297858e6e129233b0d1"
+    },
+    "src/lj_debug.c": {
+      "sha256": "8f8bcb25fa7862a23942cfeddd12572b32c1f8c578e47881fd015ea91e1da66e"
+    },
+    "src/lj_debug.h": {
+      "sha256": "984f0b2956925cc681abe3fd19036902b4e4a52ed81ad8a858515da8ae25892d"
+    },
+    "src/lj_def.h": {
+      "sha256": "a7e86384bfa9638da06e4db5166551e75494ceae0e8bd0505d365cba7f83af85"
+    },
+    "src/lj_dispatch.c": {
+      "sha256": "78f77f57bd9e5b26f097cbe768c5da4c16d26f8e536d03f348446b6c226c8c3e"
+    },
+    "src/lj_dispatch.h": {
+      "sha256": "60cc5668088401eef228f383ea6fd2d0810fe4381393eb9610f7cf99bcc99b77"
+    },
+    "src/lj_emit_arm.h": {
+      "sha256": "8b365c04b1c80e1fe4ecd6548bf13738957de732a1dbe94832b30e092a62c991"
+    },
+    "src/lj_emit_arm64.h": {
+      "sha256": "9ba928feea72116185b84b3412922aee948fe6e2e608b1bdef98cef868f7c2c7"
+    },
+    "src/lj_emit_mips.h": {
+      "sha256": "cb8d3975f4c5075135b3e6aa0063beb36bad08b080bfc7c2b40e412e6bfe6131"
+    },
+    "src/lj_emit_ppc.h": {
+      "sha256": "097e8953c80b035c0323de09eedf0175aeeae03da77ba6c171c70a08fa76d3fe"
+    },
+    "src/lj_emit_x86.h": {
+      "sha256": "78f21c255c77ecfbe61d5112fa7baaa1c46cb8254e4ac7877c47257d5e26ba52"
+    },
+    "src/lj_err.c": {
+      "sha256": "6d1c438f159fc168546ed482dd5ffb6a5792016aa851480bef4ab41a880f062f"
+    },
+    "src/lj_err.h": {
+      "sha256": "dbcc3d1ecbf68b10a81a2e5b09207d05c7aa57c1d2b8822128db539f9ba1476d"
+    },
+    "src/lj_errmsg.h": {
+      "sha256": "03ab4e475674fbed6e678a4f0e68cefe119a96015b16e45f2021797e2ea20e80"
+    },
+    "src/lj_ff.h": {
+      "sha256": "3e63df74dfb3642f71ba94e253ac26f33901ee74bbed93bb66aba7d59c28630a"
+    },
+    "src/lj_ffrecord.c": {
+      "sha256": "4b6c539ee963bea3e4ac7375323510027972f6ab7ef4fdd3c3aae314faae62bb"
+    },
+    "src/lj_ffrecord.h": {
+      "sha256": "dead1c3ab6de801c455e2deac87ebb68495780d51b1a9c3f5b57da8444ce3233"
+    },
+    "src/lj_frame.h": {
+      "sha256": "e15078600bae59f979423b18a0b678305b8c8b98810419eac89fdea2ddddfe62"
+    },
+    "src/lj_func.c": {
+      "sha256": "35715ac0d871485fd05d55b8e78322b3b1e8c7c452a20361bbd16e954d170465"
+    },
+    "src/lj_func.h": {
+      "sha256": "9c3f6749ded80ceb9197a0ead4d9b7e731fc3f1c6bd3651c39be8e4b59106792"
+    },
+    "src/lj_gc.c": {
+      "sha256": "09eb1a034bfa519ee9e411bfe569f192873daf1c189b6d481931223371b844a2"
+    },
+    "src/lj_gc.h": {
+      "sha256": "76ce8c4c44fd5276dab0ca50cf3261d58a6a8db6b9f34b60b0ff00e99791c63d"
+    },
+    "src/lj_gdbjit.c": {
+      "sha256": "c0c7430331b187b759b275b8807d3503db3741ee5cb6dcbac2db0db33185176b"
+    },
+    "src/lj_gdbjit.h": {
+      "sha256": "a330f134ff616fa2e56c7e9c9a8c24a8139eb553f67242b6fbdb8042d8407388"
+    },
+    "src/lj_ir.c": {
+      "sha256": "332b5375cfe85f54fcd028ee54a9b32824bd1f83a4af8f78e2b86720ea9ca97b"
+    },
+    "src/lj_ir.h": {
+      "sha256": "7bdc1817f6cf1b406ffd1c5822b0ef4e27f51f537b8f037063a932c5e1115dac"
+    },
+    "src/lj_ircall.h": {
+      "sha256": "13bcaab01a4516a1ba305b83a89a1f5414bef26cc96aff8ff7ee9c9a8d560db5"
+    },
+    "src/lj_iropt.h": {
+      "sha256": "21d962f5f2abcbef758de77bdd56d35d460f79120561e1642f7b8d05739e75e2"
+    },
+    "src/lj_jit.h": {
+      "sha256": "6e9ba1729a872bffb8ce9e0199deb617b23c9a6e22a6f580ae1ec188670e7d7a"
+    },
+    "src/lj_lex.c": {
+      "sha256": "d986c045ce8de53e3e42b17e50149c54e7c262fa2efb7a350a26605cbee00bcb"
+    },
+    "src/lj_lex.h": {
+      "sha256": "5719ad0912143b5502ec95dbab175411b2b1b5fec51d7fc941737efba03fd5fb"
+    },
+    "src/lj_lib.c": {
+      "sha256": "fd11a038fcf73db4fa708c934474d98235d3126da5a2e78665102f93ee37d253"
+    },
+    "src/lj_lib.h": {
+      "sha256": "4004048a54be21f4c3bb959d867d242319a057f114125d9aac46a4fc17caa651"
+    },
+    "src/lj_load.c": {
+      "sha256": "5cad42007acdaa25f20a57caa666302c1c6301c6dd4f4e3f4661eeafa784279a"
+    },
+    "src/lj_mcode.c": {
+      "sha256": "984865676a6d255680ee5e75b545699873bbae91c7db5e8f225a2323f9bd62f3"
+    },
+    "src/lj_mcode.h": {
+      "sha256": "9ab828a32d75063afe597ca581c7257060a02b3788b6f11244eb733e32359e3f"
+    },
+    "src/lj_meta.c": {
+      "sha256": "3e75c7f979fb5c9d856faaf3f583b5bf980cf8f0be84c542a4399bdee5d9dcd6"
+    },
+    "src/lj_meta.h": {
+      "sha256": "1ca1f8e1442ff66654a4e62deec25178738c415ea66bebcd657dd5c6c50cd2a7"
+    },
+    "src/lj_obj.c": {
+      "sha256": "ae2179f5e2d4958328c88932d3dd618f78faa5139ecf908a5030bb5680cb25d2"
+    },
+    "src/lj_obj.h": {
+      "sha256": "6a2c4fa76b79e5d29d2189bf8b0b0b92d52e444d21972ca7188f6c89b126ff3d"
+    },
+    "src/lj_opt_dce.c": {
+      "sha256": "a2981efea517806af75e35a38a28b06ee9482dc84bd98f0e0e0b685852825c46"
+    },
+    "src/lj_opt_fold.c": {
+      "sha256": "edaff70cab15d586ba38448ae28c8fee8e2a47ec1659475360bed0795fc79c40"
+    },
+    "src/lj_opt_loop.c": {
+      "sha256": "c243a60554b01b38e575d5c512520219c24c2f0e17a8a5ab2a682e05281dbc79"
+    },
+    "src/lj_opt_mem.c": {
+      "sha256": "a1eb3642240e584876acf0907565a8e6ae5c293827af72c688402eebd1daf9e2"
+    },
+    "src/lj_opt_narrow.c": {
+      "sha256": "d495272838c57ee3237f1d53add3c431d08aefa118ff80bff1282b290639114a"
+    },
+    "src/lj_opt_sink.c": {
+      "sha256": "dad48184a1f1ad601485982e96022a43bf8ef8e9e51712a0210fc9eab537d6b8"
+    },
+    "src/lj_opt_split.c": {
+      "sha256": "b647b444651e1b36b0f81e887cfbfecc6e1b25762b3323e65e47d718e59356fe"
+    },
+    "src/lj_parse.c": {
+      "sha256": "2edaa439e319b6d4763fffae712015834d0457d52809efdac5d20fca62ef021a"
+    },
+    "src/lj_parse.h": {
+      "sha256": "f4c69cf5f58f6c123c4bf91ff587706798dc8f80e648b74d085592ead512e13c"
+    },
+    "src/lj_prng.c": {
+      "sha256": "2fec18bdff54dc7078f44fa4835f50623acfba9d3074432a4b8f4656120d5ee6"
+    },
+    "src/lj_prng.h": {
+      "sha256": "7a1e53eca9a9fdc799aa5c15a320da07a1c011538eaac704ff8e418006aacfb2"
+    },
+    "src/lj_profile.c": {
+      "sha256": "afe41a778b0c589320eb92edb6ba5bb70693c247762304855450717ebd71bcbd"
+    },
+    "src/lj_profile.h": {
+      "sha256": "43df4fa52737100b9d309292064c05f8c12804809901f892fcb0438eb637f5bc"
+    },
+    "src/lj_record.c": {
+      "sha256": "e40c76c566cf18880487ddd1ae81b6162753d125458e9a54c9c3a2bc0e6bae52"
+    },
+    "src/lj_record.h": {
+      "sha256": "715c8768cb12a4665109d474ec236c0e51c81a95b9348bf9fd6a1176dad4d87b"
+    },
+    "src/lj_serialize.c": {
+      "sha256": "409e60b3e24d51fc85e2b65acf2eee8c04fc7571c45d1f961f8b03df5589d7d6"
+    },
+    "src/lj_serialize.h": {
+      "sha256": "c9eb9fe3e282deeed10327d7c9e1f66585877ae38ef514d8280349355628f114"
+    },
+    "src/lj_snap.c": {
+      "sha256": "38572ec25e073b41c94bb750f80e7393f70aff8fddf3616d869d1c48d78b6166"
+    },
+    "src/lj_snap.h": {
+      "sha256": "f99932ced9cbd673afe2e6d7c828911fd4654f3ee9852b31b07fcd01a12d5d04"
+    },
+    "src/lj_state.c": {
+      "sha256": "616a8adcc9834d1136679840dc745476272355a40b9f1a44441151b1b138ab1c"
+    },
+    "src/lj_state.h": {
+      "sha256": "97f00cc46361480d02902953874f2aa34d3fceccb23b90dcde684196e3ca4cfc"
+    },
+    "src/lj_str.c": {
+      "sha256": "4d57d4808cf8f15e1e977527318b95c5b7bfdf69cc9e11b444f2bb913ea1b8f1"
+    },
+    "src/lj_str.h": {
+      "sha256": "eeaa257e3c987f297c955ea07b3717ea42c0e2bba568d5e907dc7754da08a897"
+    },
+    "src/lj_strfmt.c": {
+      "sha256": "f24658a9d3d8a01e0e5efdfa9e1e3549f229172f3766c6fa9ab9fcb2e7ba9495"
+    },
+    "src/lj_strfmt.h": {
+      "sha256": "925b92f814d97ceea66d5c47098933743977dc481b3c23f0846cb7a2a372bf84"
+    },
+    "src/lj_strfmt_num.c": {
+      "sha256": "254f6098ee4ce4cbe223b59ea84734962740a1ce895220d54ab913e56fd27ac3"
+    },
+    "src/lj_strscan.c": {
+      "sha256": "f33fb8e399d46df2abbad528aeaf8ab1bd075afb044c3df1f7927cf79a8cb20f"
+    },
+    "src/lj_strscan.h": {
+      "sha256": "06eda5046244b3ab13219f0c0d43a147d4cccd031f034ea2ed007d4cd68a58d0"
+    },
+    "src/lj_tab.c": {
+      "sha256": "7ecc0ee843bd457a83c7be02d7b136fe55d752c9e64add7ac47b9e56a70e7559"
+    },
+    "src/lj_tab.h": {
+      "sha256": "ecf80db0fb4922722c7325a33a7c8fda76b5fc7d4af0c40ced973deb7661830b"
+    },
+    "src/lj_target.h": {
+      "sha256": "0ec37137c1d4f510406e6a2ded2f1f5a1de9d724ae34550f6fff0ecce1c1bf65"
+    },
+    "src/lj_target_arm.h": {
+      "sha256": "0d9939c6f85c0fc0c9f7701b44f8888c5f9ec0754b12109c87c1163f254b020a"
+    },
+    "src/lj_target_arm64.h": {
+      "sha256": "e9e6657d146233831467910f1bc582a0c22c9466a4655c2ab116a25a1b379051"
+    },
+    "src/lj_target_mips.h": {
+      "sha256": "039676bc7e0d8cb7802270165892793e578c42cd07bd596ab0e83c8507790fe5"
+    },
+    "src/lj_target_ppc.h": {
+      "sha256": "3cb84e44b4734a0bb0c311d23a5d7364ec85f12eedf1457327b7b2c16c75fa77"
+    },
+    "src/lj_target_x86.h": {
+      "sha256": "4fc113fd66f206f9592bb5caaf522b9cdc7b8e30f877fe33d5fe73cec7c1a727"
+    },
+    "src/lj_trace.c": {
+      "sha256": "1faa9dd6f22cf8cd15cf69e734bb3b87e09744313924c39a2b52174a50ec82f3"
+    },
+    "src/lj_trace.h": {
+      "sha256": "fa13619e9eafb0653a26f3974f32769435af01df96067f5e80eaa23902a3c70d"
+    },
+    "src/lj_traceerr.h": {
+      "sha256": "b34fa9affe3526ed125c57c0ecccae27782da5f1cfe67f8b1d120c8f9bfa5899"
+    },
+    "src/lj_udata.c": {
+      "sha256": "de8c7bf24958bb06b33d0454ea37f1a005e70163806cd7bc847ccbbf60384d40"
+    },
+    "src/lj_udata.h": {
+      "sha256": "bc5a6ec3e3b90f71c6bed462b5557e82c314dd244365e8af3172d2668a1aebed"
+    },
+    "src/lj_vm.h": {
+      "sha256": "03323c483058c67d46ef516ef800afd6ef3210a3c28328010893d139b1faa531"
+    },
+    "src/lj_vmevent.c": {
+      "sha256": "eacd480b5ac7f167956e0bb07996099f043c4703f077ef9ffcf495cd6439c445"
+    },
+    "src/lj_vmevent.h": {
+      "sha256": "eee535c9cd17194eef012cd048f808be198a46d84770e8eaeb78f28047053d05"
+    },
+    "src/lj_vmmath.c": {
+      "sha256": "7160d33680c08d6b0c8a0dbba99a9f812850a0e172b9ca276bf2ecb97812d1bf"
+    },
+    "src/ljamalg.c": {
+      "sha256": "c1f27614902819c48d09f84e14b03c97d0e9552dff88e7e95f58be98d42811e3"
+    },
+    "src/lua.h": {
+      "sha256": "ecab8480aaedb648b75258453ab82e71c4d0db234175f455af72962c8578f787"
+    },
+    "src/lua.hpp": {
+      "sha256": "3365db69037f3ae891e9ae6489fdfcdaf73185347b8b8ff7c0e8ee66523753f1"
+    },
+    "src/luaconf.h": {
+      "sha256": "0368985c56235d9bf8082dee845289500ee91b281e3ae6d8c434ca5348d9a976"
+    },
+    "src/luajit.c": {
+      "sha256": "7de111e945b9ca0e342aff2b351c2bd54228c183188edf7432ebb5b616aab38b"
+    },
+    "src/luajit_rolling.h": {
+      "sha256": "6cd8c614359c0090bf140bbc85b042f6a3e5b93684b574d2c3dd2ec318cc5545"
+    },
+    "src/lualib.h": {
+      "sha256": "10fd6bccc4ae40cc9094b10d8d8de5a8d3febb90668cde599c253bec04bf4546"
+    },
+    "src/msvcbuild.bat": {
+      "sha256": "85eece63fbcc0517b0a847f61dbeb4d0facbcde96630eec4d2580a235066f945"
+    },
+    "src/nxbuild.bat": {
+      "sha256": "73674c7e6c756b73950b5ba1051a4cf0dba2ff03d7e9c7d0ee4f4035d2094ca1"
+    },
+    "src/ps4build.bat": {
+      "sha256": "beca1cd1fe8d6930c53eba1d4fc57ebb513a72bcecefb49ba987f55477aec062"
+    },
+    "src/ps5build.bat": {
+      "sha256": "594dafb12247cbdb93d9f97ac05e1b9a76f6afb70eeb15574c1c39292918c7bc"
+    },
+    "src/psvitabuild.bat": {
+      "sha256": "5adf97c84df59bbc5cd3605d397c98ef75cd3bd8621d3eacdfcbc36630eb04f3"
+    },
+    "src/vm_arm.dasc": {
+      "sha256": "f1644d673b6753f5c5b25467664a3e983e83f6a514ff7f16a6933b9d775aed0a"
+    },
+    "src/vm_arm64.dasc": {
+      "sha256": "2642bfbce3aa965f9ac91cbc95c0511f26efec910fd4ffb4c5c18f117e8e2b06"
+    },
+    "src/vm_mips.dasc": {
+      "sha256": "3fa0a412481e1a495e3419bd72342a6ef73770703fc6d2fe5ec0573bdea9b09a"
+    },
+    "src/vm_mips64.dasc": {
+      "sha256": "818bee8c4867e2d8b6679553707354bf173635b65ed3be2f10f511f3af25f9f6"
+    },
+    "src/vm_ppc.dasc": {
+      "sha256": "728d94df961ae48878ada3dcffefa781fe790f3862ea2db250dd40e4e22b0a47"
+    },
+    "src/vm_x64.dasc": {
+      "sha256": "8d9f0d7bd0320948822a02fd619288a97d19643ee0c3638473c3a070fb8bd464"
+    },
+    "src/vm_x86.dasc": {
+      "sha256": "419fe451cd9c45ab427c41ff8cfbee9fc8f5155bb44c06e8d8309fe32dbdddb9"
+    },
+    "src/xb1build.bat": {
+      "sha256": "f82bb5ba81344e849e5a66bbe97fced6f6921aa76858bcaabc7fff491dcd0f80"
+    },
+    "src/xedkbuild.bat": {
+      "sha256": "67e6c44266ba82c21dcaf3936a34953dedc19d9572692e402023b035fb1542fd"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+-- The press's shared styles: declarations only, and no Lua. A publication reaches them through
+-- the qualifier it chooses, for example press.body, and each file keeps its own bytes.
+
+\style(body, font-size: 10.5pt, leading: 14pt, space-after: 6pt)
+\style(dispatch-body, base: body, font-size: 9.5pt,
+  leading: 12pt, space-after: 5pt)
+\style(masthead, font-size: 26pt, font-weight: 700,
+  leading: 30pt, space-after: 4pt, composer: line)
+\style(deck, font-size: 12pt, italic: true,
+  leading: 16pt, space-after: 12pt, composer: line)
+\style(section-title, font-size: 17pt, font-weight: 700,
+  leading: 21pt, space-after: 6pt, composer: line)
+\style(subsection-title, font-size: 11.5pt, font-weight: 700,
+  leading: 15pt, space-after: 3pt, composer: line)
+\style(note, font-size: 9pt, leading: 11.5pt, space-after: 4pt, composer: line)
+\style(fine, font-size: 8.5pt, leading: 11pt, space-after: 2pt, composer: line)
+\style(contents-line, font-size: 10pt, leading: 14pt, composer: line)
