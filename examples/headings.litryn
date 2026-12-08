@@ -1,0 +1,21 @@
+-- Native semantic headings: no document setup or Lua. Level, id and numbering
+-- are semantics; appearance comes from for: styles, one for every heading and
+-- one for a level. What they leave unset keeps the native heading look (bold,
+-- a size for each level), so these headings stay bold.
+\style(for: \heading, italic: true)
+\style(for: \heading(level: 2), font-size: 16pt)
+-- A heading's own style comes before both: this one greys the last heading.
+\style(aside, color: (r: 96, g: 96, b: 96))
+
+\paginate(text){
+\heading(intro, level: 1){Recoverable writing}
+A native heading is a block on its own line. Its body can contain \emph{emphasis}.
+
+\heading(level: 2){Exact source}
+Source editing and native visual text editing share one Undo journal. A comment
+is a whole line beginning with two hyphens; text such as Run tool --help stays
+visible.
+
+\heading(level: 3, style: aside){Continuous pages}
+Text continues onto new pages as you type; Undo restores the exact source and page count.
+}
