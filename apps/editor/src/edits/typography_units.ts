@@ -110,7 +110,7 @@ const newStyle = (size: number, leading: number, display: boolean, narrow: boole
         ['letter-spacing.max', '0%'],
         ['protrusion', display ? 0 : 1],
         ['scoring.line-penalty', 10],
-        ['scoring.auto-hyphen-penalty', display ? 0 : narrow ? 25 : 50],
+        ['scoring.auto-hyphen-penalty', display ? 0 : 100],
     ] as CompositionPair[],
 });
 /** New Style from Preset's starting sets: Book body, Narrow column, Display heading. */

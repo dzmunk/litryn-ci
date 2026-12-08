@@ -1069,9 +1069,9 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `letter-spacing.desired` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `letter-spacing.max` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `protrusion` | a Boolean | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.line-penalty` | a whole number from 0 to 1000000 | `10` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 <!-- options:end -->
 
 **Object style**
@@ -1261,7 +1261,9 @@ the last line fill the measure; one the ranges cannot fill takes what they allow
 start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines)). `direction` is
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
-`protrusion` hangs punctuation into the margin, as InDesign's optical margin alignment does.
+`protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
+into the margin by microtype's amounts, as InDesign's optical margin alignment does
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
 
 ##### Hyphenation
 
