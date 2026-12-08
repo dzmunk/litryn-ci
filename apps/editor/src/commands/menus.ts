@@ -24,6 +24,7 @@ export const menuBar: readonly MenuLayout[] = [
             '-',
             'file.export',
             'file.document-settings',
+            'file.document-info',
             '-',
             'file.project-files',
             'file.keep-languages-offline',

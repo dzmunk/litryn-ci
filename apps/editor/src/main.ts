@@ -164,6 +164,12 @@ function mountStyleDialogs(ui: UiContext) {
         );
         void references.then((d) => d.open(pick));
     });
+    let info: Promise<{ open(): void }> | null = null;
+    events.on('open-dialog', (name) => {
+        if (name !== 'document-info') return;
+        info ??= import('./ui/dialogs/document_info').then((m) => m.createDocumentInfo(ui));
+        void info.then((d) => d.open());
+    });
     let creator: Promise<{ open(fromSelection: boolean): void }> | null = null;
     events.on('open-dialog', (name) => {
         if (name !== 'new-style' && name !== 'new-style-from-selection') return;

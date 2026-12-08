@@ -942,9 +942,17 @@ refusal under the field) and loading (`aria-busy`, inert), and its keyboard beha
 traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
 Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
 Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
-Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
-steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
-comes from, offering Reset only for one written here. Controls report through callbacks and never
+Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
+`/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
+term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
+the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
+leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
+the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
+restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and
+opens the document's swatches, None where the paint may be absent, and a hex field; an icon group
+is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
+its header, its fields dimmed while off. A provenance marker says where a value comes from,
+offering Reset only for one written here. Controls report through callbacks and never
 write source. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 

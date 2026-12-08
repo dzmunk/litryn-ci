@@ -152,6 +152,13 @@ const fileSpecs: readonly CommandSpec[] = [
         menuTest: 'file.document-settings',
         run: ({ events }) => void events.emit('show-document'),
     },
+    {
+        id: 'file.document-info',
+        label: 'Document Info…',
+        scope: application,
+        menuTest: 'file.document-info',
+        run: ({ events }) => void events.emit('open-dialog', 'document-info'),
+    },
     command('file.project-files', 'Dependencies…', ({ services }) => services.openDependencies(), {
         menuTest: 'file.dependencies',
     }),

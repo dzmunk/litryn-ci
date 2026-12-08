@@ -1,0 +1,210 @@
+// A colour well: a small button showing a paint (a fill, a stroke, text colour or a highlight)
+// that opens the document's swatches, None where the paint may be absent, and a hex field. The
+// value is what the document writes: a swatch's name or `#rrggbb`; null is None. Mixed (a
+// selection whose paints differ) shows a split well and says so in its name.
+import './colour_well.css';
+import { type Hooked, flag, hooked, make, uid } from './dom';
+import { tooltip } from './tooltip';
+
+/** A paint the document names: `name` as written, `colour` a CSS colour to show it. */
+export type Swatch = { name: string; colour: string };
+type WellKind = 'fill' | 'stroke' | 'text' | 'highlight';
+type WellOptions = Hooked & {
+    label: string;
+    kind: WellKind;
+    value?: string | null;
+    swatches?: Swatch[];
+    /** None is a choice: the paint may be absent. */
+    none?: boolean;
+    onChange?: (value: string | null) => void;
+};
+type KitColourWell = HTMLElement & {
+    value: string | null;
+    setSwatches(swatches: Swatch[]): void;
+    setMixed(mixed: boolean): void;
+    setDisabled(disabled: boolean): void;
+};
+
+const HEX = /^#[0-9a-f]{6}$/;
+
+/** The CSS colour a value shows, or null for None or a name the swatches lack. */
+const shown = (value: string | null, swatches: Swatch[]) =>
+    value === null
+        ? null
+        : (swatches.find((s) => s.name === value)?.colour ?? (HEX.test(value) ? value : null));
+
+function swatchButton(label: string, colour: string | null, value: string | null) {
+    const b = make('button', 'kit-colour-well__swatch');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.dataset.value = value ?? '';
+    b.setAttribute('aria-label', label);
+    if (colour) b.style.setProperty('--kit-paint', colour);
+    else flag(b, 'none', true);
+    tooltip(b, label);
+    return b;
+}
+
+/** Arrows move among the swatches (one Tab stop); Enter or Space chooses as a click does. */
+function gridKeys(grid: HTMLElement) {
+    grid.addEventListener('keydown', (event) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const all = [...grid.children] as HTMLButtonElement[];
+        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        const next = all[(at + step + all.length) % all.length];
+        for (const b of all) b.tabIndex = b === next ? 0 : -1;
+        next.focus();
+    });
+}
+
+/** The popover's hex field: Enter chooses a typed colour, or says why it is not one. */
+function hexEntry(label: string, choose: (value: string) => void) {
+    const input = make('input', 'kit-field__input kit-field__input--hex');
+    input.spellcheck = false;
+    input.maxLength = 7;
+    input.placeholder = '#rrggbb';
+    input.setAttribute('aria-label', `${label} (hex)`);
+    const message = make('p', 'kit-field__message');
+    message.id = uid('well-message');
+    message.hidden = true;
+    input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        const value = input.value.trim().toLowerCase();
+        const ok = HEX.test(value);
+        message.textContent = ok ? '' : `Not a colour: ${value}`;
+        message.hidden = ok;
+        input.toggleAttribute('aria-invalid', !ok);
+        if (ok) input.removeAttribute('aria-describedby');
+        else input.setAttribute('aria-describedby', message.id);
+        if (ok) choose(value);
+    });
+    return { input, message };
+}
+
+/** The popover: swatches (None first where allowed) and the hex field. */
+function popover(options: WellOptions, choose: (value: string | null) => void) {
+    const pop = make('div', 'kit-colour-well__pop');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', options.label);
+    pop.hidden = true;
+    pop.id = uid('well');
+    const grid = make('div', 'kit-colour-well__grid');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Swatches');
+    grid.addEventListener('click', (event) => {
+        const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+        if (b) choose(b.hasAttribute('data-none') ? null : b.dataset.value!);
+    });
+    gridKeys(grid);
+    const hex = hexEntry(options.label, choose);
+    pop.append(grid, hex.input, hex.message);
+    const fill = (swatches: Swatch[], value: string | null) => {
+        const none = options.none ? [swatchButton('None', null, null)] : [];
+        const named = swatches.map((s) => swatchButton(s.name, s.colour, s.name));
+        grid.replaceChildren(...none, ...named);
+        const all = [...grid.children] as HTMLButtonElement[];
+        const valueOf = (b: HTMLButtonElement) =>
+            b.hasAttribute('data-none') ? null : b.dataset.value;
+        const current = all.find((b) => valueOf(b) === value);
+        for (const b of all) b.setAttribute('aria-pressed', String(b === current));
+        const stop = current ?? all[0];
+        if (stop) stop.tabIndex = 0;
+        hex.input.value = value && HEX.test(value) ? value : '';
+    };
+    return { pop, grid, hex: hex.input, fill };
+}
+
+/** Opens and closes the popover under the well: a click outside or Escape closes it. */
+function anchored(root: HTMLElement, well: HTMLButtonElement, pop: HTMLElement, first: () => void) {
+    const close = (restore: boolean) => {
+        if (pop.hidden) return;
+        pop.hidden = true;
+        well.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('pointerdown', outside, true);
+        if (restore) well.focus();
+    };
+    const outside = (event: Event) => !root.contains(event.target as Node) && close(false);
+    const open = () => {
+        pop.hidden = false;
+        well.setAttribute('aria-expanded', 'true');
+        document.addEventListener('pointerdown', outside, true);
+        first();
+    };
+    well.addEventListener('click', () => (pop.hidden ? open() : close(true)));
+    pop.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        close(true);
+    });
+    return close;
+}
+
+function wellButton(label: string, kind: WellKind) {
+    const well = make('button', 'kit-colour-well__button');
+    well.type = 'button';
+    well.setAttribute('aria-haspopup', 'dialog');
+    well.setAttribute('aria-expanded', 'false');
+    // Text colour and a highlight show a letter: over a bar of the paint, or on it.
+    const letter = kind === 'text' || kind === 'highlight' ? 'A' : undefined;
+    well.append(make('span', 'kit-colour-well__paint', letter));
+    tooltip(well, label);
+    return well;
+}
+
+export function colourWell(options: WellOptions): KitColourWell {
+    const root = hooked(make('div', 'kit-colour-well'), options.test);
+    root.dataset.kind = options.kind;
+    const well = wellButton(options.label, options.kind);
+    let value = options.value ?? null;
+    let swatches = options.swatches ?? [];
+    let mixed = false;
+    const show = () => {
+        const colour = shown(value, swatches);
+        if (colour) root.style.setProperty('--kit-paint', colour);
+        else root.style.removeProperty('--kit-paint');
+        flag(root, 'none', !mixed && !colour);
+        flag(root, 'mixed', mixed);
+        const said = `${options.label}: ${mixed ? 'Mixed' : (value ?? 'None')}`;
+        well.setAttribute('aria-label', said);
+        well.dataset.tooltip = said;
+    };
+    const set = (next: string | null) => {
+        mixed = false;
+        value = next;
+        show();
+    };
+    const { pop, grid, hex, fill } = popover(options, (next) => {
+        close(true);
+        const changed = mixed || next !== value;
+        set(next);
+        if (changed) options.onChange?.(next);
+    });
+    well.setAttribute('aria-controls', pop.id);
+    const close = anchored(root, well, pop, () => {
+        fill(swatches, mixed ? null : value);
+        (grid.querySelector<HTMLButtonElement>('[tabindex="0"]') ?? hex).focus();
+    });
+    root.append(well, pop);
+    show();
+    const api = {
+        setSwatches(list: Swatch[]) {
+            swatches = list;
+            show();
+        },
+        setMixed(on: boolean) {
+            mixed = on;
+            show();
+        },
+        setDisabled(disabled: boolean) {
+            close(false);
+            well.disabled = disabled;
+            flag(root, 'disabled', disabled);
+        },
+    };
+    return Object.defineProperty(Object.assign(root, api), 'value', {
+        get: () => (mixed ? null : value),
+        set,
+    }) as unknown as KitColourWell;
+}
