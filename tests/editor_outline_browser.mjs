@@ -152,9 +152,12 @@ try {
 
         // A figure names its story; an image placed on a designed page names that page. The
         // article's own pages hold only its text: add a designed page after them.
+        // The new page takes the document's A4, so it writes no size: count pages.
+        const pageCount = (source) => (source.match(/\\page(?![\w-])/g) || []).length;
+        const before = pageCount(app.snapshot().projection);
         await click(hook('properties.toggle'));
         await click(hook('pages.add'));
-        await b.wait(() => app.snapshot().projection.includes('\\page(width:'));
+        await b.wait(() => pageCount(app.snapshot().projection) > before);
         await current();
         await click(`${hook('pages.list')} li:last-child button`);
         await current();

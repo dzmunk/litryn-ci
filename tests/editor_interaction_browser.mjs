@@ -165,8 +165,9 @@ try {
         await b.wait(async () => (await source()) === inStory(sentence + '! ' + sentence));
         await ready();
         // A generated page holds only its text: add a designed page, after the text's, to draw on.
+        // It takes the document's A4, so it writes no size.
         await click(hook('pages.add'));
-        await b.wait(async () => /\\page\(width:/.test(await source()));
+        await b.wait(async () => /\n\\page(?=\n|$)/.test(await source()));
         await ready();
         drawPage = 1;
         await click(`${hook('pages.list')} li:nth-child(2) button`);
@@ -340,7 +341,7 @@ try {
         await ready();
 
         const beforePreference = await source();
-        assert.match(beforePreference, /\\page\(width:[^)]*\)\{\n  \\frame\(\n    frame1,\n/);
+        assert.match(beforePreference, /\n\\page\{\n  \\frame\(\n    frame1,\n/);
         assert.match(
             beforePreference,
             /\\rectangle\(\n    x: [^,]+, y: [^,]+, width: [^,]+, height: [^,]+,\n    fill: \(/,

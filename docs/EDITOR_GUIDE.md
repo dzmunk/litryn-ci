@@ -185,7 +185,8 @@ Open **Headings**.
    the last heading is. **No style**'s menu takes it away again.
 4. Click in **Exact source** and open **Properties**: type `roman` in **Numbering** and press
    Enter. Source writes `numbering: roman` in the level-2 style, and each level-2 heading shows
-   its number. **Start here at** `5` starts this heading's count at 5.
+   its number. Type `none`, what headings take already, and the option goes again rather than
+   being written. **Start here at** `5` starts this heading's count at 5.
 5. In Source write `\style(for: \heading(level: 7), font-size: 9pt)`: Problems says a level is
    1 to 6.
 
@@ -495,8 +496,10 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    mark says where its value comes from. Choose **Off** for **Hyphenation**: the mark reads
    **Written on this paragraph**; **Reset** in its menu removes it.
 2. Choose **Type → New Style from Preset…**, name it `BookBody`, start from **Book body** and
-   press **Create**; choose **BookBody** in the style bar's **Paragraph style**: the paragraph takes
-   it.
+   press **Create**: Source writes only what changes the document's values, so this justified,
+   hyphenated document's `BookBody` has `font-size: 11pt` and `leading: 14pt` but no `align`,
+   `hyphenate` or `language`. Choose **BookBody** in the style bar's **Paragraph style**: the
+   paragraph takes it.
 3. In the paragraph that writes `hyphenate:false` itself, the style bar shows **+1**. In its
    **Style Actions** menu choose **New Style from Selection…** and name it `Lead`: Source declares
    `\style(Lead, base: Body, hyphenate: false)` and the paragraph takes it, one Undo step. Undo.
