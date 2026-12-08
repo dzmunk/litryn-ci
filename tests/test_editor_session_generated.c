@@ -1235,7 +1235,8 @@ static bool text_stand_ins_equal_cold(void)
          "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)}\n"
          "\\story(s,through:[a]){Text\\footnote{A note.}.}\n",
          "A note", 3159},
-        {"\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
+        {"\\document(orphans:0,widows:0)\n"
+         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
          "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
          "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)}\n"
          "\\page(q,width:5in,height:4in){\\frame(b,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
@@ -1286,14 +1287,16 @@ static bool text_stand_ins_equal_cold(void)
          "\\row{Head\\newline{}1\\newline{}2\\newline{}3\\newline{}4\\newline{}5\\newline{}6"
          "\\newline{}7\\newline{}8 | h}\n" TABLE_ROWS "}\n\nAfter.}\n",
          "Head", 3089},
-        /* A paginate's paragraph that fits at the top of no column is left out from there (3091),
-         * its pages those the text before it uses. */
-        {"\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
+        /* A paginate's text whose keep fits at the top of no column is left out from there (3091),
+         * its pages those the text before it uses: a lead kept with ten lines, in columns of nine.
+         */
+        {"\\style(base,leading:14pt,space-before:0pt,space-after:0pt)\n"
          "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){Before.\n\n"
-         "\\block(base,break-before:page){one\\newline{}two\\newline{}three\\newline{}four"
+         "\\block(base,break-before:page,keep-with-next:10){Lead}\n\n"
+         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four"
          "\\newline{}five\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine"
          "\\newline{}ten}\n\nAfter.\n}\n",
-         "one", 3091},
+         "Lead", 3091},
         /* A margin note leaving its page is left out (3107), and one written last in its text
          * stands beside its own line (3107). */
         {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"

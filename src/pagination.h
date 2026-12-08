@@ -292,6 +292,11 @@ typedef struct litryn_publishing_flow_plan
      * height above its baseline (above the column's top when that is more); then on the grid when
      * aligned. NULL: every line by its own height. */
     const litryn_layout_unit *first_metrics;
+    /* Optional, one per input paragraph (litryn_paragraph_flow.first_floors): where the frame's
+     * `first-baseline` is ascent, such a line stands with its baseline the larger of its
+     * paragraph's floor and its content's ascent (litryn_line_geometry_line.content_ascent) below
+     * the column's top; a negative floor, by its own height. NULL: by its own height. */
+    const litryn_layout_unit *first_floors;
 } litryn_publishing_flow_plan;
 
 typedef struct litryn_publishing_flow_request

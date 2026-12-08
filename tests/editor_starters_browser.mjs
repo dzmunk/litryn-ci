@@ -99,6 +99,8 @@ try {
         for (const [id, file, extra, prose] of [
             ['report', 'examples/starters/report.litryn', [], 'Say what should happen next'],
             ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Add the one further'],
+            ['book', 'examples/starters/book.litryn', [], 'Begin the first chapter'],
+            // Last, so that the document open after the loop is the one with an image.
             ['editorial', 'examples/starters/editorial.litryn', [], 'Add sections with headings'],
         ]) {
             const expected = await fs.readFile(file, 'utf8');

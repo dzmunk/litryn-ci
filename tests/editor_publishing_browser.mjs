@@ -219,9 +219,11 @@ try {
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)+(${after}?n(at+40):0)!==${position})continue;const left=q(at+48),right=q(at+64),svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(left+(right-left)*(${after}?.8:.2),(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing native caption edge');})()`,
                 );
             stage = 'named-story-style';
+            // A character's cell on the caption's last line: a frame's first line stands by its
+            // ascent, without its extra leading (LANGUAGE "Frame alignment"); a later one keeps it.
             const nativeCellHeight = () =>
                 b.evaluate(
-                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if((n(at+80)&2)||n(at+32)!==0)continue;return String(v.getBigInt64(at+72,true)-v.getBigInt64(at+56,true));}throw Error('Missing native first character');})()`,
+                    `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;let last=-1;for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&(last<0||v.getBigInt64(at+56,true)>v.getBigInt64(last+56,true)))last=at;}if(last<0)throw Error('Missing native character');return String(v.getBigInt64(last+72,true)-v.getBigInt64(last+56,true));})()`,
                 );
             const oldHeight = BigInt(await nativeCellHeight());
             await applyStyle(b, 'caption', 'story');
@@ -1091,11 +1093,14 @@ try {
             await ready();
             stage = 'paragraph-scopes';
 
+            // The first paragraph opens its frame: its line stands by its ascent, without the
+            // extra leading above it (LANGUAGE "Frame alignment"), so its cell is shorter than its
+            // leading; the later ones are their leading high.
             const paragraphHeights = () =>
                 b.evaluate(
                     `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;return [0,15,32].map(position=>{for(let i=0;i<n(120);i++){const at=base+i*96;if(!(n(at+80)&2)&&n(at+32)===position)return String(v.getBigInt64(at+72,true)-v.getBigInt64(at+56,true));}throw Error('Missing scoped paragraph cell '+position);});})()`,
                 );
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             await b.evaluate(
                 `(()=>{window.proofInputEvents=[];const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument;for(const type of ['pointerdown','pointerup','keydown','keyup','beforeinput','input','focusin','focusout'])d.addEventListener(type,e=>{if(proofInputEvents.length<32)proofInputEvents.push({type,key:e.key,inputType:e.inputType,data:e.data,trusted:e.isTrusted,x:e.clientX,y:e.clientY,target:e.target.id,active:d.activeElement?.id,focused:d.hasFocus()});},true);})()`,
             );
@@ -1161,7 +1166,7 @@ try {
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
 
             stage = 'native-paragraph-style';
             {
@@ -1182,11 +1187,11 @@ try {
             await b.wait(async () => (await state()).projection === paragraphApplied);
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['1550960412', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['1314739541', '1550960412', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             stage = 'replace-paragraph-style';
             const paragraphBeforeReplace = await state();
             {
@@ -1228,11 +1233,11 @@ try {
             await b.wait(async () => (await state()).projection === paragraphReplaced);
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['954437177', '954437177', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '954437177', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             assert.deepEqual(b.errors, []);
             stage = 'edit-paragraph-declaration';
             await openEditStyle(b, 'caption');
@@ -1242,7 +1247,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1908874354', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1908874354', '954437177']);
             const declared = await state();
             // The same length typed again, as source writes it, changes nothing and makes no
             // history step.
@@ -1264,11 +1269,11 @@ try {
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === declared.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1908874354', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1908874354', '954437177']);
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === paragraphOriginal.source);
             await ready();
-            assert.deepEqual(await paragraphHeights(), ['954437177', '1550960412', '954437177']);
+            assert.deepEqual(await paragraphHeights(), ['881018932', '1550960412', '954437177']);
             stage = 'edit-text-declaration';
             const scopedWidth = () =>
                 b.evaluate(
