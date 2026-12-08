@@ -401,9 +401,9 @@ try {
             );
             assert(
                 await b.evaluate(
-                    `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')&&!!page.querySelector('[data-publishing-draw-refused]')===!!document.querySelectorAll(${jsHook('pages.list', ' li')})[i]?.querySelector('button[data-generated=true]'));})()`,
+                    `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')===!document.querySelectorAll(${jsHook('pages.list', ' li')})[i]?.querySelector('button[data-generated=true]'));})()`,
                 ),
-                'a draw surface on each page, refusing on each generated page',
+                'a draw surface on each designed page and on no generated page',
             );
             await b.key('Escape');
             await click(hook('tool.select'));
