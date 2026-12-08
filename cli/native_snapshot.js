@@ -2,118 +2,71 @@
 // Inspection transcript only. Native packet IDs, logical positions and source
 // capabilities stay untouched. Scoped story metadata is rebased solely for the
 // existing flat read-only component inspector; it never supplies edit authority.
-// Snapshot 5 travels as position-relative units with bindings per unit, so a keystroke does
-// not resend global offsets: each story's bindings and the edit targets are lists of units
-// (arrays of entries) ending with null, each entry written less the one before it. This rebinds
-// it to the version 3 form the reader admits below.
-{
-    const snapshotFail = () => {
+// Snapshot 4 travels as position-relative units with bindings per unit, so a keystroke does
+// not resend global offsets. This rebinds it to the version 3 form the reader admits below.
+window.litrynExpandSnapshot = (data) => {
+    if (!data || data.version !== 4) return data;
+    const fail = () => {
         throw Error('Invalid publication snapshot');
     };
-    // base + relative, exactly: a u64 base, a signed decimal string or number.
-    const snapshotAdd = (base, relative) => {
+    // Each list ends with null; the input is not changed (a staged snapshot outlives one read).
+    if (!Array.isArray(data.sourceChunks) || data.sourceChunks.at(-1) !== null) fail();
+    const add = (base, relative) => {
         const sum = Number(base) + Number(relative);
         return Number.isSafeInteger(sum) ? String(sum) : String(BigInt(base) + BigInt(relative));
     };
-    // The entries of a list of units ending with null, in order.
-    const snapshotUnits = (units) => {
-        if (!Array.isArray(units) || units.at(-1) !== null) snapshotFail();
-        const entries = [];
-        for (const unit of units.slice(0, -1)) {
-            if (!Array.isArray(unit) || !unit.length) snapshotFail();
-            for (const entry of unit) entries.push(entry);
-        }
-        return entries;
-    };
-    // Edit targets in units, each start relative to the previous target's end, as absolute targets;
-    // a list not ending with null is already absolute and is returned as it is.
-    window.litrynSnapshotEdits = (edits) => {
-        if (!Array.isArray(edits) || edits.at(-1) !== null) return edits;
-        let end = 0;
-        return snapshotUnits(edits).map((t) => {
-            if (!Array.isArray(t) || !Number.isSafeInteger(t[0]) || !Number.isSafeInteger(t[1]))
-                snapshotFail();
-            const start = end + t[0];
-            end = start + t[1];
-            return [start, ...t.slice(1)];
+    const stories = data.stories?.map((story) => {
+        const { bindings } = story;
+        if (
+            !Array.isArray(bindings) ||
+            !Array.isArray(story.chunks) ||
+            story.chunks.at(-1) !== null ||
+            bindings.length !== story.chunks.length - 1
+        )
+            fail();
+        const chunks = story.chunks.slice(0, -1);
+        const text = [],
+            paragraphs = [],
+            items = [],
+            mappings = [];
+        let logical = 0;
+        chunks.forEach((chunk, at) => {
+            const [source, occurrence, construction, context] = bindings[at];
+            if (typeof chunk?.t !== 'string') fail();
+            const firstItem = items.length,
+                firstMapping = mappings.length;
+            if (chunk.p)
+                paragraphs.push([
+                    logical + chunk.p[0],
+                    chunk.p[1],
+                    firstItem + chunk.p[2],
+                    chunk.p[3],
+                    firstMapping + chunk.p[4],
+                    chunk.p[5],
+                ]);
+            for (const i of chunk.i) items.push([logical + i[0], i[1], context + i[2], i[3]]);
+            for (const m of chunk.m)
+                mappings.push({
+                    start: logical + m[0],
+                    length: m[1],
+                    component: m[2],
+                    domain: m[3],
+                    occurrence: occurrence + m[4],
+                    referenceCall: m[5],
+                    construction: construction + m[6],
+                    context: context + m[7],
+                    source: [add(source, m[8]), m[9]],
+                    generated: [m[10], m[11]],
+                });
+            text.push(chunk.t);
+            logical += chunk.t.length / 2;
         });
-    };
-    window.litrynExpandSnapshot = (data) => {
-        if (!data || data.version !== 5) return data;
-        const fail = snapshotFail;
-        // Each list ends with null; the input is not changed (a staged snapshot outlives one read).
-        if (!Array.isArray(data.sourceChunks) || data.sourceChunks.at(-1) !== null) fail();
-        const add = snapshotAdd;
-        const stories = data.stories?.map((story) => {
-            const bindings = [];
-            let base = ['0', 0, 0, 0];
-            for (const b of snapshotUnits(story.bindings)) {
-                if (
-                    !Array.isArray(b) ||
-                    b.length !== 4 ||
-                    b.slice(1).some((n) => !Number.isSafeInteger(n))
-                )
-                    fail();
-                base = [add(base[0], b[0]), base[1] + b[1], base[2] + b[2], base[3] + b[3]];
-                bindings.push(base);
-            }
-            if (
-                !Array.isArray(bindings) ||
-                !Array.isArray(story.chunks) ||
-                story.chunks.at(-1) !== null ||
-                bindings.length !== story.chunks.length - 1
-            )
-                fail();
-            const chunks = story.chunks.slice(0, -1);
-            const text = [],
-                paragraphs = [],
-                items = [],
-                mappings = [];
-            let logical = 0;
-            chunks.forEach((chunk, at) => {
-                const [source, occurrence, construction, context] = bindings[at];
-                if (typeof chunk?.t !== 'string') fail();
-                const firstItem = items.length,
-                    firstMapping = mappings.length;
-                if (chunk.p)
-                    paragraphs.push([
-                        logical + chunk.p[0],
-                        chunk.p[1],
-                        firstItem + chunk.p[2],
-                        chunk.p[3],
-                        firstMapping + chunk.p[4],
-                        chunk.p[5],
-                    ]);
-                for (const i of chunk.i) items.push([logical + i[0], i[1], context + i[2], i[3]]);
-                for (const m of chunk.m)
-                    mappings.push({
-                        start: logical + m[0],
-                        length: m[1],
-                        component: m[2],
-                        domain: m[3],
-                        occurrence: occurrence + m[4],
-                        referenceCall: m[5],
-                        construction: construction + m[6],
-                        context: context + m[7],
-                        source: [add(source, m[8]), m[9]],
-                        generated: [m[10], m[11]],
-                    });
-                text.push(chunk.t);
-                logical += chunk.t.length / 2;
-            });
-            const { bindings: _bindings, chunks: _chunks, ...kept } = story;
-            return { ...kept, text: text.join(''), paragraphs, items, mappings };
-        });
-        const { sourceChunks, ...kept } = data;
-        return {
-            ...kept,
-            version: 3,
-            native: { ...data.native, edits: window.litrynSnapshotEdits(data.native?.edits) },
-            source: sourceChunks.slice(0, -1).join(''),
-            stories,
-        };
-    };
-}
+        const { bindings: _bindings, chunks: _chunks, ...kept } = story;
+        return { ...kept, text: text.join(''), paragraphs, items, mappings };
+    });
+    const { sourceChunks, ...kept } = data;
+    return { ...kept, version: 3, source: sourceChunks.slice(0, -1).join(''), stories };
+};
 window.litrynSnapshot = (input) => {
     if (!input || input.version === 2) return input;
     const data = window.litrynExpandSnapshot(input);
@@ -309,25 +262,18 @@ window.litrynSnapshot = (input) => {
     }
     return { ...data, ...flat, text: texts.join(''), stories };
 };
-// What staging reads of a complete publication's snapshot (version 3 or 5), without its stories'
+// What staging reads of a complete publication's snapshot (version 3 or 4), without its stories'
 // text, items, mappings, contexts or source: the story headers with their edit-target ranges, and
 // the components and calls flattened as litrynSnapshot flattens them. Those are admitted here;
 // the rest is admitted by litrynSnapshot when first asked (the component inspector, source
 // excerpts). Null for a selected story's version 2, which is read whole.
-window.litrynSnapshotHead = (raw) => {
-    if (!raw || raw.version === 2) return null;
-    const input =
-        raw.version === 5
-            ? {
-                  ...raw,
-                  native: { ...raw.native, edits: window.litrynSnapshotEdits(raw.native?.edits) },
-              }
-            : raw;
+window.litrynSnapshotHead = (input) => {
+    if (!input || input.version === 2) return null;
     const fail = () => {
         throw Error('Invalid publication snapshot');
     };
     if (
-        ![3, 5].includes(input.version) ||
+        ![3, 4].includes(input.version) ||
         !Array.isArray(input.stories) ||
         !Array.isArray(input.native?.edits)
     )
@@ -408,9 +354,8 @@ window.litrynSnapshotHead = (raw) => {
 };
 // A sectioned publication's snapshot from its parts (the producer's units, each one whole JSON
 // value with its separating comma, between literal text): the skeleton is parsed with each unit
-// a numbered placeholder, the edit targets and the stories' components and calls are parsed now
-// (litrynSnapshotHead reads them), and the bindings, chunks, contexts and source chunks by
-// complete(), when first asked. Every
+// a numbered placeholder, the stories' components and calls are parsed now (litrynSnapshotHead
+// reads them), and the chunks, contexts and source chunks by complete(), when first asked. Every
 // unit is used exactly once. Anything else is parsed whole.
 window.litrynSnapshotParts = (parts) => {
     const fail = () => {
@@ -437,12 +382,7 @@ window.litrynSnapshotParts = (parts) => {
         return whole();
     }
     if (!units.length) return { data, complete: () => data };
-    if (
-        data?.version !== 5 ||
-        !Array.isArray(data.stories) ||
-        !Array.isArray(data.sourceChunks) ||
-        !Array.isArray(data.native?.edits)
-    )
+    if (data?.version !== 4 || !Array.isArray(data.stories) || !Array.isArray(data.sourceChunks))
         return whole();
     const used = new Set();
     const value = (x) => {
@@ -451,7 +391,6 @@ window.litrynSnapshotParts = (parts) => {
         used.add(x);
         return JSON.parse(units[x]);
     };
-    data.native.edits = data.native.edits.map((x) => (x === null ? null : value(x)));
     for (const story of data.stories) {
         if (!story) fail();
         story.components = value(story.components);
@@ -462,8 +401,6 @@ window.litrynSnapshotParts = (parts) => {
         if (done) return data;
         for (const story of data.stories) {
             if (!Array.isArray(story.chunks)) fail();
-            if (!Array.isArray(story.bindings)) fail();
-            story.bindings = story.bindings.map((x) => (x === null ? null : value(x)));
             story.chunks = story.chunks.map((x) => (x === null ? null : value(x)));
             story.contexts = value(story.contexts);
         }

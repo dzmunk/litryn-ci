@@ -77,11 +77,6 @@ typedef struct litryn_native_html_parts
     /* Optional [start, end) byte range of each page's paint element within svg. */
     const size_t *page_spans;
     size_t page_span_count;
-    /* Without page_spans, the pages the body holds (a selected story's), each exact: the page
-     * table's count. */
-    size_t pages;
-    /* The last pages that are pending (PUBLISHING "Pending pages"); 0: every page is exact. */
-    size_t pending_pages;
     /* Optional, sections with page_spans: per page, the paint svg leaves out, its span empty
      * (litryn_text_svg_paging.refer), or NULL. It stands at its span, as a piece when pieces
      * are given and copied otherwise. */
@@ -114,14 +109,8 @@ typedef struct litryn_native_html_parts
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then
-     * whether the session took its face selection from the last one, then whether the compile
-     * built no minimum graph. */
-    size_t paragraph_edits[20];
-    /* Pages left pending (PUBLISHING "Pending pages"): compositions made again because a story
-     * stopped short of another's stop, then stories made whole instead of stopping, by cause
-     * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint): the
-     * snapshot's pendingPages, after pending_pages. */
-    size_t stops[3];
+     * whether the session took its face selection from the last one. */
+    size_t paragraph_edits[19];
     litryn_u64 optimizer_cpu[4]; /* collect, key, searched paragraphs, ordinary replay */
     size_t publication_work[4];  /* schema 1: visited full bytes, materialized full bytes,
                                   * reserved counters */
@@ -130,8 +119,8 @@ typedef struct litryn_native_html_parts
     size_t expected_length;
     const char *story_id; /* Optional selected-story diagnostic, borrowed during serialization. */
     bool overset;         /* Selected story has unplaced text; never grants authority. */
-    bool flat_snapshot;   /* Snapshot 3 instead of 5: the same-build control. */
-    bool sections;        /* LITRYNU3 envelope; complete-equivalent cap includes omitted shell. */
+    bool flat_snapshot;   /* Snapshot 3 instead of 4: the same-build control. */
+    bool sections;        /* LITRYNU2 envelope; complete-equivalent cap includes omitted shell. */
     bool relocated;
     bool relocated_range;
     size_t relocation_focus;
@@ -184,14 +173,6 @@ size_t litryn_source_chunk_end(const unsigned char *source, size_t length, size_
 litryn_result litryn_snapshot_contexts_match(const litryn_evaluated_view *last,
                                              const litryn_evaluated_view *now, bool *equal);
 
-/* For two views of one story whose paragraphs [p, p + m) of last became [p, p + n) of now:
- * whether every context and occurrence outside those paragraphs' is the one it was, the same
- * before them and moved past them by their growth, its values and placement the same and each
- * index it holds (parent, basis, context, owner) mapped alike. */
-litryn_result litryn_snapshot_range_match(const litryn_evaluated_view *last,
-                                          const litryn_evaluated_view *now, size_t p, size_t m,
-                                          size_t n, bool *equal);
-
 /* For each chunk of now (each paragraph, then the remainder): a chunk of last that writes the same
  * bytes, or SIZE_MAX. The same index is tried, then the one as far from the end. Two views
  * holding the same itemization chunk compare its suppliers only; under verify every pair is also
@@ -209,15 +190,6 @@ litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
                                               const litryn_evaluated_view *now, size_t *match,
                                               size_t count, bool verify, size_t *changed);
 
-/* The same comparison for two views of one story, as one range of paragraphs replaced: the
- * chunks writing as they did at their own index from the start, then those at their place from
- * the end, so that last's chunks [first, first + was_count) became now's [first, first +
- * now_count). match[i] is the chunk of last chunk i of now writes as, SIZE_MAX in the range. */
-litryn_result litryn_snapshot_chunks_range(const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now, size_t *match,
-                                           size_t count, bool verify, size_t *first,
-                                           size_t *was_count, size_t *now_count);
-
 /* Trusted native-presentation owner supplies an already checked matching SVG
  * fragment and query packet. Uses the same semantic serializer/inspector. */
 litryn_result litryn_evaluated_native_html(litryn_allocator, const litryn_evaluated_view *,
@@ -225,7 +197,7 @@ litryn_result litryn_evaluated_native_html(litryn_allocator, const litryn_evalua
                                            const litryn_native_html_parts *, size_t output_cap,
                                            litryn_vector *);
 
-/* Snapshot 5 (3 under `flat_snapshot`) carries scoped story metadata and one
+/* Snapshot 4 (3 under `flat_snapshot`) carries scoped story metadata and one
  * source/packet/page set; see PUBLISHING "Update transport" for its position-relative units.
  * The trusted producer supplies the combined packet identity and matching scene
  * paint. Duplicate story IDs, mismatched original owners or aggregate limits

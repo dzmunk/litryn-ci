@@ -847,8 +847,22 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
 3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+   letters such as A, V and W past the margin, by the font's own amounts where it carries them.
+   Open **Optical edges**: in its drop-cap paragraph, the line beside the cap starts at the cap's
+   edge, its opening quotation mark not hanging toward it. Click in “Short final line.” and choose
+   **End** for **Properties › Paragraph › Alignment**: its closing quotation mark hangs past the
+   right margin; **Centre** hangs both marks, the line centred between them. Undo each change.
+4. Open **Font margins**: its first paragraph is set in Litryn Margin Bounds, a demonstration font
+   that carries its own optical margin amounts (OpenType `lfbd` and `rtbd`), and its quotation
+   marks, full stops and hyphens hang farther past the margins than the same marks in the Tinos
+   paragraph below it, which take microtype's amounts.
+5. Its third paragraph writes `protrusion-amounts`, a table of its own: its full stops, commas and
+   quotation marks hang their whole width. Click in it: **Properties › Composition › Protrusion
+   amounts** shows a row per entry, its characters and its **Left** and **Right** hangs in percent.
+   Set the first row's **Right** to `50`: Source writes `right: 50%` and its full stops and commas
+   hang half as far. **Add Characters** adds a row (type `-` and a Right of `100` to hang hyphens
+   whole); a row's remove button removes it. The same list stands in **Type → Edit Style…** for a
+   style and under **File → Document Settings › Composition** for the document. Undo each change.
 
 Rules: [Justification](LANGUAGE.md#justification).
 

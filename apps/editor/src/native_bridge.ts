@@ -30,9 +30,6 @@ export type NativePreview = {
     commandSelection: (token: string) => string[] | null;
     publication: string;
     isActive: () => boolean;
-    /** The exact pages before the first pending one, of how many; null when every page is exact
-     * (PUBLISHING "Pending pages"). */
-    pendingPages?: () => { exact: number; pages: number } | null;
     retire: (token: string, keepPaint?: boolean) => boolean;
     adopted: (token: string, activate?: boolean, restore?: boolean) => boolean;
     cancelInput: (token: string) => boolean;
@@ -134,12 +131,6 @@ declare global {
 declare global {
     interface Window {
         litrynFullPublication?: boolean;
-        /** Pages left pending stay so until the next turn of the session's queue: no completion
-         * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
-        litrynCompletionHeld?: boolean;
-        /** The last page in the preview's viewport plus one, 0 before a page is shown
-         * (cli/evaluated_preview.js). */
-        litrynViewportEnd?: () => number;
         /** The page's caret layer (cli/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

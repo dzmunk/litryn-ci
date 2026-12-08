@@ -37,6 +37,7 @@ typedef struct litryn_shaped_cluster
     size_t display_length, logical_start, logical_length;
     unsigned char affinity, level;
     litryn_typesetting_direction direction;
+    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_shaped_cluster;
 
 /* A run's fixed letter spacing (LANGUAGE §6, `tracking`) per tracked cluster: its key's em

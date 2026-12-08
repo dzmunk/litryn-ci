@@ -259,6 +259,11 @@ typedef struct litryn_text_layout_request
      * elsewhere they are refused where they stand. */
     litryn_typesetting_face_metrics_fn face_metrics;
     void *face_metrics_user;
+    /* Optional: each face's own optical margin data (OpenType `lfbd` and `rtbd`), which a
+     * protruded paragraph's edge glyphs hang by before microtype's amounts (TEXT_COMPOSITION
+     * "Optical margin alignment"); asked only where some paragraph protrudes. */
+    litryn_typesetting_face_margins_fn face_margins;
+    void *face_margins_user;
     litryn_typesetting_script_glyphs_fn script_glyphs; /* Optional: prose scripts' glyphs. */
     void *script_glyphs_user;
     /* Optional: maths' face (litryn_typesetting_request.math_face and math_family). */
@@ -275,6 +280,10 @@ typedef struct litryn_text_layout_request
     const litryn_page_box
         *page; /* Optional fixed paper/body geometry; overrides fallback capacities. */
     const litryn_composition_spec *composition; /* Borrowed for this call; NULL is legacy. */
+    /* Optional, borrowed: the `protrusion-amounts` table `composition` names by digest
+     * (litryn_document_protrusion_tables); a paragraph's own composition's table is its
+     * typography's (litryn_typography_protrusion_tables). */
+    const litryn_protrusion_tables *protrusion_tables;
     /* Optional, borrowed for the call: the document's hyphenation exceptions, canonical
      * (litryn_publishing_view.hyphenate_exceptions); empty for none. */
     const unsigned char *hyphenate_exceptions;
@@ -294,11 +303,10 @@ typedef struct litryn_text_layout_request
     /* Oracle control: what reuse kept is computed again cold and compared (the shaping a plan
      * store retains: a difference refuses the layout). */
     bool verify_reuse;
-    /* With reuse, optional: only input paragraphs [local_paragraph, local_paragraph +
-     * local_count) changed since the layout the plan store's last generation holds, which had
-     * local_was there (litryn_paragraph_optimizer_request.local_edit). */
+    /* With reuse, optional: only input paragraph local_paragraph changed since the layout the plan
+     * store's last generation holds (litryn_paragraph_optimizer_request.local_edit). */
     bool local_edit;
-    size_t local_paragraph, local_count, local_was;
+    size_t local_paragraph;
     /* Optional synchronous observational notification; cannot mutate/reenter
      * layout. No pointer retained. The core reads no clock or platform state. */
     void (*observe_phase)(void *, litryn_text_layout_phase);
@@ -315,16 +323,6 @@ typedef struct litryn_text_layout_request
     /* Allocates the display's page chunks, which the next display may share: it must outlive
      * every display referencing them. Zero: the layout's allocator, and nothing is shared. */
     litryn_allocator records;
-    /* Optional: the display captures pages [0, exact_pages) and leaves every later one pending
-     * (litryn_text_display_request.exact_pages); composition and placement are whole. Zero:
-     * every page. */
-    size_t exact_pages;
-    /* Optional, with exact_pages: litryn_text_display_request.exact_sources, sources_read_later
-     * and painted_pages. */
-    const size_t *exact_sources;
-    size_t exact_source_count;
-    bool sources_read_later;
-    size_t painted_pages;
 } litryn_text_layout_request;
 
 typedef struct litryn_text_layout_report

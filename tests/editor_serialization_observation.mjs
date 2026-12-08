@@ -58,9 +58,9 @@ export function currentSerialization(records, expected, route, parentUs) {
     assert.equal(r.requestRevision, r.revision);
     assert.equal(r.parentUs, parentUs);
     assert.equal(r.sections, true);
-    // The publication SVG backend's four stages are each observed, within its interval.
-    assert.equal(r.svgEntered, 15);
-    assert.equal(r.svgValid & ~r.svgEntered, 0);
+    // The publication SVG backend is observed as one interval.
+    assert.equal(r.svgEntered, 0);
+    assert.equal(r.svgValid, 0);
     assert(r.svgUs.reduce((a, b) => a + b, 0) <= r.us[2]);
     assert(r.sourceId !== '0' && r.publication !== '0');
     assert(r.us.reduce((a, b) => a + b, 0) <= r.parentUs, 'Nonoverlapping intervals within slot');

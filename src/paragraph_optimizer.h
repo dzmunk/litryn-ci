@@ -589,19 +589,20 @@ typedef struct litryn_paragraph_optimizer_request
     /* Optional immutable fallback for paragraph composition identity. This names
      * callback semantics only; effective numeric search settings are above. */
     const litryn_composition_spec *reuse_composition_defaults;
+    /* Where `reuse_composition_defaults`'s `protrusion-amounts` table is held, which its keys
+     * write whole (litryn_paragraph_input_key). */
+    const litryn_protrusion_tables *reuse_protrusion_tables;
     /* With reuse: a paragraph whose plan inputs are taken from the store because its shaping
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
-    /* With reuse, optional: the caller proved that only input paragraphs [local_paragraph,
-     * local_paragraph + local_count) changed since the build the store's last generation made,
-     * where that build had [local_paragraph, local_paragraph + local_was) (PUBLISHING "The
-     * paragraph-local edit"): every other paragraph's inputs are that build's, those after them
-     * at their index moved by the difference. The build then restores them from the store without
-     * keying them and composes those paragraphs alone, when the store and the flow allow it
-     * (litryn_paragraph_splice). */
+    /* With reuse, optional: the caller proved that only input paragraph local_paragraph changed
+     * since the build the store's last generation made (PUBLISHING "The paragraph-local
+     * edit"): every other paragraph's inputs are that build's. The build then restores them from
+     * the store without keying them and composes that paragraph alone, when the store and the flow
+     * allow it (litryn_paragraph_splice). */
     bool local_edit;
-    size_t local_paragraph, local_count, local_was;
+    size_t local_paragraph;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
      * plans from that generation by place. */
@@ -675,6 +676,7 @@ typedef struct litryn_tracking_intrinsic_cluster
     litryn_u32 units_per_em;
     int64_t design_advance;
     litryn_layout_unit natural_advance;
+    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_tracking_intrinsic_cluster;
 
 typedef struct litryn_tracking_intrinsic_request
@@ -730,6 +732,9 @@ typedef struct litryn_paragraph_interactive_options
     void *tracking_intrinsic_user;
     litryn_fitting_intrinsic_policy_fn fitting_intrinsic;
     void *fitting_intrinsic_user;
+    /* Whether the fitting policy reads its edge clusters' outermost glyphs (a face's own margin
+     * data): otherwise they are not read, and stay UINT32_MAX. */
+    bool fitting_glyphs;
     /* Separate opt-in for actual reconstructed ORIGINAL-space requests. Same
      * state-specific guarantees, but metrics need not equal original shaping.
      * NULL keeps outgoing reconstruction exact; no old callback is broadened. */

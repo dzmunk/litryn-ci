@@ -390,11 +390,7 @@ try {
     let r = await worker.request(1, 1, 0, 0, a);
     assert.equal(r.status, 0);
     assert.equal(r.document, '1');
-    // Where the page looks is outside replay identity: the same Open, stated from another
-    // viewport, is the same request.
-    worker.viewport = 7;
     r = await worker.request(1, 1, 0, 0, a);
-    worker.viewport = 0;
     assert(r.replayed);
     assert.equal(r.revision, '1');
     r = await worker.request(2, 1, 1, 1, encodeChanges([{ from: hello, to: hello, text: 'X' }]), 1);
@@ -1335,7 +1331,7 @@ try {
             return Buffer.concat([object('body'), b]);
         };
         for (const bad of [
-            setting(20, 0, 0),
+            setting(21, 0, 0),
             setting(1, 2, 0),
             setting(1, 1, 1),
             setting(3, 0, 2000001),

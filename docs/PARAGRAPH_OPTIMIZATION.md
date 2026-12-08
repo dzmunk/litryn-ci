@@ -1452,7 +1452,15 @@ adjustment first and counts in every line's fit ("Expansion-aware fit and replay
 an explicit caller-controlled expansion demerit multiplier. NULL policy retains previous selection,
 scoring and compact-search behavior. The optional [margin-protrusion layer](TEXT_COMPOSITION.md#optical-margin-alignment) consumes tracked lines as
 physical-edge optical metadata. Protrusion preserves logical advances; paragraph scoring
-remains unchanged.
+remains unchanged. The fitting allowance a line's target gains is its edges' hangs: both on a
+justified line, otherwise those of the edge it is aligned to (`litryn_optical_fitting_edge`: its
+start, its end, or both of a centred line), the same in a line's own fitting and in the index's
+fitting certificate. An edge's amount comes from the paragraph's `protrusion-amounts` table where it
+lists the edge cluster's one scalar for that side, then from its face's own `lfbd`/`rtbd` data for
+its outermost glyph where the face lists it, read once per face before composition, otherwise from
+microtype's table; the certificate's edge clusters carry their outermost glyphs, so the index asks
+nothing more of the font. First-line words carry the table's digest and plan keys its contents, so a
+changed table never takes a stored plan.
 
 `LITRYN_BUILD_TRACKING=ON` requires FONT_EXPANSION and links only
 `litryn::font_expansion`. [Tracking](TEXT_COMPOSITION.md#letter-spacing) consumes post-expansion
