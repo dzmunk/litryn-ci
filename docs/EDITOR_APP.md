@@ -270,8 +270,8 @@ typography shortcuts write through 18 and 59.
 | 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
 | 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
 | 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
-| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options. Mixed selections are read-only. |
-| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style. Mixed selections are read-only. |
+| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
 
@@ -553,7 +553,8 @@ History decides typed text's Undo steps from the typed characters alone, however
 insertions of one typing run, each where the last ended, are one step until a word ends: spaces and
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
-restores the word typed over.
+restores the word typed over. Text typed at once after a deletion took formatting away is written in
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -720,21 +721,8 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
-Litryn…* while the new worker fetches its files, and starts again from the new release, never from
-the held one: one reload after a deploy is enough, whether or not the host kept the old release.
-With other pages open (a window another opened counts; frames do not) it starts the held release,
-which they keep. The old worker answers or ends every request it routes: a request whose page has
-gone (reloaded or closed) ends, and a page whose engine could not start answers 503, so no open
-request keeps the old worker busy and the new one waiting (Chrome activates a worker that skipped
-waiting only once the old one is idle). A page the worker does not
-control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
-only from its own release's manifest, served by its worker or fetched with it from the host, listing
-every hashed file the page names; a page and manifest of two releases (a first visit racing a
-deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
-releases.
+all its files first and takes over when no page of the old one is open, or when the one starting
+page asks; a page never mixes releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and

@@ -718,6 +718,8 @@ DISPLAY_CONSUMERS = {
     "text_svg.h",
     "text_svg_internal.h",
     "text_svg_pdf.c",
+    "text_svg_pdf_fonts.c",
+    "text_svg_pdf_order.c",
     "text_svg_publication.c",
     "compile_command.c",
     "publication_compile.c",
@@ -1252,6 +1254,7 @@ def module_check() -> None:
                         "text_svg.c",
                         "text_svg_internal.h",
                         "text_svg_pdf.c",
+                        "text_svg_pdf_fonts.c",
                         "text_svg_publication.c",
                     }
                     if name.startswith("hb")
@@ -2383,6 +2386,10 @@ def module_check() -> None:
             "effect_raster.h",
             "turn_map.h",
         },
+        # The fonts PDF text is shown in, subset by HarfBuzz, named by their programs' digests.
+        "text_svg_pdf_fonts.c": {"text_svg_internal.h", "resource_digest.h"},
+        # The order a PDF page's content is written in.
+        "text_svg_pdf_order.c": {"text_svg_internal.h"},
         # A publication's fonts, and the PDF objects its pages hold.
         "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
         # The writer the text files share: its PDF objects, Flate streams and font tables.
@@ -2584,6 +2591,8 @@ def module_check() -> None:
             "text_svg.c",
             "text_svg_internal.h",
             "text_svg_pdf.c",
+            "text_svg_pdf_fonts.c",
+            "text_svg_pdf_order.c",
             "text_svg_publication.c",
         } and re.search(r"\bhb_\w+\s*\(", path.read_text()):
             raise SystemExit(f"HarfBuzz calls outside adapter: {path}")

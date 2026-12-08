@@ -191,6 +191,8 @@ function show(view: View, text: TextFacts) {
         bound.field.setDisabled(!facts || !!facts.blocked);
         if (!facts) continue;
         if (bound.name === 'first-line-style') firstLineChoices(bound, facts);
+        // Only a heading or a block takes it (LANGUAGE §4).
+        if (bound.name === 'indent-after') bound.field.element.hidden = facts.indentAfter === null;
         showField(bound, facts.values[bound.name] ?? '', facts.mixed.has(bound.name));
         view.links.get(bound.name)?.set(facts.links[bound.name], facts.computed[bound.name]);
         // A list's fields have none outside a list.
