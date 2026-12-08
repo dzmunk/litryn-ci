@@ -121,13 +121,16 @@ litryn_font_embedding litryn_font_file_embedding(const unsigned char *bytes, siz
 
 /* What one face's file says of itself, as a \\font declaring it writes it (LANGUAGE "Fonts"): its
  * family, the typographic family name (OpenType name ID 16, else 1, Windows Unicode first, else
- * Macintosh ASCII) in UTF-8; `weight` its OS/2 usWeightClass within 100 to 900 and `width` its
- * usWidthClass in thousandths, each zero where it is 400 or 100% or where a variable axis (`wght`,
- * `wdth`) covers it; italic where OS/2 fsSelection marks it italic or oblique (else head macStyle);
- * and its embedding permission. */
+ * Macintosh ASCII), `family_length` bytes of UTF-8 that litryn_font_file_family writes from the
+ * name record `name` (within the file's bytes, which must outlive it); `weight` its OS/2
+ * usWeightClass within 100 to 900 and `width` its usWidthClass in thousandths, each zero where it
+ * is 400 or 100% or where a variable axis (`wght`, `wdth`) covers it; italic where OS/2
+ * fsSelection marks it italic or oblique (else head macStyle); and its embedding permission. */
 typedef struct litryn_font_file_face
 {
-    char family[LITRYN_PUBLISHING_FAMILY_BYTES];
+    const unsigned char *name;
+    size_t name_length;
+    bool wide; /* UTF-16BE, else ASCII. */
     size_t family_length;
     unsigned weight, width;
     bool italic;
@@ -135,10 +138,12 @@ typedef struct litryn_font_file_face
 } litryn_font_file_face;
 
 /* Face `index` of a font file (zero for a single face's). False, *out unchanged, when the bytes
- * hold no such face's table directory, or it has no family name of fewer than
- * LITRYN_PUBLISHING_FAMILY_BYTES bytes. */
+ * hold no such face's table directory, or it has no family name. */
 bool litryn_font_file_describe(const unsigned char *bytes, size_t length, size_t index,
                                litryn_font_file_face *out);
+
+/* A described face's family name: `family_length` bytes of UTF-8 into `family`, then NUL. */
+void litryn_font_file_family(const litryn_font_file_face *face, char *family);
 
 typedef enum litryn_library_use_status
 {
@@ -153,8 +158,8 @@ typedef enum litryn_library_use_status
  * declaration even when the graph refuses the first. Never authority for composition. */
 typedef struct litryn_library_use
 {
-    const char *library; /* Held in the caller's names, whole; "" for none. */
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *library;          /* Held in the caller's names, whole; "" for none. */
+    const char *path;             /* Held there too, whole. */
     litryn_authored_origin whole; /* The \\use, in the bytes read. */
     bool pinned;
     litryn_library_use_status status;
@@ -242,12 +247,11 @@ litryn_u64 litryn_library_bank_generation(const litryn_library_bank *);
  * which declaration names a file decides what it may hold. Each file keeps its own Source and
  * SourceId: the composed result's source entry 0 is the session's own file and entry k + 1 is
  * files[k], depth first in reading order, every origin in its own file. */
-#define LITRYN_LIBRARY_INCLUDE_DEPTH 16  /* Files below the main file, at most. */
-#define LITRYN_LIBRARY_INCLUDE_FILES 256 /* Files of one book, the main file among them. */
+#define LITRYN_LIBRARY_INCLUDE_DEPTH 16 /* Files below the main file, at most. */
 
 typedef struct litryn_library_include
 {
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *path; /* Held by the book, whole. */
     /* The \include naming it, in its parent's bytes (whole.source_entry is the parent's entry);
      * zero for the book's main file in an included file's session. */
     litryn_authored_origin whole;
@@ -265,6 +269,7 @@ struct litryn_library_book
     litryn_authored_result *authored; /* Composed; NULL when the book has no other file. */
     litryn_library_include *files;
     size_t count;
+    litryn_held_text paths; /* Its files' paths. */
     /* The session's own file is no file of the book but a library one of its files \use's
      * (EDITOR_APP "Library sessions"): nothing of it is composed (its entry is detached), and
      * the session supplies its bytes to the bank at its path for the \use to read. */

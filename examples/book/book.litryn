@@ -11,7 +11,7 @@
 }
 
 \paginate(opening){
-\heading(contents, numbering: none){The Lower Reach}
+\heading(contents, level: 1, numbering: none){The Lower Reach}
 
 A survey of the river from the weir to the sea, walked over three summers. The weir is described
 in chapter \ref(weir) on page \ref(weir, show: page), and the tide in chapter \ref(tide).

@@ -2,14 +2,9 @@
 #include <string.h>
 #include <time.h>
 
-enum
-{
-    WATCH_PATH_BYTES = 4096
-};
-
 typedef struct litryn_watch_file
 {
-    char path[WATCH_PATH_BYTES];
+    const char *path; /* Held in the watch's paths. */
     struct stat status;
     bool present;
 } litryn_watch_file;
@@ -17,17 +12,13 @@ typedef struct litryn_watch_file
 litryn_result litryn_watch_init(litryn_watch *watch, litryn_allocator allocator)
 {
     *watch = (litryn_watch){0};
+    litryn_held_text_init(&watch->paths, allocator);
     return litryn_vector_init(&watch->files, allocator, sizeof(litryn_watch_file),
                               _Alignof(litryn_watch_file));
 }
 
 litryn_result litryn_watch_note(litryn_watch *watch, const char *path, const struct stat *status)
 {
-    const size_t length = strlen(path);
-    if (length >= WATCH_PATH_BYTES)
-    {
-        return LITRYN_OK;
-    }
     const litryn_watch_file *files = watch->files.data;
     for (size_t i = 0; i < watch->files.length; ++i)
     {
@@ -37,7 +28,11 @@ litryn_result litryn_watch_note(litryn_watch *watch, const char *path, const str
         }
     }
     litryn_watch_file file = {.present = status != NULL};
-    memcpy(file.path, path, length + 1);
+    const litryn_result held = litryn_held_text_copy(&watch->paths, path, &file.path);
+    if (held != LITRYN_OK)
+    {
+        return held;
+    }
     if (status)
     {
         file.status = *status;
@@ -48,6 +43,7 @@ litryn_result litryn_watch_note(litryn_watch *watch, const char *path, const str
 void litryn_watch_clear(litryn_watch *watch)
 {
     litryn_vector_clear(&watch->files);
+    litryn_held_text_destroy(&watch->paths);
 }
 
 size_t litryn_watch_count(const litryn_watch *watch)
@@ -112,4 +108,5 @@ bool litryn_watch_wait(litryn_watch *watch, unsigned interval_ms)
 void litryn_watch_destroy(litryn_watch *watch)
 {
     litryn_vector_destroy(&watch->files);
+    litryn_held_text_destroy(&watch->paths);
 }

@@ -8,7 +8,7 @@
 \style(aside, color: (r: 96, g: 96, b: 96))
 
 \paginate(text){
-\heading(intro){Recoverable writing}
+\heading(intro, level: 1){Recoverable writing}
 A native heading is a block on its own line. Its body can contain \emph{emphasis}.
 
 \heading(level: 2){Exact source}

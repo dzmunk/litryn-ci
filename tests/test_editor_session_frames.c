@@ -499,7 +499,7 @@ static bool decoration_node(litryn_editor_session *s, char key[KEY])
             snprintf(key, KEY, "#%zu", i);
         }
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     return key[0] != 0;
 }
 

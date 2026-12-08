@@ -1233,7 +1233,7 @@ static bool native_table_repeat_limits(litryn_font_opentype *fonts)
         CHECK(result == LITRYN_OK && !p.table_repeats.length && !p.table_bands.length);
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
     }
     const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;

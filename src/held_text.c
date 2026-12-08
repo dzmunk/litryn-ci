@@ -158,7 +158,9 @@ static size_t name_find(const struct litryn_held_name *table, size_t size, const
 }
 
 /* A table twice the size, every name in it again; the old one kept on failure. */
-static litryn_result names_grow(litryn_held_names *names)
+/* A table twice the size (64 at first) holding every name, in *grown; the names' own is kept. */
+static litryn_result names_grow(const litryn_held_names *names, struct litryn_held_name **grown,
+                                size_t *grown_size)
 {
     const size_t size = names->size ? 2 * names->size : 64;
     if (size > SIZE_MAX / sizeof(*names->table))
@@ -182,14 +184,20 @@ static litryn_result names_grow(litryn_held_names *names)
             table[name_find(table, size, n->text, n->length, n->hash)] = *n;
         }
     }
-    if (names->table)
+    *grown = table;
+    *grown_size = size;
+    return LITRYN_OK;
+}
+
+/* `table` of `size` entries released. */
+static void names_release(const litryn_held_names *names, struct litryn_held_name *table,
+                          size_t size)
+{
+    if (table)
     {
-        litryn_deallocate(names->text.allocator, names->table, names->size * sizeof(*names->table),
+        litryn_deallocate(names->text.allocator, table, size * sizeof(*table),
                           _Alignof(struct litryn_held_name));
     }
-    names->table = table;
-    names->size = size;
-    return LITRYN_OK;
 }
 
 litryn_result litryn_held_names_hold(litryn_held_names *names, const void *bytes, size_t length,
@@ -214,9 +222,13 @@ litryn_result litryn_held_names_hold(litryn_held_names *names, const void *bytes
             return LITRYN_OK;
         }
     }
+    /* A larger table is made first and installed only once the text is held, so a failure
+     * leaves the table as it was. */
+    struct litryn_held_name *grown = NULL;
+    size_t grown_size = 0;
     if (names->count + 1 > names->size / 2)
     {
-        const litryn_result r = names_grow(names);
+        const litryn_result r = names_grow(names, &grown, &grown_size);
         if (r != LITRYN_OK)
         {
             return r;
@@ -226,7 +238,14 @@ litryn_result litryn_held_names_hold(litryn_held_names *names, const void *bytes
     const litryn_result r = litryn_held_text_hold(&names->text, bytes, length, &held);
     if (r != LITRYN_OK)
     {
+        names_release(names, grown, grown_size);
         return r;
+    }
+    if (grown)
+    {
+        names_release(names, names->table, names->size);
+        names->table = grown;
+        names->size = grown_size;
     }
     names->table[name_find(names->table, names->size, bytes, length, hash)] =
         (struct litryn_held_name){.text = held, .length = length, .hash = hash};

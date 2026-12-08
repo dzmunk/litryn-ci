@@ -2,6 +2,7 @@
 #include "authored_value.h"
 #include "command_names.h"
 #include "litryn/source.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -333,6 +334,12 @@ static litryn_result bool_option(const walker *w, litryn_authored_handle node, c
 }
 
 /* Exact small positive integers only; typography owns the located refusal. */
+/* A count's next value: a counter holds 4294967295 at most, and numbers nothing past it. */
+static unsigned next_count(unsigned n)
+{
+    return n < UINT_MAX ? n + 1 : n;
+}
+
 static litryn_result integer_option(const walker *w, litryn_authored_handle node, const char *key,
                                     unsigned fallback, unsigned *out)
 {
@@ -345,7 +352,7 @@ static litryn_result integer_option(const walker *w, litryn_authored_handle node
     }
     litryn_authored_origin origin;
     TRY(whole(w, value, &origin));
-    char bytes[8];
+    char bytes[16];
     if (origin.length == 0 || origin.length >= sizeof(bytes))
     {
         return LITRYN_OK;
@@ -354,11 +361,13 @@ static litryn_result integer_option(const walker *w, litryn_authored_handle node
     unsigned parsed = 0;
     for (size_t i = 0; i < origin.length; ++i)
     {
-        if (bytes[i] < '0' || bytes[i] > '9')
+        const unsigned digit = (unsigned)(bytes[i] - '0');
+        /* Past the counter's width it is no start: typography refuses it at its place. */
+        if (bytes[i] < '0' || bytes[i] > '9' || parsed > (UINT_MAX - digit) / 10)
         {
             return LITRYN_OK;
         }
-        parsed = parsed * 10 + (unsigned)(bytes[i] - '0');
+        parsed = parsed * 10 + digit;
     }
     *out = parsed;
     return LITRYN_OK;
@@ -783,7 +792,7 @@ static litryn_result visit_item(walker *w, litryn_authored_handle node,
         return LITRYN_ERROR_OVERFLOW;
     }
     TRY(litryn_semantic_index_hold(w->index, marker, (size_t)written, &entry.number));
-    ++*counter;
+    *counter = next_count(*counter);
     TRY(add_entry(w, &entry, node));
     const size_t parent = w->parent_item;
     w->parent_item = w->index->entries.length - 1;
@@ -1607,7 +1616,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
             if (e->numbered && e->reading && e->level >= 1 && e->level <= 6)
             {
                 const unsigned level = e->level;
-                c.headings[level - 1] = e->start ? e->start : c.headings[level - 1] + 1;
+                c.headings[level - 1] = e->start ? e->start : next_count(c.headings[level - 1]);
                 c.styles[level - 1] = n.style;
                 for (unsigned k = level; k < 6; ++k)
                 {
@@ -1648,7 +1657,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
             {
                 figure_counter *counter;
                 TRY(figure_kind(x, e, &counter));
-                counter->count = e->start ? e->start : counter->count + 1;
+                counter->count = e->start ? e->start : next_count(counter->count);
                 TRY(render(&n, counter->fallback, counter->count, &c, NULL, 0, label, figure_span));
                 TRY(label_hold(x, label, 0, &figure_label));
                 e->number = figure_label;
@@ -1664,7 +1673,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
             e->numbered = n.style != LITRYN_COUNTER_NONE;
             if (e->numbered && e->reading)
             {
-                equations = e->start ? e->start : equations + 1;
+                equations = e->start ? e->start : next_count(equations);
                 size_t span[2] = {0, 0};
                 TRY(render(&n, "({n})", equations, &c, NULL, 0, label, span));
                 TRY(label_hold(x, label, 0, &e->number));
@@ -1682,7 +1691,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
             numbered_figure = e->numbered && e->reading;
             if (numbered_figure)
             {
-                tables = e->start ? e->start : tables + 1;
+                tables = e->start ? e->start : next_count(tables);
                 TRY(render(&n, "Table {n}", tables, &c, NULL, 0, label, figure_span));
                 TRY(label_hold(x, label, 0, &figure_label));
                 e->number = figure_label;
@@ -1708,7 +1717,7 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
             e->numbered = n.style != LITRYN_COUNTER_NONE;
             if (e->numbered && e->reading)
             {
-                notes[k] = e->start ? e->start : notes[k] + 1;
+                notes[k] = e->start ? e->start : next_count(notes[k]);
                 size_t span[2] = {0, 0};
                 TRY(render(&n, "{n}", notes[k], &c, NULL, 0, label, span));
                 TRY(label_hold(x, label, 0, &e->number));
@@ -2151,12 +2160,14 @@ static litryn_result written_option(litryn_vector *bytes, const char *before, co
     return litryn_vector_append(bytes, after, strlen(after));
 }
 
-litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_source_id id,
-                                          const litryn_authored_result *authored,
-                                          const litryn_semantic_entry *figure,
-                                          litryn_semantic_figure_field field, const char *value,
-                                          size_t length, litryn_vector *bytes,
-                                          litryn_source_edit *out)
+/* litryn_semantic_figure_plan's work: `alt` holds an alt text's spelling and `old` the option's
+ * current bytes, each however long. */
+static litryn_result figure_plan(const litryn_source *source, litryn_source_id id,
+                                 const litryn_authored_result *authored,
+                                 const litryn_semantic_entry *figure,
+                                 litryn_semantic_figure_field field, const char *value,
+                                 size_t length, litryn_vector *bytes, litryn_vector *alt,
+                                 litryn_vector *old, litryn_source_edit *out)
 {
     static const char *const keys[] = {"width", "height", "alt", "id", "anchor", "align", "span"};
     if (!source || !authored || !figure || figure->kind != LITRYN_SEMANTIC_FIGURE || !out ||
@@ -2213,11 +2224,10 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_so
     }
     else if (field == LITRYN_SEMANTIC_FIGURE_ALT)
     {
-        if (length > 255)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        written[spelled_length++] = '"';
+        /* Quoted and escaped, however long. */
+        TRY(length > (SIZE_MAX - 2) / 2 ? LITRYN_ERROR_OVERFLOW
+                                        : litryn_vector_reserve(alt, 2 * length + 2));
+        TRY(litryn_vector_append(alt, "\"", 1));
         for (size_t i = 0; i < length; ++i)
         {
             if ((unsigned char)value[i] < 0x20)
@@ -2226,11 +2236,13 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_so
             }
             if (value[i] == '"' || value[i] == '\\')
             {
-                written[spelled_length++] = '\\';
+                TRY(litryn_vector_append(alt, "\\", 1));
             }
-            written[spelled_length++] = value[i];
+            TRY(litryn_vector_append(alt, &value[i], 1));
         }
-        written[spelled_length++] = '"';
+        TRY(litryn_vector_append(alt, "\"", 1));
+        spelled = alt->data;
+        spelled_length = alt->length;
     }
     else if (field == LITRYN_SEMANTIC_FIGURE_ID)
     {
@@ -2295,21 +2307,21 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_so
     TRY(litryn_semantic_option_origin(source, id, authored, owner, keys[field], &current));
     if (current.length)
     {
-        char old[1024];
-        if (current.length >= sizeof(old))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        TRY(litryn_authored_result_copy_origin(authored, &current, id, source, old));
+        /* The option's current bytes, however long. */
+        TRY(current.length == SIZE_MAX ? LITRYN_ERROR_OVERFLOW
+                                       : litryn_vector_reserve(old, current.length + 1));
+        char *held = old->data;
+        TRY(litryn_authored_result_copy_origin(authored, &current, id, source, held));
         for (size_t i = 0; field != LITRYN_SEMANTIC_FIGURE_ALT && i < current.length; ++i)
         {
-            if (old[i] == '\n' || old[i] == '\r')
+            if (held[i] == '\n' || held[i] == '\r')
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT; /* A spread value may hold comments. */
             }
         }
         TRY(litryn_vector_append(bytes, spelled, spelled_length));
-        const bool same = current.length == spelled_length && !memcmp(old, spelled, spelled_length);
+        const bool same =
+            current.length == spelled_length && !memcmp(held, spelled, spelled_length);
         *out =
             same ? (litryn_source_edit){0}
                  : (litryn_source_edit){current.start, current.length, bytes->data, spelled_length};
@@ -2398,6 +2410,29 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_so
     }
     *out = (litryn_source_edit){insert, 0, bytes->data, bytes->length};
     return LITRYN_OK;
+}
+
+litryn_result litryn_semantic_figure_plan(const litryn_source *source, litryn_source_id id,
+                                          const litryn_authored_result *authored,
+                                          const litryn_semantic_entry *figure,
+                                          litryn_semantic_figure_field field, const char *value,
+                                          size_t length, litryn_vector *bytes,
+                                          litryn_source_edit *out)
+{
+    if (!bytes || bytes->element_size != 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector alt;
+    litryn_vector old;
+    TRY(litryn_vector_init(&alt, bytes->allocator, 1, 1));
+    litryn_result r = litryn_vector_init(&old, bytes->allocator, 1, 1);
+    r = r == LITRYN_OK ? figure_plan(source, id, authored, figure, field, value, length, bytes,
+                                     &alt, &old, out)
+                       : r;
+    litryn_vector_destroy(&alt);
+    litryn_vector_destroy(&old);
+    return r;
 }
 
 const char *litryn_semantic_page_of(const litryn_semantic_pages *pages, const char *label)

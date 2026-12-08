@@ -179,7 +179,8 @@ typedef struct litryn_publication_compile_report
     litryn_publishing_outcome graph;
     litryn_authored_origin origin;           /* Refused declaration when graph is not READY. */
     litryn_publishing_hint hint;             /* The problem that refusal names, or none. */
-    litryn_publishing_dependency dependency; /* Set when graph is DEPENDENCY. */
+    litryn_publishing_dependency dependency; /* Set when graph is DEPENDENCY; texts in `text`. */
+    litryn_held_text text;
     size_t semantic_calls; /* Calls run to learn what the document finally holds. */
     /* Sized: some story grows through generated pages, or some frame grows with its text. */
     bool continuing;
@@ -205,7 +206,7 @@ typedef struct litryn_publication_compile_report
     litryn_publication_pictures pictures;
 } litryn_publication_compile_report;
 
-/* Frees what a compile report owns (its flow counts and pictures); idempotent. */
+/* Frees what a compile report owns (its flow counts, pictures and texts); idempotent. */
 void litryn_publication_compile_report_release(litryn_publication_compile_report *);
 
 typedef struct litryn_publication_compiled
@@ -232,13 +233,12 @@ void litryn_publication_compiled_destroy(litryn_publication_compiled *);
  * a placement on a printing page shows at fewer than LITRYN_PUBLISHING_LOW_PPI pixels per inch
  * along an axis, in first-placement order, located at the \image of its lowest placement (a file
  * only a figure shows has a zero-length origin). `lowest[i]`, when given, is warning i's lowest
- * resolution, and `paths[i]` (optional, LITRYN_PUBLISHING_PATH_BYTES each) its file. At most `cap`
- * are written; *count is how many there are. */
+ * resolution, and `paths[i]` (optional) its file, the graph's, whole. At most `cap` are written;
+ * *count is how many there are. */
 litryn_result litryn_publication_resolution_warnings(const litryn_native_scene *,
                                                      const litryn_publishing *, litryn_allocator,
                                                      litryn_publishing_warning *warnings,
-                                                     uint32_t *lowest,
-                                                     char (*paths)[LITRYN_PUBLISHING_PATH_BYTES],
+                                                     uint32_t *lowest, const char **paths,
                                                      size_t cap, size_t *count);
 
 /* Preflight and, when output is non-NULL, proof bytes from the same bound scene.

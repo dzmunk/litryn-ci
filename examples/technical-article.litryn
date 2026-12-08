@@ -7,7 +7,7 @@
 \paginate(article){
 \contents(depth: 2)
 
-\heading(intro){Recoverable writing}
+\heading(intro, level: 1){Recoverable writing}
 Start with \ref(install), then read \link(usage){how to run it} or
 \link("https://example.org/litryn"){the project page}.
 
@@ -33,7 +33,7 @@ in that order, and a command fits into a sentence too,
 after which the same paragraph goes on, with no indent or space of its own.
 
 \verbatim[=[
-\heading(contents: false){Literal \strong{Litryn} ]] -- stays literal}
+\heading(level: 1, contents: false){Literal \strong{Litryn} ]] -- stays literal}
 ]=]
 
 See section \ref(install) and \ref(usage, show: title).

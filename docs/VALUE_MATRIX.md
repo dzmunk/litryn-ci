@@ -103,9 +103,9 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | composition | `letter-spacing.desired` | Ratio, Ratio | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `0%` | ratio: the face's own U+0020 advance, unexpanded | evaluation | no |
 | composition | `letter-spacing.max` | Ratio | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `0%` | ratio: the face's own U+0020 advance, unexpanded | evaluation | no |
 | composition | `protrusion` | Boolean | a Boolean | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `false` | — | evaluation | no |
-| composition | `scoring` | Record | a record of whole-number coefficients | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `(line-penalty: 10, auto-hyphen-penalty: 5)` | — | evaluation | no |
+| composition | `scoring` | Record | a record of whole-number coefficients | local (an element's own), named style chain, for: styles, nearest enclosing element, document | line-penalty 10; auto-hyphen-penalty 50 in justified text, else 5 | — | evaluation | no |
 | composition | `scoring.line-penalty` | whole Scalar | a whole number from 0 to 1000000 | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `10` | — | evaluation | no |
-| composition | `scoring.auto-hyphen-penalty` | whole Scalar | a whole number from 0 to 1000000 | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `5` | — | evaluation | no |
+| composition | `scoring.auto-hyphen-penalty` | whole Scalar | a whole number from 0 to 1000000 | local (an element's own), named style chain, for: styles, nearest enclosing element, document | 50 in justified text, else 5 | — | evaluation | no |
 | paragraph | `tab-size` | absolute Length | a positive absolute Length: the default stops' spacing (LANGUAGE §4) | local (an element's own), named style chain, for: styles, nearest enclosing element, document | four spaces of the tab's font | — | graph | yes |
 | paragraph | `drop-cap` | whole Scalar | a whole number from 1 to 10: the lines the paragraph's first letters drop (LANGUAGE §4) | local (an element's own), named style chain, for: styles, nearest enclosing element, document | no drop cap | — | graph | yes |
 | paragraph | `drop-cap-letters` | whole Scalar | a whole number from 1 to 8: the grapheme clusters of the first word a drop cap takes | local (an element's own), named style chain, for: styles, nearest enclosing element, document | `1` | — | graph | yes |
@@ -277,20 +277,20 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | paragraph | `tab-stops.at` | absolute Length, Symbol | a positive absolute Length, or end, the line's end; required: a stop without it is a problem at that stop | no | required | — | graph | no |
 | heading | `level` | whole Scalar | a whole number from 1 to 6 | no | `1` | — | evaluation | no |
 | heading | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "Chapter {n}" | its style, then for: \heading | `none` | — | evaluation | no |
-| heading | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| heading | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | list | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "{p}{n}." | its style, then for: \list(kind: numbered) | `arabic` | — | evaluation | no |
-| list | `start` | whole Scalar | a whole number from 1 to 99999 | no | `1` | — | evaluation | no |
+| list | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | `1` | — | evaluation | no |
 | figure | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "Plate {n}" | its style, then for: \figure | `arabic` | — | evaluation | no |
-| figure | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| figure | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | table | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "Table {n}" | its style, then for: \table | `arabic` | — | evaluation | no |
-| table | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| table | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | equation | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "({n})" | its style, then for: \equation | `none` | — | evaluation | no |
-| equation | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| equation | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | footnote | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "[{n}]" | its style, then for: \footnote | `arabic` | — | evaluation | no |
-| footnote | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| footnote | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | footnote | `mark-style` | Symbol | a declared style's name | its style, then for: \footnote | the text's own, raised | — | evaluation | no |
 | endnote | `numbering` | Symbol, none, String | a counter style's name, none, or a format such as "[{n}]" | its style, then for: \endnote | `arabic` | — | evaluation | no |
-| endnote | `start` | whole Scalar | a whole number from 1 to 99999 | no | its counter goes on | — | evaluation | no |
+| endnote | `start` | whole Scalar | a whole number from 1 to 4294967295 | no | its counter goes on | — | evaluation | no |
 | endnote | `mark-style` | Symbol | a declared style's name | its style, then for: \endnote | the text's own, raised | — | evaluation | no |
 | heading | `label-style` | Symbol | a declared style's name | its style, then for: \heading | its element's own style | — | evaluation | no |
 | list | `label-style` | Symbol | a declared style's name | its style, then for: \list(kind: numbered) | its element's own style | — | evaluation | no |

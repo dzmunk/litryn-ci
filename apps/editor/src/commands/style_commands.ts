@@ -64,7 +64,7 @@ function createStyle(context: CommandContext, arg: unknown): Promise<Outcome> | 
     const { name, preset, document } = arg as NewStyle;
     const start = STYLE_SHORTCUTS[preset];
     if (!start) return refused(say('composition.choose-start'));
-    if (!STYLE_NAME.test(name) || name.length > 63) return refused(say('styles.name-words'));
+    if (!STYLE_NAME.test(name)) return refused(say('styles.name-words'));
     if (context.state().model.publishing?.graph.styles.some((s) => s.id === name))
         return refused(say('styles.name-taken', { name }));
     return send(context, document, name, () => ({ kind: 'style-create', style: name, ...start }));

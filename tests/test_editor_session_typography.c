@@ -859,10 +859,9 @@ static bool composition_settings_compose(void)
 }
 
 /* New Style from Preset's starting sets (apps/editor/src/edits/typography_units.ts) as the typed
- * values they write: 0 Book body, 1 Narrow column, 2 Display heading. The style holds only the
- * values that change what it would have without them, its document's style and the engine's
- * defaults below it, and composes: its generated properties pass typography, not only the parser
- * (a generated `font-weight` once spelled a Boolean). */
+ * values they write: 0 Book body, 1 Narrow column, 2 Display heading. Each declares a style that
+ * composes: its generated properties pass typography, not only the parser (a generated
+ * `font-weight` once spelled a Boolean). */
 static litryn_quantity_length points(litryn_u64 n)
 {
     litryn_u64 a = n, b = 72;
@@ -876,152 +875,115 @@ static litryn_quantity_length points(litryn_u64 n)
              : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
 }
 
-static bool style_preset_at(int line, const char *source, unsigned recipe, const char *expected)
-{
-    const bool display = recipe == 2, narrow = recipe == 1;
-    const litryn_publishing_style_values values = {
-        .written = (1u << LITRYN_PUBLISHING_STYLE_VALUE_COUNT) - 1,
-        .size = points(display  ? 24
-                       : narrow ? 10
-                                : 11),
-        .leading = points(display  ? 28
-                          : narrow ? 13
-                                   : 14),
-        .space_before = points(0),
-        .space_after = points(display ? 12 : 6),
-        .weight = display ? 700 : 400,
-        .keep_with_next = display ? 1 : 0,
-        .orphans = display ? 0 : 2,
-        .widows = display ? 0 : 2,
-        .language = (const unsigned char *)"en-us",
-        .language_length = 5};
-    const litryn_composition_field fields[] = {
-        LITRYN_COMPOSITION_ALIGNMENT,          LITRYN_COMPOSITION_HYPHENATION,
-        LITRYN_COMPOSITION_WORD_SPACING_MIN,   LITRYN_COMPOSITION_WORD_SPACING_MAX,
-        LITRYN_COMPOSITION_GLYPH_SCALING_MIN,  LITRYN_COMPOSITION_GLYPH_SCALING_MAX,
-        LITRYN_COMPOSITION_LETTER_SPACING_MIN, LITRYN_COMPOSITION_LETTER_SPACING_MAX,
-        LITRYN_COMPOSITION_PROTRUSION,         LITRYN_COMPOSITION_LINE_PENALTY,
-        LITRYN_COMPOSITION_AUTOMATIC_PENALTY};
-    const long amounts[] = {display ? 0 : 1,
-                            !display,
-                            75,
-                            narrow ? 175 : 150,
-                            display ? 1000000 : 990000,
-                            display ? 1000000 : 1010000,
-                            0,
-                            0,
-                            !display,
-                            10,
-                            display  ? 0
-                            : narrow ? 25
-                                     : 50};
-    test_allocator_state memory = {0};
-    litryn_live_policy policy = session_policy();
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
-                                                  source, strlen(source), NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    /* What the document's style resolves to, read before the style exists. */
-    litryn_editor_composition_state document;
-    CHECK(litryn_editor_session_style_settings(session, 1, LITRYN_PUBLISHING_DOCUMENT_STYLE,
-                                               &document) == LITRYN_OK);
-    litryn_editor_command c = {.sequence = 1,
-                               .revision = 1,
-                               .kind = LITRYN_EDITOR_STYLE_CREATE,
-                               .compact_source = true,
-                               .style_values = &values,
-                               .composition_fields = fields,
-                               .composition_values = amounts,
-                               .composition_count = sizeof(fields) / sizeof(*fields)};
-    c.style = "BookBody";
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-          receipt.status == LITRYN_OK && receipt.update.committed);
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    const size_t want = strlen(expected);
-    bool found = false;
-    for (size_t at = 0; !found && at + want <= length; ++at)
-        found = !memcmp(bytes + at, expected, want);
-    if (!found)
-        fprintf(stderr, "style line %d: %.*s\n", line, (int)length, (const char *)bytes);
-    CHECK(found);
-    /* Each composition field the style writes differs from the document's, as the resolver
-     * reads both. */
-    litryn_editor_composition_state own;
-    CHECK(litryn_editor_session_style_settings(session, 2, "BookBody", &own) == LITRYN_OK);
-    for (unsigned field = 0; field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
-    {
-        const bool record =
-            field == LITRYN_COMPOSITION_WORD_SPACING || field == LITRYN_COMPOSITION_GLYPH_SCALING ||
-            field == LITRYN_COMPOSITION_LETTER_SPACING || field == LITRYN_COMPOSITION_SCORING;
-        if (!record && (own.specified & (1u << field)) &&
-            litryn_composition_value(&own.spec, field) ==
-                litryn_composition_value(&document.spec, field))
-        {
-            fprintf(stderr, "style line %d: field %u restates the document's\n", line, field);
-            CHECK(false);
-        }
-    }
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-    if (report.status != LITRYN_OK)
-        fprintf(stderr, "style line %d: status %d outcome %d: %.*s\n", line, (int)report.status,
-                (int)report.document.outcome, (int)report.document.runtime.diagnostic_length,
-                report.document.diagnostic);
-    CHECK(report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
-    litryn_editor_session_destroy(session);
-    CHECK(!memory.live_count);
-    return true;
-}
-
-#define style_preset(...) style_preset_at(__LINE__, __VA_ARGS__)
-
 static bool style_create_composes(void)
 {
-    static const char plain[] = "\\paginate(s){\\block(BookBody){A paragraph.}}\n";
-    /* Over the engine's defaults: the language, weight, upright, break, keep, alignment,
-     * hyphenation, unscaled glyphs, unspaced letters, line penalty and protrusion they restate
-     * are left out. Leading and spacing are layout's, a heading's apart, so each is written. */
-    CHECK(style_preset(plain, 0,
-                       "\\style(BookBody,font-size:11pt,leading:14pt,space-before:0pt,"
-                       "space-after:6pt,orphans:2,widows:2,align:justify,word-spacing:(min:75%,"
-                       "max:150%),glyph-scaling:(min:99%,max:101%),protrusion:true,scoring:(auto-"
-                       "hyphen-penalty:50))"));
-    CHECK(style_preset(plain, 1,
-                       "\\style(BookBody,font-size:10pt,leading:13pt,space-before:0pt,"
-                       "space-after:6pt,orphans:2,widows:2,align:justify,word-spacing:(min:75%,"
-                       "max:175%),glyph-scaling:(min:99%,max:101%),protrusion:true,scoring:(auto-"
-                       "hyphen-penalty:25))"));
-    CHECK(style_preset(plain, 2,
-                       "\\style(BookBody,font-size:24pt,font-weight:700,leading:28pt,space-before:"
-                       "0pt,space-after:12pt,keep-with-next:1,hyphenate:false,word-spacing:(min:"
-                       "75%,max:150%),scoring:(auto-hyphen-penalty:0))"));
-    /* The document's own values are what the style would have: hyphenation off there makes
-     * hyphenation on a change, and a size, language, orphans and protrusion it sets are not. */
-    CHECK(style_preset("\\document(hyphenate: false, font-size: 11pt, language: \"en-US\", "
-                       "orphans: 2, protrusion: true)\n"
-                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       0,
-                       "\\style(BookBody,leading:14pt,space-before:0pt,space-after:6pt,widows:2,"
-                       "align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
-                       "scaling:(min:99%,max:101%),scoring:(auto-hyphen-penalty:50))"));
-    /* Through the style `\document` names: its bold italic makes the engine's upright 400 a
-     * change, and its 2em is 24pt over the 12pt baseline, so a 24pt size is not. */
-    CHECK(style_preset(
-        "\\style(house, font-weight: 700, italic: true, font-size: 2em, "
-        "leading: 28pt)\n"
-        "\\document(style: house)\n"
-        "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-        0, "\\style(BookBody,font-size:11pt,font-weight:400,italic:false,leading:14pt,"));
-    CHECK(style_preset("\\style(house, font-weight: 700, italic: true, font-size: 2em, "
-                       "leading: 28pt)\n"
-                       "\\document(style: house)\n"
-                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       2,
-                       "\\style(BookBody,italic:false,space-before:0pt,space-after:12pt,"
-                       "keep-with-next:1,"));
-    puts("PASS every new-style shortcut composes and writes only what changes");
+    /* A tag of 438 bytes, written in capitals and declared normalized, as a short one is. */
+#define STYLE_EIGHT "abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-"
+#define STYLE_CAPS "ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-ABCDEFGH-"
+    static const char long_tag[] =
+        "DA-X-" STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS STYLE_CAPS "Z";
+    static const char *const expected[] = {
+        "\\style(BookBody,font-size:11pt,language:\"da-x-" STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT
+            STYLE_EIGHT STYLE_EIGHT STYLE_EIGHT "z\",font-weight:400,italic:false,leading:"
+        "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:50))",
+        "\\style(BookBody,font-size:11pt,language:\"en-us\",font-weight:400,italic:false,leading:"
+        "14pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:50))",
+        "\\style(BookBody,font-size:10pt,language:\"en-us\",font-weight:400,italic:false,leading:"
+        "13pt,space-before:0pt,space-after:6pt,break-before:none,keep-with-next:0,orphans:2,widows:"
+        "2,align:justify,hyphenate:true,word-spacing:(min:75%,max:175%),glyph-"
+        "scaling:(min:99%,max:101%),letter-spacing:(min:0%,max:0%),protrusion:true,scoring:(line-"
+        "penalty:10,auto-hyphen-penalty:25))",
+        "\\style(BookBody,font-size:24pt,language:\"en-us\",font-weight:700,italic:false,leading:"
+        "28pt,space-before:0pt,space-after:12pt,break-before:none,keep-with-next:1,orphans:0,"
+        "widows:0,align:start,hyphenate:false,word-spacing:(min:75%,max:150%),"
+        "glyph-scaling:(min:100%,max:100%),letter-spacing:(min:0%,max:0%),protrusion:false,"
+        "scoring:(line-penalty:10,auto-hyphen-penalty:0))"};
+#undef STYLE_EIGHT
+#undef STYLE_CAPS
+    for (unsigned recipe = 0; recipe < 4; ++recipe)
+    {
+        static const char source[] = "\\paginate(s){\\block(BookBody){A paragraph.}}\n";
+        const bool display = recipe == 3, narrow = recipe == 2, long_language = recipe == 0;
+        const litryn_publishing_style_values values = {
+            .written = (1u << LITRYN_PUBLISHING_STYLE_VALUE_COUNT) - 1,
+            .size = points(display  ? 24
+                           : narrow ? 10
+                                    : 11),
+            .leading = points(display  ? 28
+                              : narrow ? 13
+                                       : 14),
+            .space_before = points(0),
+            .space_after = points(display ? 12 : 6),
+            .weight = display ? 700 : 400,
+            .keep_with_next = display ? 1 : 0,
+            .orphans = display ? 0 : 2,
+            .widows = display ? 0 : 2,
+            .language = (const unsigned char *)(long_language ? long_tag : "en-us"),
+            .language_length = long_language ? sizeof(long_tag) - 1 : 5};
+        const litryn_composition_field fields[] = {
+            LITRYN_COMPOSITION_ALIGNMENT,          LITRYN_COMPOSITION_HYPHENATION,
+            LITRYN_COMPOSITION_WORD_SPACING_MIN,   LITRYN_COMPOSITION_WORD_SPACING_MAX,
+            LITRYN_COMPOSITION_GLYPH_SCALING_MIN,  LITRYN_COMPOSITION_GLYPH_SCALING_MAX,
+            LITRYN_COMPOSITION_LETTER_SPACING_MIN, LITRYN_COMPOSITION_LETTER_SPACING_MAX,
+            LITRYN_COMPOSITION_PROTRUSION,         LITRYN_COMPOSITION_LINE_PENALTY,
+            LITRYN_COMPOSITION_AUTOMATIC_PENALTY};
+        const long amounts[] = {display ? 0 : 1,
+                                !display,
+                                75,
+                                narrow ? 175 : 150,
+                                display ? 1000000 : 990000,
+                                display ? 1000000 : 1010000,
+                                0,
+                                0,
+                                !display,
+                                10,
+                                display  ? 0
+                                : narrow ? 25
+                                         : 50};
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_STYLE_CREATE,
+                                   .compact_source = true,
+                                   .style_values = &values,
+                                   .composition_fields = fields,
+                                   .composition_values = amounts,
+                                   .composition_count = sizeof(fields) / sizeof(*fields)};
+        c.style = "BookBody";
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+        const size_t want = strlen(expected[recipe]);
+        bool found = false;
+        for (size_t at = 0; !found && at + want <= length; ++at)
+            found = !memcmp(bytes + at, expected[recipe], want);
+        if (!found)
+            fprintf(stderr, "style %u: %.*s\n", recipe, (int)length, (const char *)bytes);
+        CHECK(found);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        if (report.status != LITRYN_OK)
+            fprintf(stderr, "style %u: status %d outcome %d: %.*s\n", recipe, (int)report.status,
+                    (int)report.document.outcome, (int)report.document.runtime.diagnostic_length,
+                    report.document.diagnostic);
+        CHECK(report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS every new-style shortcut composes");
     return true;
 }
 
@@ -1947,6 +1909,29 @@ static bool catalogue_family_on_first_use(void)
     static const char declared[] = "\\font(\"EB Garamond\", file: \"a.ttf\")\n"
                                    "\\style(basic, font-family: \"EB Garamond\")\n"
                                    "\\document(style: basic)\n" CF_PAGE "{Lead tail.}\n";
+    /* Nine declared families of 120 bytes before it, a list longer than 1024 bytes, read whole. */
+    char listed[4096];
+    size_t listed_length = 0;
+    for (unsigned k = 0; k < 9; ++k)
+    {
+        memcpy(listed + listed_length, "\\font(\"", 7);
+        memset(listed + listed_length + 7, 'a' + (int)k, 120);
+        memcpy(listed + listed_length + 127, "\", file: \"a.ttf\")\n", 18);
+        listed_length += 145;
+    }
+    listed_length += (size_t)snprintf(listed + listed_length, sizeof(listed) - listed_length,
+                                      "\\style(basic, font-family: [");
+    for (unsigned k = 0; k < 9; ++k)
+    {
+        listed[listed_length++] = '"';
+        memset(listed + listed_length, 'a' + (int)k, 120);
+        listed_length += 120;
+        memcpy(listed + listed_length, "\", ", 3);
+        listed_length += 3;
+    }
+    listed_length +=
+        (size_t)snprintf(listed + listed_length, sizeof(listed) - listed_length,
+                         "\"EB Garamond\"])\n\\document(style: basic)\n" CF_PAGE "{Lead tail.}\n");
 #undef CF_PAGE
     const size_t garamond =
         litryn_font_catalogue_find((const unsigned char *)"EB Garamond", sizeof("EB Garamond") - 1);
@@ -1970,10 +1955,10 @@ static bool catalogue_family_on_first_use(void)
         catalogue_host host = {.native = &native, .gives = gives != 0};
         native.load_catalogue = give_family;
         native.load_catalogue_user = &host;
-        const char *const sources[] = {plain, declared, named, named};
+        const char *const sources[] = {plain, declared, named, named, listed};
         const size_t lengths[] = {sizeof(plain) - 1, sizeof(declared) - 1, sizeof(named) - 1,
-                                  sizeof(named) - 1};
-        for (size_t k = 0; k < 4; ++k)
+                                  sizeof(named) - 1, listed_length};
+        for (size_t k = 0; k < 5; ++k)
         {
             const size_t before = host.calls;
             test_allocator_state memory = {0};
@@ -1981,9 +1966,9 @@ static bool catalogue_family_on_first_use(void)
             policy.native = &native;
             policy.editable = true;
             litryn_editor_session *session;
-            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2201 + k,
-                                                          &policy, sources[k], lengths[k], &file,
-                                                          k == 1, NULL, &session) == LITRYN_OK);
+            CHECK(litryn_editor_session_create_with_files(
+                      test_allocator_make(&memory), 2201 + k, &policy, sources[k], lengths[k],
+                      &file, k == 1 || k == 4, NULL, &session) == LITRYN_OK);
             litryn_live_report report;
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
             if (k < 2)
@@ -1993,10 +1978,11 @@ static bool catalogue_family_on_first_use(void)
             else if (gives)
             {
                 CHECK(host.calls == 1 && host.family == garamond);
-                /* The cold session is given the family from the start. */
+                /* The cold session is given the family from the start (and has no files, which
+                 * the long list's declared faces need). */
                 const litryn_live_native_policy saved = session_native;
                 session_native.catalogue = faces;
-                const bool same = equals_cold(session, &report);
+                const bool same = k == 4 || equals_cold(session, &report);
                 session_native = saved;
                 CHECK(report.phase == LITRYN_LIVE_READY && same);
             }
@@ -2013,8 +1999,8 @@ static bool catalogue_family_on_first_use(void)
                       _Alignof(litryn_font_resource));
     litryn_vector_destroy(&tinos);
     puts("PASS a catalogue family given on first use: asked for once, only by a document naming "
-         "it and declaring no face of that name, composed as a cold session with it, and asked "
-         "again while a host cannot give it");
+         "it and declaring no face of that name (after nine of 120 bytes too), composed as "
+         "a cold session with it, and asked again while a host cannot give it");
     return true;
 }
 
@@ -3194,6 +3180,226 @@ static bool session_cases(case_selection *selection)
     return passed;
 }
 
+/* A style's text values of any length (DEVELOPMENT "No artificial limits"): a `font-family` list
+ * of 509 bytes naming declared families with quotes in them, written whole into a named style and
+ * into the document's however it is written, and a `features:` list of 99 features, each
+ * composing in one Undo step. */
+static bool long_style_values(void)
+{
+    /* Five families a font file declares, four named in 125 bytes with quotes in them: 509 bytes
+     * listed. */
+    static char families[700], written[1400], declared[1400], features[1024];
+    size_t listed = (size_t)snprintf(families, sizeof(families), "Tinos");
+    size_t spelled = (size_t)snprintf(written, sizeof(written), "[\"Tinos\"");
+    size_t fonts = (size_t)snprintf(declared, sizeof(declared),
+                                    "\\font(\"Tinos\", file: \"fonts/serif.ttf\")\n");
+    for (unsigned k = 0; k < 4; ++k)
+    {
+        char tail[106]; /* 105 bytes after `A "quoted" family k `: 125 in all. */
+        memset(tail, 'f', sizeof(tail) - 1);
+        tail[sizeof(tail) - 1] = 0;
+        listed += (size_t)snprintf(families + listed, sizeof(families) - listed,
+                                   "\x1f"
+                                   "A \"quoted\" family %u %s",
+                                   k, tail);
+        spelled += (size_t)snprintf(written + spelled, sizeof(written) - spelled,
+                                    ", \"A \\\"quoted\\\" family %u %s\"", k, tail);
+        fonts += (size_t)snprintf(declared + fonts, sizeof(declared) - fonts,
+                                  "\\font(\"A \\\"quoted\\\" family %u %s\", file: "
+                                  "\"fonts/serif.ttf\")\n",
+                                  k, tail);
+    }
+    snprintf(written + spelled, sizeof(written) - spelled, "]");
+    CHECK(listed > 500 && listed < sizeof(families) && fonts < sizeof(declared));
+    size_t used = (size_t)snprintf(features, sizeof(features), "[");
+    for (unsigned k = 1; k <= 99; ++k)
+    {
+        used += (size_t)snprintf(features + used, sizeof(features) - used, "%s\"cv%02u\"",
+                                 k > 1 ? ", " : "", k);
+    }
+    snprintf(features + used, sizeof(features) - used, "]");
+    static const char *const bodies[4] = {
+        "\\style(lead)\n\\paginate(s){\\block(lead){A paragraph of text.}}\n",
+        "\\document(size: a5)\n\\paginate(s){A paragraph of text.}\n",
+        "\\document\n\\paginate(s){A paragraph of text.}\n",
+        "\\paginate(s){A paragraph of text.}\n"};
+    litryn_vector font;
+    CHECK(
+        read_fixture(LITRYN_TEST_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf", &font));
+    for (unsigned k = 0; k < 4; ++k)
+    {
+        static char source[2048];
+        snprintf(source, sizeof(source), "%s%s", declared, bodies[k]);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1960 + k,
+                                                      &policy, source, strlen(source), NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        CHECK(litryn_editor_session_library_supply(session, "fonts/serif.ttf", font.data,
+                                                   font.length) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        for (unsigned v = 0; v < 2; ++v)
+        {
+            const char *const text = v ? features : families;
+            litryn_editor_command c = {
+                .sequence = 2 * v + 1,
+                .revision = litryn_editor_session_state(session).revision,
+                .kind = LITRYN_EDITOR_STYLE_PROPERTY,
+                .property = {.field = v ? LITRYN_PRESENTATION_FEATURES : LITRYN_PRESENTATION_FAMILY,
+                             .text = (const unsigned char *)text,
+                             .length = strlen(text)}};
+            c.style = k ? LITRYN_PUBLISHING_DOCUMENT_STYLE : "lead";
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(session_holds(session, v ? features : written));
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK);
+            const litryn_editor_command undo = {.sequence = 2 * v + 2,
+                                                .revision =
+                                                    litryn_editor_session_state(session).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(bytes_are(session, source));
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    litryn_vector_destroy(&font);
+    return true;
+}
+
+/* The facts a cold session of s's bytes gives, with the font file supplied, which s's must equal.
+ */
+static bool facts_equal_cold(litryn_editor_session *s, const litryn_live_report *warm_report,
+                             const litryn_vector *font)
+{
+    size_t length = 0;
+    const unsigned char *source = litryn_editor_session_bytes(s, &length);
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 9, &policy,
+                                                  (const char *)source, length, NULL, 0, NULL,
+                                                  &cold) == LITRYN_OK);
+    CHECK(litryn_editor_session_library_supply(cold, "fonts/serif.otf", font->data, font->length) ==
+          LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_vector warm = {0}, expected = {0};
+    CHECK(litryn_editor_session_facts(s, warm_report->revision, warm_report->publication,
+                                      16 * 1024 * 1024, &warm) == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, 16 * 1024 * 1024,
+                                      &expected) == LITRYN_OK);
+    const bool same =
+        warm.length == expected.length && !memcmp(warm.data, expected.data, expected.length);
+    litryn_vector_destroy(&warm);
+    litryn_vector_destroy(&expected);
+    litryn_editor_session_destroy(cold);
+    return same;
+}
+
+/* A \font's family of any length (DEVELOPMENT "No artificial limits"), here 300 bytes: held
+ * whole by the graph, its face setting the text that names it, cold and after typing, with plans
+ * kept or not; and a face added from a file at a 300-byte path is declared whole in one edit. */
+static bool long_font_family(void)
+{
+    static char family[301], source[1024], path[301], added[700];
+    size_t length = 0;
+    for (unsigned k = 0; length < 290; ++k)
+    {
+        length += (size_t)snprintf(family + length, sizeof(family) - length, "%sHarbour %02u",
+                                   k ? " " : "", k);
+    }
+    memset(family + length, 'z', 300 - length);
+    family[300] = 0;
+    snprintf(source, sizeof(source),
+             "\\font(\"%s\", file: \"fonts/serif.otf\")\n\\style(body, font-family: \"%s\")\n"
+             "\\paginate(s, width: 2.5in, height: 6in, margin: 0.25in){\\block(body){The pilots "
+             "read the channel.}}\n",
+             family, family);
+    memcpy(path, "fonts/", 6);
+    memset(path + 6, 'p', 290);
+    memcpy(path + 296, ".otf", 5);
+    snprintf(added, sizeof(added), "\\font(\"Source Serif 4\", file: \"%s\")", path);
+    litryn_vector font;
+    CHECK(
+        read_fixture(LITRYN_TEST_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf", &font));
+    for (unsigned run = 0; run < 2; ++run)
+    {
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+        litryn_live_native_policy native = session_native;
+        native.reuse_plans = run == 0;
+        native.verify_pages = run == 0;
+        litryn_live_policy policy = session_policy();
+        policy.native = &native;
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + run,
+                                                      &policy, source, strlen(source), NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        CHECK(litryn_editor_session_library_supply(session, "fonts/serif.otf", font.data,
+                                                   font.length) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_publishing_report graph = {0};
+        litryn_publishing_view view;
+        CHECK(litryn_editor_session_publishing(session, report.revision, &graph) == LITRYN_OK &&
+              graph.result && litryn_publishing_get(graph.result, &view) == LITRYN_OK);
+        CHECK(view.font_count == 1 && view.fonts[0].family_length == 300 &&
+              !strcmp(view.fonts[0].family, family) &&
+              view.fonts[0].stand_in == LITRYN_PUBLISHING_HINT_NONE);
+        litryn_publishing_report_destroy(&graph);
+        /* The declared face sets the text: its file lists the instance in use. */
+        litryn_vector json = {0};
+        CHECK(litryn_editor_session_library_state(session, report.revision, 1024 * 1024, &json) ==
+                  LITRYN_OK &&
+              litryn_vector_append(&json, "", 1) == LITRYN_OK);
+        CHECK(strstr(json.data, "\"instances\":[[") != NULL);
+        litryn_vector_destroy(&json);
+        CHECK(facts_equal_cold(session, &report, &font));
+        litryn_live_edit_target caret;
+        CHECK(caret_at(session, 5, &caret));
+        litryn_editor_command e = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                   .text = "x",
+                                   .length = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &e, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(session_holds(session, "The pxilots") && facts_equal_cold(session, &report, &font));
+        /* A face added from a file at a long path: its line whole. */
+        CHECK(litryn_editor_session_library_supply(session, path, font.data, font.length) ==
+              LITRYN_OK);
+        litryn_editor_command add = {.sequence = 2,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_FONT_ADD,
+                                     .text = path,
+                                     .length = strlen(path) + 1};
+        CHECK(litryn_editor_session_execute(session, &add, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(session_holds(session, added));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    litryn_vector_destroy(&font);
+    puts("PASS a font family of 300 bytes sets its text cold and after typing, and a face added "
+         "from a 300-byte path is declared whole");
+    return true;
+}
+
 /* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
  * editing composed with the native publication stack, each against a cold open. */
 static bool publication_cases(case_selection *selection)
@@ -3232,6 +3438,8 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(named_box_records_editing());
     SESSION_CASE(arrange_editing());
     SESSION_CASE(clip_outline_editing());
+    SESSION_CASE(long_style_values());
+    SESSION_CASE(long_font_family());
     return passed;
 }
 

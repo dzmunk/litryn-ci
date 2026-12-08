@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <lua.h>
@@ -72,6 +73,7 @@ typedef struct evaluation
     size_t registry_live;
     bool registry_limit, sealed;
     litryn_command_bytes call_name;
+    int anchors; /* The slots of `litryn.anchored` taken. */
 } evaluation;
 
 /* The invocation's own source: a library call binds against its document. */
@@ -392,30 +394,21 @@ typedef struct named_value
     litryn_command_type type;
     litryn_u32 rgb;
     size_t length; /* 0: the RGB colour `rgb`. */
-    char name[64];
+    char name[];   /* Its `length` bytes, however many. */
 } named_value;
 
-static bool named_at(lua_State *state, int index, named_value *out)
+/* The input at `index`, alive while it is reachable; NULL for any other value. */
+static const named_value *named_at(lua_State *state, int index)
 {
-    if (lua_type(state, index) != LUA_TUSERDATA || lua_objlen(state, index) != sizeof(*out) ||
+    if (lua_type(state, index) != LUA_TUSERDATA || lua_objlen(state, index) < sizeof(named_value) ||
         !lua_getmetatable(state, index))
     {
-        return false;
+        return NULL;
     }
     lua_getfield(state, LUA_REGISTRYINDEX, "litryn.named");
     const bool match = lua_rawequal(state, -1, -2) != 0;
     lua_pop(state, 2);
-    if (match)
-    {
-        memcpy(out, lua_touserdata(state, index), sizeof(*out));
-    }
-    return match;
-}
-
-/* The name's bytes inside the userdata at `index`, alive while it is reachable. */
-static const unsigned char *named_bytes(lua_State *state, int index)
-{
-    return (const unsigned char *)((named_value *)lua_touserdata(state, index))->name;
+    return match ? lua_touserdata(state, index) : NULL;
 }
 
 /* frexp/ldexp inspect the actual binary64 value without endian assumptions,
@@ -792,6 +785,103 @@ static const char *option_key(lua_State *state, char out[LITRYN_CONTENT_SETTING_
     return out;
 }
 
+/* The value on top, popped and kept reachable for the rest of the evaluation in the registry's
+ * `litryn.anchored` at `slot`, or at a new slot when `slot` is 0: that slot. */
+static int anchor(lua_State *state, int slot)
+{
+    evaluation *e = environment(state);
+    if (!slot)
+    {
+        if (e->anchors == INT_MAX)
+        {
+            (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
+        }
+        slot = ++e->anchors;
+    }
+    lua_getfield(state, LUA_REGISTRYINDEX, "litryn.anchored");
+    lua_insert(state, -2);
+    lua_rawseti(state, -2, slot);
+    lua_pop(state, 1);
+    return slot;
+}
+
+/* A library's own name as its document reads it, `qualifier.name`, however long, its bytes kept
+ * for the rest of the evaluation, once for every use of the same name: *length becomes its
+ * length. */
+static const unsigned char *qualified_name(lua_State *state, const unsigned char *name,
+                                           size_t *length)
+{
+    lua_pushstring(state, environment(state)->request->style_qualifier);
+    lua_pushliteral(state, ".");
+    lua_pushlstring(state, (const char *)name, *length);
+    lua_concat(state, 3);
+    const unsigned char *bytes = (const unsigned char *)lua_tolstring(state, -1, length);
+    /* Kept as a key of the anchors: a name used again is the same string and takes no slot. */
+    lua_getfield(state, LUA_REGISTRYINDEX, "litryn.anchored");
+    lua_insert(state, -2);
+    lua_pushboolean(state, 1);
+    lua_rawset(state, -3);
+    lua_pop(state, 1);
+    return bytes;
+}
+
+/* A constructor's settings, however many: up to 8 in place, as most calls have, and past them in
+ * VM-owned scratch that survives GC and longjmp, one userdata, anchored, replaced by one twice its
+ * size when full. Zero-initialized, it is empty; it stays where it was made, which `settings` may
+ * point into. */
+typedef struct setting_list
+{
+    litryn_content_setting *settings;
+    size_t count, capacity;
+    int slot; /* 0 until it takes its scratch. */
+    litryn_content_setting small[8];
+} setting_list;
+
+/* Lets its scratch go. */
+static void settings_close(lua_State *state, const setting_list *list)
+{
+    if (list->slot)
+    {
+        lua_pushnil(state);
+        (void)anchor(state, list->slot);
+    }
+}
+
+/* A new setting at its end, zeroed, its key the `length` bytes at `key`. */
+static litryn_content_setting *settings_add(lua_State *state, setting_list *list, const char *key,
+                                            size_t length)
+{
+    if (length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
+    {
+        (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
+    }
+    if (!list->capacity)
+    {
+        list->settings = list->small;
+        list->capacity = sizeof(list->small) / sizeof(*list->small);
+    }
+    if (list->count == list->capacity)
+    {
+        if (list->capacity > SIZE_MAX / 2 / sizeof(*list->settings))
+        {
+            (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
+        }
+        const size_t capacity = 2 * list->capacity;
+        litryn_content_setting *grown = lua_newuserdata(state, capacity * sizeof(*grown));
+        if (list->count)
+        {
+            memcpy(grown, list->settings, list->count * sizeof(*grown));
+        }
+        list->slot = anchor(state, list->slot);
+        list->settings = grown;
+        list->capacity = capacity;
+    }
+    litryn_content_setting *s = &list->settings[list->count++];
+    *s = (litryn_content_setting){0};
+    memcpy(s->key, key, length);
+    return s;
+}
+
 /* Whether a String at option `key` names a value of the library whose Lua this is: a paint's or a
  * line's option (`stroke`, `stroke.top`, `fill`, ...) reads its own names (LANGUAGE §12
  * "Names"), and no other option's word is one, so `vertical_align = 'top'` stays a word. */
@@ -825,25 +915,25 @@ static bool library_value(const evaluation *e, const char *key, const unsigned c
  * qualified, or its RGB colour. */
 static bool named_setting(lua_State *state, int index, litryn_content_setting *out)
 {
-    named_value v;
-    if (!named_at(state, index, &v))
+    const named_value *v = named_at(state, index);
+    if (!v)
     {
         return false;
     }
-    if (v.length == 0)
+    if (v->length == 0)
     {
         out->kind = LITRYN_CONTENT_SETTING_COLOR;
-        out->color = v.rgb;
+        out->color = v->rgb;
         return true;
     }
     out->kind = LITRYN_CONTENT_SETTING_SYMBOL;
-    out->text = named_bytes(state, index);
-    out->text_length = v.length;
+    out->text = (const unsigned char *)v->name;
+    out->text_length = v->length;
     return true;
 }
 
 static void setting_value(lua_State *state, int index, const char *key, litryn_content_setting *out,
-                          char *qualified)
+                          bool qualified)
 {
     evaluation *e = environment(state);
     const int type = lua_type(state, index);
@@ -867,16 +957,7 @@ static void setting_value(lua_State *state, int index, const char *key, litryn_c
             (!strcmp(key, "id") || !strcmp(key, "to") || !strcmp(key, "style") ||
              library_value(e, key, out->text, out->text_length)))
         {
-            const size_t prefix = strlen(qualifier);
-            if (prefix + 1 + out->text_length >= 64)
-            {
-                (void)content_error(state, LITRYN_CONTENT_INVALID_INPUT);
-            }
-            memcpy(qualified, qualifier, prefix);
-            qualified[prefix] = '.';
-            memcpy(qualified + prefix + 1, out->text, out->text_length);
-            out->text = (const unsigned char *)qualified;
-            out->text_length += prefix + 1;
+            out->text = qualified_name(state, out->text, &out->text_length);
         }
     }
     else if (quantity_at(state, index, &out->quantity))
@@ -911,9 +992,7 @@ static int native_call(lua_State *state, litryn_luajit_operation op)
         LITRYN_CONTENT_REF,     LITRYN_CONTENT_FIGURE, LITRYN_CONTENT_CAPTION};
     const litryn_content_kind kind =
         kinds[op == LITRYN_LUAJIT_OP_HEADING ? 0 : (int)op - (int)LITRYN_LUAJIT_OP_LIST + 1];
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_SETTINGS];
-    char qualified[LITRYN_CONTENT_MAX_SETTINGS][64];
-    size_t count = 0;
+    setting_list settings = {0};
     litryn_content_handle single = {0};
     const litryn_content_handle *children = &single;
     size_t child_count = 0;
@@ -955,22 +1034,17 @@ static int native_call(lua_State *state, litryn_luajit_operation op)
         }
         else
         {
-            if (count == LITRYN_CONTENT_MAX_SETTINGS || length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
-            {
-                return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-            litryn_content_setting *s = &settings[count];
-            *s = (litryn_content_setting){0};
-            memcpy(s->key, key, length);
-            setting_value(state, lua_gettop(state), s->key, s, qualified[count]);
-            ++count;
+            litryn_content_setting *s = settings_add(state, &settings, key, length);
+            setting_value(state, lua_gettop(state), s->key, s, true);
         }
         lua_pop(state, 1);
     }
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
     litryn_content_handle result = {0};
-    const litryn_result status = litryn_content_native(e->builder, kind, children, child_count,
-                                                       settings, count, &outcome, &result);
+    const litryn_result status =
+        litryn_content_native(e->builder, kind, children, child_count, settings.settings,
+                              settings.count, &outcome, &result);
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -1064,21 +1138,12 @@ static bool rgb_keys(lua_State *state, int index)
     return channels && entries == 3;
 }
 
-/* A table call's settings, in VM-owned scratch that survives GC and longjmp. */
-typedef struct table_scratch
-{
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_TABLE_SETTINGS];
-    /* A library's names, qualified: `id`, `style`, `header-style` and its own values'. */
-    char qualified[LITRYN_CONTENT_MAX_TABLE_SETTINGS][64];
-    size_t count;
-} table_scratch;
-
 /* One option of doc.table/row/cell at `index`, flat (LANGUAGE §8, §9): a Lua table is a
  * record, string keys with underscores for hyphens (`stroke = {top = 'ink', bottom = {paint =
  * 'ink', width = 0.5 * pt}}`), or a list, 1 to n (`column_widths = {16 * mm, doc.fr(1)}`), each
  * of its values its own dotted key. A string names something, except a `numbering` with a brace,
  * a format; a Lua number is the nearest nine-digit decimal; `doc.fr(n)` a share. */
-static void table_setting(lua_State *state, int index, const char *path, table_scratch *scratch)
+static void table_setting(lua_State *state, int index, const char *path, setting_list *settings)
 {
     evaluation *e = environment(state);
     if (lua_type(state, index) == LUA_TTABLE)
@@ -1090,18 +1155,12 @@ static void table_setting(lua_State *state, int index, const char *path, table_s
         if (rgb_keys(state, index))
         {
             /* A colour (LANGUAGE §9): one value, wherever a paint stands. */
-            if (scratch->count == LITRYN_CONTENT_MAX_TABLE_SETTINGS)
-            {
-                (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-            litryn_content_setting *s = &scratch->settings[scratch->count];
-            *s = (litryn_content_setting){.kind = LITRYN_CONTENT_SETTING_COLOR};
-            memcpy(s->key, path, strlen(path) + 1);
+            litryn_content_setting *s = settings_add(state, settings, path, strlen(path));
+            s->kind = LITRYN_CONTENT_SETTING_COLOR;
             if (!rgb_record(state, index, &s->color))
             {
                 (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
             }
-            ++scratch->count;
             return;
         }
         size_t entries = 0, numbered = 0, maximum = 0;
@@ -1113,7 +1172,7 @@ static void table_setting(lua_State *state, int index, const char *path, table_s
             if (lua_type(state, -2) == LUA_TNUMBER)
             {
                 const double key = lua_tonumber(state, -2);
-                if (!isfinite(key) || key < 1 || key > 64 || trunc(key) != key)
+                if (!isfinite(key) || key < 1 || key > INT_MAX || trunc(key) != key)
                 {
                     (void)content_error(state, LITRYN_CONTENT_INVALID_INPUT);
                 }
@@ -1153,18 +1212,12 @@ static void table_setting(lua_State *state, int index, const char *path, table_s
             memcpy(nested, path, used);
             nested[used] = '.';
             memcpy(nested + used + 1, part, length + 1);
-            table_setting(state, lua_gettop(state), nested, scratch);
+            table_setting(state, lua_gettop(state), nested, settings);
             lua_pop(state, 1);
         }
         return;
     }
-    if (scratch->count == LITRYN_CONTENT_MAX_TABLE_SETTINGS)
-    {
-        (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-    }
-    litryn_content_setting *s = &scratch->settings[scratch->count];
-    *s = (litryn_content_setting){0};
-    memcpy(s->key, path, strlen(path) + 1);
+    litryn_content_setting *s = settings_add(state, settings, path, strlen(path));
     litryn_quantity_rational share;
     if (fr_at(state, index, &share))
     {
@@ -1187,24 +1240,13 @@ static void table_setting(lua_State *state, int index, const char *path, table_s
             (!strcmp(path, "id") || !strcmp(path, "style") || !strcmp(path, "header-style") ||
              library_value(e, path, s->text, s->text_length)))
         {
-            const size_t prefix = strlen(qualifier);
-            char *out = scratch->qualified[scratch->count];
-            if (prefix + 1 + s->text_length >= 64)
-            {
-                (void)content_error(state, LITRYN_CONTENT_INVALID_INPUT);
-            }
-            memcpy(out, qualifier, prefix);
-            out[prefix] = '.';
-            memcpy(out + prefix + 1, s->text, s->text_length);
-            s->text = (const unsigned char *)out;
-            s->text_length += prefix + 1;
+            s->text = qualified_name(state, s->text, &s->text_length);
         }
     }
     else
     {
-        setting_value(state, index, s->key, s, NULL);
+        setting_value(state, index, s->key, s, false);
     }
-    ++scratch->count;
 }
 
 /* doc.table{rows…}, doc.row{cells…}, doc.cell{…} (LANGUAGE §8, §9): the options their source
@@ -1220,9 +1262,7 @@ static int table_call(lua_State *state, litryn_luajit_operation op)
     {
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
-    table_scratch *scratch = lua_newuserdata(state, sizeof(*scratch));
-    scratch->count = 0;
-    lua_insert(state, 2); /* Anchored below the iteration's keys for the rest of this call. */
+    setting_list settings = {0};
     litryn_content_handle single = {0};
     const litryn_content_handle *children = &single;
     size_t child_count = 0;
@@ -1256,12 +1296,12 @@ static int table_call(lua_State *state, litryn_luajit_operation op)
                     return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
                 }
                 children = dense_content(state, lua_gettop(state), &child_count);
-                lua_insert(state, 3);
+                lua_insert(state, 2); /* Anchored below the iteration's key for this call. */
             }
         }
         else
         {
-            table_setting(state, lua_gettop(state), key, scratch);
+            table_setting(state, lua_gettop(state), key, &settings);
         }
         lua_pop(state, 1);
     }
@@ -1272,8 +1312,9 @@ static int table_call(lua_State *state, litryn_luajit_operation op)
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
     litryn_content_handle result = {0};
     const litryn_result status =
-        litryn_content_native(e->builder, kind, children, child_count, scratch->settings,
-                              scratch->count, &outcome, &result);
+        litryn_content_native(e->builder, kind, children, child_count, settings.settings,
+                              settings.count, &outcome, &result);
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -1283,7 +1324,7 @@ static int table_call(lua_State *state, litryn_luajit_operation op)
 /* `composition = {composer = 'line', glyph_scaling = {max = doc.percent(102)}}`, flattened
  * to dotted keys for the same schema as a source record, which refuses an unknown field. */
 static void composition_settings(lua_State *state, int index, const char *prefix,
-                                 litryn_content_setting *settings, size_t *count)
+                                 setting_list *settings)
 {
     lua_pushnil(state);
     while (lua_next(state, index))
@@ -1296,8 +1337,7 @@ static void composition_settings(lua_State *state, int index, const char *prefix
         size_t length = 0;
         char spelled[LITRYN_CONTENT_SETTING_KEY_BYTES];
         const char *key = option_key(state, spelled, &length);
-        if (*count == LITRYN_CONTENT_MAX_SETTINGS ||
-            strlen(prefix) + 1 + length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
+        if (strlen(prefix) + 1 + length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
         {
             (void)content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
         }
@@ -1310,15 +1350,12 @@ static void composition_settings(lua_State *state, int index, const char *prefix
                 (void)content_error(state, LITRYN_CONTENT_INVALID_INPUT);
             }
             /* A range's parts, each its own path: `word-spacing.max`. */
-            composition_settings(state, lua_gettop(state), path, settings, count);
+            composition_settings(state, lua_gettop(state), path, settings);
         }
         else
         {
-            litryn_content_setting *s = &settings[*count];
-            *s = (litryn_content_setting){0};
-            memcpy(s->key, path, strlen(path) + 1);
-            setting_value(state, lua_gettop(state), s->key, s, NULL);
-            ++*count;
+            litryn_content_setting *s = settings_add(state, settings, path, strlen(path));
+            setting_value(state, lua_gettop(state), s->key, s, false);
         }
         lua_pop(state, 1);
     }
@@ -1527,51 +1564,41 @@ static bool families_at(lua_State *state, int index, litryn_content_property *p)
 }
 
 /* A name for a text stroke's paint or line (text_stroke_at): a library's own value qualified as its
- * ids are, into `qualified`; the bytes borrowed from the VM otherwise. */
-static bool stroke_name(const evaluation *e, const unsigned char *text, size_t length,
-                        char qualified[64], litryn_content_property *p)
+ * ids are; the bytes borrowed from the VM otherwise. */
+static bool stroke_name(lua_State *state, const unsigned char *text, size_t length,
+                        litryn_content_property *p)
 {
     p->named = true;
     p->as.text.data = text;
     p->as.text.length = length;
-    if (library_value(e, "paint", text, length))
+    if (library_value(environment(state), "paint", text, length))
     {
-        const size_t prefix = strlen(e->request->style_qualifier);
-        if (prefix + 1 + length >= 64)
-        {
-            return false;
-        }
-        memcpy(qualified, e->request->style_qualifier, prefix);
-        qualified[prefix] = '.';
-        memcpy(qualified + prefix + 1, text, length);
-        p->as.text.data = (const unsigned char *)qualified;
-        p->as.text.length += prefix + 1;
+        p->as.text.data = qualified_name(state, text, &p->as.text.length);
     }
     return true;
 }
 
 /* A text stroke's paint at `index`: a colour's name, a colour input or an RGB record. */
-static bool stroke_paint(lua_State *state, int index, const evaluation *e, char qualified[64],
-                         litryn_content_property *p)
+static bool stroke_paint(lua_State *state, int index, litryn_content_property *p)
 {
-    named_value named;
+    const named_value *named = named_at(state, index);
     if (lua_type(state, index) == LUA_TSTRING)
     {
         size_t length = 0;
         const char *text = lua_tolstring(state, index, &length);
-        return stroke_name(e, (const unsigned char *)text, length, qualified, p);
+        return stroke_name(state, (const unsigned char *)text, length, p);
     }
-    if (named_at(state, index, &named))
+    if (named)
     {
         /* The document's own name, never qualified, or its RGB colour; an outline is no paint. */
-        if (named.type == LITRYN_COMMAND_GEOMETRY)
+        if (named->type == LITRYN_COMMAND_GEOMETRY)
         {
             return false;
         }
-        p->named = named.length != 0;
-        p->as.text.data = named_bytes(state, index);
-        p->as.text.length = named.length;
-        p->stroke.color = UINT32_C(0x1000000) | named.rgb;
+        p->named = named->length != 0;
+        p->as.text.data = (const unsigned char *)named->name;
+        p->as.text.length = named->length;
+        p->stroke.color = UINT32_C(0x1000000) | named->rgb;
         return true;
     }
     litryn_u32 rgb = 0;
@@ -1587,8 +1614,7 @@ static bool stroke_paint(lua_State *state, int index, const evaluation *e, char 
  * a colour's or a `\\let` line's name (a library's own qualified); a colour input or an RGB
  * record, its paint; or a line record of `paint` (one of those), `width` (a positive absolute
  * length) and `join` ('miter', 'round' or 'bevel'), each part merging as source's does. */
-static bool text_stroke_at(lua_State *state, int index, const evaluation *e, char qualified[64],
-                           litryn_content_property *p)
+static bool text_stroke_at(lua_State *state, int index, litryn_content_property *p)
 {
     if (lua_type(state, index) == LUA_TSTRING)
     {
@@ -1598,12 +1624,12 @@ static bool text_stroke_at(lua_State *state, int index, const evaluation *e, cha
         {
             return true; /* No part and no name: none, over any stroke the text inherits. */
         }
-        return stroke_name(e, (const unsigned char *)text, length, qualified, p);
+        return stroke_name(state, (const unsigned char *)text, length, p);
     }
     if (lua_type(state, index) != LUA_TTABLE ||
         (plain_table_at(state, index) && rgb_keys(state, index)))
     {
-        if (!stroke_paint(state, index, e, qualified, p))
+        if (!stroke_paint(state, index, p))
         {
             return false;
         }
@@ -1630,7 +1656,7 @@ static bool text_stroke_at(lua_State *state, int index, const evaluation *e, cha
         bool read = part < 3;
         if (part == 0)
         {
-            read = stroke_paint(state, lua_gettop(state), e, qualified, p);
+            read = stroke_paint(state, lua_gettop(state), p);
         }
         else if (part == 1)
         {
@@ -1771,14 +1797,11 @@ static int content_call(lua_State *state)
         else
         {
             litryn_content_handle body = {0};
-            litryn_content_setting composition[LITRYN_CONTENT_MAX_SETTINGS];
-            size_t composition_count = 0;
+            setting_list composition = {0};
             const unsigned char *style_name = NULL;
             size_t style_length = 0;
             litryn_content_property properties[LITRYN_PRESENTATION_PROPERTY_COUNT];
-            char color_name[64];         /* A library's colour name, qualified. */
-            char stroke_name_buffer[64]; /* And its text stroke's paint or line. */
-            named_value named;
+            const named_value *named;
             size_t count = 0;
             lua_pushnil(state);
             while (lua_next(state, 1))
@@ -1814,8 +1837,7 @@ static int content_call(lua_State *state)
                     /* A block's composition properties are its own flat keys:
                      * `doc.block{hyphenate = false, word_spacing = {max = doc.percent(120)}}`. */
                     char path[LITRYN_CONTENT_SETTING_KEY_BYTES];
-                    if (composition_count == LITRYN_CONTENT_MAX_SETTINGS ||
-                        sizeof("composition.") + length > sizeof(path))
+                    if (sizeof("composition.") + length > sizeof(path))
                     {
                         return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
                     }
@@ -1826,16 +1848,13 @@ static int content_call(lua_State *state)
                         {
                             return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
                         }
-                        composition_settings(state, lua_gettop(state), path, composition,
-                                             &composition_count);
+                        composition_settings(state, lua_gettop(state), path, &composition);
                     }
                     else
                     {
-                        litryn_content_setting *setting = &composition[composition_count];
-                        *setting = (litryn_content_setting){0};
-                        memcpy(setting->key, path, strlen(path) + 1);
-                        setting_value(state, lua_gettop(state), setting->key, setting, NULL);
-                        ++composition_count;
+                        litryn_content_setting *setting =
+                            settings_add(state, &composition, path, strlen(path));
+                        setting_value(state, lua_gettop(state), setting->key, setting, false);
                     }
                 }
                 else
@@ -1850,7 +1869,7 @@ static int content_call(lua_State *state)
                     litryn_content_property p = {.kind = id};
                     if (id == LITRYN_PRESENTATION_TEXT_STROKE)
                     {
-                        if (!text_stroke_at(state, lua_gettop(state), e, stroke_name_buffer, &p))
+                        if (!text_stroke_at(state, lua_gettop(state), &p))
                         {
                             return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
                         }
@@ -1902,33 +1921,25 @@ static int content_call(lua_State *state)
                             (const unsigned char *)lua_tolstring(state, -1, &p.as.text.length);
                         if (library_value(e, "color", p.as.text.data, p.as.text.length))
                         {
-                            const size_t prefix = strlen(e->request->style_qualifier);
-                            if (prefix + 1 + p.as.text.length >= sizeof(color_name))
-                            {
-                                return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-                            }
-                            memcpy(color_name, e->request->style_qualifier, prefix);
-                            color_name[prefix] = '.';
-                            memcpy(color_name + prefix + 1, p.as.text.data, p.as.text.length);
-                            p.as.text.data = (const unsigned char *)color_name;
-                            p.as.text.length += prefix + 1;
+                            p.as.text.data =
+                                qualified_name(state, p.as.text.data, &p.as.text.length);
                         }
                     }
                     else if (id == LITRYN_PRESENTATION_COLOR &&
-                             named_at(state, lua_gettop(state), &named))
+                             (named = named_at(state, lua_gettop(state))) != NULL)
                     {
                         /* A colour or paint input: the document's own name, never qualified, or
                          * its RGB colour; an outline is no colour. */
-                        if (named.type == LITRYN_COMMAND_GEOMETRY)
+                        if (named->type == LITRYN_COMMAND_GEOMETRY)
                         {
                             return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
                         }
-                        p.named = named.length != 0;
-                        p.as.text.data = named_bytes(state, lua_gettop(state));
-                        p.as.text.length = named.length;
+                        p.named = named->length != 0;
+                        p.as.text.data = (const unsigned char *)named->name;
+                        p.as.text.length = named->length;
                         if (!p.named)
                         {
-                            p.as.color = UINT32_C(0x1000000) | named.rgb;
+                            p.as.color = UINT32_C(0x1000000) | named->rgb;
                         }
                     }
                     else if (id == LITRYN_PRESENTATION_COLOR)
@@ -1996,7 +2007,7 @@ static int content_call(lua_State *state)
                 /* doc.underline{body = …} takes its body alone; doc.color{color = …, body = …}
                  * its colour and its body. */
                 const bool colored = count == 1 && properties[0].kind == LITRYN_PRESENTATION_COLOR;
-                if (style_name || composition_count || (short_form == 1 ? count != 0 : !colored))
+                if (style_name || composition.count || (short_form == 1 ? count != 0 : !colored))
                 {
                     return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
                 }
@@ -2013,8 +2024,8 @@ static int content_call(lua_State *state)
              * is (LANGUAGE §3). */
             if (op == LITRYN_LUAJIT_OP_BLOCK && !style_name)
             {
-                status = litryn_content_block(e->builder, NULL, 0, composition, composition_count,
-                                              body, &outcome, &result);
+                status = litryn_content_block(e->builder, NULL, 0, composition.settings,
+                                              composition.count, body, &outcome, &result);
             }
             else if (style_name)
             {
@@ -2024,27 +2035,16 @@ static int content_call(lua_State *state)
                 }
                 /* A library's Lua names its own styles; the qualifier its document chose
                  * applies here so the library never spells it. */
-                char qualified[64];
-                const char *qualifier = e->request->style_qualifier;
-                if (qualifier && strlen(qualifier) + 1 + style_length < sizeof(qualified))
+                if (e->request->style_qualifier)
                 {
-                    const size_t prefix = strlen(qualifier);
-                    memcpy(qualified, qualifier, prefix);
-                    qualified[prefix] = '.';
-                    memcpy(qualified + prefix + 1, style_name, style_length);
-                    style_name = (const unsigned char *)qualified;
-                    style_length += prefix + 1;
+                    style_name = qualified_name(state, style_name, &style_length);
                 }
-                else if (qualifier)
-                {
-                    return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
-                }
-                status =
-                    op == LITRYN_LUAJIT_OP_BLOCK
-                        ? litryn_content_block(e->builder, style_name, style_length, composition,
-                                               composition_count, body, &outcome, &result)
-                        : litryn_content_named_style(e->builder, style_name, style_length, false,
-                                                     body, &outcome, &result);
+                status = op == LITRYN_LUAJIT_OP_BLOCK
+                             ? litryn_content_block(e->builder, style_name, style_length,
+                                                    composition.settings, composition.count, body,
+                                                    &outcome, &result)
+                             : litryn_content_named_style(e->builder, style_name, style_length,
+                                                          false, body, &outcome, &result);
             }
             else
             {
@@ -2052,6 +2052,7 @@ static int content_call(lua_State *state)
                     litryn_content_presentation(e->builder, kinds[op - LITRYN_LUAJIT_OP_STRONG],
                                                 body, properties, count, &outcome, &result);
             }
+            settings_close(state, &composition);
         }
     }
     content_status(state, status, outcome);
@@ -2508,9 +2509,7 @@ static int scope_call(lua_State *state)
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
     ensure_builder(state);
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_SETTINGS];
-    char qualified[LITRYN_CONTENT_MAX_SETTINGS][64];
-    size_t count = 0;
+    setting_list settings = {0};
     litryn_content_handle body = {0}, result = {0};
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
     litryn_result status = LITRYN_OK;
@@ -2554,16 +2553,8 @@ static int scope_call(lua_State *state)
                 }
                 else
                 {
-                    if (count == LITRYN_CONTENT_MAX_SETTINGS ||
-                        length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
-                    {
-                        return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-                    }
-                    litryn_content_setting *s = &settings[count];
-                    *s = (litryn_content_setting){0};
-                    memcpy(s->key, key, length);
-                    setting_value(state, lua_gettop(state), s->key, s, qualified[count]);
-                    ++count;
+                    litryn_content_setting *s = settings_add(state, &settings, key, length);
+                    setting_value(state, lua_gettop(state), s->key, s, true);
                 }
                 lua_pop(state, 1);
             }
@@ -2575,9 +2566,10 @@ static int scope_call(lua_State *state)
     }
     if (status == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
     {
-        status =
-            litryn_content_native(e->builder, kind, &body, 1, settings, count, &outcome, &result);
+        status = litryn_content_native(e->builder, kind, &body, 1, settings.settings,
+                                       settings.count, &outcome, &result);
     }
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -2598,9 +2590,7 @@ static int contents_call(lua_State *state)
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
     ensure_builder(state);
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_SETTINGS];
-    char qualified[LITRYN_CONTENT_MAX_SETTINGS][64];
-    size_t count = 0;
+    setting_list settings = {0};
     if (given)
     {
         lua_pushnil(state);
@@ -2614,14 +2604,7 @@ static int contents_call(lua_State *state)
             size_t length = 0;
             char spelled[LITRYN_CONTENT_SETTING_KEY_BYTES];
             const char *key = option_key(state, spelled, &length);
-            if (count + 2 > LITRYN_CONTENT_MAX_SETTINGS ||
-                length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
-            {
-                return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-            litryn_content_setting *s = &settings[count];
-            *s = (litryn_content_setting){0};
-            memcpy(s->key, key, length);
+            litryn_content_setting *s = settings_add(state, &settings, key, length);
             if (key_is(key, length, "of") && lua_type(state, -1) == LUA_TTABLE)
             {
                 /* `{'figure', kind = 'plate'}`: the selector and its one identifying option. */
@@ -2643,8 +2626,10 @@ static int contents_call(lua_State *state)
                 }
                 s->kind = LITRYN_CONTENT_SETTING_SYMBOL;
                 s->text = (const unsigned char *)lua_tolstring(state, -2, &s->text_length);
-                litryn_content_setting *k = &settings[++count];
-                *k = (litryn_content_setting){.kind = LITRYN_CONTENT_SETTING_SYMBOL, .key = "kind"};
+                const size_t of = (size_t)(s - settings.settings);
+                litryn_content_setting *k = settings_add(state, &settings, "kind", 4);
+                s = &settings.settings[of]; /* The list may have moved. */
+                k->kind = LITRYN_CONTENT_SETTING_SYMBOL;
                 k->text = (const unsigned char *)lua_tolstring(state, -1, &k->text_length);
                 /* Both strings stay reachable through the table, anchored below the key. */
                 lua_pop(state, 2);
@@ -2653,16 +2638,17 @@ static int contents_call(lua_State *state)
             }
             else
             {
-                setting_value(state, lua_gettop(state), s->key, s, qualified[count]);
+                setting_value(state, lua_gettop(state), s->key, s, true);
             }
-            ++count;
             lua_pop(state, 1);
         }
     }
     litryn_content_handle result = {0};
     litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
-    const litryn_result status = litryn_content_native(e->builder, LITRYN_CONTENT_CONTENTS, NULL, 0,
-                                                       settings, count, &outcome, &result);
+    const litryn_result status =
+        litryn_content_native(e->builder, LITRYN_CONTENT_CONTENTS, NULL, 0, settings.settings,
+                              settings.count, &outcome, &result);
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -2736,9 +2722,7 @@ static int equation_call(lua_State *state)
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
     ensure_builder(state);
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_SETTINGS];
-    char qualified[LITRYN_CONTENT_MAX_SETTINGS][64];
-    size_t count = 0;
+    setting_list settings = {0};
     int notation = lua_type(state, 1) == LUA_TSTRING ? 1 : 0;
     if (!notation)
     {
@@ -2768,16 +2752,8 @@ static int equation_call(lua_State *state)
             }
             else
             {
-                if (count == LITRYN_CONTENT_MAX_SETTINGS ||
-                    length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
-                {
-                    return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-                }
-                litryn_content_setting *s = &settings[count];
-                *s = (litryn_content_setting){0};
-                memcpy(s->key, key, length);
-                setting_value(state, lua_gettop(state), s->key, s, qualified[count]);
-                ++count;
+                litryn_content_setting *s = settings_add(state, &settings, key, length);
+                setting_value(state, lua_gettop(state), s->key, s, true);
             }
             lua_pop(state, 1);
         }
@@ -2794,9 +2770,10 @@ static int equation_call(lua_State *state)
         litryn_content_text(e->builder, (const unsigned char *)bytes, length, &outcome, &text);
     if (status == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
     {
-        status = litryn_content_native(e->builder, LITRYN_CONTENT_EQUATION, &text, 1, settings,
-                                       count, &outcome, &result);
+        status = litryn_content_native(e->builder, LITRYN_CONTENT_EQUATION, &text, 1,
+                                       settings.settings, settings.count, &outcome, &result);
     }
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -2834,21 +2811,21 @@ static int space_call(lua_State *state)
 /* tostring of a colour, paint or outline input: its name, or its RGB record as source writes it. */
 static int named_text(lua_State *state)
 {
-    named_value v;
-    if (!named_at(state, 1, &v))
+    const named_value *v = named_at(state, 1);
+    if (!v)
     {
         return 0;
     }
-    if (v.length)
+    if (v->length)
     {
-        lua_pushlstring(state, v.name, v.length);
+        lua_pushlstring(state, v->name, v->length);
     }
     else
     {
         char text[48];
         const int n =
-            snprintf(text, sizeof(text), "(r: %u, g: %u, b: %u)", (unsigned)(v.rgb >> 16 & 255u),
-                     (unsigned)(v.rgb >> 8 & 255u), (unsigned)(v.rgb & 255u));
+            snprintf(text, sizeof(text), "(r: %u, g: %u, b: %u)", (unsigned)(v->rgb >> 16 & 255u),
+                     (unsigned)(v->rgb >> 8 & 255u), (unsigned)(v->rgb & 255u));
         lua_pushlstring(state, text, n > 0 ? (size_t)n : 0);
     }
     return 1;
@@ -2857,9 +2834,9 @@ static int named_text(lua_State *state)
 /* Two inputs are equal when they are of one kind and spelled alike, or the same RGB colour. */
 static int named_equal(lua_State *state)
 {
-    named_value a, b;
-    const bool same = named_at(state, 1, &a) && named_at(state, 2, &b) && a.type == b.type &&
-                      a.length == b.length && a.rgb == b.rgb && !memcmp(a.name, b.name, a.length);
+    const named_value *a = named_at(state, 1), *b = named_at(state, 2);
+    const bool same = a && b && a->type == b->type && a->length == b->length && a->rgb == b->rgb &&
+                      !memcmp(a->name, b->name, a->length);
     lua_pushboolean(state, same);
     return 1;
 }
@@ -2881,12 +2858,11 @@ static int show_call(lua_State *state)
         return helper_error(state, LITRYN_LUAJIT_RUNTIME_ERROR,
                             "doc.show shows a length in pt, mm, cm, in or pc");
     }
-    named_value named;
     if (lua_type(state, 1) == LUA_TBOOLEAN)
     {
         lua_pushstring(state, lua_toboolean(state, 1) ? "true" : "false");
     }
-    else if (named_at(state, 1, &named))
+    else if (named_at(state, 1))
     {
         /* A colour, paint or outline input: its name, or its RGB record as source writes it. */
         lua_settop(state, 1);
@@ -3148,17 +3124,17 @@ static void seed_registry(lua_State *state)
 
 static void push_named(lua_State *state, litryn_command_type type, litryn_command_value value)
 {
-    named_value v = {.type = type, .rgb = value.rgb, .length = value.as.string.length};
-    if (v.length >= sizeof(v.name))
+    const size_t length = value.as.string.length;
+    if (length > SIZE_MAX - sizeof(named_value))
     {
         (void)command_error(state, LITRYN_LUAJIT_COMMAND_LIMIT);
     }
-    if (v.length)
+    named_value *v = lua_newuserdata(state, sizeof(named_value) + length);
+    *v = (named_value){.type = type, .rgb = value.rgb, .length = length};
+    if (length)
     {
-        memcpy(v.name, value.as.string.data, v.length);
+        memcpy(v->name, value.as.string.data, length);
     }
-    void *storage = lua_newuserdata(state, sizeof(v));
-    memcpy(storage, &v, sizeof(v));
     lua_getfield(state, LUA_REGISTRYINDEX, "litryn.named");
     (void)lua_setmetatable(state, -2);
 }
@@ -3445,7 +3421,7 @@ static void visual_quantity(lua_State *state, visual_spelling *s, litryn_quantit
 /* A name as source writes one: letters, digits, `-` and `.` between parts, never a keyword. */
 static bool visual_name(const char *bytes, size_t length)
 {
-    if (!length || length >= 64 || !strcmp(bytes, "true") || !strcmp(bytes, "false"))
+    if (!length || !strcmp(bytes, "true") || !strcmp(bytes, "false"))
     {
         return false;
     }
@@ -3462,6 +3438,77 @@ static bool visual_name(const char *bytes, size_t length)
         start = c == '.';
     }
     return !start && bytes[length - 1] != '-';
+}
+
+/* The table at `index`'s keys, however many, but its first entry when `named` (a use's name) and
+ * `body` when `body` is given (*body then says whether it is there): pointers to the table's own
+ * strings, alive while it is, in a userdata pushed on the stack. A key that is no string is
+ * `refusal`. */
+static const char **visual_keys(lua_State *state, int index, bool named, bool *body,
+                                const char *refusal, size_t *count)
+{
+    size_t n = 0;
+    lua_pushnil(state);
+    while (lua_next(state, index))
+    {
+        lua_pop(state, 1);
+        ++n;
+    }
+    if (n > SIZE_MAX / sizeof(const char *))
+    {
+        (void)visual_error(state, refusal);
+    }
+    const char **keys = lua_newuserdata(state, n ? n * sizeof(*keys) : 1);
+    *count = 0;
+    lua_pushnil(state);
+    while (lua_next(state, index))
+    {
+        lua_pop(state, 1);
+        if (named && lua_type(state, -1) == LUA_TNUMBER && lua_tonumber(state, -1) == 1)
+        {
+            continue;
+        }
+        if (lua_type(state, -1) != LUA_TSTRING)
+        {
+            (void)visual_error(state, refusal);
+        }
+        const char *key = lua_tostring(state, -1);
+        if (body && !strcmp(key, "body"))
+        {
+            *body = true;
+            continue;
+        }
+        keys[(*count)++] = key;
+    }
+    return keys;
+}
+
+static int key_order(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* An option's: `file`, an image's subject, first; the rest by name. */
+static int option_order(const void *a, const void *b)
+{
+    const char *x = *(const char *const *)a, *y = *(const char *const *)b;
+    const bool file_x = !strcmp(x, "file"), file_y = !strcmp(y, "file");
+    return file_x || file_y ? (int)file_y - (int)file_x : strcmp(x, y);
+}
+
+/* A Lua key as source spells its option, underscores written as hyphens, pushed on the stack. */
+static const char *hyphenated(lua_State *state, const char *key, size_t length)
+{
+    lua_pushlstring(state, key, length);
+    char *bytes = lua_newuserdata(state, length + 1);
+    for (size_t k = 0; k <= length; ++k)
+    {
+        bytes[k] = key[k] == '_' ? '-' : key[k];
+    }
+    lua_pushlstring(state, bytes, length);
+    lua_replace(state, -3);
+    lua_pop(state, 1);
+    return lua_tostring(state, -1);
 }
 
 static void visual_string(lua_State *state, visual_spelling *s, const char *bytes, size_t length)
@@ -3517,47 +3564,30 @@ static void visual_table(lua_State *state, visual_spelling *s, int index, const 
         visual_text(state, s, "]");
         return;
     }
-    const char *keys[64];
     size_t count = 0;
-    lua_pushnil(state);
-    while (lua_next(state, index))
+    const char **keys =
+        visual_keys(state, index, false, NULL, "A record's fields are named", &count);
+    if (count > 1)
     {
-        lua_pop(state, 1);
-        if (lua_type(state, -1) != LUA_TSTRING || count == 64)
-        {
-            (void)visual_error(state, "A record's fields are named, at most 64");
-        }
-        keys[count++] = lua_tostring(state, -1);
-    }
-    for (size_t i = 1; i < count; ++i)
-    {
-        for (size_t k = i; k && strcmp(keys[k - 1], keys[k]) > 0; --k)
-        {
-            const char *t = keys[k];
-            keys[k] = keys[k - 1];
-            keys[k - 1] = t;
-        }
+        qsort(keys, count, sizeof(*keys), key_order);
     }
     visual_text(state, s, "(");
     for (size_t i = 0; i < count; ++i)
     {
-        char field[64];
         const size_t length = strlen(keys[i]);
-        if (length >= sizeof(field) || !visual_name(keys[i], length) || strchr(keys[i], '.'))
+        if (!visual_name(keys[i], length) || strchr(keys[i], '.'))
         {
             (void)visual_error(state, "A record's field is named as an option is");
         }
-        for (size_t k = 0; k <= length; ++k)
-        {
-            field[k] = keys[i][k] == '_' ? '-' : keys[i][k];
-        }
+        const char *field = hyphenated(state, keys[i], length);
         visual_text(state, s, i ? ", " : "");
         visual_text(state, s, field);
         visual_text(state, s, ": ");
         lua_getfield(state, index, keys[i]);
         visual_value(state, s, lua_gettop(state), field, depth + 1);
-        lua_pop(state, 1);
+        lua_pop(state, 2);
     }
+    lua_pop(state, 1);
     visual_text(state, s, ")");
 }
 
@@ -3569,7 +3599,7 @@ static void visual_value(lua_State *state, visual_spelling *s, int index, const 
         (void)visual_error(state, "This value nests too deeply");
     }
     litryn_quantity q;
-    named_value named;
+    const named_value *named;
     int kind;
     const char *bytes;
     size_t length;
@@ -3613,17 +3643,17 @@ static void visual_value(lua_State *state, visual_spelling *s, int index, const 
                 visual_quantity(state, s, q);
                 return;
             }
-            if (named_at(state, index, &named))
+            if ((named = named_at(state, index)) != NULL)
             {
                 char rgb[64];
-                if (named.length)
+                if (named->length)
                 {
-                    visual_put(state, s, named.name, named.length);
+                    visual_put(state, s, named->name, named->length);
                     return;
                 }
                 (void)snprintf(rgb, sizeof(rgb), "(r: %u, g: %u, b: %u)",
-                               (unsigned)(named.rgb >> 16 & 0xff),
-                               (unsigned)(named.rgb >> 8 & 0xff), (unsigned)(named.rgb & 0xff));
+                               (unsigned)(named->rgb >> 16 & 0xff),
+                               (unsigned)(named->rgb >> 8 & 0xff), (unsigned)(named->rgb & 0xff));
                 visual_text(state, s, rgb);
                 return;
             }
@@ -3686,7 +3716,6 @@ static int visual_call(lua_State *state)
     }
     lua_newtable(state);
     visual_spelling s = {.pieces = lua_gettop(state)};
-    char named[64];
     if (kind == VISUAL_USE)
     {
         /* doc.place{'name', …}: the artwork's name first, checked as a name; in a library's
@@ -3696,12 +3725,11 @@ static int visual_call(lua_State *state)
         size_t length = 0;
         const char *name =
             lua_type(state, -1) == LUA_TSTRING ? lua_tolstring(state, -1, &length) : NULL;
-        if (!name || !visual_name(name, length) || length >= sizeof(named))
+        if (!name || !visual_name(name, length))
         {
             return visual_error(state, "doc.place names an artwork first: doc.place{'name', …}");
         }
-        memcpy(named, name, length + 1);
-        command = named;
+        command = name; /* Alive while its table is. */
         lua_pop(state, 1);
     }
     visual_text(state, &s, "\\");
@@ -3720,58 +3748,26 @@ static int visual_call(lua_State *state)
     }
     visual_text(state, &s, command);
     /* Its options, sorted, then its body; `file`, an image's subject, first. */
-    const char *keys[64];
     size_t count = 0;
     bool has_body = false;
-    lua_pushnil(state);
-    while (lua_next(state, 1))
-    {
-        lua_pop(state, 1);
-        if (kind == VISUAL_USE && lua_type(state, -1) == LUA_TNUMBER &&
-            lua_tonumber(state, -1) == 1)
-        {
-            continue; /* Its name. */
-        }
-        if (lua_type(state, -1) != LUA_TSTRING || count == 64)
-        {
-            return visual_error(state, "A visual's options are named, at most 64");
-        }
-        const char *key = lua_tostring(state, -1);
-        if (!strcmp(key, "body"))
-        {
-            has_body = true;
-            continue;
-        }
-        keys[count++] = key;
-    }
+    const char **keys = visual_keys(state, 1, kind == VISUAL_USE, &has_body,
+                                    "A visual's options are named", &count);
     if (close && (count || has_body))
     {
         return visual_error(state, "doc.close() takes nothing");
     }
-    for (size_t i = 1; i < count; ++i)
+    if (count > 1)
     {
-        for (size_t k = i;
-             k && (strcmp(keys[k], "file") == 0 ||
-                   (strcmp(keys[k - 1], "file") != 0 && strcmp(keys[k - 1], keys[k]) > 0));
-             --k)
-        {
-            const char *t = keys[k];
-            keys[k] = keys[k - 1];
-            keys[k - 1] = t;
-        }
+        qsort(keys, count, sizeof(*keys), option_order);
     }
     for (size_t i = 0; i < count; ++i)
     {
-        char option[64];
         const size_t length = strlen(keys[i]);
-        if (length >= sizeof(option) || !visual_name(keys[i], length) || strchr(keys[i], '.'))
+        if (!visual_name(keys[i], length) || strchr(keys[i], '.'))
         {
             return visual_error(state, "A visual's option is named as source names it");
         }
-        for (size_t k = 0; k <= length; ++k)
-        {
-            option[k] = keys[i][k] == '_' ? '-' : keys[i][k];
-        }
+        const char *option = hyphenated(state, keys[i], length);
         visual_text(state, &s, i ? ", " : "(");
         if (strcmp(option, "file") || strcmp(command, "image"))
         {
@@ -3791,7 +3787,7 @@ static int visual_call(lua_State *state)
             input = strcmp(option, use_options[k]) != 0;
         }
         visual_value(state, &s, lua_gettop(state), input ? "paint" : option, 0);
-        lua_pop(state, 1);
+        lua_pop(state, 2);
     }
     if (count)
     {
@@ -3897,9 +3893,8 @@ static int figure_call(lua_State *state)
     {
         return content_error(state, LITRYN_CONTENT_INVALID_INPUT);
     }
-    litryn_content_setting settings[LITRYN_CONTENT_MAX_SETTINGS];
-    char qualified[LITRYN_CONTENT_MAX_SETTINGS][64];
-    size_t count = 0, numbered = 0;
+    setting_list settings = {0};
+    size_t numbered = 0;
     bool has_body = false;
     lua_pushnil(state);
     while (lua_next(state, 1))
@@ -3924,15 +3919,8 @@ static int figure_call(lua_State *state)
         }
         else
         {
-            if (count == LITRYN_CONTENT_MAX_SETTINGS || length >= LITRYN_CONTENT_SETTING_KEY_BYTES)
-            {
-                return content_error(state, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-            litryn_content_setting *s = &settings[count];
-            *s = (litryn_content_setting){0};
-            memcpy(s->key, key, length);
-            setting_value(state, lua_gettop(state), s->key, s, qualified[count]);
-            ++count;
+            litryn_content_setting *s = settings_add(state, &settings, key, length);
+            setting_value(state, lua_gettop(state), s->key, s, true);
         }
         lua_pop(state, 1);
     }
@@ -3992,9 +3980,10 @@ static int figure_call(lua_State *state)
     litryn_content_handle result = {0};
     if (status == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
     {
-        status = litryn_content_native(e->builder, LITRYN_CONTENT_FIGURE, children, parts, settings,
-                                       count, &outcome, &result);
+        status = litryn_content_native(e->builder, LITRYN_CONTENT_FIGURE, children, parts,
+                                       settings.settings, settings.count, &outcome, &result);
     }
+    settings_close(state, &settings);
     content_status(state, status, outcome);
     push_content(state, result);
     e->result->view.operation = LITRYN_LUAJIT_OP_NONE;
@@ -4008,7 +3997,7 @@ static int figure_call(lua_State *state)
 static bool spelled_kind(lua_State *state, int index, litryn_command_type type)
 {
     const int lua = lua_type(state, index);
-    named_value named;
+    const named_value *named = named_at(state, index);
     switch (type)
     {
         case LITRYN_COMMAND_STRING:
@@ -4024,10 +4013,9 @@ static bool spelled_kind(lua_State *state, int index, litryn_command_type type)
         case LITRYN_COMMAND_COLOR:
         case LITRYN_COMMAND_PAINT:
             return lua == LUA_TSTRING || lua == LUA_TTABLE ||
-                   (named_at(state, index, &named) && named.type != LITRYN_COMMAND_GEOMETRY);
+                   (named && named->type != LITRYN_COMMAND_GEOMETRY);
         case LITRYN_COMMAND_GEOMETRY:
-            return lua == LUA_TSTRING ||
-                   (named_at(state, index, &named) && named.type == LITRYN_COMMAND_GEOMETRY);
+            return lua == LUA_TSTRING || (named && named->type == LITRYN_COMMAND_GEOMETRY);
         case LITRYN_COMMAND_LIST:
             return lua == LUA_TSTRING || lua == LUA_TTABLE;
         default:
@@ -4484,6 +4472,8 @@ static void install_quantities(lua_State *state)
     lua_pushcfunction(state, readonly);
     lua_setfield(state, -2, "__newindex");
     lua_setfield(state, LUA_REGISTRYINDEX, "litryn.fr");
+    lua_newtable(state); /* Values kept reachable for the evaluation (anchor). */
+    lua_setfield(state, LUA_REGISTRYINDEX, "litryn.anchored");
     lua_newtable(state); /* A colour, paint or outline input's: its spelling, read-only. */
     lua_pushboolean(state, 0);
     lua_setfield(state, -2, "__metatable");

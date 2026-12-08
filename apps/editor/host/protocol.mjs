@@ -106,7 +106,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         fields[FIELD.version] !== BigInt(protocol) ||
         fields[FIELD.operation] !== BigInt(op) ||
         flowOutcome > 2 ||
-        fields[FIELD.flow_unplaced] > 4096n ||
+        fields[FIELD.flow_unplaced] > BigInt(Number.MAX_SAFE_INTEGER) ||
         fields[FIELD.fit_result] >= 1n << 24n ||
         fields[FIELD.fit_result] % 256n > 13n ||
         source > Number.MAX_SAFE_INTEGER ||
@@ -151,9 +151,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                 preflightLength ||
         (proofLength && (!proofOperation || fields[FIELD.status] !== 0n || proofLength < 8)) ||
         (proofOperation && fields[FIELD.status] === 0n && !proofLength) ||
-        diagnostic > LIMIT.diagnostic ||
         problemCount > LIMIT.problems ||
-        languageLength > LIMIT.language ||
         lineCount > LIMIT.lines ||
         HEADER +
             source +
