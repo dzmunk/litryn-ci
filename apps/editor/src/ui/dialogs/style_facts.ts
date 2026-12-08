@@ -49,7 +49,10 @@ export interface StyleFacts {
 }
 
 /** What the dialog shows: the style's options, or why there are none to show. */
-export type StyleView = { kind: 'ready'; facts: StyleFacts } | { kind: 'note'; text: string };
+/** The style the dialog shows: its facts, or (`note`) what to say until they are read. */
+export type StyleView =
+    | { kind: 'ready'; facts: StyleFacts }
+    | { kind: 'note'; style: string; text: string };
 
 const DEFAULT: StyleOrigin = { origin: 'default', source: "the document's or the engine's" };
 const SUPPLIERS: Record<number, StyleOrigin> = {
@@ -186,14 +189,18 @@ export function styleView(state: EditorState): StyleView {
         reading.document !== state.session.document ||
         reading.revision !== state.session.revision
     )
-        return { kind: 'note', text: '' };
-    if (!reading.state) return { kind: 'note', text: reading.refused };
+        return { kind: 'note', style, text: '' };
+    if (!reading.state) return { kind: 'note', style, text: reading.refused };
     return { kind: 'ready', facts: facts(state, reading, graph, state.session.catalogue) };
 }
 
+/** Whether two views show the same: a note for another style is another view, so the dialog
+ * shows a style chosen while the last one's reading was still to come. */
 export const sameStyleView = (a: StyleView, b: StyleView) =>
     a.kind === 'note' || b.kind === 'note'
-        ? a.kind === b.kind && (a as { text: string }).text === (b as { text: string }).text
+        ? a.kind === b.kind &&
+          (a as { text: string }).text === (b as { text: string }).text &&
+          (a as { style: string }).style === (b as { style: string }).style
         : a.facts.key === b.facts.key &&
           a.facts.styles.map((s) => s.label).join('\n') ===
               b.facts.styles.map((s) => s.label).join('\n') &&

@@ -557,15 +557,15 @@ static bool header_ownership(void)
 /* An edit next to a command keeps full-parse equality and leaves unrelated commands
  * reusable, whether the inserted opener attaches (adjacent) or stays prose (behind a
  * comment or whitespace). This witness bounds the reparsed region as the surrounding
- * document grows. */
-static bool suffix_locality(const char *pattern, const char *insert)
+ * document grows: to 1001 copies of the pattern, or with `fewer` to 101. */
+static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
 {
     char *text = NULL;
     const litryn_allocator a = litryn_allocator_system();
     /* Keep fixed neighbors on both sides, independent of unrelated owner count. */
     const size_t sizes[] = {1, 101, 1001};
     size_t first_work = 0;
-    for (size_t n = 0; n < 3; ++n)
+    for (size_t n = 0; n < (fewer ? 2u : 3u); ++n)
     {
         const size_t count = sizes[n];
         const size_t width = strlen(pattern);
@@ -618,11 +618,15 @@ static bool suffix_locality(const char *pattern, const char *insert)
 
 static bool header_locality(void)
 {
-    CHECK(suffix_locality("\\brandx\n\n", "()"));
-    CHECK(suffix_locality("\\pair{}x\n\n", "{B}"));
-    CHECK(suffix_locality("\\brand\n-- comment\nx\n\n", "()"));
-    CHECK(suffix_locality("\\component\n-- comment\nx\n\n", "()"));
-    CHECK(suffix_locality("\\slot\n-- comment\nx\n\n", "(body)"));
+    CHECK(suffix_locality("\\brandx\n\n", "()", false));
+    CHECK(suffix_locality("\\pair{}x\n\n", "{B}", false));
+    CHECK(suffix_locality("\\brand\n-- comment\nx\n\n", "()", false));
+    CHECK(suffix_locality("\\component\n-- comment\nx\n\n", "()", false));
+    CHECK(suffix_locality("\\slot\n-- comment\nx\n\n", "(body)", false));
+    /* At the sanitizer size the patterns of 256 groups, whose full parse at 1001 copies is most
+     * of this test's time, grow to 101 copies; the others still reach 1001 (docs/VALIDATION.md
+     * "Sanitizer sizes"). */
+    const bool reduced = test_size_reduced();
     const size_t groups[] = {1, 32, 256};
     const size_t gaps[] = {1, 100, 1000};
     for (size_t g = 0; g < 3; ++g)
@@ -641,7 +645,7 @@ static bool header_locality(void)
             memset(pattern + used, 'a', gaps[n]);
             used += gaps[n];
             memcpy(pattern + used, "]\nx\n\n", 6);
-            CHECK(suffix_locality(pattern, "{B}"));
+            CHECK(suffix_locality(pattern, "{B}", reduced && groups[g] == 256));
         }
     return true;
 }

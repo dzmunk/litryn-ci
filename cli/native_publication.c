@@ -6523,8 +6523,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_native_html_story *stories = story_list.data;
     const publication_child *children = p->children.data;
     size_t matches = 0;
-    size_t nearest = SIZE_MAX; /* The best rank of a restored caret's places. */
-    const bool restored = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
     /* Where each fresh story's chunks land, to keep them for its next capture. */
     litryn_vector *chunk_ranges = NULL;
     const size_t chunk_children = p->children.length;
@@ -6651,24 +6649,13 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                                  (litryn_inspection_scratch){0}, NULL, 0, &count,
                                                  &visits) == LITRYN_OK;
             }
-            /* A restored caret takes its first place with a stop of all stories (EDITING "Undo
-             * and Redo"): the best rank, the first story's of equal ones, its own end always
-             * first. Any other caret's place is one story's alone. */
-            const bool exact = !restored || !local.relocation_rank;
-            bool take = false;
-            if (r == LITRYN_OK && range)
-            {
-                matches += exact;
-                take = exact || (local.relocation_rank < nearest && !matches);
-                nearest =
-                    !exact && local.relocation_rank < nearest ? local.relocation_rank : nearest;
-            }
+            matches += r == LITRYN_OK && range;
             litryn_native_edit_stop stop;
-            if (take)
+            if (r == LITRYN_OK && range)
             {
                 r = litryn_native_edit_stop_get(scene.interaction, scene.identity, anchor, &stop);
             }
-            if (r == LITRYN_OK && take)
+            if (r == LITRYN_OK && range)
             {
                 parts.relocation_target = stop.target;
                 parts.relocation_stop = anchor;
@@ -6677,8 +6664,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
         }
     }
-    parts.relocated = matches == 1 || (!matches && nearest != SIZE_MAX);
-    parts.relocation_reveal = restored;
+    parts.relocated = matches == 1;
     const litryn_evaluated_identity identity = {scene.identity.frame,
                                                 scene.identity.evaluation,
                                                 scene.identity.revision,
