@@ -1,0 +1,1358 @@
+#include "authored_reuse.h"
+#include "litryn/lexer.h"
+#include "litryn/syntax.h"
+#include "realization_checks.h"
+#include "test.h"
+#include "text_itemize.h"
+#include "typesetting.h"
+#include "utf8.h"
+#ifdef LITRYN_TEST_LUAJIT
+#include "document_examples.h"
+#include "document_policy.h"
+#include "lua_runtime.h"
+#endif
+
+#include <stdint.h>
+#include <string.h>
+
+typedef struct fixture
+{
+    litryn_source *source;
+    litryn_token_stream *tokens;
+    litryn_syntax_tree *syntax;
+    litryn_authored_result *authored;
+} fixture;
+
+static const litryn_source_id source_id = {103};
+
+static void destroy(fixture *f)
+{
+    litryn_authored_result_destroy(f->authored);
+    litryn_syntax_tree_destroy(f->syntax);
+    litryn_token_stream_destroy(f->tokens);
+    litryn_source_destroy(f->source);
+}
+
+static bool create(fixture *f, const char *text, unsigned mode)
+{
+    *f = (fixture){0};
+    CHECK(litryn_source_create(litryn_allocator_system(), text, strlen(text), &f->source) ==
+          LITRYN_OK);
+    if (mode == 2)
+    {
+        for (size_t i = 0; i < strlen(text); ++i)
+        {
+            litryn_source_edit edit = {
+                .start = i, .delete_length = 1, .insert = "?", .insert_length = 1};
+            CHECK(litryn_source_apply(f->source, litryn_source_revision(f->source), &edit, 1) ==
+                  LITRYN_OK);
+            edit.insert = text + i;
+            CHECK(litryn_source_apply(f->source, litryn_source_revision(f->source), &edit, 1) ==
+                  LITRYN_OK);
+        }
+    }
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &f->tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &f->syntax) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(f->tokens, f->source, litryn_source_revision(f->source)) ==
+          LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(f->syntax, f->source, f->tokens,
+                                   litryn_source_revision(f->source)) == LITRYN_OK);
+    CHECK(litryn_authored_lower_full(litryn_allocator_system(), f->source, f->syntax, source_id,
+                                     &f->authored) == LITRYN_OK);
+    if (mode == 1)
+    {
+        litryn_authored_result *reusable = NULL;
+        CHECK(litryn_authored_reuse_initialize(f->authored, &reusable, NULL) == LITRYN_OK);
+        bool equal = false;
+        CHECK(litryn_authored_reuse_result_equal(f->authored, reusable, &equal) == LITRYN_OK &&
+              equal);
+        litryn_authored_result_destroy(f->authored);
+        f->authored = reusable;
+    }
+    return true;
+}
+
+static litryn_typography_request request_for(fixture *f)
+{
+    return (litryn_typography_request){
+        .source = f->source,
+        .source_id = source_id,
+        .authored = f->authored,
+        .baseline = {.font_family = "Requested Serif",
+                     .font_family_length = 15,
+                     .font_size = {.absolute = {.numerator = 5, .denominator = 36},
+                                   .em = {.denominator = 1}},
+                     .language = "en-US",
+                     .language_length = 5,
+                     .origin_id = 42}};
+}
+
+static bool resolve(fixture *f, litryn_typography_result **out)
+{
+    litryn_typography_request request = request_for(f);
+    litryn_typography_resolution resolution;
+    CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &resolution) == LITRYN_OK);
+    CHECK(resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+    *out = resolution.result;
+    return true;
+}
+
+static bool itemize(fixture *f, const litryn_typography_result *typography,
+                    litryn_text_itemize_report *out, litryn_text_itemization_view *view)
+{
+    CHECK(litryn_text_itemize(litryn_allocator_system(), f->source, source_id, typography, out) ==
+          LITRYN_OK);
+    CHECK(out->outcome == LITRYN_TEXT_ITEMIZED && out->result != NULL);
+    CHECK(litryn_text_itemization_get(out->result, view) == LITRYN_OK);
+    return true;
+}
+
+typedef struct backend
+{
+    size_t fonts, shapes, largest_egc;
+    unsigned bad;
+    bool ligature, split_faces, unavailable, font_error, shape_error;
+    litryn_typesetting_shape_request calls[128];
+    litryn_typesetting_font_request font_calls[3];
+} backend;
+
+static litryn_result font(void *user, const litryn_typesetting_font_request *q,
+                          litryn_typesetting_font *out)
+{
+    backend *b = user;
+    if (b->fonts < 3)
+        b->font_calls[b->fonts] = *q;
+    ++b->fonts;
+    if (b->font_error)
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    if (q->scalar_count > b->largest_egc)
+        b->largest_egc = q->scalar_count;
+    *out = (litryn_typesetting_font){
+        .found = !b->unavailable,
+        .face = {.value = b->split_faces && q->scalars[0].value == 'b' ? 2 : 1},
+        .token = b};
+    return LITRYN_OK;
+}
+
+static litryn_result shape(void *user, const litryn_typesetting_shape_request *q,
+                           litryn_typesetting_emit_fn emit, void *sink, bool *accepted)
+{
+    backend *b = user;
+    if (b->shapes < 128)
+        b->calls[b->shapes] = *q;
+    ++b->shapes;
+    if (b->shape_error)
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    *accepted = b->bad != 8;
+    if (b->bad == 8 || b->bad == 9)
+        return LITRYN_OK;
+    litryn_typesetting_shaper_glyph g[4096];
+    size_t n = 0;
+    size_t start = 0;
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; i < q->logical_length; ++i)
+    {
+        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        {
+            if (n == 4096)
+                return LITRYN_ERROR_LIMIT;
+            g[n++] =
+                (litryn_typesetting_shaper_glyph){.glyph = litryn_utf8_decoded_scalar(&decoder),
+                                                  .x_advance = 500,
+                                                  .y_offset = -2,
+                                                  .cluster_start = start};
+            start = i + 1;
+        }
+    }
+    if (b->ligature && q->logical_length == 2 && memcmp(q->utf8 + q->logical_start, "fi", 2) == 0)
+    {
+        n = 1;
+        g[0].glyph = 999;
+        g[0].flags = LITRYN_TYPESETTING_UNSAFE_TO_BREAK;
+    }
+    if (q->direction == LITRYN_TYPESETTING_RTL)
+    {
+        for (size_t i = 0; i < n / 2; ++i)
+        {
+            litryn_typesetting_shaper_glyph tmp = g[i];
+            g[i] = g[n - i - 1];
+            g[n - i - 1] = tmp;
+        }
+    }
+    if (b->bad == 1)
+        g[0].cluster_start = q->logical_length;
+    if (b->bad == 2)
+        g[1].cluster_start = 1; /* Interior byte of initial é. */
+    if (b->bad == 3)
+    {
+        g[0].cluster_start = 2;
+        g[1].cluster_start = 0;
+    }
+    if (b->bad == 5)
+        g[0].glyph = UINT64_MAX;
+    if (b->bad == 6)
+        g[0].x_advance = INT64_MAX;
+    if (b->bad == 7)
+        return emit(sink, g, SIZE_MAX, 1000, 0);
+    if (b->bad == 11)
+        n = 0;
+    if (b->bad == 12)
+    {
+        n = 3;
+        g[0] = (litryn_typesetting_shaper_glyph){.glyph = 70, .cluster_start = 0};
+        g[1] = (litryn_typesetting_shaper_glyph){
+            .glyph = 71, .cluster_start = 0, .flags = LITRYN_TYPESETTING_UNSAFE_TO_BREAK};
+        g[2] = (litryn_typesetting_shaper_glyph){.glyph = 72, .cluster_start = 2};
+        if (q->direction == LITRYN_TYPESETTING_RTL)
+        {
+            litryn_typesetting_shaper_glyph tmp = g[0];
+            g[0] = g[2];
+            g[2] = tmp;
+        }
+    }
+    litryn_result status = emit(sink, g, n, b->bad == 4 ? 0 : 1000, 0);
+    if (b->bad == 10 && status == LITRYN_OK)
+        status = emit(sink, g, n, 1000, 0);
+    return status;
+}
+
+static litryn_typesetting_request shaping(const litryn_text_itemization *input, backend *b)
+{
+    return (litryn_typesetting_request){.itemization = input,
+                                        .resolve_font = font,
+                                        .font_user = b,
+                                        .shape = shape,
+                                        .shape_user = b};
+}
+
+typedef struct setup
+{
+    fixture f;
+    litryn_typography_result *typography;
+    litryn_text_itemize_report input;
+    litryn_text_itemization_view text;
+} setup;
+
+static bool prepare(setup *s, const char *text, unsigned mode)
+{
+    CHECK(create(&s->f, text, mode));
+    CHECK(resolve(&s->f, &s->typography));
+    CHECK(itemize(&s->f, s->typography, &s->input, &s->text));
+    return true;
+}
+
+static void cleanup(setup *s)
+{
+    litryn_text_itemization_destroy(s->input.result);
+    litryn_typography_destroy(s->typography);
+    destroy(&s->f);
+}
+
+static bool execute(setup *s, backend *b, litryn_typesetting_direction direction,
+                    litryn_typesetting_report *report, litryn_typesetting_view *v)
+{
+    litryn_typesetting_request q = shaping(s->input.result, b);
+    q.direction = direction;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, report) == LITRYN_OK);
+    if (report->outcome != LITRYN_TYPESETTING_SHAPED)
+        fprintf(stderr, "unexpected typesetting outcome %d at %zu\n", report->outcome,
+                report->logical_start);
+    CHECK(report->outcome == LITRYN_TYPESETTING_SHAPED && report->result != NULL);
+    CHECK(litryn_typesetting_get(report->result, v) == LITRYN_OK);
+    CHECK(v->itemization == s->input.result);
+    for (size_t i = 0; i < v->cluster_count; ++i)
+    {
+        CHECK(litryn_typesetting_cluster_at(v, i).logical_length != 0);
+        CHECK(litryn_typesetting_cluster_at(v, i).logical_start < s->text.utf8_length);
+        if (i != 0)
+            CHECK(litryn_typesetting_cluster_at(v, i).logical_start >
+                  litryn_typesetting_cluster_at(v, i - 1).logical_start);
+    }
+    return true;
+}
+
+static bool basics(void)
+{
+    const char *texts[] = {
+        "abc", "", "\\newline{}", "abc\n\né λ 😀", "é 👩‍💻 🇩🇰", "\\strong{ }"};
+    const size_t scalars[] = {3, 0, 1, 8, 9, 0};
+    for (unsigned mode = 0; mode < 3; ++mode)
+        for (size_t i = 0; i < 6; ++i)
+        {
+            setup s;
+            CHECK(prepare(&s, texts[i], mode));
+            backend b = {0};
+            litryn_typesetting_report r;
+            litryn_typesetting_view v;
+            CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+            CHECK(v.scalar_count == scalars[i]);
+            CHECK(r.work.scalars == v.scalar_count && r.work.logical_bytes == s.text.utf8_length);
+            CHECK(r.work.fallback_calls == b.fonts && r.work.shaper_calls == b.shapes);
+            CHECK(v.paragraph_count == s.text.paragraph_count);
+            if (i == 5)
+                CHECK(v.paragraph_count == 0 && b.fonts == 0);
+            if (i == 0)
+                CHECK(v.run_count == 1 && v.glyph_count == 3 && b.fonts == 3);
+            if (i == 1 || i == 2)
+                CHECK(v.run_count == 0 && b.fonts == 0);
+            if (i == 3)
+                CHECK(v.paragraph_count == 2 &&
+                      litryn_typesetting_scalar_at(&v, 3).logical_start == 3);
+            if (i == 4)
+                CHECK(b.largest_egc == 3 && b.fonts == 5);
+            litryn_typesetting_destroy(r.result);
+            cleanup(&s);
+        }
+    return true;
+}
+
+/* Final Unicode 18 script ranges and GB9c vectors; production pipeline, not
+ * dependency version strings. Each case also runs on fragmented/reusable input. */
+static bool unicode_generation(void)
+{
+    const struct
+    {
+        const char *text, *tag;
+        size_t scalars;
+    } cases[] = {
+        {"𘸀", "Jurc", 1}, {"𘹂", "Jurc", 1}, {"𙆑", "Jurc", 1},
+        {"𙆠", "Jurc", 1}, {"𙇒", "Jurc", 1}, {"𒖨", "Pcun", 1},
+        {"𒘀", "Pcun", 1},  {"𒙋", "Pcun", 1},  {"𽀀", "Seal", 1},
+        {"𽄀", "Seal", 1}, {"𿰿", "Seal", 1}, {"ᬅ᭄ᬳᬃ", NULL, 4}, /* GraphemeBreakTest line 871. */
+        {"ᳵক", NULL, 2},                                        /* GraphemeBreakTest line 875. */
+        {"𑨺𑨋", NULL, 2},                                        /* GraphemeBreakTest line 879. */
+    };
+
+    for (unsigned mode = 0; mode < 3; ++mode)
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+        {
+            setup s;
+            CHECK(prepare(&s, cases[i].text, mode));
+            backend b = {0};
+            litryn_typesetting_report r;
+            litryn_typesetting_view v;
+            CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+            CHECK(v.scalar_count == cases[i].scalars && b.fonts == 1 && b.shapes == 1);
+            CHECK(b.largest_egc == cases[i].scalars && v.run_count == 1);
+            if (cases[i].tag != NULL)
+                CHECK(memcmp(v.runs[0].script.tag, cases[i].tag, 4) == 0);
+            CHECK(v.runs[0].logical_start == 0 &&
+                  v.runs[0].logical_length == strlen(cases[i].text));
+            litryn_typesetting_destroy(r.result);
+            cleanup(&s);
+        }
+    puts("PASS: Unicode 18 Jurc/Pcun/Seal pipeline and Balinese/Bengali/Zanabazar EGCs");
+    return true;
+}
+
+static bool bidi_scripts(void)
+{
+    const char *texts[] = {"abc",
+                           "العربية abc אב",
+                           "123",
+                           "a\u202Ab\u202Cc",
+                           "אב\\newline{}abc",
+                           "abc\\newline{}אב",
+                           "a\\newline{}\\newline{}b"};
+    for (size_t i = 0; i < 7; ++i)
+        for (unsigned direction = 0; direction < 3; ++direction)
+        {
+            setup s;
+            CHECK(prepare(&s, texts[i], 0));
+            backend b = {0};
+            litryn_typesetting_report r;
+            litryn_typesetting_view v;
+            CHECK(execute(&s, &b, (litryn_typesetting_direction)direction, &r, &v));
+            CHECK(v.paragraph_count == 1);
+            CHECK(v.paragraphs[0].base_level ==
+                  (direction == LITRYN_TYPESETTING_RTL ||
+                           (direction == LITRYN_TYPESETTING_AUTO && (i == 1 || i == 4))
+                       ? 1
+                       : 0));
+            for (size_t j = 1; j < v.run_count; ++j)
+                CHECK(v.runs[j].logical_start > v.runs[j - 1].logical_start);
+            if (i == 0)
+                CHECK(memcmp(v.runs[0].script.tag, "Latn", 4) == 0);
+            if (i == 1)
+            {
+                bool arab = false, hebr = false, latn = false;
+                for (size_t j = 0; j < v.run_count; ++j)
+                {
+                    arab |= memcmp(v.runs[j].script.tag, "Arab", 4) == 0;
+                    hebr |= memcmp(v.runs[j].script.tag, "Hebr", 4) == 0;
+                    latn |= memcmp(v.runs[j].script.tag, "Latn", 4) == 0;
+                }
+                CHECK(arab && hebr && latn);
+            }
+            if (i == 2)
+                CHECK(memcmp(v.runs[0].script.tag, "Zyyy", 4) == 0);
+            if (i == 3 && direction == 0)
+            {
+                bool zero = false, two = false;
+                for (size_t j = 0; j < v.run_count; ++j)
+                {
+                    zero |= v.runs[j].level == 0;
+                    two |= v.runs[j].level == 2;
+                }
+                CHECK(zero && two);
+            }
+            if (i >= 4)
+            {
+                size_t breaks = 0;
+                for (size_t j = 0; j < v.scalar_count; ++j)
+                    if (litryn_typesetting_scalar_at(&v, j).kind == LITRYN_TEXT_ITEM_HARD_BREAK)
+                    {
+                        ++breaks;
+                        CHECK(litryn_typesetting_scalar_at(&v, j).value == 10 &&
+                              s.text.utf8[litryn_typesetting_scalar_at(&v, j).logical_start] == 10);
+                    }
+                CHECK(b.fonts + breaks == v.grapheme_count);
+                for (size_t j = 0; j < b.shapes; ++j)
+                    CHECK(b.calls[j].beginning && b.calls[j].ending);
+            }
+            litryn_typesetting_destroy(r.result);
+            cleanup(&s);
+        }
+    /* Backend order is RTL; explicit cluster table is logical input order. */
+    setup s;
+    CHECK(prepare(&s, "אבג", 0));
+    backend b = {0};
+    litryn_typesetting_report r;
+    litryn_typesetting_view v;
+    CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+    CHECK(v.glyph_count == 3 && litryn_typesetting_glyph_at(&v, 0).glyph == 0x5d2 &&
+          litryn_typesetting_glyph_at(&v, 2).glyph == 0x5d0);
+    CHECK(litryn_typesetting_glyph_at(&v, 0).cluster == 2 &&
+          litryn_typesetting_glyph_at(&v, 2).cluster == 0);
+    CHECK(litryn_typesetting_cluster_at(&v, 0).logical_start == 0 &&
+          litryn_typesetting_cluster_at(&v, 2).logical_start == 4);
+    litryn_typesetting_destroy(r.result);
+    cleanup(&s);
+    return true;
+}
+
+static bool compatibility(void)
+{
+    const char *texts[] = {"f\\format{i}",
+                           "e\\format{́}",
+                           "a\\format(font-size: 1em){b}",
+                           "a\\format(font-family: \"Other\"){b}",
+                           "a\\format(font-size: 10.001pt){b}",
+                           "a\\format(language: de){b}",
+                           "a\\strong{b}",
+                           "a\\emph{b}",
+                           "a\\format(font-family: \"Requested Serif\"){b}"};
+    for (size_t i = 0; i < 9; ++i)
+    {
+        setup s;
+        CHECK(prepare(&s, texts[i], 0));
+        backend b = {.ligature = true};
+        litryn_typesetting_report r;
+        litryn_typesetting_view v;
+        CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+        CHECK(v.run_count == (i < 3 || i == 8 ? 1u : 2u));
+        if (i == 0)
+        {
+            CHECK(v.glyph_count == 1 && litryn_typesetting_glyph_at(&v, 0).glyph == 999 &&
+                  litryn_typesetting_cluster_at(&v, 0).logical_length == 2);
+            CHECK(litryn_typesetting_cluster_at(&v, 0).flags == LITRYN_TYPESETTING_UNSAFE_TO_BREAK);
+            CHECK(s.text.mapping_count == 2 && litryn_text_mapping_get(&s.text, 0).context !=
+                                                   litryn_text_mapping_get(&s.text, 1).context);
+            CHECK(litryn_text_mapping_get(&s.text, 0).origin.start == 0 &&
+                  litryn_text_mapping_get(&s.text, 1).origin.start == 9);
+        }
+        if (i == 1)
+            CHECK(b.fonts == 1 && b.largest_egc == 2);
+        if (i >= 3 && i < 8)
+        {
+            CHECK(b.calls[0].beginning && !b.calls[0].ending);
+            CHECK(!b.calls[1].beginning && b.calls[1].ending);
+            CHECK(b.calls[0].context_length == 2 && b.calls[1].context_length == 2);
+        }
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+    }
+    setup hidden;
+    /* Hidden source between a base and its mark: an empty Style group. A
+     * comment cannot sit mid-line in text (FRONTEND), so it cannot hide here. */
+    CHECK(prepare(&hidden, "e\\format{}́", 0));
+    backend hb = {0};
+    litryn_typesetting_report hr;
+    litryn_typesetting_view hv;
+    CHECK(execute(&hidden, &hb, LITRYN_TYPESETTING_AUTO, &hr, &hv));
+    CHECK(hv.grapheme_count == 1 && hb.fonts == 1 && hb.largest_egc == 2);
+    CHECK(hidden.text.mapping_count == 2 &&
+          litryn_text_mapping_get(&hidden.text, 0).origin.start == 0 &&
+          litryn_text_mapping_get(&hidden.text, 0).origin.length == 1 &&
+          litryn_text_mapping_get(&hidden.text, 1).origin.start == 10 &&
+          litryn_text_mapping_get(&hidden.text, 1).origin.length == 2);
+    litryn_typesetting_destroy(hr.result);
+    cleanup(&hidden);
+    setup s;
+    CHECK(prepare(&s, "abc", 0));
+    backend b = {.split_faces = true};
+    litryn_typesetting_report r;
+    litryn_typesetting_view v;
+    CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+    CHECK(v.run_count == 3);
+    CHECK(v.runs[0].face.value == 1 && v.runs[1].face.value == 2 && v.runs[2].face.value == 1);
+    litryn_typesetting_destroy(r.result);
+    cleanup(&s);
+    return true;
+}
+
+static bool refusals(void)
+{
+    const char *texts[] = {"a\u2029b", "a\u2029", "\u0600a"};
+    const litryn_typesetting_outcome outcomes[] = {
+        LITRYN_TYPESETTING_UNSUPPORTED_BIDI_PARAGRAPH_BOUNDARY,
+        LITRYN_TYPESETTING_UNSUPPORTED_BIDI_PARAGRAPH_BOUNDARY,
+        LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY};
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); ++i)
+    {
+        setup s;
+        CHECK(prepare(&s, texts[i], 0));
+        backend b = {0};
+        litryn_typesetting_request q = shaping(s.input.result, &b);
+        litryn_typesetting_report r;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+        if (r.outcome != outcomes[i])
+            fprintf(stderr, "refusal %zu got %d expected %d\n", i, r.outcome, outcomes[i]);
+        CHECK(r.outcome == outcomes[i] && r.result == NULL && r.paragraph == 0);
+        CHECK(b.fonts == 0);
+        cleanup(&s);
+    }
+    /* A grapheme across styles is set whole in its first scalar's key, the base's: a span whose
+     * text opens with a combining mark, and (GB9c) a Balinese syllable joined across one. */
+    const char *across[] = {"e\\strong{́}", "ᬅ᭄\\strong{ᬳᬃ}"};
+    for (size_t i = 0; i < sizeof(across) / sizeof(across[0]); ++i)
+    {
+        setup s;
+        CHECK(prepare(&s, across[i], 0));
+        backend b = {0};
+        litryn_typesetting_request q = shaping(s.input.result, &b);
+        litryn_typesetting_report r;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+        CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.result);
+        litryn_typesetting_view view;
+        CHECK(litryn_typesetting_get(r.result, &view) == LITRYN_OK);
+        CHECK(view.grapheme_count == 1 && view.run_count == 1 && b.shapes == 1 &&
+              b.calls[0].key.weight != LITRYN_TYPOGRAPHY_BOLD);
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+    }
+    setup s;
+    CHECK(prepare(&s, "ébc", 0));
+    for (unsigned bad = 0; bad <= 11; ++bad)
+    {
+        backend b = {.bad = bad, .unavailable = bad == 0};
+        litryn_typesetting_request q = shaping(s.input.result, &b);
+        litryn_typesetting_report r;
+        memset(&r, 0xa5, sizeof(r));
+        litryn_typesetting_report sentinel = r;
+        litryn_result status = litryn_typesetting_shape(litryn_allocator_system(), &q, &r);
+        if (bad == 7)
+        {
+            CHECK(status == LITRYN_ERROR_OVERFLOW);
+            CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0);
+        }
+        else
+        {
+            CHECK(status == LITRYN_OK);
+            CHECK(r.outcome == (bad == 0    ? LITRYN_TYPESETTING_FONT_UNAVAILABLE
+                                : bad == 8  ? LITRYN_TYPESETTING_SHAPER_REJECTED
+                                : bad == 11 ? LITRYN_TYPESETTING_SHAPED
+                                            : LITRYN_TYPESETTING_INVALID_SHAPER_OUTPUT));
+            CHECK((r.result != NULL) == (bad == 11));
+            if (bad == 11)
+            {
+                litryn_typesetting_view v;
+                CHECK(litryn_typesetting_get(r.result, &v) == LITRYN_OK);
+                CHECK(v.cluster_count == 1 && v.glyph_count == 0 &&
+                      litryn_typesetting_cluster_at(&v, 0).logical_length == 4);
+                litryn_typesetting_destroy(r.result);
+            }
+        }
+    }
+    cleanup(&s);
+    return true;
+}
+
+static bool failures_lifetime(void)
+{
+    setup s;
+    CHECK(prepare(&s, "fi\\format{é} אב\\newline{}👩‍💻\n\nnext", 2));
+    CHECK(litryn_source_compact(s.f.source, litryn_source_revision(s.f.source)) == LITRYN_OK);
+    litryn_source_destroy(s.f.source);
+    s.f.source = NULL;
+    litryn_syntax_tree_destroy(s.f.syntax);
+    s.f.syntax = NULL;
+    litryn_token_stream_destroy(s.f.tokens);
+    s.f.tokens = NULL;
+    backend b = {0};
+    litryn_typesetting_request q = shaping(s.input.result, &b);
+    test_allocator_state state = {0};
+    litryn_typesetting_report r;
+    CHECK(litryn_typesetting_shape(test_allocator_make(&state), &q, &r) == LITRYN_OK);
+    CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED);
+    size_t attempts = state.attempts;
+    litryn_typesetting_destroy(r.result);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        state = (test_allocator_state){.fail_on_attempt = fail};
+        b = (backend){0};
+        memset(&r, 0xa5, sizeof(r));
+        litryn_typesetting_report sentinel = r;
+        CHECK(litryn_typesetting_shape(test_allocator_make(&state), &q, &r) ==
+              LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0 && state.live_count == 0 &&
+              !state.metadata_error);
+        state.fail_on_attempt = 0;
+        b = (backend){0};
+        CHECK(litryn_typesetting_shape(test_allocator_make(&state), &q, &r) == LITRYN_OK);
+        CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED);
+        litryn_typesetting_destroy(r.result);
+        CHECK(state.live_count == 0 && !state.metadata_error);
+    }
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        b = (backend){.font_error = i == 0, .shape_error = i == 1};
+        memset(&r, 0xa5, sizeof(r));
+        litryn_typesetting_report sentinel = r;
+        state = (test_allocator_state){0};
+        CHECK(litryn_typesetting_shape(test_allocator_make(&state), &q, &r) ==
+              LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0 && state.live_count == 0);
+    }
+    cleanup(&s);
+    return true;
+}
+
+static bool locality(void)
+{
+    const size_t unrelated[] = {0, 100, 1000};
+    litryn_typesetting_work expected = {0};
+    size_t attempts = 0;
+    for (size_t n = 0; n < 3; ++n)
+    {
+        char text[16000];
+        size_t used = 0;
+        for (size_t i = 0; i < unrelated[n]; ++i)
+        {
+            memcpy(text + used, "other\n\n", 7);
+            used += 7;
+        }
+        memcpy(text + used, "fi\\format{é}\\newline{}אב", strlen("fi\\format{é}\\newline{}אב"));
+        used += strlen("fi\\format{é}\\newline{}אב");
+        for (size_t i = 0; i < unrelated[n]; ++i)
+        {
+            memcpy(text + used, "\n\nother", 7);
+            used += 7;
+        }
+        text[used] = 0;
+        setup s;
+        CHECK(create(&s.f, text, 0));
+        litryn_typography_request tq = request_for(&s.f);
+        litryn_typography_edge path = {.index = unrelated[n]};
+        tq.path = &path;
+        tq.path_length = 1;
+        litryn_typography_resolution tr;
+        CHECK(litryn_typography_resolve(litryn_allocator_system(), &tq, &tr) == LITRYN_OK);
+        CHECK(tr.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+        s.typography = tr.result;
+        CHECK(itemize(&s.f, s.typography, &s.input, &s.text));
+        backend b = {0};
+        litryn_typesetting_request q = shaping(s.input.result, &b);
+        test_allocator_state a = {0};
+        litryn_typesetting_report r;
+        CHECK(litryn_typesetting_shape(test_allocator_make(&a), &q, &r) == LITRYN_OK);
+        CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED);
+        if (n == 0)
+        {
+            expected = r.work;
+            attempts = a.attempts;
+        }
+        CHECK(memcmp(&expected, &r.work, sizeof(expected)) == 0 && attempts == a.attempts);
+        printf("typesetting unrelated=%zu bytes=%zu scalars=%zu EGC=%zu fallback=%zu shapes=%zu "
+               "glyphs=%zu allocations=%zu\n",
+               unrelated[n], r.work.logical_bytes, r.work.scalars, r.work.graphemes,
+               r.work.fallback_calls, r.work.shaper_calls, r.work.glyphs, a.attempts);
+        litryn_typesetting_destroy(r.result);
+        CHECK(a.live_count == 0);
+        cleanup(&s);
+    }
+    return true;
+}
+
+static bool groups_and_growth(void)
+{
+    for (unsigned direction = 1; direction < 3; ++direction)
+    {
+        setup s;
+        CHECK(prepare(&s, direction == 1 ? "abcd" : "אב", 0));
+        backend b = {.bad = 12};
+        litryn_typesetting_report r;
+        litryn_typesetting_view v;
+        CHECK(execute(&s, &b, (litryn_typesetting_direction)direction, &r, &v));
+        CHECK(v.cluster_count == 2 && v.glyph_count == 3);
+        CHECK(litryn_typesetting_cluster_at(&v, 0).logical_start == 0 &&
+              litryn_typesetting_cluster_at(&v, 0).logical_length == 2);
+        CHECK(litryn_typesetting_cluster_at(&v, 0).glyph_count == 2 &&
+              litryn_typesetting_cluster_at(&v, 1).glyph_count == 1);
+        CHECK(litryn_typesetting_cluster_at(&v, 0).flags == LITRYN_TYPESETTING_UNSAFE_TO_BREAK);
+        CHECK(litryn_typesetting_glyph_at(&v, 0).glyph == (direction == 1 ? 70u : 72u));
+        CHECK(litryn_typesetting_glyph_at(&v, 0).cluster == (direction == 1 ? 0u : 1u));
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+    }
+    const size_t widths[] = {1, 32, 1024};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        char text[2048];
+        memset(text, 'a', widths[i]);
+        text[widths[i]] = 0;
+        setup s;
+        CHECK(prepare(&s, text, 0));
+        backend b = {0};
+        litryn_typesetting_report r;
+        litryn_typesetting_view v;
+        CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+        CHECK(r.work.scalars == widths[i] && r.work.fallback_calls == widths[i]);
+        CHECK(r.work.shaper_calls == 1 && r.work.glyphs == widths[i]);
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+    }
+    /* A pending earlier shaper refusal wins before a later bad EGC/no-face. */
+    setup s;
+    CHECK(prepare(&s, "ae\\strong{́}", 0));
+    backend b = {.bad = 8};
+    litryn_typesetting_request q = shaping(s.input.result, &b);
+    litryn_typesetting_report r;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+    CHECK(r.outcome == LITRYN_TYPESETTING_SHAPER_REJECTED && r.logical_start == 0 &&
+          r.result == NULL);
+    cleanup(&s);
+    return true;
+}
+
+static bool document_defaults(void)
+{
+    const char *source =
+        "\\style(basic, font-family: \"Default Serif\", font-size: 12pt, "
+        "language: \"EN-GB\", font-weight: 700, italic: true)\n\\document(style: basic)\n\n"
+        "a\\format(font-size: 9pt, font-weight: 400){b}c";
+    for (unsigned mode = 0; mode < 3; ++mode)
+    {
+        setup s;
+        CHECK(prepare(&s, source, mode));
+        backend b = {0};
+        litryn_typesetting_report r;
+        litryn_typesetting_view v;
+        CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+        CHECK(b.fonts == 3 && b.shapes == 3 && v.run_count == 3);
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const litryn_typesetting_shape_request q = b.calls[i];
+            const litryn_typesetting_font_request fq = b.font_calls[i];
+            CHECK(fq.key.size.absolute.numerator == 1 &&
+                  fq.key.size.absolute.denominator == (i == 1 ? 8u : 6u));
+            CHECK(fq.key.weight ==
+                  (i == 1 ? LITRYN_TYPOGRAPHY_NORMAL_WEIGHT : LITRYN_TYPOGRAPHY_BOLD));
+            CHECK(fq.key.style == LITRYN_TYPOGRAPHY_ITALIC);
+            CHECK(fq.key.family.length == 13 && memcmp(fq.family, "Default Serif", 13) == 0);
+            CHECK(fq.key.language.length == 5 && memcmp(fq.language, "en-gb", 5) == 0);
+            CHECK(q.key.size.absolute.numerator == 1 &&
+                  q.key.size.absolute.denominator == (i == 1 ? 8u : 6u));
+            CHECK(q.key.weight ==
+                  (i == 1 ? LITRYN_TYPOGRAPHY_NORMAL_WEIGHT : LITRYN_TYPOGRAPHY_BOLD));
+            CHECK(q.key.style == LITRYN_TYPOGRAPHY_ITALIC);
+            CHECK(q.key.family.length == 13 && memcmp(q.family, "Default Serif", 13) == 0);
+            CHECK(q.key.language.length == 5 && memcmp(q.language, "en-gb", 5) == 0);
+        }
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+        CHECK(prepare(&s,
+                      "\\style(basic, font-size: 12pt)\n\\document(style: "
+                      "basic)\n\nf\\format(font-size: 12pt){i}",
+                      mode));
+        b = (backend){.ligature = true};
+        CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
+        CHECK(b.shapes == 1 && v.glyph_count == 1 &&
+              litryn_typesetting_glyph_at(&v, 0).glyph == 999);
+        CHECK(s.text.mapping_count == 2);
+        litryn_typography_context a;
+        litryn_typography_context z;
+        CHECK(litryn_typography_get_context(
+                  s.typography, litryn_text_mapping_get(&s.text, 0).context, &a) == LITRYN_OK);
+        CHECK(litryn_typography_get_context(
+                  s.typography, litryn_text_mapping_get(&s.text, 1).context, &z) == LITRYN_OK);
+        CHECK(a.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
+                  LITRYN_TYPOGRAPHY_DOCUMENT_DEFAULT &&
+              z.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank == LITRYN_TYPOGRAPHY_LOCAL_OVERRIDE);
+        litryn_typesetting_destroy(r.result);
+        cleanup(&s);
+    }
+    puts("PASS: typesetting document defaults (canonical, reusable, fragmented)");
+    return true;
+}
+
+static bool realized_content(void)
+{
+    for (size_t mode = 0; mode < 4; ++mode)
+    {
+        fixture f;
+        CHECK(create(&f, mode == 1 ? "i" : mode >= 2 ? "\xcc\x81" : "Litryn!", 0));
+        litryn_authored_reference root;
+        CHECK(litryn_authored_result_reference(f.authored, litryn_authored_result_root(f.authored),
+                                               0, &root) == LITRYN_OK);
+        litryn_content_binding binding = {
+            .source = f.source,
+            .authored = f.authored,
+            .reference = {.input_ordinal = 0,
+                          .source_id = source_id,
+                          .revision = litryn_source_revision(f.source),
+                          .source_length = litryn_source_length(f.source),
+                          .content = root.target}};
+        litryn_content_builder *b = NULL;
+        litryn_content_outcome outcome;
+        litryn_content_handle parts[2];
+        litryn_content_handle h;
+        litryn_content_value *value = NULL;
+        const litryn_content_limits limits = {1000000, 100, 100, 10000, 100};
+        CHECK(litryn_content_builder_create(litryn_allocator_system(), limits,
+                                            (litryn_content_generator){.identity = 5},
+                                            &b) == LITRYN_OK);
+        const char *prefix = mode == 0 ? "Hello, " : mode == 1 ? "f" : "e";
+        CHECK(litryn_content_text(b, (const unsigned char *)prefix, strlen(prefix), &outcome,
+                                  &parts[0]) == LITRYN_OK &&
+              outcome == LITRYN_CONTENT_BUILT);
+        CHECK(litryn_content_authored(b, &binding, &outcome, &parts[1]) == LITRYN_OK &&
+              outcome == LITRYN_CONTENT_BUILT);
+        if (mode == 0 || mode == 3)
+            CHECK(litryn_content_presentation(b, LITRYN_CONTENT_STRONG, parts[1], NULL, 0, &outcome,
+                                              &parts[1]) == LITRYN_OK &&
+                  outcome == LITRYN_CONTENT_BUILT);
+        CHECK(litryn_content_sequence(b, parts, 2, &outcome, &h) == LITRYN_OK &&
+              outcome == LITRYN_CONTENT_BUILT);
+        if (mode == 0)
+        {
+            const litryn_content_property props[] = {
+                {.kind = LITRYN_PRESENTATION_FAMILY,
+                 .as.text = {(const unsigned char *)"Native Serif", 12}},
+                {.kind = LITRYN_PRESENTATION_SIZE,
+                 .as.size = {.kind = LITRYN_QUANTITY_LENGTH,
+                             .as.length = {.absolute = {.numerator = 1, .denominator = 4},
+                                           .em = {.denominator = 1}}}},
+                {.kind = LITRYN_PRESENTATION_LANGUAGE,
+                 .as.text = {(const unsigned char *)"EN-GB", 5}},
+                {.kind = LITRYN_PRESENTATION_STRONG, .as.choice = 400},
+                {.kind = LITRYN_PRESENTATION_EMPHASIS, .as.choice = LITRYN_CONTENT_ITALIC}};
+            CHECK(litryn_content_presentation(b, LITRYN_CONTENT_STYLE, h, props, 5, &outcome, &h) ==
+                      LITRYN_OK &&
+                  outcome == LITRYN_CONTENT_BUILT);
+        }
+        CHECK(litryn_content_finish(b, h, &outcome, &value) == LITRYN_OK &&
+              outcome == LITRYN_CONTENT_BUILT);
+        litryn_content_builder_destroy(b);
+        litryn_content_realize_request q = realization_request(value);
+        q.bindings = &binding;
+        q.binding_count = 1;
+        litryn_content_realize_report realized;
+        CHECK(litryn_content_realize(litryn_allocator_system(), &q, &realized) == LITRYN_OK &&
+              realized.outcome == LITRYN_CONTENT_REALIZED);
+        CHECK(realization_text(realized.result,
+                               mode == 0   ? "Hello, Litryn!"
+                               : mode == 1 ? "fi"
+                                           : "e\xcc\x81",
+                               NULL));
+        backend backend_state = {.ligature = mode == 1};
+        litryn_typesetting_request request =
+            shaping(litryn_content_realization_items(realized.result), &backend_state);
+        litryn_typesetting_report shaped;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &request, &shaped) == LITRYN_OK);
+        {
+            CHECK(shaped.outcome == LITRYN_TYPESETTING_SHAPED);
+            litryn_typesetting_view view;
+            CHECK(litryn_typesetting_get(shaped.result, &view) == LITRYN_OK);
+            if (mode == 0)
+            {
+                CHECK(backend_state.shapes == 2 && view.run_count == 2);
+                CHECK(backend_state.calls[0].key.weight == LITRYN_TYPOGRAPHY_NORMAL_WEIGHT &&
+                      backend_state.calls[1].key.weight == LITRYN_TYPOGRAPHY_BOLD);
+                for (size_t j = 0; j < 2; ++j)
+                {
+                    const litryn_typesetting_shape_request *call = &backend_state.calls[j];
+                    CHECK(call->key.style == LITRYN_TYPOGRAPHY_ITALIC &&
+                          call->key.size.absolute.numerator == 1 &&
+                          call->key.size.absolute.denominator == 4);
+                    CHECK(call->key.language.length == 5 &&
+                          memcmp(call->language, "en-gb", 5) == 0);
+                }
+                CHECK(backend_state.font_calls[0].key.family.length == 12 &&
+                      memcmp(backend_state.font_calls[0].family, "Native Serif", 12) == 0);
+            }
+            if (mode == 1)
+                CHECK(backend_state.shapes == 1 && view.glyph_count == 1 &&
+                      litryn_typesetting_glyph_at(&view, 0).glyph == 999);
+            /* A mark in Strong after its base is set with it, in the base's key. */
+            if (mode >= 2)
+                CHECK(view.grapheme_count == 1 && backend_state.largest_egc == 2 &&
+                      backend_state.shapes == 1 &&
+                      backend_state.calls[0].key.weight != LITRYN_TYPOGRAPHY_BOLD);
+            litryn_text_itemization_view items;
+            CHECK(litryn_text_itemization_get(view.itemization, &items) == LITRYN_OK);
+            CHECK(litryn_text_mapping_get(&items, 0).owner.domain == LITRYN_FLOW_GENERATED &&
+                  litryn_text_mapping_get(&items, items.mapping_count - 1).owner.domain ==
+                      LITRYN_FLOW_AUTHORED);
+            litryn_typesetting_destroy(shaped.result);
+        }
+        litryn_content_realization_destroy(realized.result);
+        litryn_content_destroy(value);
+        destroy(&f);
+    }
+    puts("PASS: realized Content -> existing providers: Hello marks, mixed fi ligature, mixed "
+         "combining grapheme and a mark in Strong set in its base's key");
+    return true;
+}
+
+#ifdef LITRYN_TEST_LUAJIT
+static bool document_shaping(void)
+{
+    char source[4096];
+    CHECK(
+        snprintf(
+            source, sizeof(source),
+            "\\style(basic,font-size:12pt,language:\"en-GB\")\n\\document(style:basic)\n\n%s\n\n%s",
+            document_setup, document_prose) > 0);
+    fixture f;
+    CHECK(create(&f, source, 0));
+    const litryn_document_request request = document_policy(f.source, f.authored, source_id);
+    litryn_document_report report;
+    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
+          report.outcome == LITRYN_DOCUMENT_EVALUATED);
+    destroy(&f);
+    const litryn_content_realization *realized = litryn_document_realization(report.result);
+    litryn_text_itemization_view items;
+    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized), &items) ==
+              LITRYN_OK &&
+          items.paragraph_count == 6);
+    for (size_t repeat = 0; repeat < 2; ++repeat)
+    {
+        backend b = {0};
+        litryn_typesetting_request q = shaping(litryn_content_realization_items(realized), &b);
+        litryn_typesetting_report shaped;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &shaped) == LITRYN_OK &&
+              shaped.outcome == LITRYN_TYPESETTING_SHAPED);
+        CHECK(b.shapes >= 6);
+        bool bold = false, ordinary = false;
+        for (size_t i = 0; i < b.shapes; ++i)
+        {
+            CHECK(b.calls[i].key.size.absolute.numerator == 1 &&
+                  b.calls[i].key.size.absolute.denominator == 6 &&
+                  b.calls[i].key.language.length == 5 &&
+                  memcmp(b.calls[i].language, "en-gb", 5) == 0);
+            bold |= b.calls[i].key.weight == LITRYN_TYPOGRAPHY_BOLD;
+            ordinary |= b.calls[i].key.weight == LITRYN_TYPOGRAPHY_NORMAL_WEIGHT;
+        }
+        CHECK(bold && ordinary);
+        litryn_typesetting_destroy(shaped.result);
+    }
+    litryn_document_destroy(report.result);
+    litryn_document_report_release(&report);
+    const char *seams[] = {"\\command(letter){ return doc.text('i') }\n"
+                           "\n"
+                           "f\\letter",
+                           "\\command(accent){ return doc.text('\\204\\129') }\n"
+                           "\n"
+                           "a\\accent"};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(create(&f, seams[i], 0));
+        const litryn_document_request r = document_policy(f.source, f.authored, source_id);
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &r, &report) == LITRYN_OK &&
+              report.outcome == LITRYN_DOCUMENT_EVALUATED);
+        destroy(&f);
+        backend b = {.ligature = i == 0};
+        litryn_typesetting_request q = shaping(
+            litryn_content_realization_items(litryn_document_realization(report.result)), &b);
+        litryn_typesetting_report shaped;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &shaped) == LITRYN_OK &&
+              shaped.outcome == LITRYN_TYPESETTING_SHAPED && b.shapes == 1);
+        litryn_typesetting_view v;
+        CHECK(litryn_typesetting_get(shaped.result, &v) == LITRYN_OK);
+        CHECK(i == 0 ? (v.cluster_count == 1 && v.glyph_count == 1 &&
+                        litryn_typesetting_glyph_at(&v, 0).glyph == 999)
+                     : v.grapheme_count == 1);
+        litryn_typesetting_destroy(shaped.result);
+        litryn_document_destroy(report.result);
+        litryn_document_report_release(&report);
+    }
+    puts("PASS whole-source document -> detached six-paragraph shaping, 12pt/en-gb/bold extents, "
+         "mixed-origin fi/combining clusters");
+    return true;
+}
+
+static bool registered_shaping(void)
+{
+    fixture f;
+    CHECK(create(&f,
+                 "\\command(important, inputs: (prefix: \"Important: \", size: 11pt, italic: "
+                 "false), takes: blocks){ return "
+                 "doc.format({font_size=size,italic=italic,body=doc."
+                 "strong({body=doc.content({doc.text(prefix),body})})}) }\n"
+                 "\n"
+                 "\\important(prefix: \"Note: \", size: 10pt, italic: true){First paragraph.\n"
+                 "\n"
+                 "Second paragraph.}",
+                 0));
+    /* The declaration, then the call; there are no helpers, so the setup site is null. */
+    litryn_authored_handle root;
+    const litryn_authored_handle site = litryn_authored_handle_null();
+    litryn_authored_handle call;
+    CHECK(litryn_authored_result_root_content(f.authored, &root) == LITRYN_OK);
+    CHECK(litryn_authored_result_child(f.authored, root, 1, &call) == LITRYN_OK);
+    litryn_command_manifest_report declared;
+    CHECK(litryn_command_manifest_collect(
+              litryn_allocator_system(), f.source, source_id, f.authored,
+              (litryn_command_manifest_limits){.commands = 20,
+                                               .schema = {.fields = 100,
+                                                          .bytes = 100000,
+                                                          .visits = 10000,
+                                                          .depth = 100,
+                                                          .storage_bytes = 1000000}},
+              &declared) == LITRYN_OK &&
+          declared.result != NULL);
+    const litryn_luajit_command_request request = {
+        .setup = {.source = f.source,
+                  .authored = f.authored,
+                  .source_id = source_id,
+                  .site = site,
+                  .revision = litryn_source_revision(f.source),
+                  .source_length = litryn_source_length(f.source),
+                  .mode = LITRYN_LUAJIT_EVALUATE,
+                  .limits = {.payload_bytes = 65536,
+                             .vm_bytes = 4000000,
+                             .instructions = 10000,
+                             .result_bytes = 4096,
+                             .diagnostic_bytes = 256,
+                             .input_count = 64,
+                             .native_operations = 10000,
+                             .table_entries = 10000,
+                             .content = {1000000, 100, 100, 10000, 100}}},
+        .invocation = call,
+        .identity = 991,
+        .registrations = 20,
+        .declared = declared.result,
+        .registry = {.fields = 100,
+                     .bytes = 100000,
+                     .visits = 10000,
+                     .depth = 100,
+                     .storage_bytes = 1000000},
+        .binding = {.fields = 100,
+                    .bytes = 100000,
+                    .visits = 10000,
+                    .depth = 100,
+                    .storage_bytes = 1000000}};
+    litryn_luajit_result *result = NULL;
+    litryn_luajit_view v;
+    CHECK(litryn_luajit_invoke(litryn_allocator_system(), &request, &result) == LITRYN_OK);
+    CHECK(litryn_luajit_get(result, &v) == LITRYN_OK && v.outcome == LITRYN_LUAJIT_EVALUATED);
+    litryn_command_field field;
+    litryn_command_input input;
+    CHECK(litryn_command_binding_input(v.invocation.binding.result, 0, &field, &input) ==
+          LITRYN_OK);
+    CHECK(field.ordered && input.value.type == LITRYN_COMMAND_CONTENT);
+    const litryn_content_binding binding = {
+        .source = f.source, .authored = f.authored, .reference = input.value.as.content};
+    litryn_content_realize_request rq = realization_request(v.content);
+    rq.bindings = &binding;
+    rq.binding_count = 1;
+    litryn_content_realize_report realized;
+    CHECK(litryn_content_realize(litryn_allocator_system(), &rq, &realized) == LITRYN_OK &&
+          realized.outcome == LITRYN_CONTENT_REALIZED);
+    litryn_luajit_destroy(result);
+    litryn_command_manifest_destroy(declared.result);
+    destroy(&f);
+    CHECK(realization_text(realized.result, "Note: First paragraph.", "Second paragraph."));
+    backend b = {0};
+    litryn_typesetting_request q = shaping(litryn_content_realization_items(realized.result), &b);
+    litryn_typesetting_report shaped;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &shaped) == LITRYN_OK &&
+          shaped.outcome == LITRYN_TYPESETTING_SHAPED);
+    CHECK(b.shapes == 2);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(b.calls[i].key.weight == LITRYN_TYPOGRAPHY_BOLD &&
+              b.calls[i].key.style == LITRYN_TYPOGRAPHY_ITALIC);
+        CHECK(b.calls[i].key.size.absolute.numerator == 5 &&
+              b.calls[i].key.size.absolute.denominator == 36);
+        CHECK(b.calls[i].key.family.length == 15 &&
+              memcmp(b.calls[i].family, "Requested Serif", 15) == 0);
+        CHECK(b.calls[i].key.language.length == 5 && memcmp(b.calls[i].language, "en-us", 5) == 0);
+    }
+    litryn_text_itemization_view items;
+    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized.result), &items) ==
+          LITRYN_OK);
+    CHECK(litryn_text_mapping_get(&items, 0).owner.domain == LITRYN_FLOW_GENERATED &&
+          litryn_text_mapping_get(&items, items.mapping_count - 1).owner.domain ==
+              LITRYN_FLOW_AUTHORED);
+    litryn_content_occurrence occurrence;
+    CHECK(litryn_content_realization_occurrence(realized.result, 0, &occurrence) == LITRYN_OK);
+    CHECK(occurrence.generator.command != NULL && occurrence.generator.command->identity == 991);
+    litryn_typesetting_destroy(shaped.result);
+    litryn_content_realization_destroy(realized.result);
+    puts("PASS registered important -> real binder -> callback Content -> detached realization -> "
+         "deterministic providers: two paragraphs, 10pt bold italic");
+    return true;
+}
+
+static bool lua_realized_shaping(void)
+{
+    fixture f;
+    CHECK(create(&f,
+                 "\\lua{return doc.content({doc.text(\"Hello, "
+                 "\"),doc.strong({body=doc.text(\"Litryn!\")})})}",
+                 0));
+    litryn_authored_reference root;
+    litryn_authored_handle site;
+    CHECK(litryn_authored_result_reference(f.authored, litryn_authored_result_root(f.authored), 0,
+                                           &root) == LITRYN_OK);
+    CHECK(litryn_authored_result_child(f.authored, root.target, 0, &site) == LITRYN_OK);
+    litryn_luajit_request q = {.source = f.source,
+                               .authored = f.authored,
+                               .site = site,
+                               .source_id = source_id,
+                               .revision = litryn_source_revision(f.source),
+                               .source_length = litryn_source_length(f.source),
+                               .mode = LITRYN_LUAJIT_EVALUATE,
+                               .limits = {.payload_bytes = 4096,
+                                          .vm_bytes = 4 * 1024 * 1024,
+                                          .instructions = 10000,
+                                          .result_bytes = 4096,
+                                          .diagnostic_bytes = 256,
+                                          .input_count = 8,
+                                          .native_operations = 1000,
+                                          .table_entries = 1000,
+                                          .content = {1000000, 100, 100, 10000, 100}}};
+    litryn_luajit_result *lua = NULL;
+    litryn_luajit_view output;
+    CHECK(litryn_luajit_run(litryn_allocator_system(), &q, &lua) == LITRYN_OK &&
+          litryn_luajit_get(lua, &output) == LITRYN_OK &&
+          output.outcome == LITRYN_LUAJIT_EVALUATED && output.kind == LITRYN_LUAJIT_CONTENT);
+    litryn_content_realize_request rq = realization_request(output.content);
+    litryn_content_realize_report realized;
+    CHECK(litryn_content_realize(litryn_allocator_system(), &rq, &realized) == LITRYN_OK &&
+          realized.outcome == LITRYN_CONTENT_REALIZED);
+    litryn_luajit_destroy(lua);
+    destroy(&f);
+    CHECK(realization_text(realized.result, "Hello, Litryn!", NULL));
+    backend b = {0};
+    litryn_typesetting_request shaping_request =
+        shaping(litryn_content_realization_items(realized.result), &b);
+    litryn_typesetting_report result;
+    CHECK(litryn_typesetting_shape(litryn_allocator_system(), &shaping_request, &result) ==
+              LITRYN_OK &&
+          result.outcome == LITRYN_TYPESETTING_SHAPED);
+    CHECK(b.shapes == 2 && b.calls[0].key.weight == LITRYN_TYPOGRAPHY_NORMAL_WEIGHT &&
+          b.calls[1].key.weight == LITRYN_TYPOGRAPHY_BOLD);
+    litryn_typesetting_destroy(result.result);
+    litryn_content_realization_destroy(realized.result);
+    puts("PASS: actual isolated Lua Content -> realization -> deterministic native shaping, "
+         "VM/source destroyed");
+    return true;
+}
+#endif
+
+static bool shape_retained(setup *s, backend *b, litryn_allocator a,
+                           litryn_typesetting_result *previous, litryn_typesetting_report *out)
+{
+    litryn_typesetting_request q = shaping(s->input.result, b);
+    q.retain = true;
+    q.previous = previous;
+    CHECK(litryn_typesetting_shape(a, &q, out) == LITRYN_OK &&
+          out->outcome == LITRYN_TYPESETTING_SHAPED && out->result);
+    return true;
+}
+
+/* A retained result patched for new text equals the new text's cold shaping, record for record,
+ * whichever paragraphs changed; an allocation failure leaves it as it was. */
+static bool retained_patch(void)
+{
+    static const char base[] = "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\n"
+                               "five epsilon\n\nsix zeta";
+
+    static const struct
+    {
+        const char *text;
+        size_t kept;
+    } edits[] = {
+        {base, 6},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nthree gaXmma\n\nfour אב delta\n\nfive epsilon\n\nsix "
+         "zeta",
+         5},
+        {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
+         "zeta",
+         5},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
+         "zetaX",
+         5},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nnew\n\nthree gamma\n\nfour אב delta\n\nfive "
+         "epsilon\n\n"
+         "six zeta",
+         6},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5},
+        {"one alpha\n\ntwo beta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5},
+        {"one alpha\n\ntwo b\\format{e}ta three gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta",
+         4},
+        {"x", 0},
+        {"one alpha\n\nfive epsilon\n\nsix zeta", 3},
+    };
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
+    {
+        setup before;
+        setup after;
+        CHECK(prepare(&before, base, 0) && prepare(&after, edits[e].text, 0));
+        backend b = {0};
+        litryn_typesetting_report kept;
+        litryn_typesetting_report patched;
+        litryn_typesetting_report cold;
+        CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &kept));
+        CHECK(kept.work.kept_paragraphs == 0);
+        CHECK(shape_retained(&after, &b, litryn_allocator_system(), kept.result, &patched));
+        CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+        CHECK(patched.work.kept_paragraphs == edits[e].kept);
+        CHECK(patched.work.paragraphs + patched.work.kept_paragraphs == after.text.paragraph_count);
+        CHECK(litryn_typesetting_equal(patched.result, cold.result));
+        /* And back again: the patched result is itself retained. */
+        litryn_typesetting_report back;
+        litryn_typesetting_report original;
+        CHECK(shape_retained(&before, &b, litryn_allocator_system(), patched.result, &back));
+        CHECK(execute(&before, &b, LITRYN_TYPESETTING_AUTO, &original,
+                      &(litryn_typesetting_view){0}));
+        CHECK(litryn_typesetting_equal(back.result, original.result));
+        litryn_typesetting_destroy(back.result);
+        litryn_typesetting_destroy(original.result);
+        litryn_typesetting_destroy(cold.result);
+        cleanup(&before);
+        cleanup(&after);
+    }
+    /* Failure injection on the patch: the error leaves `previous` unchanged and still usable. */
+    setup before;
+    setup after;
+    CHECK(prepare(&before, base, 0) && prepare(&after, edits[1].text, 0));
+    backend b = {0};
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_typesetting_report kept;
+    litryn_typesetting_report reference;
+    CHECK(shape_retained(&before, &b, a, NULL, &kept));
+    CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &reference));
+    const size_t start = state.attempts;
+    litryn_typesetting_report patched;
+    CHECK(shape_retained(&after, &b, a, kept.result, &patched));
+    CHECK(state.attempts > start && patched.work.kept_paragraphs == 5);
+    /* Back to the base text for the next round. */
+    CHECK(shape_retained(&before, &b, a, patched.result, &kept));
+    CHECK(litryn_typesetting_equal(kept.result, reference.result));
+    /* What it holds: its records are pieces of both shapings' chunks. */
+    const size_t live = state.live_count;
+    /* Each allocation in turn, until none is left to fail. */
+    size_t fail = 1;
+    for (;; ++fail)
+    {
+        state.fail_on_attempt = state.attempts + fail;
+        litryn_typesetting_request q = shaping(after.input.result, &b);
+        q.retain = true;
+        q.previous = kept.result;
+        litryn_typesetting_report r;
+        const litryn_result status = litryn_typesetting_shape(a, &q, &r);
+        state.fail_on_attempt = 0;
+        if (status == LITRYN_OK)
+        {
+            CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.work.kept_paragraphs == 5);
+            patched = r;
+            break;
+        }
+        CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_typesetting_equal(kept.result, reference.result) && state.live_count == live &&
+              !state.metadata_error);
+    }
+    CHECK(fail > 1);
+    litryn_typesetting_report cold;
+    CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+    CHECK(litryn_typesetting_equal(patched.result, cold.result));
+    litryn_typesetting_destroy(patched.result);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    litryn_typesetting_destroy(cold.result);
+    litryn_typesetting_destroy(reference.result);
+    cleanup(&before);
+    cleanup(&after);
+    puts("PASS: a retained shaping result patched for changed, inserted and removed paragraphs "
+         "equals cold shaping; a failed patch leaves it unchanged");
+    return true;
+}
+
+/* Paragraphs changed one at a time, each shaping retained from the last: the result reads the
+ * kept paragraphs' records as pieces of the shapings that made them, copies them into one past 64
+ * pieces, and equals cold shaping after every change. */
+static bool retained_pieces(void)
+{
+    enum
+    {
+        PARAGRAPHS = 160
+    };
+
+    char text[PARAGRAPHS * 16];
+    backend b = {0};
+    litryn_typesetting_result *result = NULL;
+    size_t most = 0;
+    bool joined = false;
+    for (size_t edit = 0; edit <= PARAGRAPHS / 2; ++edit)
+    {
+        size_t at = 0;
+        for (size_t p = 0; p < PARAGRAPHS; ++p)
+        {
+            at += (size_t)snprintf(text + at, sizeof text - at, "%sword %zu%s", p ? "\n\n" : "", p,
+                                   p % 2 == 0 && p < 2 * edit ? " more" : "");
+        }
+        setup s;
+        CHECK(prepare(&s, text, 0));
+        litryn_typesetting_report patched;
+        CHECK(shape_retained(&s, &b, litryn_allocator_system(), result, &patched));
+        CHECK(!result || patched.result == result);
+        CHECK(!edit || patched.work.kept_paragraphs == PARAGRAPHS - 1);
+        result = patched.result;
+        litryn_typesetting_view v;
+        CHECK(litryn_typesetting_get(result, &v) == LITRYN_OK);
+        CHECK(v.piece_count >= 1 && v.piece_count <= 64);
+        joined |= v.piece_count < most;
+        most = v.piece_count > most ? v.piece_count : most;
+        litryn_typesetting_report cold;
+        CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+        CHECK(litryn_typesetting_equal(result, cold.result));
+        litryn_typesetting_destroy(cold.result);
+        cleanup(&s);
+    }
+    CHECK(most > 32 && joined);
+    litryn_typesetting_destroy(result);
+    printf("PASS: %d paragraphs changed one at a time keep their records as at most %zu pieces, "
+           "joined into one past 64, equal to cold shaping\n",
+           PARAGRAPHS, most);
+    return true;
+}
+
+int main(void)
+{
+#ifdef LITRYN_TEST_LUAJIT
+    if (!document_shaping() || !lua_realized_shaping() || !registered_shaping())
+        return 1;
+#endif
+    if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
+        !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
+        !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces())
+        return 1;
+    puts("PASS: generic Unicode/fallback/shaping service");
+    return 0;
+}

@@ -1,0 +1,19 @@
+.kit-segmented {
+    display: inline-flex;
+    justify-self: start;
+    width: fit-content;
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+    background: var(--c-panel);
+}
+.kit-segmented > button {
+    border: 0;
+    border-radius: 0;
+}
+.kit-segmented > button + button {
+    border-left: var(--line-width) solid var(--c-line);
+}
+.kit-segmented > [aria-checked='true'] {
+    background: var(--c-accent-weak);
+    color: var(--c-accent-text);
+}
