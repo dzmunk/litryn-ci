@@ -219,16 +219,12 @@ console.log(
 // occurrence, then 128 bytes of label and numbering; story 88 flow; frame 248 generated, flow,
 // occurrence, tree node and column balance; style 192 its `for:` selector
 // (88 bytes, zero: none), its paragraph box's properties (8 bytes, zero: none) and the spans of
-// the values it writes (STYLE_VALUES bytes, zero: none written). Records after
+// the values it writes (1016 bytes, zero: none written). Records after
 // the authored 808 bytes are written in the current layout.
 // This fixture has no flows.
 const NONE = 18446744073709551615n;
-// A style's paragraph fields, LITRYN_PUBLISHING_PARAGRAPH_FIELDS, and its character properties.
-const PARAGRAPH_FIELDS = 32,
-    CHARACTER_PROPERTIES = 29;
-// A style's written values: a mask, then a span of 16 bytes for each paragraph field, character
-// property and box property (5).
-const STYLE_VALUES = 8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES + 5) * 16;
+// A style's written values: a mask, then 64 spans of 16 bytes.
+const STYLE_VALUES = 8 + 64 * 16;
 const withContinuation = (old, placed) => {
     // A frame record holds its bounds' start too, 16 bytes more, and its
     // first-baseline's length, an exact-inch triple, zero. A story's and a style's
@@ -345,7 +341,7 @@ const NAMED_RECORDS = [
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
-    [[56], 280 + STYLE_VALUES, [0, 208]],
+    [[56], 1312, [0, 208]],
     [[64], 64, [0]],
     [[72], 120, []],
     [[80], 384, [0, 256]],
@@ -631,15 +627,15 @@ assert.deepEqual(graph.styles, [
     assert.deepEqual(
         spans([
             [0, 2],
-            [8 + PARAGRAPH_FIELDS * 16 + 16, 1],
-            [8 + PARAGRAPH_FIELDS * 16 + 24, 1],
+            [8 + 30 * 16 + 16, 1],
+            [8 + 30 * 16 + 24, 1],
         ]),
         { 'font-size': { start: 1, length: 1 } },
     );
     for (const writes of [
         [[8 + 16 + 8, 1]],
-        [[8 + PARAGRAPH_FIELDS * 16 + 8, 1]],
-        [[8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES) * 16 + 8, 1]],
+        [[8 + 30 * 16 + 8, 1]],
+        [[8 + 59 * 16 + 8, 1]],
         [
             [8, 4],
             [16, 1],

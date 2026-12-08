@@ -162,17 +162,14 @@ static bool native_paragraph_styles(litryn_font_opentype *fonts)
             const litryn_layout_unit before = variant == 1 ? 0 : 178956971;
             const litryn_layout_unit after = variant == 1 ? 0 : 417566265;
             /* The first paragraph stands at its frame's top, which drops its before-space
-             * (LANGUAGE §7) and its own extra leading: its baseline stands by the body text's
-             * leading above it, ten thirteenths of 1.2em, 660764199 (LANGUAGE "Frame
-             * alignment"). The second keeps its before-space. */
-            const litryn_layout_unit rise = 1193046471 - 660764199;
+             * (LANGUAGE §7); the second keeps it. */
             for (size_t i = 0; i < 4; ++i)
             {
-                litryn_layout_unit top = LITRYN_LAYOUT_ONE_INCH - rise +
+                litryn_layout_unit top = LITRYN_LAYOUT_ONE_INCH +
                                          (litryn_layout_unit)i * 1550960412 +
                                          (litryn_layout_unit)(i / 2) * (before + after);
                 if (variant >= 4)
-                    top = LITRYN_LAYOUT_ONE_INCH - rise + (litryn_layout_unit)i * 1550960412 +
+                    top = LITRYN_LAYOUT_ONE_INCH + (litryn_layout_unit)i * 1550960412 +
                           (i >= 2 ? 178956971 : 0);
                 if (variant == 2)
                 {
@@ -214,9 +211,7 @@ static bool native_region_tops(litryn_font_opentype *fonts)
                                  "\n\n\\block(boxed){\\list{\\item{E}}}";
     static const char *const bodies[] = {"\\block(base){A}", "\\block(boxed){A}",
                                          "\\block(opener){A}", listed};
-    /* A line at its column's top stands by the body text's leading, its own 26pt's extra
-     * dropped (LANGUAGE "Frame alignment"): 532282272 higher. */
-    static const litryn_layout_unit tops[] = {-532282272, 357913941, 178956971, 357913941};
+    static const litryn_layout_unit tops[] = {0, 357913941, 178956971, 357913941};
     for (size_t variant = 0; variant < sizeof(bodies) / sizeof(*bodies); ++variant)
     {
         char text[2048];
@@ -272,7 +267,7 @@ static bool native_region_tops(litryn_font_opentype *fonts)
         if (variant == 3)
         {
             /* A, B, C and D fill the first column; the item stands in the second. */
-            CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH + tops[0] && d.line_boxes &&
+            CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH && d.line_boxes &&
                   d.line_boxes[last].left > d.line_boxes[0].left);
         }
         litryn_native_presentation_destroy(&p);
@@ -339,11 +334,9 @@ static bool native_column_balance(litryn_font_opentype *fonts)
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK &&
               d.line_boxes && d.line_count == (variant == 2 ? 22u : 6u));
-        /* Each column's lines stand one pitch apart from the frame's top, the first by the
-         * body text's leading above its baseline, its own 18pt's extra dropped (LANGUAGE "Frame
-         * alignment"): ten thirteenths of 18pt less ten thirteenths of 14.4pt higher. */
+        /* Each column's lines stand one pitch apart from the frame's top. */
         const litryn_layout_unit pitch = d.lines[1].block_start - d.lines[0].block_start;
-        CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH - 165191050 && pitch > 0);
+        CHECK(d.lines[0].block_start == LITRYN_LAYOUT_ONE_INCH && pitch > 0);
         for (size_t i = 0; i < 6; ++i)
         {
             const size_t row = variant == 1 ? i % 3 : i;
@@ -819,32 +812,28 @@ static bool native_span_bands(litryn_font_opentype *fonts)
         const litryn_layout_unit pitch = inch / 4;
         if (variant == 1)
         {
-            /* One column: the title is its first line, risen as below, the rest under it. */
+            /* One column: the title is its first line, the rest under it. */
             for (size_t i = 0; i < 7; ++i)
-                CHECK(d.lines[i].block_start == inch - 165191050 + (litryn_layout_unit)i * pitch &&
+                CHECK(d.lines[i].block_start == inch + (litryn_layout_unit)i * pitch &&
                       d.line_boxes[i].left == inch && d.line_boxes[i].right == 7 * inch);
         }
         else
         {
-            /* The title at the frame's top stands by the body text's leading above its
-             * baseline, its own 18pt's extra dropped (LANGUAGE "Frame alignment"), `rise`
-             * higher; the columns begin at its foot. */
-            const litryn_layout_unit rise = 165191050, foot = inch + pitch - rise;
             CHECK(d.line_boxes[0].left == inch && d.line_boxes[0].right == 7 * inch &&
-                  d.line_boxes[0].top == inch && d.line_boxes[0].bottom == foot &&
-                  d.lines[0].block_start == inch - rise);
+                  d.line_boxes[0].top == inch && d.line_boxes[0].bottom == inch + pitch &&
+                  d.lines[0].block_start == inch);
             for (size_t i = 1; i < 7; ++i)
             {
                 const size_t row = (i - 1) % 3, column = (i - 1) / 3;
                 const litryn_layout_unit left = inch + (litryn_layout_unit)column * inch * 13 / 4;
-                if (d.lines[i].block_start != foot + (litryn_layout_unit)row * pitch ||
+                if (d.lines[i].block_start != inch + pitch + (litryn_layout_unit)row * pitch ||
                     d.line_boxes[i].left != left)
                     fprintf(stderr, "span line %zu at %lld, %lld\n", i,
                             (long long)d.lines[i].block_start, (long long)d.line_boxes[i].left);
-                CHECK(d.lines[i].block_start == foot + (litryn_layout_unit)row * pitch &&
+                CHECK(d.lines[i].block_start == inch + pitch + (litryn_layout_unit)row * pitch &&
                       d.line_boxes[i].left == left &&
                       d.line_boxes[i].right == left + inch * 11 / 4 &&
-                      d.line_boxes[i].top == foot && d.line_boxes[i].bottom == 3 * inch);
+                      d.line_boxes[i].top == inch + pitch && d.line_boxes[i].bottom == 3 * inch);
             }
         }
         litryn_native_presentation_destroy(&p);
@@ -867,9 +856,8 @@ static bool native_span_bands(litryn_font_opentype *fonts)
     litryn_native_publication *publication = NULL;
     litryn_publishing *graph = NULL;
     CHECK(edges_page_svg(fonts, boxed, &svg, &publication, &graph, &f));
-    /* From the frame's top to the risen title's foot. */
     const char *rect = "\" d=\"M 1.000000000 1.000000000 L 7.000000000 1.000000000 L "
-                       "7.000000000 1.211538462 L 1.000000000 1.211538462 Z\"";
+                       "7.000000000 1.250000000 L 1.000000000 1.250000000 Z\"";
     if (scene_occurrences(&svg, rect) != 1)
         fprintf(stderr, "%.*s\n", (int)svg.length, (const char *)svg.data);
     CHECK(scene_occurrences(&svg, "data-graphic=") == 1 && scene_occurrences(&svg, rect) == 1);
@@ -971,9 +959,8 @@ static bool native_span_edges(litryn_font_opentype *fonts)
             if (box.left != lefts[rtl ? 1 : 0] || box.right != rights[2])
                 fprintf(stderr, "span edges %u: title %lld to %lld\n", variant, (long long)box.left,
                         (long long)box.right);
-            /* Risen at the frame's top by its own 18pt's extra leading (span bands above). */
             CHECK(box.left == lefts[rtl ? 1 : 0] && box.right == rights[2] && box.top == inch &&
-                  d.lines[0].block_start == inch - 165191050);
+                  d.lines[0].block_start == inch);
         }
         litryn_native_presentation_destroy(&p);
         litryn_document_destroy(document.result);
@@ -1447,32 +1434,23 @@ static bool native_paragraph_keeps(litryn_font_opentype *fonts)
                                                               .reuse = pass ? reuse : NULL};
                     litryn_native_presentation p = {0};
                     litryn_native_report report;
-                    /* orphans: 8 asks more lines than the early frame's two: it stands aside
-                     * there, which keeps them, and the later frame takes the other three. */
-                    const size_t early = kind == 0 ? 2 : 0, count = early + 3;
                     CHECK(litryn_native_presentation_capture(
                               litryn_allocator_system(), document.result, f.source, f.syntax,
                               f.authored, 91, &policy,
                               (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
                               &p, &report) == LITRYN_OK &&
-                          !p.layout.overset && p.layout.placed_lines == count);
+                          !p.layout.overset && p.layout.placed_lines == 3);
                     litryn_text_display_view d;
                     CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) ==
                               LITRYN_OK &&
-                          d.line_count == count);
-                    /* At each frame's top, its own 16pt's extra leading dropped (LANGUAGE
-                     * "Frame alignment"): ten thirteenths of 1.6pt higher. */
-                    const litryn_layout_unit rise = 73418245;
-                    for (size_t i = 0; i < count; ++i)
+                          d.line_count == 3);
+                    for (size_t i = 0; i < 3; ++i)
                     {
-                        const litryn_layout_unit at = i < early ? 1 : 2;
-                        const size_t row = i < early ? i : i - early;
                         CHECK(d.lines[i].page == 0 &&
-                              d.lines[i].inline_origin == at * LITRYN_LAYOUT_ONE_INCH &&
-                              d.lines[i].block_start == at * LITRYN_LAYOUT_ONE_INCH - rise +
-                                                            (litryn_layout_unit)row * 954437177 &&
-                              p.layout.line_usage[i].body ==
-                                  (i < early ? 1 : 4) * LITRYN_LAYOUT_ONE_INCH);
+                              d.lines[i].inline_origin == 2 * LITRYN_LAYOUT_ONE_INCH &&
+                              d.lines[i].block_start ==
+                                  2 * LITRYN_LAYOUT_ONE_INCH + (litryn_layout_unit)i * 954437177 &&
+                              p.layout.line_usage[i].body == 4 * LITRYN_LAYOUT_ONE_INCH);
                     }
                     litryn_native_edit_view edits;
                     CHECK(litryn_native_edit_get(p.interaction.geometry, &edits) == LITRYN_OK &&

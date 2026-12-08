@@ -69,7 +69,7 @@ supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, 
 mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
 C; the packet carries no source positions, plans or handles
 ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
-selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
+selected story, 5 for a complete publication and 3 its flat same-build control; other versions are
 rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
 `owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
 the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
@@ -88,7 +88,7 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (177), operation
 IDs, word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
@@ -96,8 +96,12 @@ the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
-bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
+Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
+bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
+looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
+a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
+request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
+follow), and it is outside every replay identity. Every request names a closed operation and a document
 capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
@@ -167,7 +171,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | --- | --- |
 | 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
-| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
@@ -282,7 +286,7 @@ one takes its own comma.
 | --- | --- |
 | 31 `story_style`; 32 `text_style` | A story's style reference, empty resetting to the document defaults; a style on one current native selection (offsets, generated text, collapsed selections, a stale publication and an unsupported range refuse). |
 | 33 `paragraph_style` | One proved, clean authored Paragraph takes a style: a scope round its bytes, or a style symbol in a scope owning exactly it; inside a scope holding other paragraphs a new scope goes round it. Generated or unproved ranges, hidden siblings and a composition change in a shared scope refuse. |
-| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; `keep-together` and `balance-lines` 0 or 1; `hyphenate-across` 0 `true`, 1 `false`, 2 `spread`; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
+| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
 | 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text of any length, tags validated); a style holding exactly the values carried, an existing name refusing. |
 
 #### Publishing graph
@@ -786,7 +790,8 @@ be imported by edits, core, commands and ui. A top-level module other than the w
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
+`publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
 `apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;
@@ -1067,7 +1072,7 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |

@@ -810,12 +810,6 @@ paragraph join outermost first (`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`),
 are the same bytes; other kinds, headers and links stay apart. `1⏎⏎. item` joins to `1. item`. The
 caret is the left content's end, AFTER_PREVIOUS.
 
-A [`\break`](LANGUAGE.md#space-newline-tab-nobreak-blankline-break) between the two is a marker,
-as an empty paragraph's `\blankline{}` is (`litryn_edit_position_child`): Backspace at the next
-paragraph's first stop, or Delete at the previous one's last, removes the whole break, its options
-with it, through [marker correction](#marker-correction), and the paragraphs stay apart, as Word
-removes a page break. One event removes one break, one Undo step.
-
 A `\block`'s paragraphs are flow, served through nested scopes by
 `litryn_authored_flow_delete_plan` (`flow_remove_nested`: ranges between paragraphs, deleted or
 typed over, and whole paragraphs), `litryn_authored_flow_join_plan` (joins and empty markers) and

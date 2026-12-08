@@ -1231,8 +1231,6 @@ static litryn_result end_paragraph(builder *b)
     {
         litryn_typography_paragraph_release(r->typography, p->paragraph_defaults);
         --r->paragraphs.length; /* Its records go with the next paragraph's chunk. */
-        /* A break it took goes to the paragraph that is next after all. */
-        b->pending_break = b->taken_break ? b->taken_break : b->pending_break;
         return LITRYN_OK;
     }
     return chunk_close(b);
@@ -1387,38 +1385,6 @@ static void hold_scope(builder *b, const litryn_publishing_paragraph *block)
     b->paragraph_defaults = block;
 }
 
-/* A `\\break` before it (litryn_text_flow_break): its held block `*defaults` becomes a copy
- * whose own `break-before` is the break's, held in its place. */
-static litryn_result take_break(builder *b, const litryn_publishing_paragraph **defaults)
-{
-    b->taken_break = b->pending_break;
-    if (!b->pending_break)
-    {
-        return LITRYN_OK;
-    }
-    litryn_publishing_paragraph broken = **defaults;
-    broken.break_before = b->pending_break;
-    broken.specified |= 1u << LITRYN_PUBLISHING_BREAK_BEFORE;
-    const litryn_publishing_paragraph *made = NULL;
-    TRY(litryn_typography_paragraph_intern(b->result->typography, &broken, &made));
-    litryn_typography_paragraph_release(b->result->typography, *defaults);
-    *defaults = made;
-    b->pending_break = 0;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_text_flow_break(builder *b, unsigned char transition)
-{
-    if (!transition || transition > 5)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    TRY(end_paragraph(b));
-    b->separated = true;
-    b->pending_break = transition;
-    return LITRYN_OK;
-}
-
 static litryn_result begin_paragraph(builder *b)
 {
     litryn_text_itemization *r = b->result;
@@ -1444,12 +1410,6 @@ static litryn_result begin_paragraph(builder *b)
     else
     {
         litryn_typography_paragraph_hold(defaults);
-    }
-    const litryn_result broken = take_break(b, &defaults);
-    if (broken != LITRYN_OK)
-    {
-        litryn_typography_paragraph_release(r->typography, defaults);
-        return broken;
     }
     const litryn_text_paragraph paragraph = {
         .paragraph_defaults = defaults,
@@ -2136,12 +2096,6 @@ static litryn_result empty_paragraph(builder *b, litryn_flow_owner identity,
     const litryn_publishing_paragraph *defaults =
         b->paragraph_defaults ? b->paragraph_defaults : &litryn_typography_no_paragraph;
     litryn_typography_paragraph_hold(defaults);
-    const litryn_result broken = take_break(b, &defaults);
-    if (broken != LITRYN_OK)
-    {
-        litryn_typography_paragraph_release(b->result->typography, defaults);
-        return broken;
-    }
     const litryn_text_paragraph p = {.paragraph_defaults = defaults,
                                      .paragraph_composition = b->paragraph_composition,
                                      .identity = identity,

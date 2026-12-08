@@ -234,8 +234,7 @@ at zero badness. Overflow of any product or sum refuses without output.
 
 **Why here?** and `litryn compile --explain` report what composition recorded, never inferred from
 geometry: a keep group moved by `keep-with-next`, `orphans` or `widows` (with the failing paragraph
-and minimum; a widow mended by ending the column before it early moves no group and is not named);
-a `break-before`; no room in the preceding region; overset as `region-ran-out`,
+and minimum); a `break-before`; no room in the preceding region; overset as `region-ran-out`,
 `line-taller-than-region` or `flow-limit`; each value's suppliers, nearest first, with source links.
 Answers observe the adopted publication and grant no edit.
 
@@ -573,14 +572,6 @@ below lengths with a positive sum, carrying the leading). `litryn_layout_scale_d
 above = max(strut_above, content_ascent)    below = max(strut_below, content_descent)
 baseline = cursor + above                    cursor = baseline + below
 ```
-
-The strut is the paragraph's `leading` (by default 1.2em of its own font size), 10/13 of it above
-the baseline and 3/13 below. A column's first line drops its own extra leading: its `above` is the
-smaller of the strut's and the larger of the body text's leading share and the line's content
-ascent (`litryn_paragraph_vertical.ascent`, kept apart from the strut), where the body text's
-leading is the story's `leading`, else 1.2em of the story's text size (LANGUAGE "Frame alignment",
-`first_floors` in the flow). A line on a path, an object's or a note's line, and a frame's other
-`first-baseline` kinds keep their own rules.
 
 Ascent and descent are independent maxima; empty lines take the strut; boxes are typographic, not
 ink. Negative metrics refuse `LITRYN_LINE_GEOMETRY_INVALID_METRICS`, a nonpositive strut

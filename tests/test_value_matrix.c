@@ -395,7 +395,6 @@ static const struct
 } word_contexts[] = {
     {"paragraph", "break-before",
      "\\document(binding:left)\n\\style(s,break-before:@)\n\\paginate(body){\\block(s){x}}"},
-    {"break", "kind", "\\document(binding:left)\n\\paginate(body){x\n\n\\break(@)\n\ny}"},
     {"rectangle", "wrap-side",
      "\\document(binding:left)\n\\page(p,width:8in,height:9in){\n\\rectangle(x:0in,y:0in,"
      "width:1in,height:1in,fill:black,wrap:bounds,wrap-side:@)\n}"},
@@ -1170,9 +1169,8 @@ static void digest_wrap(litryn_vector *out, const litryn_publishing_wrap *w)
 }
 
 /* Whether a paragraph's own options or its styles set `field`; where they do not, its readers
- * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em, two
- * lines of orphans and of widows and a hyphen limit of 3 (src/typesetting.c,
- * cli/native_presentation.c, src/text_layout.c). */
+ * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em and a
+ * hyphen limit of 3 (src/typesetting.c, cli/native_presentation.c, src/text_layout.c). */
 #define SET(p, field) ((p)->specified & (1u << LITRYN_PUBLISHING_##field))
 
 /* A paragraph's values as its readers take them, never how they were written (`specified`). */
@@ -1187,10 +1185,8 @@ static void digest_paragraph(litryn_vector *out, const litryn_publishing_paragra
     DIGEST(p->break_before);
     DIGEST(p->keep_with_next);
     DIGEST(p->keep_together);
-    DIGEST(SET(p, ORPHANS) ? p->orphans : 2);
-    DIGEST(SET(p, WIDOWS) ? p->widows : 2);
-    DIGEST(p->balance_lines);
-    DIGEST(p->hyphenate_across);
+    DIGEST(p->orphans);
+    DIGEST(p->widows);
     digest_length(out, p->start_indent);
     digest_length(out, p->first_indent);
     digest_length(out, p->end_indent);

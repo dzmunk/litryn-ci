@@ -4,7 +4,6 @@
 // in, nearest first.
 export const commandContexts: Readonly<Record<string, readonly string[]>> = Object.freeze({
     "block": ["block", "text", "named text", "paragraph", "composition", "paragraph box"],
-    "break": ["break"],
     "caption": ["caption", "text", "named text", "paragraph", "composition", "paragraph box"],
     "cell": ["cell", "text", "named text", "paragraph", "composition", "paragraph box"],
     "contents": ["contents"],
@@ -104,9 +103,8 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "break-before": "none or the Symbol column, frame, page, left or right (left and right with a binding)",
         "keep-with-next": "a whole number: the next paragraph's first lines kept in the column of this one's last line, all of them when it has fewer; 0 keeps none; a heading's is 1 unless set (LANGUAGE \u00a76)",
         "keep-together": "a Boolean: its lines stand in one column, unless its keep group opens at a column's top (LANGUAGE \u00a76)",
-        "balance-lines": "a Boolean: a ragged paragraph's lines, at the fewest lines, as even as they can be; a heading's is true unless set (LANGUAGE \u00a76)",
-        "orphans": "a whole number from 0 to 8: the fewest lines before a split, 0 or 1 for any (LANGUAGE \u00a76)",
-        "widows": "a whole number from 0 to 8: the fewest lines after a split, 0 or 1 for any (LANGUAGE \u00a76)",
+        "orphans": "a whole number from 0 to 8",
+        "widows": "a whole number from 0 to 8",
         "tab-size": "a positive absolute Length: the default stops' spacing (LANGUAGE \u00a74)",
         "drop-cap": "a whole number from 1 to 10: the lines the paragraph's first letters drop (LANGUAGE \u00a74)",
         "drop-cap-letters": "a whole number from 1 to 8: the grapheme clusters of the first word a drop cap takes",
@@ -121,7 +119,6 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "hyphenate-limit": "a whole number of zero or more: the most consecutive lines that may end in a hyphen before an automatic one is barred, 0 for no limit; an authored \\- counts and is never barred (LANGUAGE \u00a76)",
         "hyphenate-capitalized": "a Boolean: whether a word starting with a capital breaks (LANGUAGE \u00a76)",
         "hyphenate-zone": "a nonnegative Length or em: an automatic hyphen ends a line only where ending it before the hyphen's word would leave more than this empty, an em of the paragraph's own font size; 0pt for anywhere (LANGUAGE \u00a76)",
-        "hyphenate-across": "a Boolean, or the Symbol spread: whether an automatic hyphen may end a column, frame or page; spread, everywhere but before a page turn (LANGUAGE \u00a76)",
         "span": "all, or a whole number from 2: the columns of its frame the paragraph spans, the band of columns above it balanced (LANGUAGE \u00a74)",
         "baseline-grid-align": "a Boolean: its lines stand on the document's baseline grid (LANGUAGE \u00a74)",
         "start-indent": "a nonnegative Length, absolute or in em of the paragraph's own font size; items add to the enclosing item; a list item's or a quote's own is 0.25in unless set",
@@ -202,7 +199,7 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
         "column-balance": "a Boolean; false when omitted; true sets its columns to an even height when it holds its text's last line",
         "vertical-align": "top, center, bottom or justify: where its composed text stands in its box, its lines moved down together by the least room its columns leave (center half of it) or spread down to its foot (justify); top when omitted; not with along, and only top with shape",
         "grow": "down or up: with no height written, `y` is its top edge (down) or its bottom edge (up) as it grows with its text; down when omitted; not with shape, along, area or height",
-        "first-baseline": "ascent, cap-height, x-height, leading or an absolute Length of zero or more: how far below its top inset each column's first baseline stands: the body text's leading above the baseline or its line's faces' ascent, the larger, its own extra leading dropped; its face's cap height or x-height, its leading, or that length; ascent when omitted; not with along, and only ascent with shape",
+        "first-baseline": "ascent, cap-height, x-height, leading or an absolute Length of zero or more: how far below its top inset each column's first baseline stands, its line's own height above the baseline, its face's cap height or x-height, its leading, or that length; ascent when omitted; not with along, and only ascent with shape",
         "column-rule": "a line: a paint, a `\\let` line's name or a record of `paint`, `width`, `dash` and `cap`, black and 1pt where not written, or none; drawn down the middle of each gutter, from its inset box's top to its bottom, after its own paint and before its text",
         "fill": "a paint: a colour, a tint, a gradient or none; none when omitted; painted in its box behind its text",
         "stroke": "a box's line, as a rectangle's: a paint, a `\\let` line's name, or a record of `paint`, `width`, `dash`, `cap`, `join` and `position`, or a record of its edges, in place or named with `\\let`; none when omitted; over its fill, behind its text",
@@ -359,9 +356,6 @@ export const optionTakes: Readonly<Record<string, Readonly<Record<string, string
     },
     "space": {
         "kind": "thin, hair, em, en or figure, the subject: one explicit space of that width",
-    },
-    "break": {
-        "kind": "column, frame, page, left or right, the subject: where the next paragraph starts (left and right with a binding)",
     },
     "heading": {
         "level": "a whole number from 1 to 6",

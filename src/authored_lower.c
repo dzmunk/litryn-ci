@@ -3316,7 +3316,7 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
     }
     if ((core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
          core == LITRYN_AUTHORED_CORE_CONTENTS || core == LITRYN_AUTHORED_CORE_TABLE ||
-         core == LITRYN_AUTHORED_CORE_ENDNOTES || core == LITRYN_AUTHORED_CORE_BREAK ||
+         core == LITRYN_AUTHORED_CORE_ENDNOTES ||
          ((core == LITRYN_AUTHORED_CORE_ANCHORED || placed_call) &&
           anchored_block(context, syntax_node))) &&
         !heading_site(context, syntax_node,
@@ -3353,8 +3353,7 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
          core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
          core == LITRYN_AUTHORED_CORE_CONTENTS || core == LITRYN_AUTHORED_CORE_TABLE ||
          core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL ||
-         core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_ENDNOTES ||
-         core == LITRYN_AUTHORED_CORE_BREAK) &&
+         core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_ENDNOTES) &&
         named_arguments(context, syntax_node, core != LITRYN_AUTHORED_CORE_DOCUMENT) != LITRYN_OK)
     {
         return context->status;
