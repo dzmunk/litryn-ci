@@ -152,7 +152,8 @@ static bool story_answers(void)
     litryn_visual_answers_destroy(&first_answers);
     litryn_evaluated_destroy(semantic.view);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     printf("PASS story Text admissions kept by locator, verified\n");
     return true;
@@ -245,7 +246,7 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
                     LITRYN_VISUAL_FORWARD_INPUT;
     }
     CHECK(forwards == 1);
-    litryn_publishing_destroy(other_graph.result);
+    litryn_publishing_report_destroy(&other_graph);
     litryn_authored_result_destroy(other);
     const litryn_forward_target *target = targets.targets.data;
     CHECK(target->kind == LITRYN_FORWARD_TARGET_TEXT);
@@ -276,7 +277,7 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
                                        limits, other_admission,
                                        &refused) == LITRYN_ERROR_REVISION_MISMATCH &&
           !memcmp(&refused, &marker, sizeof(refused)));
-    litryn_publishing_destroy(other_graph.result);
+    litryn_publishing_report_destroy(&other_graph);
     litryn_source_destroy(same_bytes);
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -980,7 +981,8 @@ static bool frame_box_insets(void)
     litryn_text_display_destroy(plain.display);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS box insets narrow and move a paragraph, space it, and key its plan");
@@ -1085,7 +1087,8 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     }
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1265,7 +1268,8 @@ static bool frame_lines(const char *settings, const char *width, const char *bod
     *lines = view.line_count;
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1361,7 +1365,8 @@ static bool path_layout(const char *along, const char *options, const char *body
     }
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1812,7 +1817,8 @@ static bool tab_glyphs(const char *stops, const char *body, litryn_layout_unit *
     *count = view.draw_count;
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -2230,7 +2236,8 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     {
         CHECK(!report.display);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
         litryn_font_opentype_destroy(fonts);
         CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count);
@@ -2289,7 +2296,8 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_paragraph_reuse_destroy(reuse);
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -2885,7 +2893,8 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
         CHECK(!report.display);
     }
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -3050,15 +3059,21 @@ static bool saturated_lines_spread(void)
  * penalty 5 squared at each line ending inside a word of `text`. */
 static double ragged_cost(const styled_set *set, litryn_layout_unit measure, const char *text)
 {
+    /* A hyphen costs 5 squared, a hyphen after a hyphenated line four times that and a
+     * hyphenated second-last line twice it (TEXT_COMPOSITION "Scoring"). */
     double cost = 0;
+    bool hyphenated = false;
     for (size_t i = 0; i < set->line_count; ++i)
     {
         const double shortfall = (double)(measure - set->lines[i].advance) / (double)measure;
         const double bad =
             i + 1 < set->line_count && shortfall > 0 ? 100 * shortfall * shortfall * shortfall : 0;
         cost += (10 + bad) * (10 + bad);
+        cost += hyphenated && i + 1 == set->line_count ? 50 : 0;
         const size_t next = i + 1 < set->line_count ? set->lines[i + 1].logical_start : 0;
-        cost += next && text[next - 1] != ' ' ? 25 : 0;
+        const bool hyphen = next && text[next - 1] != ' ';
+        cost += hyphen ? 25 + (hyphenated ? 100 : 0) : 0;
+        hyphenated = hyphen;
     }
     return cost;
 }
@@ -3112,6 +3127,11 @@ static bool ragged_lines_fill(void)
                     overfull |= paragraph.lines[i].advance > measure;
                 for (size_t i = 0; i < line.line_count; ++i)
                     overfull |= line.lines[i].advance > measure;
+                /* Nor where the line composer leaves a line short by more than the rag zone (a
+                 * quarter of the measure), which the paragraph composer's first tolerance pass
+                 * refuses ("Tolerance passes"). */
+                for (size_t i = 0; i + 1 < line.line_count; ++i)
+                    overfull |= measure - line.lines[i].advance > measure / 4;
                 if (!overfull && ragged_cost(&paragraph, measure, text) >
                                      ragged_cost(&line, measure, text) + 1e-6)
                 {
@@ -3845,6 +3865,7 @@ static bool frame_composition_pipeline(void)
           blank.result);
     CHECK(story_presentation(&f, graph.result, blank.result, fonts, 3, true));
     litryn_document_destroy(blank.result);
+    litryn_document_report_release(&blank);
     {
         /* A frame's own text is a story of its own, `@` and the frame's id, edited in place. */
         fixture own;
@@ -3910,16 +3931,20 @@ static bool frame_composition_pipeline(void)
         litryn_native_presentation_destroy(&shown);
         CHECK(!own_memory.live_count);
         litryn_document_destroy(own_document.result);
-        litryn_publishing_destroy(own_graph.result);
+        litryn_document_report_release(&own_document);
+        litryn_publishing_report_destroy(&own_graph);
         destroy(&own);
     }
 #endif
     litryn_document_destroy(reading.result);
+    litryn_document_report_release(&reading);
     CHECK(story_source_authority(&f, graph.result, complete.result, 1));
     CHECK(story_answers());
     litryn_document_destroy(complete.result);
+    litryn_document_report_release(&complete);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.overset &&
@@ -4086,6 +4111,7 @@ static bool composition_pipeline(void)
 #endif
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;
@@ -4126,7 +4152,7 @@ static bool composition_publication(void)
                                             NULL, &prior, &report) == LITRYN_OK);
     CHECK(report.phase == LITRYN_NATIVE_READY && report.layout.selected_lines == 3 &&
           report.layout.automatic_breaks == 1 && report.layout.expanded_fragments == 1 &&
-          report.layout.tracked_pairs == 8 && report.layout.optical_edges == 1 &&
+          report.layout.tracked_pairs == 8 && report.layout.optical_edges == 2 &&
           report.layout.overfull_lines == 0);
     const size_t sites = a.attempts;
     const size_t live = a.live_count;
@@ -4145,7 +4171,8 @@ static bool composition_publication(void)
         a.fail_on_attempt = 0;
     }
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     litryn_native_edit_view edit;
@@ -4331,8 +4358,9 @@ static bool hyphenation_pipeline(void)
           fit_first.display);
     litryn_text_display_view fit_display;
     CHECK(litryn_text_display_get(fit_first.display, &fit_display) == LITRYN_OK);
-    /* U+2010 is deliberately absent from the optical punctuation table. */
-    CHECK(fit_first.automatic_breaks == 1 && fit_first.optical_edges == 0 &&
+    /* The hyphen added at the break protrudes by half its advance (TEXT_COMPOSITION "Optical
+     * margin alignment"). */
+    CHECK(fit_first.automatic_breaks == 1 && fit_first.optical_edges == 1 &&
           fit_first.search_details[3] > 0);
     CHECK(hyphenation_reference(&q, &policy, &fit_display));
     litryn_text_display_destroy(fit_first.display);
@@ -4404,7 +4432,8 @@ static bool hyphenation_pipeline(void)
           !memcmp(frame.source.data, story_text, strlen(story_text)));
     litryn_native_presentation_destroy(&frame);
     litryn_document_destroy(story_result.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&story_result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&owned);
 #endif
     printf("automatic hyphenation: 2 audited candidates, selected hyphen|ation, 1 display-only "
@@ -4412,6 +4441,7 @@ static bool hyphenation_pipeline(void)
            allocations);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;
@@ -4588,6 +4618,7 @@ static bool reconstruction_space_metrics(void)
     litryn_typesetting_destroy(shape.result);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !fa.live_count && !a.metadata_error && !fa.metadata_error);
     return true;
@@ -4715,8 +4746,16 @@ static bool profiles_pipeline(bool automatic)
             .fitting_user = &policy,
             /* The document policy's scoring, as text_layout.c reads it. */
             .scoring = {.line_penalty = policy.scoring[0],
-                        .authored_discretionary_penalty = policy.scoring[1],
-                        .automatic_hyphenation_penalty = policy.scoring[1]}};
+                        .authored_discretionary_penalty =
+                            litryn_composition_hyphen_penalty(&policy),
+                        .automatic_hyphenation_penalty = litryn_composition_hyphen_penalty(&policy),
+                        .double_discretionary_demerits =
+                            4 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
+                            litryn_composition_hyphen_penalty(&policy),
+                        .final_discretionary_demerits =
+                            2 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
+                            litryn_composition_hyphen_penalty(&policy),
+                        .unhyphenated_first = policy.justify}};
         const litryn_paragraph_interactive_options options = {
             .discretionary_intrinsic = automatic ? litryn_prose_hyphen_intrinsic : NULL,
             .spacing_intrinsic = policy.justify ? litryn_prose_spacing_intrinsic : NULL,
@@ -4914,6 +4953,7 @@ static bool profiles_pipeline(bool automatic)
     litryn_typesetting_destroy(shape.result);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;

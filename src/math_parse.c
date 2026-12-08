@@ -1237,11 +1237,25 @@ litryn_result litryn_math_breaks(litryn_allocator allocator, const litryn_math_t
 
 const char *litryn_math_close_name(const unsigned char *name, size_t length)
 {
+    /* No maths name is long: one written longer than any by more than two edits is close to
+     * none, and a shorter one's search needs no allocation. */
+    size_t longest = 0;
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
+    {
+        const size_t n = strlen(commands[i].name);
+        longest = n > longest ? n : longest;
+    }
     litryn_close_name search;
-    litryn_close_name_start(&search, name, length);
+    if (length > longest + 2 ||
+        litryn_close_name_start(&search, (litryn_allocator){0}, name, length) != LITRYN_OK)
+    {
+        return NULL;
+    }
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
     {
         litryn_close_name_offer(&search, commands[i].name, strlen(commands[i].name));
     }
-    return litryn_close_name_found(&search, NULL);
+    const char *found = litryn_close_name_found(&search, NULL);
+    litryn_close_name_finish(&search);
+    return found;
 }

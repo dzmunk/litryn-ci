@@ -642,7 +642,7 @@ static bool word_byte(unsigned char c)
  * §12, "Tokens"), with one optional library qualifier: `house.body`. */
 static bool name_valid(const unsigned char *name, size_t length)
 {
-    if (!length || length > 63)
+    if (!length)
     {
         return false;
     }
@@ -909,7 +909,7 @@ static bool table_key(litryn_content_kind kind, const litryn_content_setting *s)
                    word_in(rest + 1, strlen(rest + 1), o->form == OPT_SIDES ? sides : corners) &&
                    k == LITRYN_CONTENT_SETTING_QUANTITY;
         case OPT_WIDTHS:
-            return *rest == '.' && index_segment(rest + 1, strlen(rest + 1), 64) &&
+            return *rest == '.' && index_segment(rest + 1, strlen(rest + 1), UINT_MAX) &&
                    (k == LITRYN_CONTENT_SETTING_QUANTITY || k == LITRYN_CONTENT_SETTING_FR);
         default:
             return false;
@@ -926,10 +926,6 @@ static litryn_content_outcome table_outcome(const litryn_content_builder *b,
                                             size_t child_count,
                                             const litryn_content_setting *settings, size_t count)
 {
-    if (count > LITRYN_CONTENT_MAX_TABLE_SETTINGS)
-    {
-        return LITRYN_CONTENT_UNSUPPORTED_PROPERTY;
-    }
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_content_setting *s = &settings[i];
@@ -1012,10 +1008,6 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                                : kind == LITRYN_CONTENT_FOOTNOTE || kind == LITRYN_CONTENT_ENDNOTE
                                    ? note_settings
                                    : no_settings;
-    if (count > LITRYN_CONTENT_MAX_SETTINGS)
-    {
-        return LITRYN_CONTENT_UNSUPPORTED_PROPERTY;
-    }
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_content_setting *s = &settings[i];
@@ -1104,7 +1096,8 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             if (first &&
                 (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
                  first->quantity.as.scalar.negative || first->quantity.as.scalar.denominator != 1 ||
-                 first->quantity.as.scalar.numerator > 999999))
+                 first->quantity.as.scalar.numerator < 1 ||
+                 first->quantity.as.scalar.numerator > UINT_MAX))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1133,7 +1126,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                            first->quantity.as.scalar.negative ||
                            first->quantity.as.scalar.denominator != 1 ||
                            first->quantity.as.scalar.numerator < 1 ||
-                           first->quantity.as.scalar.numerator > 99999)))
+                           first->quantity.as.scalar.numerator > UINT_MAX)))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1166,7 +1159,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                                                first->quantity.as.scalar.negative ||
                                                first->quantity.as.scalar.denominator != 1 ||
                                                first->quantity.as.scalar.numerator < 1 ||
-                                               first->quantity.as.scalar.numerator > 99999)))
+                                               first->quantity.as.scalar.numerator > UINT_MAX)))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1214,7 +1207,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                 (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
                  first->quantity.as.scalar.negative || first->quantity.as.scalar.denominator != 1 ||
                  first->quantity.as.scalar.numerator < 1 ||
-                 first->quantity.as.scalar.numerator > 99999))
+                 first->quantity.as.scalar.numerator > UINT_MAX))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1295,10 +1288,6 @@ litryn_result litryn_content_block(litryn_content_builder *b, const unsigned cha
     if (length && !name_valid(name, length))
     {
         return refusal(outcome, LITRYN_CONTENT_INVALID_INPUT);
-    }
-    if (count > LITRYN_CONTENT_MAX_SETTINGS)
-    {
-        return refusal(outcome, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
     }
     return append_settings(b,
                            (node){.kind = LITRYN_CONTENT_STYLE,

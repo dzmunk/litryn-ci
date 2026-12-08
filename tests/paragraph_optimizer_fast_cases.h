@@ -1388,10 +1388,14 @@ static bool history_independent_frontier(void)
                      * terminal fitness state. Nonterminal indices stay unchanged. */
                     CHECK(fast.work.states <= exact.work.states &&
                           exact.work.states - fast.work.states <= terminals);
-                    if (!history && fast.work.edges < exact.work.edges)
+                    /* Fitness demerits read a state's history and keep the frontier whole;
+                     * the hyphen costs read only its hyphen ending, by which it folds. */
+                    if (history != 1 && fast.work.edges < exact.work.edges)
                         reduced = true;
-                    if (history)
+                    if (history == 1)
                         CHECK(fast.work.edges == exact.work.edges);
+                    else
+                        CHECK(fast.work.edges <= exact.work.edges);
                     litryn_paragraph_optimizer_destroy(fast.result);
                     litryn_paragraph_optimizer_destroy(exact.result);
                 }

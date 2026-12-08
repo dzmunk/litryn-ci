@@ -234,11 +234,9 @@ enum
 
 /* One typed value of a native semantic construct, spelled and typed as in source: a name is a
  * Symbol, free text a String. Text is borrowed during construction and owned by the value after. */
+/* A key is an option's name with its record or list path (`stroke.top.width`, `column-widths.300`),
+ * the longest of which fits. */
 #define LITRYN_CONTENT_SETTING_KEY_BYTES 48
-#define LITRYN_CONTENT_MAX_SETTINGS 24
-/* A table's, row's or cell's: its record and list values are flat keys (`stroke.top.width`,
- * `column-widths.3`), so a table of 64 columns with every line part written still fits. */
-#define LITRYN_CONTENT_MAX_TABLE_SETTINGS 192
 
 typedef enum litryn_content_setting_kind
 {

@@ -138,10 +138,10 @@ async function writeBoundedFile(name, bytes, limit) {
 export async function writeProjectFile(name, bytes) {
     return writeBoundedFile(name, bytes, PROJECT_LIMIT);
 }
-// The same exclusive staging boundary serves complete native proof artifacts.
+// The same exclusive staging boundary serves complete native proof artifacts, of any size.
 // It does not validate layout or turn a file write into source-save authority.
 export async function writeOutputFile(name, bytes) {
-    return writeBoundedFile(name, bytes, 16777216);
+    return writeBoundedFile(name, bytes, Number.MAX_SAFE_INTEGER);
 }
 
 export async function writeProjectDirectory(name, project) {

@@ -248,7 +248,7 @@ static bool make_frame(const char *text, unsigned mode, litryn_font_opentype *fo
                                      q.items, frame) == LITRYN_OK);
     *callbacks = document.work.callbacks;
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     return true;
 }
@@ -859,7 +859,7 @@ static bool pipeline_retry(const char *text)
           !frame);
     litryn_evaluated_destroy(wrong.view);
     litryn_document_destroy(independent.result);
-    litryn_publishing_destroy(independent_graph.result);
+    litryn_publishing_report_destroy(&independent_graph);
     a.fail_on_attempt = a.attempts + 1;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
                                      &frame) == LITRYN_ERROR_OUT_OF_MEMORY &&
@@ -868,7 +868,7 @@ static bool pipeline_retry(const char *text)
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
                                      &frame) == LITRYN_OK);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     litryn_vector html;

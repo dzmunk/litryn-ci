@@ -27,7 +27,7 @@
 }
 \paginate(feature, decorations: [feature-wash, running], width: 6in,
     height: 9in, margin: (top: 1in, right: 2.25in, bottom: 1in, left: 0.75in), text-style: press.body){
-\heading(feature-head, numbering: arabic){The river in a dry year}
+\heading(feature-head, level: 1, numbering: arabic){The river in a dry year}
 
 A river in a dry year shows what it usually hides. The shingle bars come up first, then the old mooring posts, and last of all the footings of a landing stage that nobody now living can remember in use. People walk out to look at them on Sunday afternoons, and stand about on ground that was under six feet of water at the spring tides.
 
@@ -66,7 +66,7 @@ The drainage board meets in the new year, and the survey will be the first item.
 \paginate(dispatch, decorations: [running], width: 6in, height: 9in,
     margin: (top: 1in, right: 0.75in, bottom: 1in, left: 0.75in),
     columns: 2, gutter: 0.25in, text-style: press.dispatch-body){
-\heading(dispatch-head, numbering: arabic){Dispatch from the lower reach}
+\heading(dispatch-head, level: 1, numbering: arabic){Dispatch from the lower reach}
 
 Three weeks of low water have changed the working day on the lower reach. The ferry keeps to its timetable by loading from the outer steps, and the coal barge has moved its unloading to the night tide. Nobody on the quay calls this a crisis. They call it a dry autumn, and they check the gauge board more often than they did.
 

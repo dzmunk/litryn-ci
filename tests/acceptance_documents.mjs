@@ -523,7 +523,7 @@ async function editorialDocument() {
         assert.deepEqual(pagesOf(await session.graph()), pagesOf(graph));
 
         // Shrink: the feature fits on one page, and the page written in it follows that page.
-        const featureOpen = session.text.indexOf('\\heading(feature-head');
+        const featureOpen = session.text.indexOf('\\heading(feature-head, level: 1');
         const featureEnd = session.text.indexOf('\n}\n\n\\paginate(dispatch', featureOpen);
         const written = session.text.slice(
             session.text.indexOf('\\page(sidebar-page)'),
@@ -1350,7 +1350,7 @@ async function technicalArticle() {
 
         // Literal text takes a caret; generated references take none.
         assert.notEqual(
-            await session.target('\\heading(contents: false){Literal'),
+            await session.target('\\heading(level: 1, contents: false){Literal'),
             null,
             'listing',
         );

@@ -41,7 +41,11 @@ static bool litryn_optimizer_windowed(const builder *b, const litryn_optimizer_c
 
 bool litryn_optimizer_tolerated(builder *b, const state *value)
 {
-    if (b->pass < 3 && value->tolerance >= b->pass)
+    const litryn_paragraph_tolerance admitted =
+        b->pass <= LITRYN_OPTIMIZER_PASS_WITHIN    ? LITRYN_PARAGRAPH_WITHIN_TOLERANCE
+        : b->pass == LITRYN_OPTIMIZER_PASS_WIDENED ? LITRYN_PARAGRAPH_WIDENED_TOLERANCE
+                                                   : LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
+    if (value->tolerance > admitted)
     {
         ++b->report.work.refused_edges;
         return false;
@@ -294,8 +298,11 @@ static litryn_result collect(builder *b, size_t paragraph, size_t *automatic_at)
             {
                 ++scalar;
             }
-            c.authored = scalar > b->text.paragraphs[paragraph].first_scalar &&
-                         litryn_typesetting_scalar_at(&b->text, scalar - 1).value == 0xad;
+            const litryn_u32 before = scalar > b->text.paragraphs[paragraph].first_scalar
+                                          ? litryn_typesetting_scalar_at(&b->text, scalar - 1).value
+                                          : 0;
+            c.authored = before == 0xad;
+            c.hyphen_end = !c.mandatory && (before == 0x2d || before == 0x2010 || before == 0x2013);
             if (scalar > b->text.paragraphs[paragraph].first_scalar &&
                 litryn_typesetting_scalar_at(&b->text, scalar - 1).kind ==
                     LITRYN_TEXT_ITEM_OBJECT &&
@@ -707,29 +714,45 @@ static void rewind_group(builder *b, size_t paragraph, size_t line)
     litryn_optimizer_reuse_rewind(b, paragraph);
 }
 
-/* One mandatory segment, or a flow's whole paragraph, in up to three passes (PARAGRAPH_
- * OPTIMIZATION "Tolerance passes"): lines within tolerance only, then within twice it, then any
- * line; the first pass that reaches the segment's end selects. A forced path and the line
- * composer take one pass, every edge admitted. */
+/* One mandatory segment, or a flow's whole paragraph, in the tolerance passes (litryn_optimizer_
+ * pass): first without automatic hyphenation where the scoring asks (unhyphenated_first), then
+ * lines within tolerance only, then within twice it, then any line; the first pass that reaches
+ * the segment's end selects, and reports its pass as the within pass's. A segment with no
+ * automatic hyphenation break skips the within pass after the first, which searched the same
+ * edges. A forced path and the line composer take one pass, every edge admitted. */
 static litryn_result passes(builder *b, litryn_optimizer_segment_fn segment, size_t first,
                             size_t last, size_t start, state *summary,
                             litryn_paragraph_optimizer_paragraph *p)
 {
     if (segment == litryn_optimizer_line_segment || (b->forced.length && !b->forced_capture))
     {
-        b->pass = 3;
+        b->pass = LITRYN_OPTIMIZER_PASS_ANY;
         return segment(b, first, last, start, summary, p);
     }
-    const state entry = *summary;
-    for (unsigned pass = 1;; ++pass)
+    bool hyphenated = false;
+    const candidate *c = b->candidates.data;
+    for (size_t i = first; i <= last && i < b->candidates.length && !hyphenated; ++i)
     {
+        hyphenated = c[i].line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
+    }
+    const state entry = *summary;
+    const bool unhyphenated = b->request->scoring.unhyphenated_first;
+    for (unsigned pass = unhyphenated ? LITRYN_OPTIMIZER_PASS_UNHYPHENATED
+                                      : LITRYN_OPTIMIZER_PASS_WITHIN;
+         ; ++pass)
+    {
+        if (pass == LITRYN_OPTIMIZER_PASS_WITHIN && unhyphenated && !hyphenated)
+        {
+            continue;
+        }
         b->pass = pass;
         const litryn_result status = segment(b, first, last, start, summary, p);
-        if (status != LITRYN_OK || pass == 3 ||
+        if (status != LITRYN_OK || pass == LITRYN_OPTIMIZER_PASS_ANY ||
             b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_NO_FEASIBLE_BREAK_SEQUENCE)
         {
-            b->pass = 3;
-            p->pass = pass > p->pass ? pass : p->pass;
+            b->pass = LITRYN_OPTIMIZER_PASS_ANY;
+            const unsigned reported = pass ? pass : LITRYN_OPTIMIZER_PASS_WITHIN;
+            p->pass = reported > p->pass ? reported : p->pass;
             return status;
         }
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_READY;
@@ -1361,9 +1384,36 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     litryn_optimizer_reuse_justification(b, map, &kept_spacing);
     q.reuse = kept_spacing.map ? &kept_spacing : NULL;
     q.keep = b->request->reuse != NULL;
-    litryn_justification_report justified;
-    litryn_result spaced =
-        litryn_justification_build(litryn_optimizer_reuse_allocator(b), &q, &justified);
+    /* Each line's glyph scaling takes its scored share before word spacing. */
+    const size_t scaled_lines =
+        b->request->expansion_policy ? b->result->expansion_lines.length : 0;
+    litryn_layout_unit *scaled_first = NULL;
+    litryn_result spaced = LITRYN_OK;
+    if (scaled_lines)
+    {
+        void *memory = NULL;
+        spaced =
+            scaled_lines > SIZE_MAX / sizeof(litryn_layout_unit)
+                ? LITRYN_ERROR_LIMIT
+                : litryn_allocate(b->result->allocator, scaled_lines * sizeof(litryn_layout_unit),
+                                  _Alignof(litryn_layout_unit), &memory);
+        scaled_first = memory;
+    }
+    if (spaced == LITRYN_OK && scaled_first)
+    {
+        const litryn_paragraph_expansion_line *scored = b->result->expansion_lines.data;
+        for (size_t i = 0; i < scaled_lines; ++i)
+        {
+            scaled_first[i] = scored[i].applied;
+        }
+        q.scaled_first = scaled_first;
+        q.scaled_first_count = scaled_lines;
+    }
+    litryn_justification_report justified = {0};
+    if (spaced == LITRYN_OK)
+    {
+        spaced = litryn_justification_build(litryn_optimizer_reuse_allocator(b), &q, &justified);
+    }
     if (spaced == LITRYN_OK && q.reuse && b->request->reuse_verify &&
         justified.outcome == LITRYN_JUSTIFICATION_READY)
     {
@@ -1383,6 +1433,11 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         {
             litryn_justification_destroy(justified.result);
         }
+    }
+    if (scaled_first)
+    {
+        litryn_deallocate(b->result->allocator, scaled_first,
+                          scaled_lines * sizeof(litryn_layout_unit), _Alignof(litryn_layout_unit));
     }
     /* The expansion keeps what the justification kept, through the same map. */
     if (b->kept_map)
@@ -2099,7 +2154,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     litryn_paragraph_optimizer_request effective = *request;
     builder b = {.request = request,
-                 .pass = 3,
+                 .pass = LITRYN_OPTIMIZER_PASS_ANY,
                  .interactive = interactive,
                  .options = options ? *options : (litryn_paragraph_interactive_options){0},
                  .intrinsic = options ? options->spacing_intrinsic : NULL,

@@ -19,7 +19,6 @@ const PATH =
 const LIBRARY_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/;
 export const projectLibraryPathAllowed = (path) =>
     typeof path === 'string' &&
-    path.length < 256 &&
     LIBRARY_PATH.test(path) &&
     !path.split('/').some((segment) => segment === '.' || segment === '..');
 // A file an \\image or \\font locates keeps that path; its entry is named by digest, with the
@@ -28,7 +27,6 @@ const ASSET_PATH =
     /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.(?:png|jpg|jpeg|tif|tiff|pdf|svg|ttf|otf|ttc|otc|icc|icm)$/;
 export const projectAssetPathAllowed = (path) =>
     typeof path === 'string' &&
-    path.length < 256 &&
     ASSET_PATH.test(path) &&
     !path.split('/').some((segment) => segment === '.' || segment === '..');
 // Canonical base64 text: whole quanta of the alphabet, `=` only as one quantum's padding. Checked
@@ -65,9 +63,9 @@ export const base64Decode = (text) => {
 // file, as dependencies/fonts/catalogue.json names it; the maths face's is `stix-two-math/…`.
 const RELEASE_FACE = /^[a-z0-9-]+\/[A-Za-z0-9._-]+\.(?:ttf|otf)$/;
 export const projectReleaseFaceAllowed = (path) =>
-    typeof path === 'string' && path.length < 256 && RELEASE_FACE.test(path);
+    typeof path === 'string' && RELEASE_FACE.test(path);
 // A family's name or version as the release spells it: printable ASCII, no quote or backslash.
-const releaseText = (value) => typeof value === 'string' && /^[ !#-[\]-~]{1,64}$/.test(value);
+const releaseText = (value) => typeof value === 'string' && /^[ !#-[\]-~]+$/.test(value);
 export const projectEntryAllowed = (name) => typeof name === 'string' && PATH.test(name);
 const jsonBytes = (value) =>
     viewOf(new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n'));

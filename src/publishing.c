@@ -76,6 +76,13 @@ enum
     VALUE_RESOLVED
 };
 
+/* A document layer's name and its index (litryn_publishing.layer_names). */
+typedef struct layer_name
+{
+    const char *name;
+    size_t index;
+} layer_name;
+
 struct litryn_publishing
 {
     litryn_allocator allocator;
@@ -135,7 +142,7 @@ struct litryn_publishing
     litryn_vector hyphenate_exceptions;
     litryn_authored_origin hyphenate_exceptions_origin;
     /* \\document(cmyk-profile:): the file, its digest and the option's value. */
-    char cmyk_profile[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *cmyk_profile; /* Held in its names; "" without one. */
     unsigned char cmyk_profile_digest[32];
     litryn_authored_origin cmyk_profile_origin;     /* Title, author, description, keywords. */
     litryn_publishing_numbering document_numbering; /* \\document(numbering:), the default. */
@@ -161,14 +168,18 @@ struct litryn_publishing
     size_t document_style;
     const char *document_style_id;
     litryn_authored_origin document_style_origin;
-    /* \\document(layers: [...], default-layer: ...): their names bottom first and the default's
-     * index; none declared without them (LANGUAGE §7). */
-    const char *document_layers[LITRYN_PUBLISHING_LAYERS];
-    size_t document_layer_count, default_layer;
-    /* \\document(non-printing: [...]): bit k for document layer k, whose content lays out but is
-     * not painted in output, not tagged and no reference target; and its value's bytes. */
-    unsigned non_printing;
+    /* \\document(layers: [...], default-layer: ...): their names bottom first (`const char *`)
+     * and the default's index; none declared without them (LANGUAGE §7). `layer_names` holds each
+     * with its index (layer_name), sorted by name, which a name is found by. */
+    litryn_vector document_layers, layer_names;
+    size_t default_layer;
+    /* \\document(non-printing: [...]): a flag (bool) a document layer, set for one whose content
+     * lays out but is not painted in output, not tagged and no reference target; and its value's
+     * bytes. */
+    litryn_vector non_printing;
     litryn_authored_origin non_printing_origin, non_printing_binding;
+    /* Each placement's document layers (`unsigned`, litryn_publishing_placement.first_layer). */
+    litryn_vector placement_layers;
     /* \\document(binding: none | left | right, first-page: right | left): with a binding pages
      * have sides; and \\document's `margin:` as written, for each page's side. */
     unsigned binding;
@@ -176,9 +187,6 @@ struct litryn_publishing
     litryn_publishing_edges document_margin;
     /* \document(bleed:, slug:) as written (LANGUAGE §7) and \document(paper:) (§5). */
     litryn_publishing_edges document_bleed, document_slug;
-    /* The width and height a designed page that names none takes: \document's paper, else A4
-     * (LANGUAGE §7). */
-    litryn_quantity_length document_width, document_height;
     bool paper_set;
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin, paper_binding, slug_binding;
@@ -451,6 +459,47 @@ typedef struct collector
         size_t capacity, indexed;
     } ids[8];
 } collector;
+
+/* The document layer a node's `layer` names: its own, or the default's. */
+static size_t layer_of(const litryn_publishing *m, unsigned layer)
+{
+    return layer == LITRYN_PUBLISHING_LAYER_DEFAULT ? m->default_layer : layer;
+}
+
+static int layer_name_order(const void *a, const void *b)
+{
+    const layer_name *x = a;
+    const layer_name *y = b;
+    const int order = strcmp(x->name, y->name);
+    return order ? order : x->index < y->index ? -1 : x->index > y->index;
+}
+
+/* Document layer `named`'s index, or the layer count when no layer is so named: found among the
+ * layers sorted by name. */
+static size_t document_layer(const litryn_publishing *m, const char *named)
+{
+    const layer_name *sorted = m->layer_names.data;
+    size_t low = 0;
+    size_t high = m->layer_names.length;
+    while (low < high)
+    {
+        const size_t middle = low + (high - low) / 2;
+        const int order = strcmp(sorted[middle].name, named);
+        if (!order)
+        {
+            return sorted[middle].index;
+        }
+        if (order < 0)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return m->document_layers.length;
+}
 
 static unsigned long long gcd_ull(unsigned long long a, unsigned long long b)
 {
@@ -1569,7 +1618,7 @@ static bool first_line_admits(const litryn_publishing_style *styles, size_t coun
          ~((1u << LITRYN_PRESENTATION_BASELINE_SHIFT) - 1)) |
         (1u << LITRYN_PRESENTATION_FEATURES);
     unsigned set = 0;
-    for (size_t depth = 0; at < count && depth < LITRYN_PUBLISHING_STYLE_DEPTH; ++depth)
+    for (size_t depth = 0; at < count && depth < count; ++depth) /* A chain is acyclic. */
     {
         set |= styles[at].property_specified;
         for (size_t k = 0; styles[at].library && k < styles[at].library->typed_count; ++k)
@@ -4805,7 +4854,7 @@ static litryn_result input_choice(collector *c, litryn_authored_handle h, size_t
     {
         TRY(node(c, values, &list));
     }
-    if (list.kind != LITRYN_AUTHORED_SEQUENCE || !list.entry_count || list.entry_count > 64)
+    if (list.kind != LITRYN_AUTHORED_SEQUENCE || !list.entry_count)
     {
         return hinted(c, input->declaration, LITRYN_PUBLISHING_HINT_INPUT_FORM);
     }
@@ -5751,12 +5800,8 @@ static litryn_result sequence_fields(collector *c, litryn_authored_handle h,
         TRY(whole(c, v[10], &spelled));
         const char *named = "";
         TRY(symbol(c, v[10], &named));
-        size_t k = 0;
-        while (k < c->model->document_layer_count && strcmp(c->model->document_layers[k], named))
-        {
-            ++k;
-        }
-        if (k == c->model->document_layer_count)
+        const size_t k = document_layer(c->model, named);
+        if (k == c->model->document_layers.length)
         {
             return hinted(c, spelled, LITRYN_PUBLISHING_HINT_LAYERS);
         }
@@ -7624,7 +7669,7 @@ static litryn_result chain_value(collector *c, size_t at, const char *name,
     static const unsigned box[3] = {LITRYN_PUBLISHING_BOX_FILL, LITRYN_PUBLISHING_BOX_STROKE,
                                     LITRYN_PUBLISHING_BOX_CORNER};
     const unsigned slot = paint_slot(name);
-    for (size_t steps = 0; at != SIZE_MAX && steps < LITRYN_PUBLISHING_STYLE_DEPTH; ++steps)
+    for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
     {
         const litryn_publishing_style *s = styles + at;
         if (s->library && slot < 3 && s->paint_box && (s->library->box_set & (1u << box[slot])))
@@ -7677,7 +7722,8 @@ static litryn_result chain_value(collector *c, size_t at, const char *name,
 static bool style_derives(collector *c, size_t from, size_t to)
 {
     const litryn_publishing_style *styles = c->model->styles.data;
-    for (size_t steps = 0; from != SIZE_MAX && steps < LITRYN_PUBLISHING_STYLE_DEPTH; ++steps)
+    /* No chain without a cycle is longer than the styles there are. */
+    for (size_t steps = 0; from != SIZE_MAX && steps < c->model->styles.length; ++steps)
     {
         from = styles[from].base_id[0] ? find(&c->model->styles, styles[from].base_id) : SIZE_MAX;
         if (from == to)
@@ -7759,7 +7805,7 @@ static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
 {
     TRY(style_mark_room(c));
     const litryn_publishing_style *styles = c->model->styles.data;
-    for (size_t steps = 0; at != SIZE_MAX && steps < LITRYN_PUBLISHING_STYLE_DEPTH; ++steps)
+    for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
     {
         const litryn_publishing_style *s = styles + at;
         if (s->library || !litryn_authored_handle_is_valid(s->call))
@@ -9837,8 +9883,7 @@ static litryn_result dependency_refusal(collector *c, litryn_publishing_dependen
         [LITRYN_PUBLISHING_DEPENDENCY_LIBRARY] = LITRYN_PUBLISHING_HINT_LIBRARY_REFUSED};
     c->report.hint = hints[kind];
     c->report.dependency.kind = kind;
-    const size_t length = strlen(path);
-    memcpy(c->report.dependency.path, path, length + 1);
+    TRY(held_copy(c->model, path, &c->report.dependency.path));
     return refuse(c, LITRYN_PUBLISHING_DEPENDENCY, c->report.hint);
 }
 
@@ -9855,7 +9900,8 @@ static litryn_result resolve_located(collector *c, const char *path, bool pinned
 static litryn_result font_row_add(collector *c, const litryn_publishing_font *row);
 static litryn_result font_file(collector *c, litryn_publishing_font *row,
                                const unsigned char pin[32], litryn_authored_origin origin);
-static litryn_result missing_add(litryn_vector *missing, const litryn_publishing_dependency *d);
+static litryn_result missing_add(litryn_vector *missing, litryn_held_text *text,
+                                 const litryn_publishing_dependency *d);
 
 /* A library's ink as the document's: its spot ink is the document's ink of that name, added when
  * the document has none yet; another fallback for that name is refused at the \use. */
@@ -10123,6 +10169,8 @@ static litryn_result merge_library(collector *c, const litryn_publishing_use *us
     for (size_t i = 0; i < declared.font_count; ++i)
     {
         litryn_publishing_font font = declared.fonts[i];
+        TRY(held_name(c->model, font.family, font.family_length, &font.family));
+        TRY(held_copy(c->model, font.path, &font.path));
         font.whole = use->whole;
         font.declaration = use->declaration;
         unsigned char pin[32];
@@ -10267,7 +10315,7 @@ static litryn_result use_declaration(collector *c, litryn_authored_handle h)
     TRY(whole(c, h, &c->report.origin));
     const litryn_authored_origin located = c->report.origin;
     TRY(fields(c, h, names, 3, 2, v));
-    litryn_publishing_use use = {.library = "", .artworks = UINT32_MAX};
+    litryn_publishing_use use = {.library = "", .path = "", .artworks = UINT32_MAX};
     TRY(symbol(c, v[0], &use.library));
     {
         litryn_authored_node_info info;
@@ -10281,8 +10329,7 @@ static litryn_result use_declaration(collector *c, litryn_authored_handle h)
                                           &c->budget, &decoded, &copied, &valid);
         if (status == LITRYN_OK && valid && litryn_library_path_valid(decoded.data, decoded.length))
         {
-            memcpy(use.path, decoded.data, decoded.length);
-            use.path[decoded.length] = 0;
+            status = held_name(c->model, decoded.data, decoded.length, &use.path);
         }
         else if (status == LITRYN_OK)
         {
@@ -10627,12 +10674,8 @@ static litryn_result node_layer(collector *c, litryn_authored_handle h, unsigned
     {
         TRY(name(c, value, &named));
     }
-    size_t k = 0;
-    while (k < m->document_layer_count && strcmp(m->document_layers[k], named))
-    {
-        ++k;
-    }
-    if (k == m->document_layer_count || c->tree_parent != SIZE_MAX)
+    const size_t k = document_layer(m, named);
+    if (k == m->document_layers.length || c->tree_parent != SIZE_MAX)
     {
         return hinted(c, spelled, LITRYN_PUBLISHING_HINT_LAYERS);
     }
@@ -12698,13 +12741,11 @@ static litryn_result tree_owner(collector *c, litryn_publishing_owner owner, con
     /* A page's or artwork's children follow the declared layer order, content without `layer:`
      * counting as the default layer where it stands (LANGUAGE §7). */
     const litryn_publishing_node *rows = m->nodes.data;
-    unsigned reached = 0;
-    for (size_t top = content; m->document_layer_count && top < m->nodes.length;
+    size_t reached = 0;
+    for (size_t top = content; m->document_layers.length && top < m->nodes.length;
          top = rows[top].end)
     {
-        const unsigned layer = rows[top].layer == LITRYN_PUBLISHING_LAYER_DEFAULT
-                                   ? (unsigned)m->default_layer
-                                   : rows[top].layer;
+        const size_t layer = layer_of(m, rows[top].layer);
         if (layer < reached)
         {
             return hinted(c, rows[top].whole, LITRYN_PUBLISHING_HINT_LAYERS);
@@ -15996,34 +16037,47 @@ static litryn_result area_rows(collector *c, size_t p)
 }
 
 /* The document layers a decoration, or a spread's own children over a page, paints on: those of
- * its artwork's top-level children (LANGUAGE §7), each painted in its own layer. A use paints
- * whole in its own `layer:`. Its instance node names the lowest, for Layers. */
+ * its artwork's top-level children (LANGUAGE §7), each painted in its own layer, lowest first. A
+ * use paints whole in its own `layer:`. Its instance node names the lowest, for Layers. */
 static litryn_result decoration_layer(collector *c, size_t p)
 {
     litryn_publishing *m = c->model;
     litryn_publishing_placement *row = (litryn_publishing_placement *)m->placements.data + p;
-    row->layers = 0;
-    if ((row->use && !row->spread) || row->artwork == SIZE_MAX || !m->document_layer_count)
+    row->first_layer = m->placement_layers.length;
+    row->layer_count = 0;
+    if ((row->use && !row->spread) || row->artwork == SIZE_MAX || !m->document_layers.length)
     {
         return LITRYN_OK;
     }
     const litryn_publishing_node *nodes = m->nodes.data;
     const litryn_publishing_owner *art =
         (const litryn_publishing_owner *)m->owners.data + row->artwork;
+    /* An artwork's top-level children follow the layer order, so a layer is most often its last
+     * one again or one above; any other is set in its place. */
     for (size_t at = art->first; at < art->end; at = nodes[at].end)
     {
-        const unsigned layer = nodes[at].layer == LITRYN_PUBLISHING_LAYER_DEFAULT
-                                   ? (unsigned)m->default_layer
-                                   : nodes[at].layer;
-        row->layers |= 1u << layer;
+        const unsigned layer = (unsigned)layer_of(m, nodes[at].layer);
+        const unsigned *held = m->placement_layers.data;
+        size_t place = m->placement_layers.length;
+        while (place > row->first_layer && held[place - 1] > layer)
+        {
+            --place;
+        }
+        if (place > row->first_layer && held[place - 1] == layer)
+        {
+            continue;
+        }
+        TRY(litryn_vector_append(&m->placement_layers, &layer, 1));
+        unsigned *rows = m->placement_layers.data;
+        memmove(rows + place + 1, rows + place,
+                (m->placement_layers.length - 1 - place) * sizeof(*rows));
+        rows[place] = layer;
+        row = (litryn_publishing_placement *)m->placements.data + p;
     }
-    unsigned lowest = 0;
-    while (row->layers && !(row->layers & (1u << lowest)))
-    {
-        ++lowest;
-    }
+    row->layer_count = m->placement_layers.length - row->first_layer;
     ((litryn_publishing_node *)m->nodes.data)[row->node].layer =
-        row->layers ? lowest : LITRYN_PUBLISHING_LAYER_DEFAULT;
+        row->layer_count ? ((const unsigned *)m->placement_layers.data)[row->first_layer]
+                         : LITRYN_PUBLISHING_LAYER_DEFAULT;
     return LITRYN_OK;
 }
 
@@ -16701,33 +16755,42 @@ static litryn_result references(collector *c)
             return hinted(c, at, LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN);
         }
     }
-    for (size_t i = 0; i < c->model->styles.length; ++i)
+    /* A chain of any length; a style met again on its own walk is a cycle. Each style is walked
+     * once: `walk` marks it with the walk that reached it first (0 for none yet). */
+    const size_t style_count = c->model->styles.length;
+    size_t *walk = NULL;
+    if (style_count)
     {
-        /* The chain so far, at most its depth bound long: a style met again is a cycle. */
-        size_t chain[LITRYN_PUBLISHING_STYLE_DEPTH];
-        size_t depth = 0;
-        for (size_t at = i; at != SIZE_MAX; at = styles[at].base)
+        if (style_count > SIZE_MAX / sizeof(*walk))
         {
-            c->report.origin = styles[at].whole;
-            for (size_t k = 0; k < depth; ++k)
-            {
-                if (chain[k] == at)
-                {
-                    /* At the `base:` that closes the circle, which leaving out breaks it. */
-                    const size_t closing = depth ? chain[depth - 1] : at;
-                    if (styles[closing].base_origin.length)
-                    {
-                        c->report.origin = styles[closing].base_origin;
-                    }
-                    return refuse(c, LITRYN_PUBLISHING_CYCLE, LITRYN_PUBLISHING_HINT_STYLE_CYCLE);
-                }
-            }
-            if (depth == LITRYN_PUBLISHING_STYLE_DEPTH)
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            chain[depth++] = at;
+            return LITRYN_ERROR_OVERFLOW;
         }
+        TRY(litryn_allocate(c->model->allocator, style_count * sizeof(*walk), _Alignof(size_t),
+                            (void **)&walk));
+        memset(walk, 0, style_count * sizeof(*walk));
+    }
+    for (size_t i = 0; i < style_count; ++i)
+    {
+        size_t at = i, closing = i;
+        while (at != SIZE_MAX && !walk[at])
+        {
+            walk[at] = i + 1;
+            closing = at;
+            at = styles[at].base;
+        }
+        if (at != SIZE_MAX && walk[at] == i + 1)
+        {
+            /* At the `base:` that closes the circle, which leaving out breaks it. */
+            c->report.origin =
+                styles[closing].base_origin.length ? styles[closing].base_origin : styles[at].whole;
+            litryn_deallocate(c->model->allocator, walk, style_count * sizeof(*walk),
+                              _Alignof(size_t));
+            return refuse(c, LITRYN_PUBLISHING_CYCLE, LITRYN_PUBLISHING_HINT_STYLE_CYCLE);
+        }
+    }
+    if (walk)
+    {
+        litryn_deallocate(c->model->allocator, walk, style_count * sizeof(*walk), _Alignof(size_t));
     }
     litryn_publishing_story *s = c->model->stories.data;
     litryn_publishing_sequence *sequences = c->model->sequences.data;
@@ -17332,7 +17395,8 @@ static litryn_result expand(collector *c)
                                    : page->sequence != SIZE_MAX && page->occurrence == 1
                                        ? flows[page->sequence].numbering.start
                                        : 0;
-            number = start ? start : number + 1;
+            /* A page number holds 4294967295 at most, and numbers nothing past it. */
+            number = start ? start : number < UINT_MAX ? number + 1 : number;
             const litryn_publishing_numbering *format = chosen ? chosen : &arabic;
             page->number = number;
             page->label_style = format->style;
@@ -17540,10 +17604,8 @@ static litryn_result flatten_node(flatten *f, size_t owner, size_t at)
             {
                 /* In one layer's part, the text of that layer's top-level children only. */
                 const size_t text = rows[i].resolved.node;
-                const unsigned layer =
-                    text >= m->nodes.length || nodes[text].layer == LITRYN_PUBLISHING_LAYER_DEFAULT
-                        ? (unsigned)m->default_layer
-                        : nodes[text].layer;
+                const size_t layer =
+                    text >= m->nodes.length ? m->default_layer : layer_of(m, nodes[text].layer);
                 if (rows[i].placement == row->object &&
                     (f->part == LITRYN_PUBLISHING_LAYER_DEFAULT || layer == f->part))
                 {
@@ -17586,61 +17648,68 @@ static litryn_result flatten_node(flatten *f, size_t owner, size_t at)
     return LITRYN_OK;
 }
 
-/* Whether a top-level node paints on document layer `layer`: a decoration, or a spread's own
- * children, on each layer its artwork's top-level children are in; any other on its own. */
-static bool paints_on(const litryn_publishing *m, const litryn_publishing_node *n, unsigned layer)
+/* One top-level node's part of a page's paint (flatten_tree): its document layer, the pass that
+ * paints it (0 the decorations of the page a page written in a paginate's text takes them from,
+ * 1 the page's own decorations, 2 its body or a generated page's text), its owner and the node
+ * (SIZE_MAX for the text), and whether it is one layer's part of an artwork painting on several. */
+typedef struct paint_part
 {
-    if (n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX)
+    size_t layer;
+    unsigned pass;
+    bool split;
+    size_t owner, node;
+} paint_part;
+
+static int paint_part_order(const void *a, const void *b)
+{
+    const paint_part *x = a;
+    const paint_part *y = b;
+    if (x->layer != y->layer)
     {
-        const litryn_publishing_placement *row =
-            (const litryn_publishing_placement *)m->placements.data + n->object;
-        if (row->layers)
-        {
-            return (row->layers >> layer) & 1u;
-        }
+        return x->layer < y->layer ? -1 : 1;
     }
-    return (n->layer == LITRYN_PUBLISHING_LAYER_DEFAULT ? (unsigned)m->default_layer : n->layer) ==
-           layer;
+    if (x->pass != y->pass)
+    {
+        return x->pass < y->pass ? -1 : 1;
+    }
+    return x->node < y->node ? -1 : x->node > y->node;
 }
 
-/* An artwork painting on more than one layer is painted in parts, one a layer. */
-static bool split_layers(const litryn_publishing *m, const litryn_publishing_node *n)
+/* One owner's top-level nodes for a page, its decorations or the rest, as parts: without
+ * document layers one each; with them one in each layer it paints on, a decoration, or a spread's
+ * own children, in each its artwork's top-level children are on, any other in its own. */
+static litryn_result paint_parts(const litryn_publishing *m, size_t page_index, size_t owner,
+                                 bool decorations, unsigned pass, litryn_vector *parts)
 {
-    if (n->kind != LITRYN_PUBLISHING_NODE_INSTANCE || n->object == SIZE_MAX)
-    {
-        return false;
-    }
-    const unsigned layers =
-        ((const litryn_publishing_placement *)m->placements.data)[n->object].layers;
-    return layers & (layers - 1u);
-}
-
-/* One owner's top-level nodes for a page, each with its subtree: its decorations, or the rest; in
- * one document layer, or all of them without layers. */
-static litryn_result flatten_part(flatten *f, size_t owner, bool decorations, unsigned layer)
-{
-    const litryn_publishing *m = f->c->model;
     const litryn_publishing_node *nodes = m->nodes.data;
-    const litryn_publishing_page *page = (const litryn_publishing_page *)m->pages.data + f->page;
+    const litryn_publishing_page *page = (const litryn_publishing_page *)m->pages.data + page_index;
     const litryn_publishing_owner *row = (const litryn_publishing_owner *)m->owners.data + owner;
+    const litryn_publishing_placement *placements = m->placements.data;
+    const unsigned *listed = m->placement_layers.data;
     for (size_t at = row->first; at < row->end; at = nodes[at].end)
     {
         const litryn_publishing_node *n = nodes + at;
-        const bool decoration =
-            n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX &&
-            !((const litryn_publishing_placement *)m->placements.data)[n->object].use &&
-            n->depth == 0 && row->kind != LITRYN_PUBLISHING_OWNER_ARTWORK && !n->id[0];
-        if (decoration != decorations || (decoration && !decoration_on(n, page)) ||
-            (m->document_layer_count && !paints_on(m, n, layer)))
+        const bool instance = n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX;
+        const bool decoration = instance && !placements[n->object].use && n->depth == 0 &&
+                                row->kind != LITRYN_PUBLISHING_OWNER_ARTWORK && !n->id[0];
+        if (decoration != decorations || (decoration && !decoration_on(n, page)))
         {
             continue;
         }
-        f->part = split_layers(m, n) ? layer : LITRYN_PUBLISHING_LAYER_DEFAULT;
-        for (size_t k = at; k < n->end; ++k)
+        paint_part part = {.pass = pass, .owner = owner, .node = at};
+        const size_t count = instance ? placements[n->object].layer_count : 0;
+        if (!m->document_layers.length || !count)
         {
-            TRY(flatten_node(f, owner, k));
+            part.layer = m->document_layers.length ? layer_of(m, n->layer) : 0;
+            TRY(litryn_vector_append(parts, &part, 1));
+            continue;
         }
-        f->part = LITRYN_PUBLISHING_LAYER_DEFAULT;
+        part.split = count > 1;
+        for (size_t k = 0; k < count; ++k)
+        {
+            part.layer = listed[placements[n->object].first_layer + k];
+            TRY(litryn_vector_append(parts, &part, 1));
+        }
     }
     return LITRYN_OK;
 }
@@ -17648,15 +17717,19 @@ static litryn_result flatten_part(flatten *f, size_t owner, bool decorations, un
 /* Derive every leaf's paint position from the tree, page by page. Without document layers: its
  * decorations first (on a page written in a paginate's text without its own, the paginate's),
  * then a generated page's text or a page's body in source order. With them, the same, layer by
- * layer from the bottom (LANGUAGE §7). Nothing else orders paint. */
+ * layer from the bottom (LANGUAGE §7): each page's parts sorted by layer, the layers its nodes
+ * paint on alone visited, however many the document declares. Nothing else orders paint. */
 static litryn_result flatten_tree(collector *c)
 {
     litryn_publishing *m = c->model;
     const litryn_publishing_page *pages = m->pages.data;
     const litryn_publishing_instance *instances = m->instances.data;
+    const bool *non_printing = m->non_printing.data;
     size_t next_instance = 0;
-    const unsigned layers = m->document_layer_count ? (unsigned)m->document_layer_count : 1u;
-    for (size_t p = 0; p < m->pages.length; ++p)
+    litryn_vector parts;
+    litryn_result r =
+        litryn_vector_init(&parts, m->allocator, sizeof(paint_part), _Alignof(paint_part));
+    for (size_t p = 0; r == LITRYN_OK && p < m->pages.length; ++p)
     {
         flatten f = {
             .c = c, .page = p, .owner = pages[p].owner, .part = LITRYN_PUBLISHING_LAYER_DEFAULT};
@@ -17670,36 +17743,53 @@ static litryn_result flatten_tree(collector *c)
         {
             ++f.instances;
         }
-        for (unsigned layer = 0; layer < layers; ++layer)
+        litryn_vector_clear(&parts);
+        if (pages[p].decorated != SIZE_MAX)
         {
-            f.non_printing = m->document_layer_count && (m->non_printing & (1u << layer));
-            if (pages[p].decorated != SIZE_MAX)
-            {
-                TRY(flatten_part(&f, pages[p].decorated, true, layer));
-            }
-            TRY(flatten_part(&f, pages[p].owner, true, layer));
-            if (pages[p].sequence == SIZE_MAX)
-            {
-                /* The blank page before a spread borrows its first page's owner and paints
-                 * none of it. */
-                if (pages[p].opening != LITRYN_PUBLISHING_PAGE_BLANK)
-                {
-                    TRY(flatten_part(&f, pages[p].owner, false, layer));
-                }
-                continue;
-            }
+            r = paint_parts(m, p, pages[p].decorated, true, 0, &parts);
+        }
+        r = r == LITRYN_OK ? paint_parts(m, p, pages[p].owner, true, 1, &parts) : r;
+        if (r == LITRYN_OK && pages[p].sequence != SIZE_MAX)
+        {
             const litryn_publishing_sequence *t =
                 (const litryn_publishing_sequence *)m->sequences.data + pages[p].sequence;
-            const unsigned text = t->text_layer == LITRYN_PUBLISHING_LAYER_DEFAULT
-                                      ? (unsigned)m->default_layer
-                                      : t->text_layer;
-            if (!m->document_layer_count || text == layer)
+            const paint_part text = {.layer =
+                                         m->document_layers.length ? layer_of(m, t->text_layer) : 0,
+                                     .pass = 2,
+                                     .owner = pages[p].owner,
+                                     .node = SIZE_MAX};
+            r = litryn_vector_append(&parts, &text, 1);
+        }
+        else if (r == LITRYN_OK && pages[p].opening != LITRYN_PUBLISHING_PAGE_BLANK)
+        {
+            /* The blank page before a spread borrows its first page's owner and paints none of
+             * it. */
+            r = paint_parts(m, p, pages[p].owner, false, 2, &parts);
+        }
+        if (r == LITRYN_OK && m->document_layers.length && parts.length > 1)
+        {
+            qsort(parts.data, parts.length, sizeof(paint_part), paint_part_order);
+        }
+        const paint_part *part = parts.data;
+        for (size_t i = 0; r == LITRYN_OK && i < parts.length; ++i)
+        {
+            f.non_printing = m->document_layers.length && non_printing[part[i].layer];
+            if (part[i].node == SIZE_MAX)
             {
-                TRY(flatten_text(&f, pages[p].owner));
+                r = flatten_text(&f, part[i].owner);
+                continue;
             }
+            f.part = part[i].split ? (unsigned)part[i].layer : LITRYN_PUBLISHING_LAYER_DEFAULT;
+            const size_t end = ((const litryn_publishing_node *)m->nodes.data)[part[i].node].end;
+            for (size_t k = part[i].node; r == LITRYN_OK && k < end; ++k)
+            {
+                r = flatten_node(&f, part[i].owner, k);
+            }
+            f.part = LITRYN_PUBLISHING_LAYER_DEFAULT;
         }
     }
-    return LITRYN_OK;
+    litryn_vector_destroy(&parts);
+    return r;
 }
 
 /* Which object each relationship belongs to, for the inspector's explanation: its id, or `#N`
@@ -20266,7 +20356,7 @@ static litryn_result resolve_located(collector *c, const char *path, bool pinned
         c->report.hint = LITRYN_PUBLISHING_HINT_FILE_MISSING;
         c->report.dependency.kind = LITRYN_PUBLISHING_DEPENDENCY_MISSING;
         c->report.dependency.asset = true;
-        memcpy(c->report.dependency.path, path, strlen(path) + 1);
+        TRY(held_copy(c->model, path, &c->report.dependency.path));
         return refuse(c, LITRYN_PUBLISHING_DEPENDENCY, c->report.hint);
     }
     if (pinned && memcmp(pin, asset.digest, 32))
@@ -20275,7 +20365,7 @@ static litryn_result resolve_located(collector *c, const char *path, bool pinned
         c->report.hint = LITRYN_PUBLISHING_HINT_FILE_PIN;
         c->report.dependency.kind = LITRYN_PUBLISHING_DEPENDENCY_PIN;
         c->report.dependency.asset = true;
-        memcpy(c->report.dependency.path, path, strlen(path) + 1);
+        TRY(held_copy(c->model, path, &c->report.dependency.path));
         return refuse(c, LITRYN_PUBLISHING_DEPENDENCY, c->report.hint);
     }
     memcpy(digest, asset.digest, 32);
@@ -20286,7 +20376,7 @@ static litryn_result resolve_located(collector *c, const char *path, bool pinned
 static litryn_result located_path(collector *c, litryn_authored_handle h,
                                   bool (*valid)(const unsigned char *, size_t),
                                   litryn_authored_origin origin, litryn_publishing_hint refused,
-                                  char out[LITRYN_PUBLISHING_PATH_BYTES])
+                                  const char **out)
 {
     litryn_authored_node_info info;
     TRY(kind(c, h, LITRYN_AUTHORED_STRING_LITERAL, &info));
@@ -20298,8 +20388,7 @@ static litryn_result located_path(collector *c, litryn_authored_handle h,
         c->model->source, c->model->id, c->authored, h, &c->budget, &decoded, &copied, &ok);
     if (status == LITRYN_OK && ok && valid(decoded.data, decoded.length))
     {
-        memcpy(out, decoded.data, decoded.length);
-        out[decoded.length] = 0;
+        status = held_name(c->model, decoded.data, decoded.length, out);
     }
     else if (status == LITRYN_OK)
     {
@@ -20317,7 +20406,7 @@ static litryn_result pin_refusal(collector *c, const char *path, litryn_authored
     c->report.hint = LITRYN_PUBLISHING_HINT_FILE_PIN;
     c->report.dependency.kind = LITRYN_PUBLISHING_DEPENDENCY_PIN;
     c->report.dependency.asset = true;
-    memcpy(c->report.dependency.path, path, strlen(path) + 1);
+    TRY(held_copy(c->model, path, &c->report.dependency.path));
     return refuse(c, LITRYN_PUBLISHING_DEPENDENCY, c->report.hint);
 }
 
@@ -20616,6 +20705,37 @@ static bool css_space(char c)
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
+/* Whether CSS's family name `families[from, to)` names `b`, ASCII case aside: a quoted name as
+ * written, an unquoted one its words joined by one space. */
+static bool css_family_named(const char *families, size_t from, size_t to, bool quoted,
+                             const char *b, size_t m)
+{
+    if (quoted)
+    {
+        return family_named(families + from, to - from, b, m);
+    }
+    size_t k = 0;
+    bool space = false;
+    for (size_t at = from; at < to; ++at)
+    {
+        if (css_space(families[at]))
+        {
+            space = true;
+            continue;
+        }
+        if (space && (k == m || b[k++] != ' '))
+        {
+            return false;
+        }
+        space = false;
+        if (k == m || ascii_lower(families[at]) != ascii_lower(b[k++]))
+        {
+            return false;
+        }
+    }
+    return k == m;
+}
+
 void litryn_publishing_svg_face(const litryn_publishing_font *fonts, size_t count,
                                 const char *families, size_t length, unsigned weight, bool italic,
                                 size_t *out)
@@ -20632,54 +20752,48 @@ void litryn_publishing_svg_face(const litryn_publishing_font *fonts, size_t coun
         {
             ++at;
         }
-        char name[LITRYN_PUBLISHING_FAMILY_BYTES];
-        size_t n = 0;
-        bool fits = true;
+        /* The name is families[from, to), read in place. */
+        size_t from = at, to = at;
+        bool named = true;
         bool quoted = false;
         if (at < length && (families[at] == '"' || families[at] == '\''))
         {
             const char quote = families[at++];
             quoted = true;
-            for (; at < length && families[at] != quote; ++at)
+            from = at;
+            while (at < length && families[at] != quote)
             {
-                fits = fits && n < sizeof(name);
-                name[fits ? n++ : 0] = families[at];
+                ++at;
             }
+            to = at;
             at += at < length;
             while (at < length && families[at] != ',')
             {
-                fits = fits && css_space(families[at++]); /* Nothing but space after a name. */
+                named = named && css_space(families[at++]); /* Nothing but space after a name. */
             }
         }
         else
         {
-            bool space = false;
-            for (; at < length && families[at] != ','; ++at)
+            while (at < length && families[at] != ',')
             {
-                if (css_space(families[at]))
-                {
-                    space = n != 0;
-                    continue;
-                }
-                if (space)
-                {
-                    fits = fits && n < sizeof(name);
-                    name[fits ? n++ : 0] = ' ';
-                    space = false;
-                }
-                fits = fits && n < sizeof(name);
-                name[fits ? n++ : 0] = families[at];
+                ++at;
+            }
+            to = at;
+            while (to > from && css_space(families[to - 1]))
+            {
+                --to;
             }
         }
         at += at < length; /* The comma. */
-        for (size_t g = 0; fits && !quoted && g < sizeof(generic) / sizeof(generic[0]); ++g)
+        for (size_t g = 0; named && !quoted && g < sizeof(generic) / sizeof(generic[0]); ++g)
         {
-            fits = !family_named(name, n, generic[g], strlen(generic[g]));
+            named = !css_family_named(families, from, to, false, generic[g], strlen(generic[g]));
         }
         bool declared = false;
-        for (size_t i = 0; fits && n && i < count; ++i)
+        for (size_t i = 0; named && to > from && i < count; ++i)
         {
-            if (family_named(name, n, fonts[i].family, fonts[i].family_length))
+            if (css_family_named(families, from, to, quoted, fonts[i].family,
+                                 fonts[i].family_length))
             {
                 declared = true;
                 if ((weight == 400 || weight == 700) &&
@@ -20911,11 +21025,13 @@ static litryn_result image_file(collector *c, litryn_authored_handle file,
                                 litryn_authored_handle pin, litryn_authored_origin located,
                                 unsigned page, unsigned box, unsigned char digest[32], size_t *row)
 {
-    litryn_publishing_resource named = {
-        .pinned = litryn_authored_handle_is_valid(pin), .pdf_page = page, .pdf_box = box};
+    litryn_publishing_resource named = {.path = "",
+                                        .pinned = litryn_authored_handle_is_valid(pin),
+                                        .pdf_page = page,
+                                        .pdf_box = box};
     c->report.origin = located;
     TRY(located_path(c, file, litryn_resource_path_valid, located,
-                     LITRYN_PUBLISHING_HINT_IMAGE_PATH, named.path));
+                     LITRYN_PUBLISHING_HINT_IMAGE_PATH, &named.path));
     if (named.pinned)
     {
         TRY(resource_identity(c, pin, named.digest));
@@ -21411,8 +21527,8 @@ static litryn_result font_file(collector *c, litryn_publishing_font *row,
     if (row->stand_in == LITRYN_PUBLISHING_HINT_FILE_MISSING ||
         row->stand_in == LITRYN_PUBLISHING_HINT_FILE_PIN)
     {
-        memcpy(missing.path, row->path, strlen(row->path) + 1);
-        TRY(missing_add(&c->missing, &missing));
+        missing.path = row->path; /* Held in the graph's names. */
+        TRY(missing_add(&c->missing, &c->model->names.text, &missing));
     }
     return LITRYN_OK;
 }
@@ -21450,7 +21566,7 @@ static litryn_result font_declaration(collector *c, litryn_authored_handle h)
     TRY(whole(c, h, &located));
     c->report.origin = located;
     TRY(fields(c, h, names, 7, 2, v));
-    litryn_publishing_font row = {0};
+    litryn_publishing_font row = {.family = "", .path = ""};
     litryn_authored_node_info info;
     TRY(kind(c, v[0], LITRYN_AUTHORED_STRING_LITERAL, &info));
     litryn_vector decoded;
@@ -21459,9 +21575,9 @@ static litryn_result font_declaration(collector *c, litryn_authored_handle h)
     size_t copied = 0;
     litryn_result status = litryn_authored_decode_string(
         c->model->source, c->model->id, c->authored, v[0], &c->budget, &decoded, &copied, &valid);
-    if (status == LITRYN_OK && valid && decoded.length && decoded.length < sizeof(row.family))
+    if (status == LITRYN_OK && valid && decoded.length && !memchr(decoded.data, 0, decoded.length))
     {
-        memcpy(row.family, decoded.data, decoded.length);
+        status = held_name(c->model, decoded.data, decoded.length, &row.family);
         row.family_length = decoded.length;
     }
     else if (status == LITRYN_OK)
@@ -21534,7 +21650,7 @@ static litryn_result font_declaration(collector *c, litryn_authored_handle h)
         TRY(resource_identity(c, v[4], row.digest));
     }
     TRY(located_path(c, v[1], litryn_font_path_valid, located, LITRYN_PUBLISHING_HINT_FONT_PATH,
-                     row.path));
+                     &row.path));
     if (!c->module)
     {
         unsigned char pin[32];
@@ -21796,6 +21912,67 @@ static litryn_result baseline_grid(collector *c, bool start, litryn_authored_han
     return LITRYN_OK;
 }
 
+/* \\document(layers: [...]): the `count` entries of `list`, bottom first, each a name written
+ * once (LANGUAGE §7), with each layer's flag of whether it is non-printing, unset. A name written
+ * again is the problem at its second place. */
+static litryn_result document_layers(collector *c, litryn_authored_handle list, size_t count)
+{
+    litryn_publishing *m = c->model;
+    /* A node records its layer in an `unsigned`, the default's marker apart. */
+    if (count >= LITRYN_PUBLISHING_LAYER_DEFAULT)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    TRY(litryn_vector_reserve_exact(&m->document_layers, count));
+    TRY(litryn_vector_reserve_exact(&m->layer_names, count));
+    TRY(litryn_vector_reserve_exact(&m->non_printing, count));
+    for (size_t k = 0; k < count; ++k)
+    {
+        litryn_authored_entry item;
+        TRY(litryn_authored_result_entry(c->authored, list, k, &item));
+        if (omitted(c, item.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        const char *named = "";
+        TRY(symbol(c, item.target, &named));
+        const layer_name row = {.name = named, .index = m->document_layers.length};
+        const bool printing = false;
+        TRY(litryn_vector_append(&m->document_layers, &named, 1));
+        TRY(litryn_vector_append(&m->layer_names, &row, 1));
+        TRY(litryn_vector_append(&m->non_printing, &printing, 1));
+    }
+    layer_name *sorted = m->layer_names.data;
+    if (m->layer_names.length > 1)
+    {
+        qsort(sorted, m->layer_names.length, sizeof(*sorted), layer_name_order);
+    }
+    /* The first layer, in written order, whose name an earlier one has. */
+    size_t again = SIZE_MAX;
+    for (size_t k = 1; k < m->layer_names.length; ++k)
+    {
+        if (!strcmp(sorted[k - 1].name, sorted[k].name) && sorted[k].index < again)
+        {
+            again = sorted[k].index;
+        }
+    }
+    if (again == SIZE_MAX)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t k = 0, layer = 0; k < count; ++k)
+    {
+        litryn_authored_entry item;
+        TRY(litryn_authored_result_entry(c->authored, list, k, &item));
+        if (!omitted(c, item.target) && layer++ == again)
+        {
+            TRY(whole(c, item.target, &c->report.origin));
+            break;
+        }
+    }
+    return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
+}
+
 static litryn_result root_configuration(collector *c)
 {
     litryn_publishing *m = c->model;
@@ -21907,35 +22084,16 @@ static litryn_result root_configuration(collector *c)
         }
         else if (!strcmp(field_name, "layers"))
         {
-            /* Their order, bottom first (LANGUAGE §7). */
+            /* Their order, bottom first (LANGUAGE §7), as many as it lists. */
             layers_option = c->report.origin;
             litryn_authored_node_info list;
             TRY(node(c, value, &list));
             if (list.kind != LITRYN_AUTHORED_SEQUENCE || !list.entry_count ||
-                list.entry_count > LITRYN_PUBLISHING_LAYERS || m->document_layer_count)
+                m->document_layers.length)
             {
                 return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
             }
-            for (size_t k = 0; k < list.entry_count; ++k)
-            {
-                litryn_authored_entry item;
-                TRY(litryn_authored_result_entry(c->authored, value, k, &item));
-                if (omitted(c, item.target))
-                {
-                    continue; /* Left out: as if not written. */
-                }
-                TRY(whole(c, item.target, &c->report.origin));
-                const char *named = "";
-                TRY(symbol(c, item.target, &named));
-                for (size_t j = 0; j < m->document_layer_count; ++j)
-                {
-                    if (!strcmp(m->document_layers[j], named))
-                    {
-                        return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
-                    }
-                }
-                m->document_layers[m->document_layer_count++] = named;
-            }
+            TRY(document_layers(c, value, list.entry_count));
         }
         else if (!strcmp(field_name, "default-layer"))
         {
@@ -22061,7 +22219,7 @@ static litryn_result root_configuration(collector *c)
     }
     c->document_base = document_base; /* Its style is the last one (finish_graph). */
     /* With layers, the default is required and is one of them; without, there is none. */
-    if (m->document_layer_count || litryn_authored_handle_is_valid(default_layer))
+    if (m->document_layers.length || litryn_authored_handle_is_valid(default_layer))
     {
         if (!litryn_authored_handle_is_valid(default_layer))
         {
@@ -22071,13 +22229,8 @@ static litryn_result root_configuration(collector *c)
         TRY(whole(c, default_layer, &c->report.origin));
         const char *named = "";
         TRY(symbol(c, default_layer, &named));
-        m->default_layer = 0;
-        while (m->default_layer < m->document_layer_count &&
-               strcmp(m->document_layers[m->default_layer], named))
-        {
-            ++m->default_layer;
-        }
-        if (m->default_layer == m->document_layer_count)
+        m->default_layer = document_layer(m, named);
+        if (m->default_layer == m->document_layers.length)
         {
             return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
         }
@@ -22090,10 +22243,11 @@ static litryn_result root_configuration(collector *c)
         c->report.origin = m->non_printing_origin;
         litryn_authored_node_info list;
         TRY(node(c, non_printing, &list));
-        if (list.kind != LITRYN_AUTHORED_SEQUENCE || !m->document_layer_count)
+        if (list.kind != LITRYN_AUTHORED_SEQUENCE || !m->document_layers.length)
         {
             return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
         }
+        bool *flags = m->non_printing.data;
         for (size_t k = 0; k < list.entry_count; ++k)
         {
             litryn_authored_entry item;
@@ -22105,16 +22259,12 @@ static litryn_result root_configuration(collector *c)
             TRY(whole(c, item.target, &c->report.origin));
             const char *named = "";
             TRY(symbol(c, item.target, &named));
-            size_t layer = 0;
-            while (layer < m->document_layer_count && strcmp(m->document_layers[layer], named))
-            {
-                ++layer;
-            }
-            if (layer == m->document_layer_count || (m->non_printing & (1u << layer)))
+            const size_t layer = document_layer(m, named);
+            if (layer == m->document_layers.length || flags[layer])
             {
                 return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_LAYERS);
             }
-            m->non_printing |= 1u << layer;
+            flags[layer] = true;
         }
     }
     /* Defaults for every page producer: what a paginate or page does not say, it takes here. */
@@ -22122,8 +22272,6 @@ static litryn_result root_configuration(collector *c)
     litryn_authored_origin size_spelled = {0};
     TRY(paper(c, handles[0], handles[1], handles[2], &d->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH],
               &d->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT], &size_spelled));
-    m->document_width = d->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-    m->document_height = d->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     if (litryn_authored_handle_is_valid(handles[3]))
     {
         litryn_authored_origin edges[4] = {{0}};
@@ -22191,9 +22339,7 @@ static int reading_before(const void *a, const void *b)
 
 static bool layer_non_printing(const litryn_publishing *m, unsigned layer)
 {
-    const unsigned k =
-        layer == LITRYN_PUBLISHING_LAYER_DEFAULT ? (unsigned)m->default_layer : layer;
-    return m->document_layer_count && (m->non_printing & (1u << k));
+    return m->document_layers.length && ((const bool *)m->non_printing.data)[layer_of(m, layer)];
 }
 
 /* Whether a story is set on a non-printing layer (LANGUAGE §12): a paginate's text by its
@@ -22716,7 +22862,7 @@ static litryn_result cmyk_profile(collector *c, litryn_authored_handle value)
         return hinted(c, at, LITRYN_PUBLISHING_HINT_PROFILE_PATH);
     }
     TRY(located_path(c, value, litryn_profile_path_valid, at, LITRYN_PUBLISHING_HINT_PROFILE_PATH,
-                     m->cmyk_profile));
+                     &m->cmyk_profile));
     if (c->module)
     {
         return LITRYN_OK;
@@ -22883,8 +23029,6 @@ static litryn_result collect(collector *c)
     /* Every document builds this graph, at any number of authored nodes (DEVELOPMENT "No artificial
      * limits"): its work is one walk of the declarations and their bodies. */
     c->producer_defaults = sequence_defaults();
-    m->document_width = c->producer_defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-    m->document_height = c->producer_defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     c->document_decorations = litryn_authored_handle_null();
     c->inherited_decorations = litryn_authored_handle_null();
     /* \document belongs to the main file (LANGUAGE §7, Includes). */
@@ -23356,6 +23500,10 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_stop_table_destroy(&p->stop_lists);
         litryn_vector_destroy(&p->shapes);
         litryn_vector_destroy(&p->layers);
+        litryn_vector_destroy(&p->document_layers);
+        litryn_vector_destroy(&p->layer_names);
+        litryn_vector_destroy(&p->non_printing);
+        litryn_vector_destroy(&p->placement_layers);
         litryn_vector_destroy(&p->nodes);
         litryn_vector_destroy(&p->effects);
         litryn_vector_destroy(&p->wraps);
@@ -23391,8 +23539,9 @@ typedef struct left_out_set
     litryn_vector nodes;    /* litryn_authored_handle */
     litryn_vector problems; /* litryn_publishing_problem, one per node */
     /* The files a left-out node named missing or differing from its pin
-     * (litryn_publishing_dependency), once each. */
+     * (litryn_publishing_dependency), once each, their texts held in `text`. */
     litryn_vector missing;
+    litryn_held_text text;
     unsigned char *hidden;
     size_t count;
 } left_out_set;
@@ -23534,6 +23683,7 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     litryn_publishing *p = NULL;
     TRY(litryn_allocate(allocator, sizeof(*p), _Alignof(litryn_publishing), (void **)&p));
     *p = (litryn_publishing){.allocator = allocator,
+                             .cmyk_profile = "",
                              .source = source,
                              .authored = authored,
                              .id = id,
@@ -23810,6 +23960,25 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     }
     if (status == LITRYN_OK)
     {
+        status = litryn_vector_init(&p->document_layers, allocator, sizeof(const char *),
+                                    _Alignof(const char *));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&p->layer_names, allocator, sizeof(layer_name),
+                                    _Alignof(layer_name));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&p->non_printing, allocator, sizeof(bool), _Alignof(bool));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&p->placement_layers, allocator, sizeof(unsigned),
+                                    _Alignof(unsigned));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_init(&p->fonts, allocator, sizeof(litryn_publishing_font),
                                     _Alignof(litryn_publishing_font));
     }
@@ -24036,21 +24205,29 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
             left_out && left_out->missing.length ? left_out->missing.data : NULL;
         for (size_t k = 0; status == LITRYN_OK && found && k < left_out->missing.length; ++k)
         {
-            status = missing_add(&p->missing, found + k);
+            status = missing_add(&p->missing, &p->names.text, found + k);
         }
         found = c.missing.data;
         for (size_t k = 0; status == LITRYN_OK && k < c.missing.length; ++k)
         {
-            status = missing_add(&p->missing, found + k);
+            status = missing_add(&p->missing, &p->names.text, found + k);
         }
     }
     if (status == LITRYN_OK && c.report.outcome == LITRYN_PUBLISHING_READY)
     {
         status = columns_build(p);
     }
+    /* A refusal's texts, held in the graph while it was built, are the report's own. */
+    litryn_publishing_report report = c.report;
+    litryn_held_text_init(&report.text, allocator);
+    if (status == LITRYN_OK && c.report.outcome != LITRYN_PUBLISHING_READY)
+    {
+        status = litryn_publishing_dependency_hold(&report.text, &c.report.dependency,
+                                                   &report.dependency);
+    }
     if (status == LITRYN_OK && c.report.outcome == LITRYN_PUBLISHING_READY)
     {
-        c.report.result = p;
+        report.result = p;
     }
     else
     {
@@ -24061,7 +24238,11 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
     litryn_vector_destroy(&c.missing);
     if (status == LITRYN_OK)
     {
-        *out = c.report;
+        *out = report;
+    }
+    else
+    {
+        litryn_held_text_destroy(&report.text);
     }
     return status;
 }
@@ -24292,18 +24473,48 @@ static bool missing_file(const litryn_publishing_report *r)
             r->dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_PIN);
 }
 
-/* Appends `d` to `missing` unless a file of that path and kind is there. */
-static litryn_result missing_add(litryn_vector *missing, const litryn_publishing_dependency *d)
+/* Appends `d`, its texts held in `text`, to `missing` unless a file of that path and kind is
+ * there. */
+static litryn_result missing_add(litryn_vector *missing, litryn_held_text *text,
+                                 const litryn_publishing_dependency *d)
 {
     const litryn_publishing_dependency *held = missing->data;
     for (size_t i = 0; i < missing->length; ++i)
     {
-        if (held[i].kind == d->kind && !strcmp(held[i].path, d->path))
+        if (held[i].kind == d->kind &&
+            !strcmp(held[i].path ? held[i].path : "", d->path ? d->path : ""))
         {
             return LITRYN_OK;
         }
     }
-    return litryn_vector_append(missing, d, 1);
+    litryn_publishing_dependency copy = *d;
+    TRY(litryn_publishing_dependency_hold(text, d, &copy));
+    return litryn_vector_append(missing, &copy, 1);
+}
+
+litryn_result litryn_publishing_dependency_hold(litryn_held_text *text,
+                                                const litryn_publishing_dependency *from,
+                                                litryn_publishing_dependency *out)
+{
+    if (!text || !from || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_dependency held = *from;
+    TRY(litryn_held_text_copy(text, from->path, &held.path));
+    TRY(litryn_held_text_copy(text, from->chain, &held.chain));
+    *out = held;
+    return LITRYN_OK;
+}
+
+void litryn_publishing_report_destroy(litryn_publishing_report *report)
+{
+    if (report)
+    {
+        litryn_publishing_destroy(report->result);
+        litryn_held_text_destroy(&report->text);
+        *report = (litryn_publishing_report){0};
+    }
 }
 
 /* What syntax found missing (a value, an argument between two commas) owns no bytes and reads as
@@ -24427,6 +24638,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
                                     litryn_publishing_report *out)
 {
     left_out_set set = {.count = authored ? litryn_authored_result_node_count(authored) : 0};
+    litryn_held_text_init(&set.text, allocator);
     litryn_result r = missing_nodes(authored, allocator, &set);
     if (r == LITRYN_OK)
     {
@@ -24545,7 +24757,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         }
         if (r == LITRYN_OK && missing_file(out))
         {
-            r = missing_add(&set.missing, &out->dependency);
+            r = missing_add(&set.missing, &set.text, &out->dependency);
         }
         if (r == LITRYN_OK && within < set.problems.length)
         {
@@ -24562,6 +24774,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         }
         if (r == LITRYN_OK)
         {
+            litryn_publishing_report_destroy(out); /* Refused: what it holds is its texts. */
             r = build(allocator, source, id, authored, occurrences, libraries, false, values,
                       pictures, &set, out);
         }
@@ -24573,19 +24786,26 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
          * problem, as it would with none standing in; at its first missing file when one is, which
          * its host may still supply. */
         const litryn_publishing_problem *first = set.problems.data;
+        litryn_publishing_report_destroy(out);
         *out = (litryn_publishing_report){
             .outcome = first->outcome, .origin = first->origin, .hint = first->hint};
+        litryn_held_text_init(&out->text, allocator);
         for (size_t k = 0; k < set.problems.length && set.missing.length; ++k)
         {
             if (first[k].outcome == LITRYN_PUBLISHING_DEPENDENCY)
             {
-                *out = (litryn_publishing_report){
-                    .outcome = first[k].outcome,
-                    .origin = first[k].origin,
-                    .hint = first[k].hint,
-                    .dependency = *(const litryn_publishing_dependency *)set.missing.data};
+                out->outcome = first[k].outcome;
+                out->origin = first[k].origin;
+                out->hint = first[k].hint;
+                r = litryn_publishing_dependency_hold(
+                    &out->text, (const litryn_publishing_dependency *)set.missing.data,
+                    &out->dependency);
                 break;
             }
+        }
+        if (r != LITRYN_OK)
+        {
+            litryn_publishing_report_destroy(out);
         }
     }
     if (set.hidden)
@@ -24595,6 +24815,7 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
     litryn_vector_destroy(&set.nodes);
     litryn_vector_destroy(&set.problems);
     litryn_vector_destroy(&set.missing);
+    litryn_held_text_destroy(&set.text);
     return r;
 }
 
@@ -24710,11 +24931,18 @@ unsigned litryn_publishing_sequence_capacity(const litryn_publishing_view *view,
     {
         return 0;
     }
+    return litryn_publishing_flow_capacity(view->sequences[sequence_index].occurrences,
+                                           view->page_count);
+}
+
+unsigned litryn_publishing_flow_capacity(unsigned current, size_t page_count)
+{
     /* A first capacity: the current occurrences and a quarter more, at least sixteen. Sizing
      * doubles it while the flow fills it and is still overset (DEVELOPMENT "No artificial limits"):
      * no page ceiling. */
-    const unsigned current = view->sequences[sequence_index].occurrences;
-    const size_t room = LITRYN_PUBLISHING_PAGE_NUMBERS - view->page_count;
+    const size_t room = page_count < LITRYN_PUBLISHING_PAGE_NUMBERS
+                            ? LITRYN_PUBLISHING_PAGE_NUMBERS - page_count
+                            : 0;
     const size_t slack = current / 4 > 16 ? current / 4 : 16;
     return current + (unsigned)(slack < room ? slack : room);
 }
@@ -24743,7 +24971,7 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .stops = &p->stop_lists,
                                  .layers = p->layers.data,
                                  .layer_count = p->layers.length,
-                                 .document_layers = p->document_layers,
+                                 .document_layers = p->document_layers.data,
                                  .identity = {(const char *)p->identity.data + p->identity_at[0],
                                               (const char *)p->identity.data + p->identity_at[1],
                                               (const char *)p->identity.data + p->identity_at[2],
@@ -24755,9 +24983,11 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .hyphenate_exceptions_length = p->hyphenate_exceptions.length,
                                  .identity_origin = {p->identity_origin[0], p->identity_origin[1],
                                                      p->identity_origin[2], p->identity_origin[3]},
-                                 .document_layer_count = p->document_layer_count,
+                                 .document_layer_count = p->document_layers.length,
                                  .default_layer = p->default_layer,
-                                 .non_printing = p->non_printing,
+                                 .non_printing_layers = p->non_printing.data,
+                                 .placement_layers = p->placement_layers.data,
+                                 .placement_layer_count = p->placement_layers.length,
                                  .source_graphic_count = p->source_graphic_count,
                                  .source_image_count = p->source_image_count,
                                  .sequences = p->sequences.data,
@@ -24846,7 +25076,7 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .slug_origin = p->slug_origin,
                                  .source_id = p->id,
                                  .revision = p->revision};
-    memcpy(out->cmyk_profile, p->cmyk_profile, sizeof(out->cmyk_profile));
+    out->cmyk_profile = p->cmyk_profile;
     memcpy(out->cmyk_profile_digest, p->cmyk_profile_digest, sizeof(out->cmyk_profile_digest));
     out->paper_name = p->paper_name;
     return LITRYN_OK;
@@ -25109,45 +25339,35 @@ litryn_result litryn_publishing_for_styles(const litryn_publishing *p, const cha
     return LITRYN_OK;
 }
 
-litryn_result
-litryn_publishing_named_style(const litryn_publishing *p, const litryn_source *source,
-                              litryn_source_id id, const litryn_authored_result *authored,
-                              const char *name,
-                              litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH],
-                              size_t *count, litryn_publishing_paragraph *paragraph)
+litryn_result litryn_publishing_named_style(const litryn_publishing *p, const litryn_source *source,
+                                            litryn_source_id id,
+                                            const litryn_authored_result *authored,
+                                            const char *name, size_t *style,
+                                            litryn_publishing_paragraph *paragraph)
 {
     if (!p || !source || source != p->source || authored != p->authored ||
-        id.value != p->id.value || litryn_source_revision(source) != p->revision || !name ||
-        !records || !count)
+        id.value != p->id.value || litryn_source_revision(source) != p->revision || !name || !style)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(litryn_authored_result_validate_source(authored, 0, id, source));
-    size_t at = find(&p->styles, name);
-    if (at == SIZE_MAX)
+    const size_t named = find(&p->styles, name);
+    if (named == SIZE_MAX)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_style *styles = p->styles.data;
-    litryn_authored_handle values[LITRYN_PUBLISHING_STYLE_DEPTH];
-    size_t n = 0;
-    litryn_publishing_paragraph resolved = {0};
-    while (at != SIZE_MAX)
-    {
-        if (n == LITRYN_PUBLISHING_STYLE_DEPTH)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        values[n++] = styles[at].properties; /* Null without properties, or for a library's. */
-        inherit_paragraph(&resolved, &styles[at].paragraph);
-        at = styles[at].base;
-    }
     if (paragraph)
     {
+        /* The chain is acyclic (graph admission), so the walk ends. */
+        const litryn_publishing_style *styles = p->styles.data;
+        litryn_publishing_paragraph resolved = {0};
+        for (size_t at = named; at != SIZE_MAX; at = styles[at].base)
+        {
+            inherit_paragraph(&resolved, &styles[at].paragraph);
+        }
         *paragraph = resolved;
     }
-    memcpy(records, values, n * sizeof(*records));
-    *count = n;
+    *style = named;
     return LITRYN_OK;
 }
 
@@ -25279,17 +25499,15 @@ static bool mutation_source(const litryn_publishing *, const litryn_source *, li
                             litryn_u64);
 static const char *declaration_newline(const litryn_publishing *);
 
-/* Only fresh declarations emitted by this module enter this printer. Retained
- * source and Content are never parsed, normalized or serialized here. Stage the
- * complete spelling before publishing it to the caller's transaction buffer. */
-static litryn_result format_generated_options(char *bytes, size_t length, size_t capacity,
-                                              const char *eol, bool compact, size_t *out_length)
+/* The generated options `bytes` spells, formatted, appended to `out` however long. */
+static litryn_result format_options(const char *bytes, size_t length, const char *eol, bool compact,
+                                    litryn_spelling *out)
 {
-    char formatted[2048] = {0};
-    size_t used = 0;
     size_t depth = 0;
     bool quoted = false;
     bool escaped = false;
+    const size_t newline = strlen(eol);
+    const size_t base = out->length;
     for (size_t i = 0; i < length; ++i)
     {
         const char c = bytes[i];
@@ -25302,7 +25520,7 @@ static litryn_result format_generated_options(char *bytes, size_t length, size_t
             {
                 ++next;
             }
-            const char previous = used ? formatted[used - 1] : 0;
+            const char previous = out->length > base ? out->bytes[out->length - 1] : 0;
             if (previous == '(' || previous == ',' || previous == ':' ||
                 (next < length && (bytes[next] == ')' || bytes[next] == ',')))
             {
@@ -25317,24 +25535,14 @@ static litryn_result format_generated_options(char *bytes, size_t length, size_t
             }
             --depth;
         }
-        const bool before = !compact && syntax && c == ')';
-        if (before)
+        char *at;
+        if (!compact && syntax && c == ')')
         {
-            const size_t newline = strlen(eol);
-            if (depth > 16 || used + newline + 2 * depth >= sizeof(formatted))
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            memcpy(formatted + used, eol, newline);
-            used += newline;
-            memset(formatted + used, ' ', 2 * depth);
-            used += 2 * depth;
+            TRY(litryn_spelling_extend(out, newline + 2 * depth, &at));
+            memcpy(at, eol, newline);
+            memset(at + newline, ' ', 2 * depth);
         }
-        if (used == sizeof(formatted))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        formatted[used++] = c;
+        TRY(litryn_spelling_append(out, &c, 1));
         if (quoted)
         {
             if (escaped)
@@ -25360,33 +25568,39 @@ static litryn_result format_generated_options(char *bytes, size_t length, size_t
         }
         if (!compact && syntax && (c == '(' || c == ','))
         {
-            const size_t newline = strlen(eol);
-            if (depth > 16 || used + newline + 2 * depth >= sizeof(formatted))
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            memcpy(formatted + used, eol, newline);
-            used += newline;
-            memset(formatted + used, ' ', 2 * depth);
-            used += 2 * depth;
+            TRY(litryn_spelling_extend(out, newline + 2 * depth, &at));
+            memcpy(at, eol, newline);
+            memset(at + newline, ' ', 2 * depth);
         }
         else if (!compact && syntax && c == ':')
         {
-            if (used == sizeof(formatted))
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            formatted[used++] = ' ';
+            TRY(litryn_spelling_append(out, " ", 1));
         }
     }
-    if (depth || quoted || used >= capacity)
+    return depth || quoted ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+}
+
+/* Only fresh declarations emitted by this module enter this printer. Retained
+ * source and Content are never parsed, normalized or serialized here. Stage the
+ * complete spelling before publishing it to the caller's transaction buffer. */
+static litryn_result format_generated_options(litryn_allocator allocator, char *bytes,
+                                              size_t length, size_t capacity, const char *eol,
+                                              bool compact, size_t *out_length)
+{
+    litryn_spelling formatted;
+    litryn_spelling_init(&formatted, allocator);
+    litryn_result r = format_options(bytes, length, eol, compact, &formatted);
+    if (r == LITRYN_OK && formatted.length >= capacity)
     {
-        return LITRYN_ERROR_LIMIT;
+        r = LITRYN_ERROR_LIMIT;
     }
-    memcpy(bytes, formatted, used);
-    bytes[used] = 0;
-    *out_length = used;
-    return LITRYN_OK;
+    if (r == LITRYN_OK)
+    {
+        memcpy(bytes, formatted.bytes, formatted.length + 1);
+        *out_length = formatted.length;
+    }
+    litryn_spelling_destroy(&formatted);
+    return r;
 }
 
 static bool object_id(const char *);
@@ -26109,6 +26323,13 @@ static litryn_result after_subject(const litryn_source *source, litryn_u64 revis
     }
 }
 
+/* `count` pieces of an insertion listed in `out`; how many. */
+static size_t pieces(const char **out, const char *const *list, size_t count)
+{
+    memcpy(out, list, count * sizeof(*list));
+    return count;
+}
+
 litryn_result litryn_publishing_record_plan(
     const litryn_source *source, litryn_u64 revision, litryn_authored_origin owner,
     litryn_authored_origin record, const litryn_authored_origin *values,
@@ -26121,8 +26342,7 @@ litryn_result litryn_publishing_record_plan(
      * caller's, after it or else before it, since other classes share the list. */
     const bool flat = !record_name;
     if (!source || revision != litryn_source_revision(source) || !values || !bindings || !fields ||
-        fields > 32 || field >= fields || !name || !spelling || strlen(spelling) >= 640 || !bytes ||
-        !out)
+        fields > 32 || field >= fields || !name || !spelling || !bytes || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -26170,7 +26390,9 @@ litryn_result litryn_publishing_record_plan(
         *out = plan;
         return LITRYN_OK;
     }
-    char encoded[640];
+    /* What the edit inserts, in pieces written into `bytes` once the plan stands, however long:
+     * the caller's room for it, untouched by a refusal. */
+    const char *encoded[8] = {0};
     size_t encoded_length = 0;
     litryn_source_edit edit = {0};
     bool drop_list = false; /* A declaration's last option goes with its parentheses. */
@@ -26209,39 +26431,49 @@ litryn_result litryn_publishing_record_plan(
             size_t comma = commas[field];
             /* A field this caller does not own, such as a composer, can sit beside it. */
             size_t after = 0;
-            if (specified == (1u << field) && record.length <= 4096)
+            if (specified == (1u << field) && record.length >= 2)
             {
+                /* The record read a window at a time, however long, each window holding one byte
+                 * past its last so a comment's `--` is seen across windows. */
                 unsigned char held[4096];
-                TRY(litryn_source_copy(source, revision, record.start, record.length, held));
                 bool others = false;
                 bool remark = false;
-                for (size_t i = 1; i + 1 < record.length; ++i)
+                bool comment = false;
+                for (size_t base = 1; base + 1 < record.length;)
                 {
-                    const size_t at = record.start + i;
-                    remark = held[i] == '\n' || held[i] == '\r'                ? false
-                             : !remark && held[i] == '-' && held[i + 1] == '-' ? true
-                                                                               : remark;
-                    if (!remark && (at < origin.start || at >= origin.start + origin.length) &&
-                        ((held[i] >= 'a' && held[i] <= 'z') || (held[i] >= 'A' && held[i] <= 'Z')))
+                    const size_t left = record.length - 1 - base;
+                    const size_t n = left < sizeof(held) - 1 ? left : sizeof(held) - 1;
+                    TRY(litryn_source_copy(source, revision, record.start + base, n + 1, held));
+                    for (size_t k = 0; k < n; ++k)
                     {
-                        others = true;
+                        const size_t at = record.start + base + k;
+                        const bool dashes = held[k] == '-' && held[k + 1] == '-';
+                        comment |= dashes;
+                        remark = held[k] == '\n' || held[k] == '\r' ? false
+                                 : !remark && dashes                ? true
+                                                                    : remark;
+                        if (!remark && (at < origin.start || at >= origin.start + origin.length) &&
+                            ((held[k] >= 'a' && held[k] <= 'z') ||
+                             (held[k] >= 'A' && held[k] <= 'Z')))
+                        {
+                            others = true;
+                        }
+                        if (others && !after && at >= origin.start + origin.length &&
+                            held[k] == ',')
+                        {
+                            after = at;
+                        }
                     }
-                    if (others && !after && at >= origin.start + origin.length && held[i] == ',')
-                    {
-                        after = at;
-                    }
+                    base += n;
                 }
                 if (!others && flat)
                 {
                     /* Options are omitted, never written empty (LANGUAGE): the list goes
                      * whole, `\\block(hyphenate: false){…}` becoming `\\block{…}`. A comment in
                      * it would go with it, so that refuses. */
-                    for (size_t i = 0; i + 1 < record.length; ++i)
+                    if (comment)
                     {
-                        if (held[i] == '-' && held[i + 1] == '-')
-                        {
-                            return LITRYN_ERROR_INVALID_ARGUMENT;
-                        }
+                        return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
                     drop_list = true;
                     comma = SIZE_MAX;
@@ -26304,13 +26536,13 @@ litryn_result litryn_publishing_record_plan(
         }
         else
         {
-            memcpy(encoded, spelling, strlen(spelling));
-            encoded_length = strlen(spelling);
+            encoded[0] = spelling;
+            encoded_length = 1;
         }
     }
     else
     {
-        int count;
+        size_t count;
         if (flat)
         {
             size_t at = record.start + 1;
@@ -26354,10 +26586,13 @@ litryn_result litryn_publishing_record_plan(
                 }
             }
             /* Before a spaced option the comma is spaced too: `(composer: line, level: 1)`. */
-            count = closing ? snprintf(encoded, sizeof(encoded), ",%s:%s", name, spelling)
-                    : empty ? snprintf(encoded, sizeof(encoded), "%s:%s", name, spelling)
-                            : snprintf(encoded, sizeof(encoded), "%s%s%s,%s", name, colon, spelling,
-                                       next == ' ' || colon[1] == ' ' ? " " : "");
+            const char *const closed[] = {",", name, ":", spelling};
+            const char *const alone[] = {name, ":", spelling};
+            const char *const first[] = {name, colon, spelling, ",",
+                                         next == ' ' || colon[1] == ' ' ? " " : ""};
+            count = closing ? pieces(encoded, closed, 4)
+                    : empty ? pieces(encoded, alone, 3)
+                            : pieces(encoded, first, 5);
         }
         else if (!record.length)
         {
@@ -26366,15 +26601,15 @@ litryn_result litryn_publishing_record_plan(
             bool closing = false;
             TRY(after_subject(source, revision, owner, &at, &closing));
             edit.start = at;
-            count = closing ? snprintf(encoded, sizeof(encoded), ",%s:(%s:%s)", record_name, name,
-                                       spelling)
-                            : snprintf(encoded, sizeof(encoded), "%s:(%s:%s),", record_name, name,
-                                       spelling);
+            const char *const closed[] = {",", record_name, ":(", name, ":", spelling, ")"};
+            const char *const opened[] = {record_name, ":(", name, ":", spelling, "),"};
+            count = closing ? pieces(encoded, closed, 7) : pieces(encoded, opened, 6);
         }
         else if (specified)
         {
             edit.start = record.start + 1;
-            count = snprintf(encoded, sizeof(encoded), "%s:%s,", name, spelling);
+            const char *const field_first[] = {name, ":", spelling, ","};
+            count = pieces(encoded, field_first, 4);
         }
         else
         {
@@ -26386,33 +26621,39 @@ litryn_result litryn_publishing_record_plan(
             {
                 /* The empty record (): the field becomes its only member. */
                 edit.start = cursor.position;
-                count = snprintf(encoded, sizeof(encoded), "%s:%s", name, spelling);
+                const char *const alone[] = {name, ":", spelling};
+                count = pieces(encoded, alone, 3);
             }
             else
             {
                 /* It holds a field this caller does not own, such as a composer. */
                 edit.start = record.start + 1;
-                count = snprintf(encoded, sizeof(encoded), "%s:%s,", name, spelling);
+                const char *const field_first[] = {name, ":", spelling, ","};
+                count = pieces(encoded, field_first, 4);
             }
         }
-        if (count < 0 || (size_t)count >= sizeof(encoded))
+        encoded_length = count;
+    }
+    /* The pieces' bytes within the caller's room. */
+    size_t inserted = 0;
+    for (size_t i = 0; i < encoded_length; ++i)
+    {
+        const size_t n = strlen(encoded[i]);
+        if (n > capacity - inserted)
         {
             return LITRYN_ERROR_LIMIT;
         }
-        encoded_length = (size_t)count;
-    }
-    if (encoded_length > capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
+        inserted += n;
     }
     if (drop_list)
     {
         edit.start = record.start;
         edit.delete_length = record.length;
         encoded_length = 0;
+        inserted = 0;
     }
-    edit.insert = encoded_length ? bytes : NULL;
-    edit.insert_length = encoded_length;
+    edit.insert = inserted ? bytes : NULL;
+    edit.insert_length = inserted;
     plan.edits[plan.count++] = edit;
     if (plan.count == 2 && plan.edits[0].start > plan.edits[1].start)
     {
@@ -26421,7 +26662,12 @@ litryn_result litryn_publishing_record_plan(
         plan.edits[1] = swap;
     }
     TRY(mutation_size(source, plan.edits, plan.count));
-    memcpy(bytes, encoded, encoded_length);
+    for (size_t i = 0, at = 0; i < encoded_length; ++i)
+    {
+        const size_t n = strlen(encoded[i]);
+        memcpy(bytes + at, encoded[i], n);
+        at += n;
+    }
     *out = plan;
     return LITRYN_OK;
 }
@@ -26689,17 +26935,36 @@ litryn_result litryn_publishing_style_first_line(const litryn_publishing *p,
         paragraph_field_names[field], named ? named : "", bytes, capacity, out);
 }
 
-litryn_result
-litryn_publishing_property_spelling(litryn_publishing_property_change change,
-                                    char spelling[LITRYN_PUBLISHING_PROPERTY_SPELLING])
+/* `font-features`' list as source writes it, `["zero", "-calt"]`, appended when it is one: its
+ * features sorted are checked in room taken past the spelling's end, a feature of at least five
+ * bytes listed (`"a", `) holding at most five there. */
+static litryn_result features_spelling(litryn_spelling *spelling, const unsigned char *text,
+                                       size_t length)
 {
-    if (!spelling || change.inherit || change.field < LITRYN_PRESENTATION_FAMILY ||
+    const size_t at = spelling->length;
+    char *room = NULL;
+    size_t listed = 0;
+    bool owned = false;
+    litryn_result r = litryn_spelling_extend(spelling, length, &room);
+    r = r != LITRYN_OK ? r
+        : litryn_presentation_features_spelling(text, length, (unsigned char *)room, &listed,
+                                                &owned)
+            ? LITRYN_OK
+            : LITRYN_ERROR_INVALID_ARGUMENT;
+    litryn_spelling_cut(spelling, at);
+    return r == LITRYN_OK ? litryn_spelling_append(spelling, text, length) : r;
+}
+
+/* The value's spelling as the property writes it, appended. */
+static litryn_result property_spelling(litryn_publishing_property_change change,
+                                       litryn_spelling *spelling)
+{
+    if (change.inherit || change.field < LITRYN_PRESENTATION_FAMILY ||
         change.field >= LITRYN_PRESENTATION_PROPERTY_COUNT ||
         change.unit >= LITRYN_PUBLISHING_UNIT_COUNT)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    memset(spelling, 0, LITRYN_PUBLISHING_PROPERTY_SPELLING);
     if (change.field == LITRYN_PRESENTATION_SIZE)
     {
         const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = change.size};
@@ -26708,13 +26973,14 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const int n = length_text(spelling, LITRYN_PUBLISHING_PROPERTY_SPELLING, "", false,
-                                  change.size.absolute.numerator, change.size.absolute.denominator,
-                                  change.unit);
-        if (n < 0 || (size_t)n >= LITRYN_PUBLISHING_PROPERTY_SPELLING)
+        char size[128];
+        const int n = length_text(size, sizeof(size), "", false, change.size.absolute.numerator,
+                                  change.size.absolute.denominator, change.unit);
+        if (n < 0 || (size_t)n >= sizeof(size))
         {
             return LITRYN_ERROR_LIMIT;
         }
+        return litryn_spelling_add(spelling, size);
     }
     else if (change.field == LITRYN_PRESENTATION_COLOR && change.length)
     {
@@ -26726,8 +26992,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_COLOR)
     {
@@ -26736,8 +27001,10 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        snprintf(spelling, LITRYN_PUBLISHING_PROPERTY_SPELLING, "(r:%u,g:%u,b:%u)",
-                 (unsigned)(rgb >> 16), (unsigned)((rgb >> 8) & 255u), (unsigned)(rgb & 255u));
+        char record[64];
+        snprintf(record, sizeof(record), "(r:%u,g:%u,b:%u)", (unsigned)(rgb >> 16),
+                 (unsigned)((rgb >> 8) & 255u), (unsigned)(rgb & 255u));
+        return litryn_spelling_add(spelling, record);
     }
     else if (change.field == LITRYN_PRESENTATION_STRONG && change.length)
     {
@@ -26756,11 +27023,13 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        (void)snprintf(spelling, LITRYN_PUBLISHING_PROPERTY_SPELLING, "%u", weight);
+        char number[16];
+        (void)snprintf(number, sizeof(number), "%u", weight);
+        return litryn_spelling_add(spelling, number);
     }
     else if (change.field == LITRYN_PRESENTATION_STRONG)
     {
-        memcpy(spelling, change.boolean ? "700" : "400", 4);
+        return litryn_spelling_add(spelling, change.boolean ? "700" : "400");
     }
     else if (change.field == LITRYN_PRESENTATION_EMPHASIS && change.length)
     {
@@ -26769,7 +27038,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, "toggle", 7);
+        return litryn_spelling_add(spelling, "toggle");
     }
     else if ((change.field == LITRYN_PRESENTATION_UNDERLINE ||
               change.field == LITRYN_PRESENTATION_OVERLINE) &&
@@ -26781,14 +27050,13 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_EMPHASIS ||
              change.field == LITRYN_PRESENTATION_UNDERLINE ||
              change.field == LITRYN_PRESENTATION_OVERLINE)
     {
-        memcpy(spelling, change.boolean ? "true" : "false", change.boolean ? 5 : 6);
+        return litryn_spelling_add(spelling, change.boolean ? "true" : "false");
     }
     else if (change.field == LITRYN_PRESENTATION_STRIKE)
     {
@@ -26798,8 +27066,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_TEXT_STROKE)
     {
@@ -26811,8 +27078,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_OVERPRINT)
     {
@@ -26828,8 +27094,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_TRACKING)
     {
@@ -26838,8 +27103,7 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field >= LITRYN_PRESENTATION_BASELINE_SHIFT &&
              change.field <= LITRYN_PRESENTATION_FONT_WIDTH)
@@ -26850,23 +27114,13 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_FEATURES)
     {
         /* The other OpenType features (LANGUAGE §6) as source writes them, `["zero",
          * "-calt"]`; a tag another property sets is refused, as source refuses it. */
-        unsigned char list[255];
-        size_t listed = 0;
-        bool owned = false;
-        if (change.length > sizeof(list) || !litryn_presentation_features_spelling(
-                                                change.text, change.length, list, &listed, &owned))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return features_spelling(spelling, change.text, change.length);
     }
     else if (change.field >= LITRYN_PRESENTATION_CAPS &&
              change.field != LITRYN_PRESENTATION_MATH_FONT)
@@ -26876,56 +27130,63 @@ litryn_publishing_property_spelling(litryn_publishing_property_change change,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        memcpy(spelling, change.text, change.length);
-        spelling[change.length] = 0;
+        return litryn_spelling_append(spelling, change.text, change.length);
     }
-    else
+    /* A family or a language, quoted; a `font-family` list of several a list of them. */
+    const bool families = change.field == LITRYN_PRESENTATION_FAMILY;
+    const bool language = change.field == LITRYN_PRESENTATION_LANGUAGE;
+    if (!change.length || !change.text ||
+        !(families ? litryn_presentation_family_list(change.text, change.length, NULL)
+                   : litryn_presentation_valid_text(change.text, change.length, true, NULL)))
     {
-        const bool families = change.field == LITRYN_PRESENTATION_FAMILY;
-        if (!change.length || change.length > 255 || !change.text ||
-            !(families ? litryn_presentation_family_list(change.text, change.length, NULL)
-                       : litryn_presentation_valid_text(change.text, change.length, true, NULL)))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        unsigned char text[255];
-        memcpy(text, change.text, change.length);
-        if (change.field == LITRYN_PRESENTATION_LANGUAGE &&
-            !litryn_presentation_language(text, change.length))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        /* A family is a string, a `font-family` list of several a list of them. */
-        const bool list =
-            families && memchr(text, LITRYN_FONT_FAMILY_SEPARATOR, change.length) != NULL;
-        size_t n = 0;
-        if (list)
-        {
-            spelling[n++] = '[';
-        }
-        spelling[n++] = '"';
-        for (size_t i = 0; i < change.length; ++i)
-        {
-            if (list && text[i] == LITRYN_FONT_FAMILY_SEPARATOR)
-            {
-                memcpy(spelling + n, "\", \"", 4);
-                n += 4;
-                continue;
-            }
-            if (text[i] == '"' || text[i] == '\\')
-            {
-                spelling[n++] = '\\';
-            }
-            spelling[n++] = (char)text[i];
-        }
-        spelling[n++] = '"';
-        if (list)
-        {
-            spelling[n++] = ']';
-        }
-        spelling[n] = 0;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    return LITRYN_OK;
+    const bool list =
+        families && memchr(change.text, LITRYN_FONT_FAMILY_SEPARATOR, change.length) != NULL;
+    litryn_result r =
+        list ? litryn_spelling_add(spelling, "[\"") : litryn_spelling_add(spelling, "\"");
+    const size_t tag = spelling->length;
+    size_t from = 0;
+    for (size_t i = 0; r == LITRYN_OK && i <= change.length; ++i)
+    {
+        const unsigned char c = i < change.length ? change.text[i] : 0;
+        const char *const replaced = i == change.length                          ? ""
+                                     : list && c == LITRYN_FONT_FAMILY_SEPARATOR ? "\", \""
+                                     : c == '"'                                  ? "\\\""
+                                     : c == '\\'                                 ? "\\\\"
+                                                                                 : NULL;
+        if (replaced)
+        {
+            r = litryn_spelling_append(spelling, change.text + from, i - from);
+            r = r == LITRYN_OK ? litryn_spelling_add(spelling, replaced) : r;
+            from = i + 1;
+        }
+    }
+    /* A language is a tag (LANGUAGE §6), its letters lower-cased as written; one with a byte
+     * escaped is none. */
+    if (r == LITRYN_OK && language &&
+        (spelling->length - tag != change.length ||
+         !litryn_presentation_language((unsigned char *)spelling->bytes + tag, change.length)))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return r == LITRYN_OK ? litryn_spelling_add(spelling, list ? "\"]" : "\"") : r;
+}
+
+litryn_result litryn_publishing_property_spelling(litryn_publishing_property_change change,
+                                                  litryn_spelling *spelling)
+{
+    if (!spelling)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t length = spelling->length;
+    const litryn_result r = property_spelling(change, spelling);
+    if (r != LITRYN_OK)
+    {
+        litryn_spelling_cut(spelling, length);
+    }
+    return r;
 }
 
 litryn_result litryn_publishing_style_property(const litryn_publishing *p,
@@ -26952,36 +27213,47 @@ litryn_result litryn_publishing_style_property(const litryn_publishing *p,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Edit it in the library's own source. */
     }
-    char spelling[LITRYN_PUBLISHING_PROPERTY_SPELLING] = {0};
-    if (!change.inherit)
-    {
-        TRY(litryn_publishing_property_spelling(change, spelling));
-        /* Exact canonical spelling is an allocation-free no-op. No script or
-         * context-dependent value is evaluated merely to edit a declaration. */
-        const litryn_authored_origin value = style->property_values[change.field];
-        if ((style->property_specified & (1u << change.field)) && value.length == strlen(spelling))
-        {
-            char previous[sizeof(spelling)];
-            TRY(litryn_source_copy(source, revision, value.start, value.length, previous));
-            if (!memcmp(previous, spelling, value.length))
-            {
-                *out = (litryn_publishing_style_plan){0};
-                return LITRYN_OK;
-            }
-        }
-    }
     /* The registry names each text property in presentation order (LANGUAGE §6). */
     const char *property = litryn_property_name(LITRYN_PROPERTY_TEXT, (size_t)change.field);
     if (!property)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    return litryn_publishing_record_plan(
-        source, revision, style->whole, style->property_record, style->property_values,
-        style->property_bindings, style->property_commas, LITRYN_PRESENTATION_PROPERTY_COUNT,
-        style->property_specified, (size_t)change.field, change.inherit,
-        (style->property_strings & (1u << change.field)) != 0, NULL, property, spelling, bytes,
-        capacity, out);
+    litryn_spelling spelling, previous;
+    litryn_spelling_init(&spelling, p->allocator);
+    litryn_spelling_init(&previous, p->allocator);
+    litryn_result r =
+        change.inherit ? LITRYN_OK : litryn_publishing_property_spelling(change, &spelling);
+    /* Exact canonical spelling is a no-op. No script or context-dependent value is evaluated
+     * merely to edit a declaration. */
+    const litryn_authored_origin value = style->property_values[change.field];
+    bool same = false;
+    if (r == LITRYN_OK && !change.inherit && (style->property_specified & (1u << change.field)) &&
+        value.length == spelling.length)
+    {
+        char *written = NULL;
+        r = litryn_spelling_extend(&previous, value.length, &written);
+        r = r == LITRYN_OK
+                ? litryn_source_copy(source, revision, value.start, value.length, written)
+                : r;
+        same = r == LITRYN_OK && !memcmp(written, spelling.bytes, value.length);
+    }
+    if (r == LITRYN_OK && same)
+    {
+        *out = (litryn_publishing_style_plan){0};
+    }
+    else if (r == LITRYN_OK)
+    {
+        r = litryn_publishing_record_plan(
+            source, revision, style->whole, style->property_record, style->property_values,
+            style->property_bindings, style->property_commas, LITRYN_PRESENTATION_PROPERTY_COUNT,
+            style->property_specified, (size_t)change.field, change.inherit,
+            (style->property_strings & (1u << change.field)) != 0, NULL, property, spelling.bytes,
+            bytes, capacity, out);
+    }
+    litryn_spelling_destroy(&previous);
+    litryn_spelling_destroy(&spelling);
+    return r;
 }
 
 litryn_result litryn_publishing_frame_geometry(
@@ -27240,7 +27512,6 @@ litryn_result litryn_publishing_font_add(const litryn_publishing *p, const litry
     {
         const litryn_publishing_new_face *f = faces + i;
         if (!f->family || !f->family[0] || !f->path ||
-            strlen(f->family) >= LITRYN_PUBLISHING_FAMILY_BYTES ||
             !litryn_font_path_valid((const unsigned char *)f->path, strlen(f->path)) ||
             (f->weight && (f->weight < 100 || f->weight > 900)) || f->width > 10000)
         {
@@ -27252,8 +27523,8 @@ litryn_result litryn_publishing_font_add(const litryn_publishing *p, const litry
             s = *c == '"' || *c == '\\' || (unsigned char)*c < 0x20 ? LITRYN_ERROR_INVALID_ARGUMENT
                                                                     : LITRYN_OK;
         }
-        char index[32] = "", weight[32] = "", width[32] = "",
-             line[LITRYN_PUBLISHING_FAMILY_BYTES + 416];
+        /* The line, its family and path whole: `\font("family", file: "path", ...)`. */
+        char index[32] = "", weight[32] = "", width[32] = "";
         const size_t path_length = strlen(f->path);
         if (path_length > 4 && (!strcmp(f->path + path_length - 4, ".ttc") ||
                                 !strcmp(f->path + path_length - 4, ".otc")))
@@ -27273,12 +27544,14 @@ litryn_result litryn_publishing_font_add(const litryn_publishing *p, const litry
         {
             (void)width_spelling(width, sizeof(width), f->width);
         }
-        const int n =
-            snprintf(line, sizeof(line), "%s\\font(\"%s\", file: \"%s\"%s%s%s%s)", i ? eol : "",
-                     f->family, f->path, index, weight, width, f->italic ? ", italic: true" : "");
-        s = s != LITRYN_OK                       ? s
-            : n < 0 || (size_t)n >= sizeof(line) ? LITRYN_ERROR_LIMIT
-                                                 : litryn_vector_append(&declared, line, (size_t)n);
+        const char *const parts[] = {
+            i ? eol : "", "\\font(\"", f->family, "\", file: \"", f->path,
+            "\"",         index,       weight,    width,          f->italic ? ", italic: true" : "",
+            ")"};
+        for (size_t k = 0; s == LITRYN_OK && k < sizeof(parts) / sizeof(*parts); ++k)
+        {
+            s = litryn_vector_append(&declared, parts[k], strlen(parts[k]));
+        }
     }
     if (s == LITRYN_OK)
     {
@@ -27521,12 +27794,12 @@ void litryn_publishing_resource_path(const unsigned char digest[32],
                                                       : "png");
 }
 
-/* A text line as a style property's edit may spell it: at most 200 bytes of names, numbers with
- * their units and the punctuation of a record and a list, its
- * parentheses and brackets balanced, so the edit can only ever write one value. */
+/* A text line as a style property's edit may spell it: names, numbers with their units and the
+ * punctuation of a record and a list, its parentheses and brackets balanced, so the edit can only
+ * ever write one value. */
 static bool text_line_spelling(const unsigned char *text, size_t length)
 {
-    if (!text || !length || length > 200)
+    if (!text || !length)
     {
         return false;
     }
@@ -28092,13 +28365,13 @@ static size_t source_next(const litryn_publishing *p, const litryn_publishing_fr
  * retained occurrence. Changing an existing placement replaces the page value and,
  * when present, the occurrence binding that directly follows it (moving away from
  * a generated page releases its retention in the same edit). */
-/* Whitespace before `at` on its line, copied: blank means nothing else precedes it there. */
-static litryn_result line_indent(const litryn_publishing *p, size_t at, char indent[64],
-                                 size_t *length, bool *blank)
+/* The spaces and tabs before `at` on its line, however many: *blank when nothing else precedes it
+ * there. */
+static litryn_result indent_width(const litryn_publishing *p, size_t at, size_t *width, bool *blank)
 {
     size_t used = 0;
     char byte = 0;
-    while (used < at && used < 63)
+    while (used < at)
     {
         TRY(litryn_source_copy(p->source, p->revision, at - used - 1, 1, &byte));
         if (byte != ' ' && byte != '\t')
@@ -28107,43 +28380,67 @@ static litryn_result line_indent(const litryn_publishing *p, size_t at, char ind
         }
         ++used;
     }
-    *blank = used == at || (used < 63 && (byte == '\n' || byte == '\r'));
-    if (used)
-    {
-        TRY(litryn_source_copy(p->source, p->revision, at - used, used, indent));
-    }
-    indent[used] = 0;
-    *length = used;
+    *blank = used == at || byte == '\n' || byte == '\r';
+    *width = used;
     return LITRYN_OK;
 }
 
-/* Copy a fresh declaration, indenting its continuation lines by `indent`. */
-static litryn_result indented_record(char *out, size_t capacity, size_t *used, const char *record,
-                                     size_t length, const char *eol, const char *indent)
+/* Those bytes, measured first and held whole in `a`: the indent, then two spaces more for a child
+ * line, then NUL (width + 3 bytes, released by indent_release). The indent alone is its first
+ * `width` bytes. */
+static litryn_result line_indent(const litryn_publishing *p, litryn_allocator a, size_t at,
+                                 char **indent, size_t *width, bool *blank)
+{
+    *indent = NULL;
+    TRY(indent_width(p, at, width, blank));
+    if (*width > SIZE_MAX - 3)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    char *text = NULL;
+    TRY(litryn_allocate(a, *width + 3, 1, (void **)&text));
+    const litryn_result r =
+        *width ? litryn_source_copy(p->source, p->revision, at - *width, *width, text) : LITRYN_OK;
+    if (r != LITRYN_OK)
+    {
+        litryn_deallocate(a, text, *width + 3, 1);
+        return r;
+    }
+    memcpy(text + *width, "  ", 3);
+    *indent = text;
+    return LITRYN_OK;
+}
+
+static void indent_release(litryn_allocator a, char *indent, size_t width)
+{
+    if (indent)
+    {
+        litryn_deallocate(a, indent, width + 3, 1);
+    }
+}
+
+static litryn_result put(litryn_vector *out, const char *bytes, size_t length)
+{
+    return length ? litryn_vector_append(out, bytes, length) : LITRYN_OK;
+}
+
+/* Append a fresh declaration, its continuation lines indented by `width` bytes of `indent`. */
+static litryn_result indented_record(litryn_vector *out, const char *record, size_t length,
+                                     const char *eol, const char *indent, size_t width)
 {
     const size_t newline = strlen(eol);
-    const size_t width = strlen(indent);
+    size_t from = 0;
     for (size_t i = 0; i < length; ++i)
     {
-        const bool line = i + newline <= length && !memcmp(record + i, eol, newline);
-        const size_t need = line ? newline + width : 1;
-        if (need > capacity - *used)
+        if (i + newline <= length && !memcmp(record + i, eol, newline))
         {
-            return LITRYN_ERROR_LIMIT;
-        }
-        if (line)
-        {
-            memcpy(out + *used, eol, newline);
-            memcpy(out + *used + newline, indent, width);
+            TRY(put(out, record + from, i + newline - from));
+            TRY(put(out, indent, width));
             i += newline - 1;
+            from = i + 1;
         }
-        else
-        {
-            out[*used] = record[i];
-        }
-        *used += need;
     }
-    return LITRYN_OK;
+    return put(out, record + from, length - from);
 }
 
 static litryn_result text_add(char *out, size_t capacity, size_t *used, const char *text)
@@ -28158,80 +28455,87 @@ static litryn_result text_add(char *out, size_t capacity, size_t *used, const ch
     return LITRYN_OK;
 }
 
-/* One insertion making `record` the last child of an ordered body: on its own line above a
- * closing brace on its own line, between empty braces, directly before the brace of a body
- * written on one line, or in new braces after a declaration that has none. A `fresh` record is
- * generated here and takes the body's indentation on its continuation lines; a moved one keeps
- * its own bytes, so only the insertion point is shaped. */
+/* One insertion making `record` the last child of an ordered body, appended to `out`: on its own
+ * line above a closing brace on its own line, between empty braces, directly before the brace of a
+ * body written on one line, or in new braces after a declaration that has none. A `fresh` record
+ * is generated here and takes the body's indentation on its continuation lines; a moved one keeps
+ * its own bytes, so only the insertion point is shaped. Indentation of any width is copied whole.
+ */
 static litryn_result body_insertion(const litryn_publishing *p, litryn_authored_origin declaration,
                                     litryn_authored_origin body, const char *record, size_t length,
-                                    bool fresh, char *out, size_t capacity, size_t *start,
-                                    size_t *written)
+                                    bool fresh, litryn_vector *out, size_t *start)
 {
     const char *eol = declaration_newline(p);
-    char indent[64];
-    char child[66];
-    size_t width;
-    bool blank;
-    size_t used = 0;
+    const size_t newline = strlen(eol);
+    char *indent = NULL;
+    size_t width = 0;
+    bool blank = false;
+    /* The child's indentation is the indent and two spaces; the parent's, its first `width`. */
     if (!body.length)
     {
-        TRY(line_indent(p, declaration.start, indent, &width, &blank));
-        snprintf(child, sizeof(child), "%s  ", blank ? indent : "");
+        TRY(line_indent(p, p->allocator, declaration.start, &indent, &width, &blank));
+        const char *const child = blank ? indent : indent + width;
+        const size_t child_width = strlen(child);
         *start = declaration.start + declaration.length;
-        TRY(text_add(out, capacity, &used, "{"));
-        TRY(text_add(out, capacity, &used, eol));
-        TRY(text_add(out, capacity, &used, child));
-        TRY(indented_record(out, capacity, &used, record, length, eol, fresh ? child : ""));
-        TRY(text_add(out, capacity, &used, eol));
-        TRY(text_add(out, capacity, &used, blank ? indent : ""));
-        TRY(text_add(out, capacity, &used, "}"));
+        litryn_result r = put(out, "{", 1);
+        r = r == LITRYN_OK ? put(out, eol, newline) : r;
+        r = r == LITRYN_OK ? put(out, child, child_width) : r;
+        r = r == LITRYN_OK
+                ? indented_record(out, record, length, eol, child, fresh ? child_width : 0)
+                : r;
+        r = r == LITRYN_OK ? put(out, eol, newline) : r;
+        r = r == LITRYN_OK ? put(out, indent, blank ? width : 0) : r;
+        r = r == LITRYN_OK ? put(out, "}", 1) : r;
+        indent_release(p->allocator, indent, width);
+        return r;
+    }
+    const size_t close = body.start + body.length - 1;
+    TRY(line_indent(p, p->allocator, close, &indent, &width, &blank));
+    litryn_result r = LITRYN_OK;
+    if (blank)
+    {
+        const size_t child_width = width + 2;
+        *start = close - width;
+        r = put(out, indent, child_width);
+        r = r == LITRYN_OK
+                ? indented_record(out, record, length, eol, indent, fresh ? child_width : 0)
+                : r;
+        r = r == LITRYN_OK ? put(out, eol, newline) : r;
+    }
+    else if (body.length == 2)
+    {
+        indent_release(p->allocator, indent, width);
+        TRY(line_indent(p, p->allocator, declaration.start, &indent, &width, &blank));
+        const char *const child = blank ? indent : indent + width;
+        const size_t child_width = strlen(child);
+        *start = close;
+        r = put(out, eol, newline);
+        r = r == LITRYN_OK ? put(out, child, child_width) : r;
+        r = r == LITRYN_OK
+                ? indented_record(out, record, length, eol, child, fresh ? child_width : 0)
+                : r;
+        r = r == LITRYN_OK ? put(out, eol, newline) : r;
+        r = r == LITRYN_OK ? put(out, indent, blank ? width : 0) : r;
     }
     else
     {
-        const size_t close = body.start + body.length - 1;
-        TRY(line_indent(p, close, indent, &width, &blank));
-        if (blank)
-        {
-            snprintf(child, sizeof(child), "%s  ", indent);
-            *start = close - width;
-            TRY(text_add(out, capacity, &used, child));
-            TRY(indented_record(out, capacity, &used, record, length, eol, fresh ? child : ""));
-            TRY(text_add(out, capacity, &used, eol));
-        }
-        else if (body.length == 2)
-        {
-            TRY(line_indent(p, declaration.start, indent, &width, &blank));
-            snprintf(child, sizeof(child), "%s  ", blank ? indent : "");
-            *start = close;
-            TRY(text_add(out, capacity, &used, eol));
-            TRY(text_add(out, capacity, &used, child));
-            TRY(indented_record(out, capacity, &used, record, length, eol, fresh ? child : ""));
-            TRY(text_add(out, capacity, &used, eol));
-            TRY(text_add(out, capacity, &used, blank ? indent : ""));
-        }
-        else
-        {
-            *start = close;
-            TRY(indented_record(out, capacity, &used, record, length, eol, ""));
-        }
+        *start = close;
+        r = indented_record(out, record, length, eol, "", 0);
     }
-    *written = used;
-    return LITRYN_OK;
+    indent_release(p->allocator, indent, width);
+    return r;
 }
 
 /* Where a new object on `page` goes: the end of the page's body. A generated page takes none. */
 static litryn_result object_insertion(const litryn_publishing *p, size_t page, const char *record,
-                                      size_t length, char *out, size_t capacity, size_t *start,
-                                      size_t *written)
+                                      size_t length, litryn_vector *out, size_t *start)
 {
     const litryn_publishing_page *row = (const litryn_publishing_page *)p->pages.data + page;
     const litryn_publishing_owner *owners = p->owners.data;
     if (row->sequence == SIZE_MAX && row->opening != LITRYN_PUBLISHING_PAGE_BLANK)
     {
         const litryn_publishing_owner *owner = owners + row->owner;
-        return body_insertion(p, owner->declaration, owner->body, record, length, true, out,
-                              capacity, start, written);
+        return body_insertion(p, owner->declaration, owner->body, record, length, true, out, start);
     }
     /* A generated page holds nothing authored but its decorations (LANGUAGE §4): write a
      * page inside the paginate's text instead. */
@@ -28835,40 +29139,29 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
             }
             story_length = (size_t)added;
         }
-        /* Its x and y where not 0in; its inset, gutter and columns where not what a frame takes
-         * without them: the language's 0in, 0in and 1, unless a `for: \\frame` style may give a
-         * frame its own, when the request's are written as given (LANGUAGE §5, §6). */
-        bool styled = false;
-        for (size_t i = 0; i < p->styles.length && !styled; ++i)
-        {
-            styled =
-                !strcmp(((const litryn_publishing_style *)p->styles.data)[i].for_command, "frame");
-        }
-        n = snprintf(encoded, sizeof(encoded), "\\frame(%s  %s,%s  ", eol, request->id, eol);
+        n = snprintf(encoded, sizeof(encoded),
+                     "\\frame(%s  %s,%s  x: %s, y: %s, width: %s, height: %s", eol, request->id,
+                     eol, values[0], values[1], values[2], values[3]);
         if (n < 0 || (size_t)n >= sizeof(encoded))
         {
             return LITRYN_ERROR_LIMIT;
         }
         size_t used = (size_t)n;
-        const char *names[] = {"x", "y", "width", "height", "inset", "gutter"};
-        bool leading = true;
-        for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+        const char *names[] = {"inset", "gutter"};
+        for (size_t i = 0; i < 2; ++i)
         {
-            const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
-            const bool object = i == LITRYN_PUBLISHING_INSET || i == LITRYN_PUBLISHING_GUTTER;
-            if (size || (object && styled) || f.lengths[i].absolute.numerator)
+            if (f.lengths[4 + i].absolute.numerator)
             {
-                n = snprintf(encoded + used, sizeof(encoded) - used, "%s%s: %s",
-                             leading ? "" : ", ", names[i], values[i]);
+                n = snprintf(encoded + used, sizeof(encoded) - used, ", %s: %s", names[i],
+                             values[4 + i]);
                 if (n < 0 || (size_t)n >= sizeof(encoded) - used)
                 {
                     return LITRYN_ERROR_LIMIT;
                 }
                 used += (size_t)n;
-                leading = false;
             }
         }
-        if (f.columns != 1 || styled)
+        if (f.columns != 1)
         {
             n = snprintf(encoded + used, sizeof(encoded) - used, ", columns: %u", f.columns);
             if (n < 0 || (size_t)n >= sizeof(encoded) - used)
@@ -28897,26 +29190,28 @@ static litryn_result create_frame(const litryn_publishing *p, const litryn_sourc
     size_t generated_length = (size_t)n;
     if (compact)
     {
-        TRY(format_generated_options(encoded, generated_length, sizeof(encoded),
+        TRY(format_generated_options(p->allocator, encoded, generated_length, sizeof(encoded),
                                      declaration_newline(p), true, &generated_length));
     }
-    char placed[2048];
-    size_t placed_start;
-    size_t placed_length;
-    TRY(object_insertion(p, target_page, encoded, generated_length, placed, sizeof(placed),
-                         &placed_start, &placed_length));
-    if (story_length && placed_start == p->frames_close)
+    litryn_vector placed;
+    TRY(litryn_vector_init(&placed, p->allocator, 1, 1));
+    size_t placed_start = 0;
+    litryn_result r =
+        object_insertion(p, target_page, encoded, generated_length, &placed, &placed_start);
+    if (r == LITRYN_OK && story_length && placed_start == p->frames_close)
     {
         /* One insertion: a new story reads after the body that closes the last declaration. */
-        TRY(text_add(placed, sizeof(placed), &placed_length, story_declaration));
+        r = put(&placed, story_declaration, strlen(story_declaration));
         story_length = 0;
     }
-    if (story_length)
+    if (r == LITRYN_OK && story_length)
     {
-        TRY(frame_plan_add(&plan, p->frames_close, 0, story_declaration, story_length));
+        r = frame_plan_add(&plan, p->frames_close, 0, story_declaration, story_length);
     }
-    TRY(frame_plan_add(&plan, placed_start, 0, placed, placed_length));
-    return frame_plan_finish(p, plan, bytes, capacity, out);
+    r = r == LITRYN_OK ? frame_plan_add(&plan, placed_start, 0, placed.data, placed.length) : r;
+    r = r == LITRYN_OK ? frame_plan_finish(p, plan, bytes, capacity, out) : r;
+    litryn_vector_destroy(&placed);
+    return r;
 }
 
 litryn_result litryn_publishing_create_frame(const litryn_publishing *p,
@@ -28965,6 +29260,75 @@ litryn_result litryn_publishing_style_declare(const litryn_publishing *p,
     return declaration_edit(p, source, revision, declaration, length, bytes, capacity, out);
 }
 
+/* `\\style(id, …)` for a new style's values, unformatted, appended to `out`: its language quoted
+ * as a property's text is, never interpreted as source, and normalized as typography reads it. */
+static litryn_result create_style_spelling(const litryn_publishing *p, const char *style,
+                                           const litryn_publishing_style_values *values,
+                                           const litryn_quantity_length *const *lengths,
+                                           litryn_spelling *out)
+{
+    static const char *const breaks[] = {"none", "column", "frame", "page", "left", "right"};
+    static const char *const names[] = {
+        "font-size",   "language",     "font-weight",    "italic",  "leading", "space-before",
+        "space-after", "break-before", "keep-with-next", "orphans", "widows"};
+    const unsigned w = values->written;
+    const char *eol = declaration_newline(p);
+    TRY(litryn_spelling_add(out, eol));
+    TRY(litryn_spelling_add(out, "\\style("));
+    TRY(litryn_spelling_add(out, style));
+    for (size_t k = 0; k < LITRYN_PUBLISHING_STYLE_VALUE_COUNT; ++k)
+    {
+        if (!(w & (1u << k)))
+        {
+            continue;
+        }
+        TRY(litryn_spelling_add(out, ","));
+        TRY(litryn_spelling_add(out, names[k]));
+        TRY(litryn_spelling_add(out, ":"));
+        if (k == LITRYN_PUBLISHING_STYLE_LANGUAGE)
+        {
+            const size_t at = out->length;
+            TRY(litryn_spelling_append(out, values->language, values->language_length));
+            if (!litryn_presentation_language((unsigned char *)out->bytes + at,
+                                              values->language_length))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            /* Letters, digits and hyphens alone: quoted, nothing in it needs an escape. */
+            char *quoted;
+            TRY(litryn_spelling_extend(out, 2, &quoted));
+            memmove(out->bytes + at + 1, out->bytes + at, values->language_length);
+            out->bytes[at] = '"';
+            out->bytes[at + 1 + values->language_length] = '"';
+            continue;
+        }
+        char text[96];
+        const int v = k == LITRYN_PUBLISHING_STYLE_WEIGHT
+                          ? snprintf(text, sizeof(text), "%u", values->weight)
+                      : k == LITRYN_PUBLISHING_STYLE_ITALIC
+                          ? snprintf(text, sizeof(text), "%s", values->italic ? "true" : "false")
+                      : k == LITRYN_PUBLISHING_STYLE_BREAK_BEFORE
+                          ? snprintf(text, sizeof(text), "%s", breaks[values->break_before])
+                      : k == LITRYN_PUBLISHING_STYLE_KEEP_WITH_NEXT
+                          ? snprintf(text, sizeof(text), "%u", values->keep_with_next)
+                      : k == LITRYN_PUBLISHING_STYLE_ORPHANS
+                          ? snprintf(text, sizeof(text), "%u", values->orphans)
+                      : k == LITRYN_PUBLISHING_STYLE_WIDOWS
+                          ? snprintf(text, sizeof(text), "%u", values->widows)
+                          : style_length(text, sizeof(text), *lengths[k]);
+        if (v < 0 || (size_t)v >= sizeof(text))
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        TRY(litryn_spelling_append(out, text, (size_t)v));
+    }
+    const char *composition = values->composition ? values->composition : "";
+    TRY(litryn_spelling_add(out, *composition ? "," : ""));
+    TRY(litryn_spelling_add(out, composition));
+    TRY(litryn_spelling_add(out, ")"));
+    return litryn_spelling_add(out, eol);
+}
+
 litryn_result litryn_publishing_create_style(const litryn_publishing *p,
                                              const litryn_source *source, litryn_source_id id,
                                              litryn_u64 revision, const char *style,
@@ -28999,104 +29363,41 @@ litryn_result litryn_publishing_create_style(const litryn_publishing *p,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    unsigned char language[255];
     const size_t language_length = values->language_length;
-    if ((w & (1u << LITRYN_PUBLISHING_STYLE_LANGUAGE)) &&
-        (!values->language || !language_length || language_length > sizeof(language) ||
-         !litryn_presentation_valid_text(values->language, language_length, true, NULL) ||
-         (memcpy(language, values->language, language_length),
-          !litryn_presentation_language(language, language_length))))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if (((w & (1u << LITRYN_PUBLISHING_STYLE_WEIGHT)) &&
          (values->weight < 1 || values->weight > 1000)) ||
         ((w & (1u << LITRYN_PUBLISHING_STYLE_BREAK_BEFORE)) &&
          (values->break_before > 5 || (values->break_before >= 4 && !p->binding))) ||
-        values->orphans > 8 || values->widows > 8)
+        values->orphans > 8 || values->widows > 8 ||
+        ((w & (1u << LITRYN_PUBLISHING_STYLE_LANGUAGE)) &&
+         (!values->language || !language_length ||
+          !litryn_presentation_valid_text(values->language, language_length, true, NULL))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    static const char *const breaks[] = {"none", "column", "frame", "page", "left", "right"};
-    char encoded[2048];
+    /* The declaration, however long its language's tag, staged before it is the caller's. */
+    litryn_spelling encoded, formatted;
+    litryn_spelling_init(&encoded, p->allocator);
+    litryn_spelling_init(&formatted, p->allocator);
+    litryn_result r = create_style_spelling(p, style, values, lengths, &encoded);
     const char *eol = declaration_newline(p);
-    int n = snprintf(encoded, sizeof(encoded), "%s\\style(%s", eol, style);
-    for (size_t k = 0; k < LITRYN_PUBLISHING_STYLE_VALUE_COUNT && n >= 0; ++k)
-    {
-        if (!(w & (1u << k)) || (size_t)n >= sizeof(encoded))
-        {
-            continue;
-        }
-        static const char *const names[] = {
-            "font-size",   "language",     "font-weight",    "italic",  "leading", "space-before",
-            "space-after", "break-before", "keep-with-next", "orphans", "widows"};
-        char *at = encoded + n;
-        const size_t room = sizeof(encoded) - (size_t)n;
-        int m = snprintf(at, room, ",%s:", names[k]);
-        if (m < 0 || (size_t)m >= room)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        at += m;
-        const size_t left = room - (size_t)m;
-        int v = k == LITRYN_PUBLISHING_STYLE_LANGUAGE ? 0
-                : k == LITRYN_PUBLISHING_STYLE_WEIGHT ? snprintf(at, left, "%u", values->weight)
-                : k == LITRYN_PUBLISHING_STYLE_ITALIC
-                    ? snprintf(at, left, "%s", values->italic ? "true" : "false")
-                : k == LITRYN_PUBLISHING_STYLE_BREAK_BEFORE
-                    ? snprintf(at, left, "%s", breaks[values->break_before])
-                : k == LITRYN_PUBLISHING_STYLE_KEEP_WITH_NEXT
-                    ? snprintf(at, left, "%u", values->keep_with_next)
-                : k == LITRYN_PUBLISHING_STYLE_ORPHANS ? snprintf(at, left, "%u", values->orphans)
-                : k == LITRYN_PUBLISHING_STYLE_WIDOWS  ? snprintf(at, left, "%u", values->widows)
-                                                       : style_length(at, left, *lengths[k]);
-        if (k == LITRYN_PUBLISHING_STYLE_LANGUAGE)
-        {
-            /* Quoted as a property's text is: never interpreted as source. */
-            if (left < 2 * language_length + 3)
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            at[v++] = '"';
-            for (size_t i = 0; i < language_length; ++i)
-            {
-                if (language[i] == '"' || language[i] == '\\')
-                {
-                    at[v++] = '\\';
-                }
-                at[v++] = (char)language[i];
-            }
-            at[v++] = '"';
-            at[v] = 0;
-        }
-        if (v < 0 || (size_t)v >= left)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        n += m + v;
-    }
-    if (n >= 0 && (size_t)n < sizeof(encoded))
-    {
-        const char *composition = values->composition ? values->composition : "";
-        n += snprintf(encoded + n, sizeof(encoded) - (size_t)n, "%s%s)%s", *composition ? "," : "",
-                      composition, eol);
-    }
-    if (n < 0 || (size_t)n >= sizeof(encoded) || (size_t)n > capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    size_t length = (size_t)n;
-    TRY(format_generated_options(encoded, length, sizeof(encoded), eol, compact, &length));
-    if (length > capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
+    r = r == LITRYN_OK ? format_options(encoded.bytes, encoded.length, eol, compact, &formatted)
+                       : r;
     const litryn_source_edit edit = {
-        .start = p->frames_close, .insert = bytes, .insert_length = length};
-    TRY(mutation_size(source, &edit, 1));
-    memcpy(bytes, encoded, length);
-    *out = edit;
-    return LITRYN_OK;
+        .start = p->frames_close, .insert = bytes, .insert_length = formatted.length};
+    if (r == LITRYN_OK && formatted.length > capacity)
+    {
+        r = LITRYN_ERROR_LIMIT;
+    }
+    r = r == LITRYN_OK ? mutation_size(source, &edit, 1) : r;
+    if (r == LITRYN_OK)
+    {
+        memcpy(bytes, formatted.bytes, formatted.length);
+        *out = edit;
+    }
+    litryn_spelling_destroy(&encoded);
+    litryn_spelling_destroy(&formatted);
+    return r;
 }
 
 /* A new page takes its reference page's decorations as written: `, decorations: …`. */
@@ -29126,8 +29427,8 @@ static litryn_result copy_decorations(const litryn_publishing *p,
     return LITRYN_OK;
 }
 
-static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
-                              bool compact, char *text, size_t capacity, size_t *used);
+static litryn_result extend_bleed(char *text, size_t capacity, size_t *used,
+                                  const litryn_publishing_page *page);
 
 litryn_result litryn_publishing_create_page(const litryn_publishing *p, const litryn_source *source,
                                             litryn_source_id id, litryn_u64 revision,
@@ -29146,11 +29447,44 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
+    /* It has no id: nothing names it (LANGUAGE §3). */
     char encoded[512];
-    size_t used = 0;
-    TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
+    const char *eol = declaration_newline(p);
+    const litryn_quantity_length values[] = {page->width, page->height};
+    const char *const fields[] = {"width", "height"};
+    int n = snprintf(encoded, sizeof(encoded), "%s\\page(", eol);
+    if (n < 0 || (size_t)n >= sizeof(encoded))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t used = (size_t)n;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "%s%s: ", i ? ", " : "", fields[i]);
+        n = inches(encoded + used, sizeof(encoded) - used, prefix, false,
+                   values[i].absolute.numerator, values[i].absolute.denominator);
+        if (n < 0 || (size_t)n >= sizeof(encoded) - used)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        used += (size_t)n;
+    }
+    TRY(extend_bleed(encoded, sizeof(encoded), &used, page));
+    TRY(copy_decorations(p, page, encoded, sizeof(encoded), &used));
+    n = snprintf(encoded + used, sizeof(encoded) - used, ")");
+    if (n < 0 || (size_t)n >= sizeof(encoded) - used)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
     litryn_publishing_frame_plan plan = {0};
-    TRY(frame_plan_add(&plan, p->frames_close, 0, encoded, used));
+    size_t generated_length = used + (size_t)n;
+    if (compact)
+    {
+        TRY(format_generated_options(p->allocator, encoded, generated_length, sizeof(encoded), eol,
+                                     true, &generated_length));
+    }
+    TRY(frame_plan_add(&plan, p->frames_close, 0, encoded, generated_length));
     return frame_plan_finish(p, plan, bytes, capacity, out);
 }
 
@@ -29213,46 +29547,29 @@ static litryn_result extend_length(char *text, size_t capacity, size_t *used, co
     return LITRYN_OK;
 }
 
-/* A page's bleed as a new page copies it: each edge where it is not what the document gives a
- * page on that side, one length when every edge differs alike, else a record of those edges. */
-static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t capacity,
-                                  size_t *used, const litryn_publishing_page *page)
+/* A page's bleed as a new page copies it: nothing for none, one length when every edge has it,
+ * else the record of its four edges. */
+static litryn_result extend_bleed(char *text, size_t capacity, size_t *used,
+                                  const litryn_publishing_page *page)
 {
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    const litryn_publishing_edges *levels[] = {&p->document_bleed};
-    litryn_quantity_length inherited[4];
-    edges_for(levels, 1, page->side, zero, inherited);
-    bool differs[4];
-    size_t count = 0;
-    size_t first = 4;
+    bool uniform = true, any = false;
     for (size_t k = 0; k < 4; ++k)
     {
-        differs[k] = !same_length(page->bleed[k], inherited[k]);
-        first = differs[k] && first == 4 ? k : first;
-        count += differs[k];
+        uniform = uniform && same_length(page->bleed[k], page->bleed[0]);
+        any = any || page->bleed[k].absolute.numerator;
     }
-    if (!count)
+    if (!any)
     {
         return LITRYN_OK;
-    }
-    bool uniform = count == 4;
-    for (size_t k = 1; uniform && k < 4; ++k)
-    {
-        uniform = same_length(page->bleed[k], page->bleed[0]);
     }
     if (uniform)
     {
         return extend_length(text, capacity, used, ", bleed: ", page->bleed[0]);
     }
-    static const char *const edges[4] = {"top: ", "right: ", "bottom: ", "left: "};
-    for (size_t k = first; k < 4; ++k)
+    static const char *const edges[4] = {", bleed: (top: ", ", right: ", ", bottom: ", ", left: "};
+    for (size_t k = 0; k < 4; ++k)
     {
-        if (differs[k])
-        {
-            char prefix[24];
-            snprintf(prefix, sizeof(prefix), "%s%s", k == first ? ", bleed: (" : ", ", edges[k]);
-            TRY(extend_length(text, capacity, used, prefix, page->bleed[k]));
-        }
+        TRY(extend_length(text, capacity, used, edges[k], page->bleed[k]));
     }
     if (*used + 1 >= capacity)
     {
@@ -29263,61 +29580,32 @@ static litryn_result extend_bleed(const litryn_publishing *p, char *text, size_t
     return LITRYN_OK;
 }
 
-/* A new page with no id (LANGUAGE §3: nothing names it) on the reference page's paper, its
- * declaration whole in text: its width and height where they are not what a page takes (the
- * document's paper, else A4), its bleed where it is not the document's,
- * and its decorations as written. Without one of them it has no options. */
-static litryn_result new_page(const litryn_publishing *p, const litryn_publishing_page *page,
-                              bool compact, char *text, size_t capacity, size_t *used)
-{
-    const char *eol = declaration_newline(p);
-    int n = snprintf(text, capacity, "%s\\page(", eol);
-    if (n < 0 || (size_t)n >= capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t open = (size_t)n;
-    *used = open;
-    if (!same_length(page->width, p->document_width))
-    {
-        TRY(extend_length(text, capacity, used, ", width: ", page->width));
-    }
-    if (!same_length(page->height, p->document_height))
-    {
-        TRY(extend_length(text, capacity, used, ", height: ", page->height));
-    }
-    TRY(extend_bleed(p, text, capacity, used, page));
-    TRY(copy_decorations(p, page, text, capacity, used));
-    if (*used == open)
-    {
-        text[--*used] = 0; /* No options: no list. */
-    }
-    else
-    {
-        /* Each option was written after `, `: the first stands right after the bracket. */
-        memmove(text + open, text + open + 2, *used - open - 2);
-        *used -= 2;
-        if (*used + 1 >= capacity)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        text[(*used)++] = ')';
-        text[*used] = 0;
-    }
-    if (compact)
-    {
-        TRY(format_generated_options(text, *used, capacity, eol, true, used));
-    }
-    return LITRYN_OK;
-}
-
-/* A new page for Extend, its declaration appended to out. */
+/* A new page with no id (LANGUAGE §3: nothing names it), on the reference page's paper. */
 static litryn_result extend_page(const litryn_publishing *p, const litryn_publishing_page *page,
                                  bool compact, litryn_vector *out)
 {
     char text[512];
-    size_t used = 0;
-    TRY(new_page(p, page, compact, text, sizeof(text), &used));
+    const char *eol = declaration_newline(p);
+    int n = snprintf(text, sizeof(text), "%s\\page(", eol);
+    if (n < 0 || (size_t)n >= sizeof(text))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t used = (size_t)n;
+    TRY(extend_length(text, sizeof(text), &used, "width: ", page->width));
+    TRY(extend_length(text, sizeof(text), &used, ", height: ", page->height));
+    TRY(extend_bleed(text, sizeof(text), &used, page));
+    TRY(copy_decorations(p, page, text, sizeof(text), &used));
+    n = snprintf(text + used, sizeof(text) - used, ")");
+    if (n < 0 || (size_t)n >= sizeof(text) - used)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    used += (size_t)n;
+    if (compact)
+    {
+        TRY(format_generated_options(p->allocator, text, used, sizeof(text), eol, true, &used));
+    }
     return litryn_vector_append(out, text, used);
 }
 
@@ -29432,35 +29720,26 @@ static litryn_result extend_frame(const litryn_publishing *p, const litryn_publi
         return LITRYN_ERROR_LIMIT;
     }
     size_t used = (size_t)n;
-    /* Its box: x and y where not 0in, then its size; then the inset, gutter, columns and balance
-     * the tail writes itself, since its style and the `for:` styles give the new frame theirs. */
-    static const char *const names[] = {"x: ", "y: ", "width: ", "height: ", "inset: ", "gutter: "};
-    bool first = true;
-    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    TRY(extend_length(text, sizeof(text), &used, "x: ", tail->lengths[LITRYN_PUBLISHING_X]));
+    TRY(extend_length(text, sizeof(text), &used, ", y: ", tail->lengths[LITRYN_PUBLISHING_Y]));
+    TRY(extend_length(text, sizeof(text), &used,
+                      ", width: ", tail->lengths[LITRYN_PUBLISHING_WIDTH]));
+    TRY(extend_length(text, sizeof(text), &used,
+                      ", height: ", tail->lengths[LITRYN_PUBLISHING_HEIGHT]));
+    if (tail->lengths[LITRYN_PUBLISHING_INSET].absolute.numerator)
     {
-        const bool place = i == LITRYN_PUBLISHING_X || i == LITRYN_PUBLISHING_Y;
-        const bool size = i == LITRYN_PUBLISHING_WIDTH || i == LITRYN_PUBLISHING_HEIGHT;
-        if (size || (place && tail->lengths[i].absolute.numerator) ||
-            (!place && tail->origins[i].length))
-        {
-            char prefix[16];
-            snprintf(prefix, sizeof(prefix), "%s%s", first ? "" : ", ", names[i]);
-            TRY(extend_length(text, sizeof(text), &used, prefix, tail->lengths[i]));
-            first = false;
-        }
+        TRY(extend_length(text, sizeof(text), &used,
+                          ", inset: ", tail->lengths[LITRYN_PUBLISHING_INSET]));
     }
-    if (tail->columns_origin.length)
+    if (tail->lengths[LITRYN_PUBLISHING_GUTTER].absolute.numerator)
     {
-        n = snprintf(text + used, sizeof(text) - used, ", columns: %u", tail->columns);
-        if (n < 0 || (size_t)n >= sizeof(text) - used)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        used += (size_t)n;
+        TRY(extend_length(text, sizeof(text), &used,
+                          ", gutter: ", tail->lengths[LITRYN_PUBLISHING_GUTTER]));
     }
-    if (tail->column_balance)
+    if (tail->columns != 1)
     {
-        n = snprintf(text + used, sizeof(text) - used, ", column-balance: true");
+        n = snprintf(text + used, sizeof(text) - used, ", columns: %u%s", tail->columns,
+                     tail->column_balance ? ", column-balance: true" : "");
         if (n < 0 || (size_t)n >= sizeof(text) - used)
         {
             return LITRYN_ERROR_LIMIT;
@@ -29475,7 +29754,7 @@ static litryn_result extend_frame(const litryn_publishing *p, const litryn_publi
     used += (size_t)n;
     if (compact)
     {
-        TRY(format_generated_options(text, used, sizeof(text), eol, true, &used));
+        TRY(format_generated_options(p->allocator, text, used, sizeof(text), eol, true, &used));
     }
     /* Its copied paint goes before the closing bracket: compact right after the last option,
      * readable each on its own line. */
@@ -29745,36 +30024,8 @@ static const char *string_escape(char c)
                                      : NULL;
 }
 
-/* A string as source writes it: quoted, with `"`, `\`, newline and tab escaped (LANGUAGE §12).
- */
-static litryn_result quoted(const char *value, size_t length, char *out, size_t capacity,
-                            size_t *used)
-{
-    if (*used + 1 >= capacity)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    out[(*used)++] = '"';
-    for (size_t i = 0; i < length; ++i)
-    {
-        const char *escape = string_escape(value[i]);
-        const size_t n = escape ? 2u : 1u;
-        if (escape && !escape[0])
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        if (*used + n + 1 >= capacity)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        memcpy(out + *used, escape ? escape : value + i, n);
-        *used += n;
-    }
-    out[(*used)++] = '"';
-    return LITRYN_OK;
-}
-
-/* A string as quoted writes it, appended to `out` whole, however long. */
+/* A string as source writes it: quoted, with `"`, `\`, newline and tab escaped (LANGUAGE §12),
+ * appended to `out` whole, however long. */
 static litryn_result quoted_spelling(litryn_spelling *out, const char *value, size_t length)
 {
     TRY(litryn_spelling_append(out, "\"", 1));
@@ -29871,14 +30122,15 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *p,
         unsigned start = 0;
         for (size_t i = 0; i < length; ++i)
         {
+            const unsigned digit = (unsigned)(value[i] - '0');
             if (value[i] < '0' || value[i] > '9' || (!i && value[i] == '0') ||
-                start > LITRYN_PUBLISHING_START_MAX / 10)
+                start > (LITRYN_PUBLISHING_START_MAX - digit) / 10)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            start = start * 10 + (unsigned)(value[i] - '0');
+            start = start * 10 + digit;
         }
-        if (!start || start > LITRYN_PUBLISHING_START_MAX)
+        if (!start)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -30023,77 +30275,6 @@ static litryn_result bare_selector_removal(const litryn_source *source, litryn_u
     return LITRYN_OK;
 }
 
-/* The `for:` style other than `skip` that gives counter option `field` (numbering, reset-at,
- * mark-style, label-style) to the elements a selector picks, `command` at `level` (a figure's
- * `kind`, "" for the default one), or NULL when none does: the numbering and the reset as the
- * semantic index finds them, the exact selector's before the general one (a heading's of any
- * level, a figure's of any kind), and a style's name as typography does. */
-static const litryn_publishing_style *
-counter_supplier(const litryn_publishing *p, const char *command, unsigned level, const char *kind,
-                 const litryn_publishing_style *skip, unsigned field)
-{
-    const litryn_publishing_style *styles = p->styles.data;
-    const bool list = !strcmp(command, "list");
-    const bool figure = !strcmp(command, "figure");
-    if (field >= 2)
-    {
-        size_t matched[LITRYN_PUBLISHING_STYLE_DEPTH];
-        size_t count = 0;
-        if (litryn_publishing_for_styles(p, command, level, list ? "numbered" : kind, matched,
-                                         LITRYN_PUBLISHING_STYLE_DEPTH, &count) != LITRYN_OK)
-        {
-            return NULL;
-        }
-        for (size_t m = 0; m < count && m < LITRYN_PUBLISHING_STYLE_DEPTH; ++m)
-        {
-            const litryn_publishing_style *t = styles + matched[m];
-            const char *named = field == 2 ? t->mark_style : t->label_style;
-            if (t != skip && strcmp(t->for_command, "item") && named && named[0])
-            {
-                return t;
-            }
-        }
-        return NULL;
-    }
-    for (int exact = 1; exact >= 0; --exact)
-    {
-        for (size_t i = 0; i < p->styles.length; ++i)
-        {
-            const litryn_publishing_style *t = styles + i;
-            const bool selected =
-                figure ? (exact ? kind[0] && !strcmp(t->for_kind, kind) : !t->for_kind[0])
-                       : (exact ? t->for_level == level : !t->for_level);
-            const bool sets = field == 0 ? t->numbering.style != 0 : t->numbering.reset != 0;
-            if (t != skip && sets && selected && !strcmp(t->for_command, command) &&
-                (!list || !strcmp(t->for_kind, "numbered")))
-            {
-                return t;
-            }
-        }
-    }
-    return NULL;
-}
-
-/* A `for:` style's counter option removed (litryn_publishing_counter_style): `written`, its
- * value in `chosen`, with its binding; none to remove is no edit. */
-static litryn_result counter_removal(const litryn_source *source, litryn_u64 revision,
-                                     const litryn_publishing_style *chosen, unsigned field,
-                                     litryn_authored_origin written, litryn_source_edit *out)
-{
-    if (!written.length)
-    {
-        *out = (litryn_source_edit){0};
-        return LITRYN_OK;
-    }
-    litryn_authored_origin gone;
-    TRY(option_removal(source, revision, chosen->counter_bindings[field], &gone));
-    TRY(bare_selector_removal(source, revision, chosen, &gone));
-    litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-    TRY(mutation_size(source, &edit, 1));
-    *out = edit;
-    return LITRYN_OK;
-}
-
 /* A counter option of the elements a `for:` style selects, in the first such style or a new one
  * (publishing.h). */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
@@ -30142,13 +30323,19 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
     if (!length)
     {
         /* Removed: the elements take the style chain's or the default (nothing is declared). */
-        return counter_removal(source, revision, chosen, field, written, out);
+        if (!written.length)
+        {
+            *out = (litryn_source_edit){0};
+            return LITRYN_OK;
+        }
+        litryn_authored_origin gone;
+        TRY(option_removal(source, revision, chosen->counter_bindings[field], &gone));
+        TRY(bare_selector_removal(source, revision, chosen, &gone));
+        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
+        TRY(mutation_size(source, &edit, 1));
+        *out = edit;
+        return LITRYN_OK;
     }
-    /* What the elements take without this style's option: another `for:` style's, else the
-     * kind's own (LANGUAGE §8). A value equal to it is not written, and this style's goes. */
-    const litryn_publishing_style *supplier =
-        counter_supplier(p, commands[command], level, selected, chosen, field);
-    bool given = false;
     /* The value as source writes it, whole however long: a style's name as it is, a numbering
      * or a reset as spelled here. */
     litryn_spelling spelled;
@@ -30166,14 +30353,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         same = written.length && chosen->numbering.style == wanted.style &&
                chosen->numbering.length == wanted.length &&
                (!wanted.length || !memcmp(chosen->numbering.format, wanted.format, wanted.length));
-        /* Unset, headings and equations are unnumbered and the rest arabic with their kind's
-         * label. */
-        const litryn_semantic_numbering kind_default = {
-            .style = command == 1 || command == 7 ? LITRYN_COUNTER_NONE : LITRYN_COUNTER_ARABIC};
-        const litryn_semantic_numbering *inherited =
-            supplier ? &supplier->numbering : &kind_default;
-        given = inherited->style == wanted.style && inherited->length == wanted.length &&
-                (!wanted.length || !memcmp(inherited->format, wanted.format, wanted.length));
         r = named ? litryn_spelling_append(&spelled, value, length)
                   : quoted_spelling(&spelled, value, length);
     }
@@ -30187,7 +30366,6 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         }
         const unsigned reset = none ? LITRYN_SEMANTIC_RESET_NONE : (unsigned)(value[0] - '0');
         same = written.length && chosen->numbering.reset == reset;
-        given = supplier && supplier->numbering.reset == reset;
         char heading[24];
         snprintf(heading, sizeof(heading), "\\heading(level: %c)", value[0]);
         r = litryn_spelling_add(&spelled, none ? "none" : heading);
@@ -30206,28 +30384,18 @@ litryn_result litryn_publishing_counter_style(const litryn_publishing *p,
         }
         const char *was = !chosen ? "" : field == 2 ? chosen->mark_style : chosen->label_style;
         same = written.length && !strncmp(was, value, length) && !was[length];
-        const char *inherited = !supplier    ? ""
-                                : field == 2 ? supplier->mark_style
-                                             : supplier->label_style;
-        given = supplier && !strncmp(inherited, value, length) && !inherited[length];
         r = litryn_spelling_append(&spelled, value, length);
     }
-    if (r == LITRYN_OK && (same || given))
+    if (r == LITRYN_OK && same)
     {
-        litryn_spelling_destroy(&spelled);
-        if (same)
-        {
-            *out = (litryn_source_edit){0};
-            return LITRYN_OK;
-        }
-        return counter_removal(source, revision, chosen, field, written, out);
+        *out = (litryn_source_edit){0};
     }
-    if (r == LITRYN_OK && chosen)
+    else if (r == LITRYN_OK && chosen)
     {
         r = field_edit(source, revision, chosen->whole, written, names[field], spelled.bytes, bytes,
                        capacity, out);
     }
-    if (r != LITRYN_OK || chosen)
+    if (r != LITRYN_OK || same || chosen)
     {
         litryn_spelling_destroy(&spelled);
         return r;
@@ -31790,12 +31958,23 @@ litryn_result litryn_publishing_use_place(const litryn_publishing *p, const litr
         record[used++] = ')';
     }
     size_t start = 0;
-    size_t placed = 0;
-    litryn_result r =
-        object_insertion(p, find(&p->pages, page), record, used, bytes, capacity, &start, &placed);
+    litryn_vector placed;
+    litryn_result r = litryn_vector_init(&placed, p->allocator, 1, 1);
+    r = r == LITRYN_OK ? object_insertion(p, find(&p->pages, page), record, used, &placed, &start)
+                       : r;
     litryn_deallocate(p->allocator, record, needed, 1);
+    if (r == LITRYN_OK && placed.length > capacity)
+    {
+        r = LITRYN_ERROR_LIMIT; /* The caller's room. */
+    }
+    if (r == LITRYN_OK)
+    {
+        memcpy(bytes, placed.data, placed.length);
+        *out =
+            (litryn_source_edit){.start = start, .insert = bytes, .insert_length = placed.length};
+    }
+    litryn_vector_destroy(&placed);
     TRY(r);
-    *out = (litryn_source_edit){.start = start, .insert = bytes, .insert_length = placed};
     return mutation_size(source, out, 1);
 }
 
@@ -31840,7 +32019,7 @@ static litryn_result splice(char *text, size_t *used, size_t capacity, size_t at
  * written, the changed line, a part added to a record, and the option or record written. */
 typedef struct edge_room
 {
-    char *spelled, *changed, *added, *text;
+    char *spelled, *line, *changed, *added, *text;
     size_t changed_size, added_size, text_size;
 } edge_room;
 
@@ -31989,11 +32168,7 @@ static litryn_result edge_plan(const litryn_publishing *p, const litryn_source *
         {
             return LITRYN_ERROR_RELATIONSHIP; /* A line's name is the whole line: edit its \\let. */
         }
-        if (stroke.length > 200)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        char line[512];
+        char *const line = room.line;
         size_t used = stroke.length;
         TRY(litryn_source_copy(source, revision, stroke.start, stroke.length, line));
         line[used] = 0;
@@ -32086,21 +32261,26 @@ static litryn_result edge_edit(const litryn_publishing *p, const litryn_source *
                                bool width, const char *value, char *bytes, size_t capacity,
                                litryn_publishing_graphic_plan *out, bool compact)
 {
-    /* Room for the value however long (DEVELOPMENT "No artificial limits"). */
+    /* Room for the value and the stroke's line however long (DEVELOPMENT "No artificial
+     * limits"): the line copied, changed, and written for each of the four edges. */
     const size_t length = strlen(value);
-    if (length > (SIZE_MAX - 2048) / 8)
+    const size_t line = g->stroke_value.length;
+    if (length > (SIZE_MAX - 4096) / 32 || line > (SIZE_MAX - 4096) / 32)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    edge_room room = {
-        .changed_size = 512 + length, .added_size = 96 + length, .text_size = 1024 + 2 * length};
+    edge_room room = {.changed_size = 512 + length + line,
+                      .added_size = 96 + length,
+                      .text_size = 1024 + 6 * length + 4 * line};
     litryn_spelling held;
     litryn_spelling_init(&held, p->allocator);
     litryn_result r = litryn_spelling_extend(
-        &held, length + 3 + room.changed_size + room.added_size + room.text_size, &room.spelled);
+        &held, length + 3 + line + 1 + room.changed_size + room.added_size + room.text_size,
+        &room.spelled);
     if (r == LITRYN_OK)
     {
-        room.changed = room.spelled + length + 3;
+        room.line = room.spelled + length + 3;
+        room.changed = room.line + line + 1;
         room.added = room.changed + room.changed_size;
         room.text = room.added + room.added_size;
         r = edge_plan(p, source, revision, g, k, width, value, bytes, capacity, out, compact, room);
@@ -33010,34 +33190,6 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *p,
         return baseline_grid_edit(p, source, revision, field == 6, value, length, bytes, capacity,
                                   out);
     }
-    if (length > LITRYN_PUBLISHING_IDENTITY_BYTES)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    /* No value (keywords of commas and spaces alone): the option goes, as an empty one reads as
-     * none. */
-    bool empty = field < 4;
-    for (size_t i = 0; empty && i < length; ++i)
-    {
-        empty = field == 3 && (value[i] == ' ' || value[i] == ',');
-    }
-    if (empty)
-    {
-        const litryn_authored_origin written = p->identity_origin[field];
-        if (!written.length)
-        {
-            *out = (litryn_source_edit){0};
-            return LITRYN_OK;
-        }
-        litryn_authored_origin binding;
-        litryn_authored_origin gone;
-        TRY(option_binding(source, revision, names[field], written, &binding));
-        TRY(option_removal(source, revision, binding, &gone));
-        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-        TRY(mutation_size(source, &edit, 1));
-        *out = edit;
-        return LITRYN_OK;
-    }
     if (field == 4)
     {
         /* The CMYK profile (LANGUAGE §5): a project path, the file supplied like any other. */
@@ -33059,19 +33211,20 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *p,
         *out = (litryn_source_edit){0};
         return LITRYN_OK;
     }
-    /* The worst spelling: every byte escaped, or keywords of one byte each, `"a", `. */
-    char spelling[3 * LITRYN_PUBLISHING_IDENTITY_BYTES];
-    size_t used = 0;
+    /* The value as source writes it, whole however long: a string, or "a, b" as the list
+     * ["a", "b"], each keyword trimmed, empty ones dropped. */
+    litryn_spelling spelling;
+    litryn_spelling_init(&spelling, p->allocator);
+    litryn_result r = LITRYN_OK;
     if (field < 3 || field == 4)
     {
-        TRY(quoted(value, length, spelling, sizeof(spelling), &used));
+        r = quoted_spelling(&spelling, value, length);
     }
     else
     {
-        /* "a, b" is the list ["a", "b"]: each keyword trimmed, empty ones dropped. */
-        spelling[used++] = '[';
+        r = litryn_spelling_add(&spelling, "[");
         bool first = true;
-        for (size_t at = 0; at <= length;)
+        for (size_t at = 0; r == LITRYN_OK && at <= length;)
         {
             size_t end = at;
             while (end < length && value[end] != ',')
@@ -33089,43 +33242,37 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *p,
             }
             if (to > from)
             {
-                if (!first)
-                {
-                    if (used + 2 >= sizeof(spelling))
-                    {
-                        return LITRYN_ERROR_LIMIT;
-                    }
-                    memcpy(spelling + used, ", ", 2);
-                    used += 2;
-                }
-                TRY(quoted(value + from, to - from, spelling, sizeof(spelling), &used));
+                r = first ? r : litryn_spelling_add(&spelling, ", ");
+                r = r == LITRYN_OK ? quoted_spelling(&spelling, value + from, to - from) : r;
                 first = false;
             }
             at = end + 1;
         }
-        if (used + 1 >= sizeof(spelling))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        spelling[used++] = ']';
+        r = r == LITRYN_OK ? litryn_spelling_add(&spelling, "]") : r;
     }
-    spelling[used] = 0;
     /* A \\document without options has a zero-length list at the end of its name. */
-    if (p->document_record.length || p->document_record.start)
+    if (r == LITRYN_OK && (p->document_record.length || p->document_record.start))
     {
-        return field_edit(source, revision, p->document_record,
-                          field == 4 ? p->cmyk_profile_origin : p->identity_origin[field],
-                          names[field], spelling, bytes, capacity, out);
+        r = field_edit(source, revision, p->document_record,
+                       field == 4 ? p->cmyk_profile_origin : p->identity_origin[field],
+                       names[field], spelling.bytes, bytes, capacity, out);
+        litryn_spelling_destroy(&spelling);
+        return r;
     }
-    /* No \document yet: one, with this field. */
-    char declaration[3 * LITRYN_PUBLISHING_IDENTITY_BYTES + 32];
-    const int n =
-        snprintf(declaration, sizeof(declaration), "\\document(%s: %s)", names[field], spelling);
-    if (n < 0 || (size_t)n >= sizeof(declaration))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    return declaration_edit(p, source, revision, declaration, (size_t)n, bytes, capacity, out);
+    /* No \\document yet: one, with this field. */
+    litryn_spelling declaration;
+    litryn_spelling_init(&declaration, p->allocator);
+    r = r == LITRYN_OK ? litryn_spelling_add(&declaration, "\\document(") : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&declaration, names[field]) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&declaration, ": ") : r;
+    r = r == LITRYN_OK ? litryn_spelling_append(&declaration, spelling.bytes, spelling.length) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&declaration, ")") : r;
+    r = r == LITRYN_OK ? declaration_edit(p, source, revision, declaration.bytes,
+                                          declaration.length, bytes, capacity, out)
+                       : r;
+    litryn_spelling_destroy(&declaration);
+    litryn_spelling_destroy(&spelling);
+    return r;
 }
 
 static litryn_result binding_removal(const litryn_source *, litryn_u64, litryn_authored_origin,
@@ -33134,45 +33281,67 @@ static litryn_result binding_removal(const litryn_source *, litryn_u64, litryn_a
 litryn_result litryn_publishing_document_non_printing(const litryn_publishing *p,
                                                       const litryn_source *source,
                                                       litryn_source_id id, litryn_u64 revision,
-                                                      unsigned layers, char *bytes, size_t capacity,
+                                                      const size_t *layers, size_t count,
+                                                      char *bytes, size_t capacity,
                                                       litryn_source_edit *out)
 {
-    if (!mutation_source(p, source, id, revision) || !bytes || !out || !p->document_layer_count ||
-        layers >= (1u << p->document_layer_count) || document_elsewhere(p))
+    const size_t declared = p ? p->document_layers.length : 0;
+    if (!mutation_source(p, source, id, revision) || !bytes || !out || !declared ||
+        (count && !layers) || count > declared || document_elsewhere(p))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (layers == p->non_printing)
+    /* The layers wanted, a flag each; each named once. */
+    bool *wanted = NULL;
+    TRY(litryn_allocate(p->allocator, declared * sizeof(bool), _Alignof(bool), (void **)&wanted));
+    memset(wanted, 0, declared * sizeof(bool));
+    litryn_result r = LITRYN_OK;
+    for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
     {
-        *out = (litryn_source_edit){0};
-        return LITRYN_OK;
-    }
-    /* None: the field goes, with its separator; layers: and default-layer: always remain. */
-    if (!layers)
-    {
-        litryn_authored_origin gone;
-        TRY(binding_removal(source, revision, p->non_printing_binding, &gone));
-        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
-        TRY(mutation_size(source, &edit, 1));
-        *out = edit;
-        return LITRYN_OK;
-    }
-    litryn_spelling spelling;
-    litryn_spelling_init(&spelling, p->allocator);
-    litryn_result r = litryn_spelling_add(&spelling, "[");
-    for (size_t k = 0; r == LITRYN_OK && k < p->document_layer_count; ++k)
-    {
-        if (layers & (1u << k))
+        r = layers[k] < declared && !wanted[layers[k]] ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+        if (r == LITRYN_OK)
         {
-            r = spelling.length > 1 ? litryn_spelling_add(&spelling, ", ") : r;
-            r = r == LITRYN_OK ? litryn_spelling_add(&spelling, p->document_layers[k]) : r;
+            wanted[layers[k]] = true;
         }
     }
-    r = r == LITRYN_OK ? litryn_spelling_add(&spelling, "]") : r;
-    r = r == LITRYN_OK ? field_edit(source, revision, p->document_record, p->non_printing_origin,
-                                    "non-printing", spelling.bytes, bytes, capacity, out)
-                       : r;
-    litryn_spelling_destroy(&spelling);
+    if (r == LITRYN_OK && !memcmp(wanted, p->non_printing.data, declared * sizeof(bool)))
+    {
+        *out = (litryn_source_edit){0};
+    }
+    else if (r == LITRYN_OK && !count)
+    {
+        /* None: the field goes, with its separator; layers: and default-layer: always remain. */
+        litryn_authored_origin gone;
+        r = binding_removal(source, revision, p->non_printing_binding, &gone);
+        litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
+        r = r == LITRYN_OK ? mutation_size(source, &edit, 1) : r;
+        if (r == LITRYN_OK)
+        {
+            *out = edit;
+        }
+    }
+    else if (r == LITRYN_OK)
+    {
+        const char *const *names = p->document_layers.data;
+        litryn_spelling spelling;
+        litryn_spelling_init(&spelling, p->allocator);
+        r = litryn_spelling_add(&spelling, "[");
+        for (size_t k = 0; r == LITRYN_OK && k < declared; ++k)
+        {
+            if (wanted[k])
+            {
+                r = spelling.length > 1 ? litryn_spelling_add(&spelling, ", ") : r;
+                r = r == LITRYN_OK ? litryn_spelling_add(&spelling, names[k]) : r;
+            }
+        }
+        r = r == LITRYN_OK ? litryn_spelling_add(&spelling, "]") : r;
+        r = r == LITRYN_OK
+                ? field_edit(source, revision, p->document_record, p->non_printing_origin,
+                             "non-printing", spelling.bytes, bytes, capacity, out)
+                : r;
+        litryn_spelling_destroy(&spelling);
+    }
+    litryn_deallocate(p->allocator, wanted, declared * sizeof(bool), _Alignof(bool));
     return r;
 }
 
@@ -33505,19 +33674,31 @@ static litryn_result object_plan_finish(const litryn_source *source, litryn_sour
 static litryn_result object_relocation(const litryn_publishing *p,
                                        litryn_authored_origin declaration, size_t current_page,
                                        size_t target_page, litryn_source_edit *edits, size_t *count,
-                                       size_t capacity, char *placed, size_t placed_capacity)
+                                       size_t capacity, litryn_vector *placed)
 {
     if (current_page == target_page)
     {
         return LITRYN_OK;
     }
-    char moved[4096];
+    /* The declaration as the planned edits leave it, whole: its bytes and what they insert. */
+    const size_t end = declaration.start + declaration.length;
+    size_t room = declaration.length;
+    for (size_t i = 0; i < *count; ++i)
+    {
+        if (edits[i].insert_length > SIZE_MAX - room)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        room += edits[i].insert_length;
+    }
+    char *moved = NULL;
+    TRY(litryn_allocate(p->allocator, room ? room : 1, 1, (void **)&moved));
     size_t used = 0;
     size_t at = declaration.start;
-    const size_t end = declaration.start + declaration.length;
     size_t kept = 0;
     litryn_source_edit outside[14];
-    for (size_t i = 0; i < *count; ++i)
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i < *count; ++i)
     {
         const litryn_source_edit *edit = edits + i;
         if (edit->start < declaration.start || edit->start >= end)
@@ -33525,12 +33706,13 @@ static litryn_result object_relocation(const litryn_publishing *p,
             outside[kept++] = *edit;
             continue;
         }
-        const size_t gap = edit->start - at;
-        if (gap + edit->insert_length > sizeof(moved) - used)
+        if (edit->start < at || edit->delete_length > end - edit->start)
         {
-            return LITRYN_ERROR_LIMIT;
+            r = LITRYN_ERROR_INVALID_ARGUMENT; /* Planned edits are ordered, within it. */
+            break;
         }
-        TRY(litryn_source_copy(p->source, p->revision, at, gap, moved + used));
+        const size_t gap = edit->start - at;
+        r = litryn_source_copy(p->source, p->revision, at, gap, moved + used);
         used += gap;
         if (edit->insert_length)
         {
@@ -33539,18 +33721,14 @@ static litryn_result object_relocation(const litryn_publishing *p,
         }
         at = edit->start + edit->delete_length;
     }
-    if (end - at > sizeof(moved) - used)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_source_copy(p->source, p->revision, at, end - at, moved + used));
+    r = r == LITRYN_OK ? litryn_source_copy(p->source, p->revision, at, end - at, moved + used) : r;
     used += end - at;
     litryn_authored_origin gone;
-    TRY(removal(p->source, p->revision, declaration, &gone));
+    r = r == LITRYN_OK ? removal(p->source, p->revision, declaration, &gone) : r;
     litryn_authored_origin origin = {0};
-    size_t placed_length;
-    TRY(object_insertion(p, target_page, moved, used, placed, placed_capacity, &origin.start,
-                         &placed_length));
+    r = r == LITRYN_OK ? object_insertion(p, target_page, moved, used, placed, &origin.start) : r;
+    litryn_deallocate(p->allocator, moved, room ? room : 1, 1);
+    TRY(r);
     *count = 0;
     for (size_t i = 0; i < kept; ++i)
     {
@@ -33560,16 +33738,17 @@ static litryn_result object_relocation(const litryn_publishing *p,
                             outside[i].insert_length));
     }
     TRY(object_plan_add(edits, count, capacity, gone, NULL, 0));
-    return object_plan_add(edits, count, capacity, origin, placed, placed_length);
+    return object_plan_add(edits, count, capacity, origin, placed->data, placed->length);
 }
 
-litryn_result litryn_publishing_graphic_edit(const litryn_publishing *p,
-                                             const litryn_source *source, litryn_source_id id,
-                                             litryn_u64 revision,
-                                             litryn_publishing_graphic_operation operation,
-                                             const litryn_publishing_graphic *request, char *bytes,
-                                             size_t capacity, litryn_publishing_graphic_plan *out,
-                                             bool compact)
+/* `placed` takes the one insertion an edit makes, as long as its indentation needs; the plan
+ * points into it until it is copied into `bytes`. */
+static litryn_result graphic_edit(const litryn_publishing *p, const litryn_source *source,
+                                  litryn_source_id id, litryn_u64 revision,
+                                  litryn_publishing_graphic_operation operation,
+                                  const litryn_publishing_graphic *request, char *bytes,
+                                  size_t capacity, litryn_publishing_graphic_plan *out,
+                                  bool compact, litryn_vector *placed)
 {
     if (!mutation_source(p, source, id, revision) || !request || !bytes || !out ||
         operation > LITRYN_PUBLISHING_GRAPHIC_UPDATE ||
@@ -33629,7 +33808,6 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *p,
     litryn_publishing_graphic_plan plan = {0};
     char encoded[8][128];
     char record[1024];
-    char placed[2048];
     char added[300] = {0};
     size_t added_length = 0;
     char wrap[2][160];
@@ -33775,7 +33953,7 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *p,
     if (current)
     {
         TRY(object_relocation(p, current->declaration, current->page, target_page, plan.edits,
-                              &plan.count, 12, placed, sizeof(placed)));
+                              &plan.count, 12, placed));
     }
     else
     {
@@ -33818,19 +33996,37 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *p,
         size_t generated_length = (size_t)n;
         if (compact)
         {
-            TRY(format_generated_options(record, generated_length, sizeof(record),
+            TRY(format_generated_options(p->allocator, record, generated_length, sizeof(record),
                                          declaration_newline(p), true, &generated_length));
         }
         litryn_authored_origin origin = {0};
-        size_t placed_length;
-        TRY(object_insertion(p, target_page, record, generated_length, placed, sizeof(placed),
-                             &origin.start, &placed_length));
-        TRY(object_plan_add(plan.edits, &plan.count, 12, origin, placed, placed_length));
+        TRY(object_insertion(p, target_page, record, generated_length, placed, &origin.start));
+        TRY(object_plan_add(plan.edits, &plan.count, 12, origin, placed->data, placed->length));
     }
 
     TRY(object_plan_finish(source, plan.edits, plan.count, bytes, capacity));
     *out = plan;
     return LITRYN_OK;
+}
+
+litryn_result litryn_publishing_graphic_edit(const litryn_publishing *p,
+                                             const litryn_source *source, litryn_source_id id,
+                                             litryn_u64 revision,
+                                             litryn_publishing_graphic_operation operation,
+                                             const litryn_publishing_graphic *request, char *bytes,
+                                             size_t capacity, litryn_publishing_graphic_plan *out,
+                                             bool compact)
+{
+    if (!p)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector placed;
+    TRY(litryn_vector_init(&placed, p->allocator, 1, 1));
+    const litryn_result r = graphic_edit(p, source, id, revision, operation, request, bytes,
+                                         capacity, out, compact, &placed);
+    litryn_vector_destroy(&placed);
+    return r;
 }
 
 /* One named field of a declaration: replace its value, delete its binding (text NULL), or add it
@@ -34032,12 +34228,21 @@ static bool lengths_equal(litryn_quantity_length a, litryn_quantity_length b)
            equal;
 }
 
-litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const litryn_source *source,
-                                           litryn_source_id id, litryn_u64 revision,
-                                           litryn_publishing_image_operation operation,
-                                           const litryn_publishing_image *request, char *bytes,
-                                           size_t capacity, litryn_publishing_image_plan *out,
-                                           bool compact)
+/* An image edit's room: its file's spelling and a new record, sized by the caller to the paths and
+ * declaration it may hold, and the record placed or moved, as long as its indentation needs. */
+typedef struct image_room
+{
+    char *file_text, *record;
+    size_t file_size, record_size;
+    litryn_vector placed;
+} image_room;
+
+static litryn_result image_edit(const litryn_publishing *p, const litryn_source *source,
+                                litryn_source_id id, litryn_u64 revision,
+                                litryn_publishing_image_operation operation,
+                                const litryn_publishing_image *request, char *bytes,
+                                size_t capacity, litryn_publishing_image_plan *out, bool compact,
+                                image_room *room)
 {
     if (!mutation_source(p, source, id, revision) || !request || !bytes || !out ||
         operation < LITRYN_PUBLISHING_IMAGE_CREATE || operation > LITRYN_PUBLISHING_IMAGE_UPDATE)
@@ -34082,10 +34287,11 @@ litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const lit
 
     litryn_publishing_image_plan plan = {0};
     char encoded[4][128];
-    char file_text[LITRYN_PUBLISHING_PATH_BYTES + 2] = {0};
+    char *const file_text = room->file_text;
+    file_text[0] = 0;
     char pin_text[67] = {0};
-    char record[1024];
-    char placed[2048];
+    char *const record = room->record;
+    litryn_vector *const placed = &room->placed;
     char missing[1024] = {0};
     size_t missing_length = 0;
     for (size_t i = 0; i < 4; ++i)
@@ -34108,17 +34314,22 @@ litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const lit
         {
             ++found;
         }
-        char located[LITRYN_PUBLISHING_PATH_BYTES];
+        char generated[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
+        const char *located = generated;
         if (found < p->resources.length)
         {
-            memcpy(located, resources[found].path, sizeof(located));
+            located = resources[found].path;
         }
         else
         {
-            litryn_publishing_resource_path(request->digest, request->format, located,
-                                            sizeof(located));
+            litryn_publishing_resource_path(request->digest, request->format, generated,
+                                            sizeof(generated));
         }
-        snprintf(file_text, sizeof(file_text), "\"%s\"", located);
+        const int quoted = snprintf(file_text, room->file_size, "\"%s\"", located);
+        if (quoted < 0 || (size_t)quoted >= room->file_size)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
         pin_text[0] = '"';
         for (size_t b = 0; b < 32; ++b)
         {
@@ -34186,9 +34397,9 @@ litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const lit
         {
             return LITRYN_ERROR_LIMIT;
         }
-        const int n = snprintf(record, sizeof(record), "\\image(%s  %s,%s  x: %s, y: %s%s)", eol,
+        const int n = snprintf(record, room->record_size, "\\image(%s  %s,%s  x: %s, y: %s%s)", eol,
                                file_text, eol, encoded[0], encoded[1], sizes);
-        if (n < 0 || (size_t)n + strlen(eol) >= sizeof(record))
+        if (n < 0 || (size_t)n + strlen(eol) >= room->record_size)
         {
             return LITRYN_ERROR_LIMIT;
         }
@@ -34196,18 +34407,16 @@ litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const lit
         /* The closing parenthesis stands on its own line, as every generated record's does. */
         record[generated_length - 1] = 0;
         generated_length += (size_t)snprintf(record + generated_length - 1,
-                                             sizeof(record) - generated_length + 1, "%s)", eol) -
+                                             room->record_size - generated_length + 1, "%s)", eol) -
                             1;
         if (compact)
         {
-            TRY(format_generated_options(record, generated_length, sizeof(record),
+            TRY(format_generated_options(p->allocator, record, generated_length, room->record_size,
                                          declaration_newline(p), true, &generated_length));
         }
         litryn_authored_origin origin = {0};
-        size_t placed_length;
-        TRY(object_insertion(p, target_page, record, generated_length, placed, sizeof(placed),
-                             &origin.start, &placed_length));
-        TRY(object_plan_add(plan.edits, &plan.count, 14, origin, placed, placed_length));
+        TRY(object_insertion(p, target_page, record, generated_length, placed, &origin.start));
+        TRY(object_plan_add(plan.edits, &plan.count, 14, origin, placed->data, placed->length));
     }
     if (missing_length)
     {
@@ -34244,11 +34453,50 @@ litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const lit
     if (current && operation == LITRYN_PUBLISHING_IMAGE_UPDATE)
     {
         TRY(object_relocation(p, current->declaration, current->page, target_page, plan.edits,
-                              &plan.count, 14, placed, sizeof(placed)));
+                              &plan.count, 14, placed));
     }
     TRY(object_plan_finish(source, plan.edits, plan.count, bytes, capacity));
     *out = plan;
     return LITRYN_OK;
+}
+
+litryn_result litryn_publishing_image_edit(const litryn_publishing *p, const litryn_source *source,
+                                           litryn_source_id id, litryn_u64 revision,
+                                           litryn_publishing_image_operation operation,
+                                           const litryn_publishing_image *request, char *bytes,
+                                           size_t capacity, litryn_publishing_image_plan *out,
+                                           bool compact)
+{
+    if (!p)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Room for the longest path it may name, and for its declaration when it moves, whole
+     * (DEVELOPMENT "No artificial limits"). */
+    size_t longest = LITRYN_PUBLISHING_RESOURCE_PATH_SIZE;
+    const litryn_publishing_resource *resources = p->resources.data;
+    for (size_t i = 0; i < p->resources.length; ++i)
+    {
+        const size_t n = strlen(resources[i].path);
+        longest = n > longest ? n : longest;
+    }
+    if (longest > SIZE_MAX / 8)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    image_room room = {.file_size = longest + 3, .record_size = 1024 + longest};
+    const size_t total = room.file_size + room.record_size;
+    char *block = NULL;
+    TRY(litryn_allocate(p->allocator, total, 1, (void **)&block));
+    room.file_text = block;
+    room.record = block + room.file_size;
+    litryn_result r = litryn_vector_init(&room.placed, p->allocator, 1, 1);
+    r = r == LITRYN_OK ? image_edit(p, source, id, revision, operation, request, bytes, capacity,
+                                    out, compact, &room)
+                       : r;
+    litryn_vector_destroy(&room.placed);
+    litryn_deallocate(p->allocator, block, total, 1);
+    return r;
 }
 
 void litryn_publishing_arrange_plan_destroy(litryn_publishing_arrange_plan *plan)
@@ -34662,7 +34910,7 @@ static litryn_result tree_set_binding(tree_stage *t, litryn_authored_origin whol
         memcpy(value, text, value_length + 1);
         if (t->compact)
         {
-            TRY(format_generated_options(value, value_length, sizeof(value),
+            TRY(format_generated_options(t->p->allocator, value, value_length, sizeof(value),
                                          declaration_newline(t->p), true, &value_length));
         }
         /* Into an empty option list, `()`, with no separator after it; with no list at all, in
@@ -35432,31 +35680,18 @@ static litryn_result tree_move(tree_stage *t, size_t at, const char *target, con
     if (r == LITRYN_OK && next != SIZE_MAX)
     {
         const litryn_authored_origin place = t->nodes[next].declaration;
-        char indent[64];
-        size_t width;
-        bool blank;
-        r = line_indent(t->p, place.start, indent, &width, &blank);
-        const size_t capacity = length + 128;
-        char *placed = NULL;
-        if (r == LITRYN_OK)
-        {
-            r = litryn_allocate(t->bytes.allocator, capacity, 1, (void **)&placed);
-        }
-        if (r == LITRYN_OK)
-        {
-            memcpy(placed, moved, length);
-            size_t written = length;
-            r = blank ? text_add(placed, capacity, &written, eol) : LITRYN_OK;
-            if (r == LITRYN_OK && blank)
-            {
-                r = text_add(placed, capacity, &written, indent);
-            }
-            if (r == LITRYN_OK)
-            {
-                r = tree_edit(t, place.start, 0, placed, written);
-            }
-            litryn_deallocate(t->bytes.allocator, placed, capacity, 1);
-        }
+        char *indent = NULL;
+        size_t width = 0;
+        bool blank = false;
+        r = line_indent(t->p, t->bytes.allocator, place.start, &indent, &width, &blank);
+        litryn_vector placed;
+        litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
+        r = r == LITRYN_OK ? put(&placed, moved, length) : r;
+        r = r == LITRYN_OK && blank ? put(&placed, eol, strlen(eol)) : r;
+        r = r == LITRYN_OK && blank ? put(&placed, indent, width) : r;
+        r = r == LITRYN_OK ? tree_edit(t, place.start, 0, placed.data, placed.length) : r;
+        litryn_vector_destroy(&placed);
+        indent_release(t->bytes.allocator, indent, width);
     }
     else if (r == LITRYN_OK)
     {
@@ -35464,21 +35699,12 @@ static litryn_result tree_move(tree_stage *t, size_t at, const char *target, con
             parent == SIZE_MAX ? t->owners[node->owner].declaration : t->nodes[parent].declaration;
         const litryn_authored_origin body =
             parent == SIZE_MAX ? t->owners[node->owner].body : t->nodes[parent].body;
-        const size_t capacity = length + 256;
-        char *placed = NULL;
-        r = litryn_allocate(t->bytes.allocator, capacity, 1, (void **)&placed);
-        if (r == LITRYN_OK)
-        {
-            size_t start = 0;
-            size_t written = 0;
-            r = body_insertion(t->p, declaration, body, moved, length, false, placed, capacity,
-                               &start, &written);
-            if (r == LITRYN_OK)
-            {
-                r = tree_edit(t, start, 0, placed, written);
-            }
-            litryn_deallocate(t->bytes.allocator, placed, capacity, 1);
-        }
+        litryn_vector placed;
+        litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
+        size_t start = 0;
+        r = body_insertion(t->p, declaration, body, moved, length, false, &placed, &start);
+        r = r == LITRYN_OK ? tree_edit(t, start, 0, placed.data, placed.length) : r;
+        litryn_vector_destroy(&placed);
     }
     litryn_deallocate(t->bytes.allocator, moved, moved_capacity, 1);
     return r;
@@ -35548,25 +35774,28 @@ static litryn_result tree_group_action(tree_stage *t, const litryn_publishing_tr
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_NAME_INVALID);
     }
-    char indent[64];
-    size_t width;
-    bool blank;
-    TRY(line_indent(t->p, from.start, indent, &width, &blank));
+    /* The group opens where the first sibling stood and closes on a line of its own at its
+     * indentation, however wide. */
+    char *indent = NULL;
+    size_t width = 0;
+    bool blank = false;
+    TRY(line_indent(t->p, t->bytes.allocator, from.start, &indent, &width, &blank));
     const char *eol = declaration_newline(t->p);
-    char open[256];
-    int n = snprintf(open, sizeof(open), "\\group{%s%s", blank ? eol : "", blank ? indent : "");
-    if (n < 0 || (size_t)n >= sizeof(open))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(tree_edit(t, from.start, 0, open, (size_t)n));
-    char close[128];
-    n = snprintf(close, sizeof(close), "%s%s}", blank ? eol : "", blank ? indent : "");
-    if (n < 0 || (size_t)n >= sizeof(close))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    return tree_edit(t, to.start + to.length, 0, close, (size_t)n);
+    litryn_vector open;
+    litryn_vector_init(&open, t->bytes.allocator, 1, 1);
+    litryn_result r = put(&open, "\\group{", 7);
+    r = r == LITRYN_OK && blank ? put(&open, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? put(&open, indent, width) : r;
+    r = r == LITRYN_OK ? tree_edit(t, from.start, 0, open.data, open.length) : r;
+    /* The closing line: the same line ending and indentation, then the brace. */
+    open.length = 0;
+    r = r == LITRYN_OK && blank ? put(&open, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? put(&open, indent, width) : r;
+    r = r == LITRYN_OK ? put(&open, "}", 1) : r;
+    r = r == LITRYN_OK ? tree_edit(t, to.start + to.length, 0, open.data, open.length) : r;
+    litryn_vector_destroy(&open);
+    indent_release(t->bytes.allocator, indent, width);
+    return r;
 }
 
 /* Bytes of `count` spaces or tabs and at most one line ending from `at`, for a delimiter that
@@ -35650,10 +35879,9 @@ static litryn_result tree_ungroup(tree_stage *t, size_t at)
     }
     TRY(tree_edit(t, header.start, header.length + after, NULL, 0));
     /* The closing brace leaves with its blank line, as its line ending precedes it. */
-    char indent[64];
     size_t width;
     bool blank;
-    TRY(line_indent(t->p, close, indent, &width, &blank));
+    TRY(indent_width(t->p, close, &width, &blank));
     size_t start = close - width;
     size_t length = width + 1;
     if (blank && start)
@@ -36114,30 +36342,23 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
         TRY(litryn_allocate(t->bytes.allocator, length, 1, (void **)&moved));
         r = litryn_source_copy(t->p->source, t->revision, declaration.start, length, moved);
     }
-    char indent[64];
+    char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    r = r == LITRYN_OK ? line_indent(t->p, declaration.start, indent, &width, &blank) : r;
+    r = r == LITRYN_OK
+            ? line_indent(t->p, t->bytes.allocator, declaration.start, &indent, &width, &blank)
+            : r;
     const char *eol = declaration_newline(t->p);
-    const size_t room = length + 128;
-    char *placed = NULL;
-    r = r == LITRYN_OK ? litryn_allocate(t->bytes.allocator, room, 1, (void **)&placed) : r;
-    if (r == LITRYN_OK)
-    {
-        size_t written = 0;
-        r = text_add(placed, room, &written, eol);
-        r = r == LITRYN_OK && blank ? text_add(placed, room, &written, indent) : r;
-        if (r == LITRYN_OK && written + length > room)
-        {
-            r = LITRYN_ERROR_LIMIT;
-        }
-        if (r == LITRYN_OK)
-        {
-            memcpy(placed + written, moved, length);
-            r = tree_edit(t, declaration.start + declaration.length, 0, placed, written + length);
-        }
-        litryn_deallocate(t->bytes.allocator, placed, room, 1);
-    }
+    litryn_vector placed;
+    litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
+    r = r == LITRYN_OK ? put(&placed, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? put(&placed, indent, width) : r;
+    r = r == LITRYN_OK ? put(&placed, moved, length) : r;
+    r = r == LITRYN_OK
+            ? tree_edit(t, declaration.start + declaration.length, 0, placed.data, placed.length)
+            : r;
+    litryn_vector_destroy(&placed);
+    indent_release(t->bytes.allocator, indent, width);
     litryn_deallocate(t->bytes.allocator, moved, capacity, 1);
     return r;
 }
@@ -37181,30 +37402,31 @@ static litryn_result tree_image_wrap(tree_stage *t, size_t at, const char *optio
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_DEPTH);
     }
     const litryn_authored_origin whole = node->declaration;
-    char indent[64];
-    size_t width;
-    bool blank;
-    TRY(line_indent(t->p, whole.start, indent, &width, &blank));
+    char *indent = NULL;
+    size_t width = 0;
+    bool blank = false;
+    TRY(line_indent(t->p, t->bytes.allocator, whole.start, &indent, &width, &blank));
     const char *eol = declaration_newline(t->p);
-    /* Its options whole, however long the names they hold. */
+    /* Its options whole, however long the names they hold, and its indentation however wide. */
     litryn_spelling open;
     litryn_spelling_init(&open, t->bytes.allocator);
-    const char *const parts[] = {"\\group(", options, "){", blank ? eol : "", blank ? indent : ""};
+    const char *const parts[] = {"\\group(", options, "){", blank ? eol : ""};
     litryn_result r = LITRYN_OK;
     for (size_t k = 0; r == LITRYN_OK && k < sizeof(parts) / sizeof(*parts); ++k)
     {
         r = litryn_spelling_add(&open, parts[k]);
     }
+    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
     r = r == LITRYN_OK ? tree_edit(t, whole.start, 0, open.bytes, open.length) : r;
+    open.length = 0; /* Again, for the closing line. */
+    open.bytes[0] = 0;
+    r = r == LITRYN_OK ? litryn_spelling_add(&open, blank ? eol : "") : r;
+    r = r == LITRYN_OK ? litryn_spelling_append(&open, indent, blank ? width : 0) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&open, "}") : r;
+    r = r == LITRYN_OK ? tree_edit(t, whole.start + whole.length, 0, open.bytes, open.length) : r;
     litryn_spelling_destroy(&open);
-    TRY(r);
-    char close[128];
-    const int n = snprintf(close, sizeof(close), "%s%s}", blank ? eol : "", blank ? indent : "");
-    if (n < 0 || (size_t)n >= sizeof(close))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    return tree_edit(t, whole.start + whole.length, 0, close, (size_t)n);
+    indent_release(t->bytes.allocator, indent, width);
+    return r;
 }
 
 static const char *const content_positions[9] = {"top-left",    "top",    "top-right",
@@ -37973,17 +38195,17 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
         }
     }
     /* The end of the target's body takes every child no sibling precedes, as one record. */
-    char indent[64];
-    size_t width;
-    bool blank;
-    TRY(line_indent(p,
+    char *indent = NULL;
+    size_t width = 0;
+    bool blank = false;
+    TRY(line_indent(p, t->bytes.allocator,
                     target->body.length > 2 ? target->body.start + target->body.length - 1
                                             : target->declaration.start,
-                    indent, &width, &blank));
-    char child[66];
-    snprintf(child, sizeof(child), "%s  ", blank ? indent : "");
+                    &indent, &width, &blank));
+    /* A child's indentation: the body's and two spaces, or two spaces alone. */
+    const char *const child = blank ? indent : indent + width;
     litryn_vector last;
-    TRY(litryn_vector_init(&last, t->bytes.allocator, 1, 1));
+    litryn_vector_init(&last, t->bytes.allocator, 1, 1);
     litryn_result r = LITRYN_OK;
     for (size_t k = source->first; r == LITRYN_OK && k < source->end; k = t->nodes[k].end)
     {
@@ -38042,13 +38264,13 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
         const size_t layer = copy_layer(t, k);
         for (size_t s = target->first; r == LITRYN_OK && s < target->end; s = t->nodes[s].end)
         {
-            if (copy_content(t, s) && p->document_layer_count &&
+            if (copy_content(t, s) && p->document_layers.length &&
                 (front ? copy_layer(t, s) >= layer : copy_layer(t, s) > layer))
             {
                 before = s;
                 break;
             }
-            if (copy_content(t, s) && !p->document_layer_count && front)
+            if (copy_content(t, s) && !p->document_layers.length && front)
             {
                 before = s;
                 break;
@@ -38058,22 +38280,18 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
         {
             /* Before that sibling, as a move places a node there. */
             const litryn_authored_origin place = t->nodes[before].declaration;
-            char at_indent[64];
-            size_t at_width;
-            bool at_blank;
-            r = line_indent(p, place.start, at_indent, &at_width, &at_blank);
-            const size_t room = length + 2 * (strlen(eol) + sizeof(at_indent));
-            char *placed = NULL;
-            r = r == LITRYN_OK ? litryn_allocate(t->bytes.allocator, room, 1, (void **)&placed) : r;
-            if (r == LITRYN_OK)
-            {
-                size_t written = length;
-                memcpy(placed, record, length);
-                r = text_add(placed, room, &written, at_blank ? eol : " ");
-                r = r == LITRYN_OK && at_blank ? text_add(placed, room, &written, at_indent) : r;
-                r = r == LITRYN_OK ? tree_edit(t, place.start, 0, placed, written) : r;
-                litryn_deallocate(t->bytes.allocator, placed, room, 1);
-            }
+            char *at_indent = NULL;
+            size_t at_width = 0;
+            bool at_blank = false;
+            r = line_indent(p, t->bytes.allocator, place.start, &at_indent, &at_width, &at_blank);
+            litryn_vector placed;
+            litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
+            r = r == LITRYN_OK ? put(&placed, record, length) : r;
+            r = r == LITRYN_OK ? put(&placed, at_blank ? eol : " ", at_blank ? strlen(eol) : 1) : r;
+            r = r == LITRYN_OK && at_blank ? put(&placed, at_indent, at_width) : r;
+            r = r == LITRYN_OK ? tree_edit(t, place.start, 0, placed.data, placed.length) : r;
+            litryn_vector_destroy(&placed);
+            indent_release(t->bytes.allocator, at_indent, at_width);
         }
         else if (r == LITRYN_OK)
         {
@@ -38091,20 +38309,16 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
     }
     if (r == LITRYN_OK && last.length)
     {
-        const size_t room = last.length + 4 * (strlen(eol) + sizeof(child));
-        char *placed = NULL;
-        r = litryn_allocate(t->bytes.allocator, room, 1, (void **)&placed);
-        if (r == LITRYN_OK)
-        {
-            size_t start = 0;
-            size_t written = 0;
-            r = body_insertion(p, target->declaration, target->body, last.data, last.length, false,
-                               placed, room, &start, &written);
-            r = r == LITRYN_OK ? tree_edit(t, start, 0, placed, written) : r;
-            litryn_deallocate(t->bytes.allocator, placed, room, 1);
-        }
+        litryn_vector placed;
+        litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
+        size_t start = 0;
+        r = body_insertion(p, target->declaration, target->body, last.data, last.length, false,
+                           &placed, &start);
+        r = r == LITRYN_OK ? tree_edit(t, start, 0, placed.data, placed.length) : r;
+        litryn_vector_destroy(&placed);
     }
     litryn_vector_destroy(&last);
+    indent_release(t->bytes.allocator, indent, width);
     return r;
 }
 

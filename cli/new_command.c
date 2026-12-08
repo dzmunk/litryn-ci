@@ -1,5 +1,6 @@
 #include "new_command.h"
 #include "close_name.h"
+#include "litryn/vector.h"
 #include "starter_catalogue.h"
 #include <errno.h>
 #include <stdbool.h>
@@ -17,11 +18,7 @@ enum
 {
     NEW_DONE = 0,
     NEW_OPERATIONAL = 1,
-    NEW_USAGE = 2,
-    PATH_BYTES = 4096,
-    /* A starter is a small file; one past this is not one. */
-    STARTER_BYTES = 1 << 20,
-    ASSETS = 16
+    NEW_USAGE = 2
 };
 
 static const char help[] =
@@ -44,25 +41,36 @@ static int usage(const char *message, const char *subject)
     return NEW_USAGE;
 }
 
-/* Reads at most `cap` bytes of `path` into `out`: the count, or -1 when it cannot be read or is
- * longer. */
-static long read_small(const char *path, unsigned char *out, size_t cap)
+/* The whole of `path` into `out`, replacing what it held: false when it cannot be read or held. */
+static bool read_whole(const char *path, litryn_vector *out)
 {
+    out->length = 0;
     FILE *file = fopen(path, "rb");
     if (!file)
     {
-        return -1;
+        return false;
     }
-    const size_t n = fread(out, 1, cap, file);
-    const bool whole = !ferror(file) && feof(file);
+    bool read = true;
+    unsigned char chunk[4096]; /* Read a piece at a time, held whole. */
+    for (size_t n; read && (n = fread(chunk, 1, sizeof(chunk), file)) != 0;)
+    {
+        read = litryn_vector_append(out, chunk, n) == LITRYN_OK;
+    }
+    read = read && !ferror(file);
     fclose(file);
-    return whole ? (long)n : -1;
+    return read;
 }
 
-static bool starter_path(const char *name, size_t length, char *out)
+/* `parts` joined into `out`, NUL-ended, replacing what it held: false when it cannot be held. */
+static bool joined(litryn_vector *out, const char *const *parts, const size_t *lengths, size_t n)
 {
-    const int n = snprintf(out, PATH_BYTES, "%s/%.*s.litryn", LITRYN_STARTERS, (int)length, name);
-    return n > 0 && n < PATH_BYTES;
+    out->length = 0;
+    bool held = true;
+    for (size_t i = 0; held && i < n; ++i)
+    {
+        held = litryn_vector_append(out, parts[i], lengths[i]) == LITRYN_OK;
+    }
+    return held && litryn_vector_append(out, "", 1) == LITRYN_OK;
 }
 
 static int list(FILE *out)
@@ -76,13 +84,18 @@ static int list(FILE *out)
     return NEW_DONE;
 }
 
-/* The image files `bytes` names, \image("path", ...): relative paths inside the starters'
- * directory. */
-static size_t assets(const unsigned char *bytes, size_t length, char paths[ASSETS][PATH_BYTES])
+/* A span of a starter's bytes. */
+typedef struct span
+{
+    size_t from, length;
+} span;
+
+/* The image files `bytes` names, \image("path", ...), each a span of them: relative paths inside
+ * the starters' directory, however many. False when they cannot be held. */
+static bool assets(const unsigned char *bytes, size_t length, litryn_vector *out)
 {
     static const char opener[] = "\\image(\"";
-    size_t count = 0;
-    for (size_t at = 0; at + sizeof(opener) - 1 < length && count < ASSETS; ++at)
+    for (size_t at = 0; at + sizeof(opener) - 1 < length; ++at)
     {
         if (memcmp(bytes + at, opener, sizeof(opener) - 1))
         {
@@ -94,19 +107,23 @@ static size_t assets(const unsigned char *bytes, size_t length, char paths[ASSET
         {
             ++end;
         }
-        if (end == length || bytes[end] != '"' || end == from || end - from >= PATH_BYTES ||
-            bytes[from] == '/' || memchr(bytes + from, '\\', end - from))
+        if (end == length || bytes[end] != '"' || end == from || bytes[from] == '/' ||
+            memchr(bytes + from, '\\', end - from) || memchr(bytes + from, 0, end - from))
         {
             continue;
         }
-        memcpy(paths[count], bytes + from, end - from);
-        paths[count][end - from] = 0;
-        if (!strstr(paths[count], ".."))
+        bool upward = false;
+        for (size_t i = from; i + 1 < end && !upward; ++i)
         {
-            ++count;
+            upward = bytes[i] == '.' && bytes[i + 1] == '.';
+        }
+        const span named = {from, end - from};
+        if (!upward && litryn_vector_append(out, &named, 1) != LITRYN_OK)
+        {
+            return false;
         }
     }
-    return count;
+    return true;
 }
 
 static bool exists(const char *path)
@@ -115,15 +132,17 @@ static bool exists(const char *path)
     return stat(path, &st) == 0;
 }
 
-/* Writes `bytes` as the new file `path`, never replacing one, making the directories it names. */
-static bool create(const char *path, const unsigned char *bytes, size_t length)
+/* Writes `bytes` as the new file `path`, never replacing one, making the directories it names:
+ * each read in place, the path cut at its slash and restored. */
+static bool create(char *path, const unsigned char *bytes, size_t length)
 {
-    char directory[PATH_BYTES];
-    for (const char *slash = strchr(path, '/'); slash; slash = strchr(slash + 1, '/'))
+    for (char *slash = strchr(path, '/'); slash; slash = strchr(slash + 1, '/'))
     {
-        memcpy(directory, path, (size_t)(slash - path));
-        directory[slash - path] = 0;
-        if (slash > path && !exists(directory) && mkdir(directory, 0777) != 0 && errno != EEXIST)
+        *slash = 0;
+        const bool made =
+            slash == path || exists(path) || mkdir(path, 0777) == 0 || errno == EEXIST;
+        *slash = '/';
+        if (!made)
         {
             return false;
         }
@@ -133,8 +152,87 @@ static bool create(const char *path, const unsigned char *bytes, size_t length)
     {
         return false;
     }
-    const bool written = fwrite(bytes, 1, length, file) == length;
+    const bool written = !length || fwrite(bytes, 1, length, file) == length;
     return fclose(file) == 0 && written;
+}
+
+/* The paths of a starter's image, as it is read and as it is written beside FILE. */
+static bool image_paths(const char *file, const litryn_vector *bytes, span named,
+                        litryn_vector *from, litryn_vector *to)
+{
+    const char *const image = (const char *)bytes->data + named.from;
+    const char *slash = strrchr(file, '/');
+    const size_t directory = slash ? (size_t)(slash - file) + 1 : 0;
+    const char *const read[] = {LITRYN_STARTERS, "/", image};
+    const size_t read_lengths[] = {strlen(LITRYN_STARTERS), 1, named.length};
+    const char *const written[] = {file, image};
+    const size_t written_lengths[] = {directory, named.length};
+    return joined(from, read, read_lengths, 3) && joined(to, written, written_lengths, 2);
+}
+
+/* FILE made a copy of the starter, with its images beside it: the exit status. */
+static int make(const char *file, const char *starter, litryn_vector *bytes, litryn_vector *asset,
+                litryn_vector *copied, litryn_vector *path, litryn_vector *names,
+                litryn_vector *from, litryn_vector *to)
+{
+    const char *const parts[] = {LITRYN_STARTERS, "/", starter, ".litryn"};
+    const size_t lengths[] = {strlen(LITRYN_STARTERS), 1, strlen(starter), 7};
+    if (!joined(path, parts, lengths, 4) || !read_whole(path->data, bytes))
+    {
+        fprintf(stderr, "litryn new: cannot read the starter %s\n",
+                path->length ? (const char *)path->data : starter);
+        return NEW_OPERATIONAL;
+    }
+    if (exists(file))
+    {
+        return usage("FILE exists, and is never replaced:", file);
+    }
+    /* Each image the starter shows goes beside FILE at the path it names, which must be free. An
+     * image already there with the starter's bytes is kept; another refuses. */
+    if (!assets(bytes->data, bytes->length, names))
+    {
+        fputs("litryn new: out of memory\n", stderr);
+        return NEW_OPERATIONAL;
+    }
+    const span *named = names->data;
+    for (size_t i = 0; i < names->length; ++i)
+    {
+        if (!image_paths(file, bytes, named[i], from, to) || !read_whole(from->data, asset))
+        {
+            fprintf(stderr, "litryn new: cannot read the starter's image %s\n",
+                    from->length ? (const char *)from->data : starter);
+            return NEW_OPERATIONAL;
+        }
+        if (exists(to->data) &&
+            (!read_whole(to->data, copied) || copied->length != asset->length ||
+             (asset->length && memcmp(copied->data, asset->data, asset->length))))
+        {
+            return usage("the starter's image would replace a file:", to->data);
+        }
+    }
+    for (size_t i = 0; i < names->length; ++i)
+    {
+        if (!image_paths(file, bytes, named[i], from, to))
+        {
+            fputs("litryn new: out of memory\n", stderr);
+            return NEW_OPERATIONAL;
+        }
+        if (!exists(to->data) &&
+            (!read_whole(from->data, asset) || !create(to->data, asset->data, asset->length)))
+        {
+            fprintf(stderr, "litryn new: cannot copy %s to %s\n", (const char *)from->data,
+                    (const char *)to->data);
+            return NEW_OPERATIONAL;
+        }
+    }
+    const char *const whole[] = {file};
+    const size_t whole_length[] = {strlen(file)};
+    if (!joined(path, whole, whole_length, 1) || !create(path->data, bytes->data, bytes->length))
+    {
+        fprintf(stderr, "litryn new: cannot write %s\n", file);
+        return NEW_OPERATIONAL;
+    }
+    return NEW_DONE;
 }
 
 int litryn_new_command(int argc, char **argv)
@@ -172,7 +270,12 @@ int litryn_new_command(int argc, char **argv)
     }
     /* The starter, by its name, or the closest name to suggest. */
     litryn_close_name search;
-    litryn_close_name_start(&search, (const unsigned char *)starter, strlen(starter));
+    if (litryn_close_name_start(&search, litryn_allocator_system(), (const unsigned char *)starter,
+                                strlen(starter)) != LITRYN_OK)
+    {
+        fputs("litryn new: out of memory\n", stderr);
+        return NEW_OPERATIONAL;
+    }
     bool known = false;
     for (size_t i = 0; !known && i < sizeof(litryn_starters) / sizeof(*litryn_starters); ++i)
     {
@@ -190,72 +293,22 @@ int litryn_new_command(int argc, char **argv)
         }
         fputs("\n", stderr);
         list(stderr);
+        litryn_close_name_finish(&search);
         return NEW_USAGE;
     }
-    static unsigned char bytes[STARTER_BYTES];
-    static unsigned char asset[STARTER_BYTES];
-    static unsigned char copied[STARTER_BYTES];
-    char path[PATH_BYTES];
-    const long length =
-        starter_path(starter, strlen(starter), path) ? read_small(path, bytes, sizeof(bytes)) : -1;
-    if (length < 0)
+    litryn_close_name_finish(&search);
+    const litryn_allocator a = litryn_allocator_system();
+    litryn_vector bytes, asset, copied, path, names, from, to;
+    litryn_vector *const held[] = {&bytes, &asset, &copied, &path, &names, &from, &to};
+    for (size_t i = 0; i < sizeof(held) / sizeof(*held); ++i)
     {
-        fprintf(stderr, "litryn new: cannot read the starter %s\n", path);
-        return NEW_OPERATIONAL;
+        litryn_vector_init(held[i], a, held[i] == &names ? sizeof(span) : 1,
+                           held[i] == &names ? _Alignof(span) : 1);
     }
-    if (exists(file))
+    const int status = make(file, starter, &bytes, &asset, &copied, &path, &names, &from, &to);
+    for (size_t i = 0; i < sizeof(held) / sizeof(*held); ++i)
     {
-        return usage("FILE exists, and is never replaced:", file);
+        litryn_vector_destroy(held[i]);
     }
-    /* Each image the starter shows goes beside FILE at the path it names, which must be free. */
-    static char named[ASSETS][PATH_BYTES];
-    static char from[ASSETS][PATH_BYTES];
-    static char to[ASSETS][PATH_BYTES];
-    const size_t count = assets(bytes, (size_t)length, named);
-    const char *slash = strrchr(file, '/');
-    const size_t directory = slash ? (size_t)(slash - file) + 1 : 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const int a = snprintf(from[i], PATH_BYTES, "%s/%s", LITRYN_STARTERS, named[i]);
-        const int b = snprintf(to[i], PATH_BYTES, "%.*s%s", (int)directory, file, named[i]);
-        if (a <= 0 || a >= PATH_BYTES || b <= 0 || b >= PATH_BYTES)
-        {
-            return usage("FILE's path is too long:", file);
-        }
-    }
-    /* An image already there with the starter's bytes is kept; another refuses. */
-    bool kept[ASSETS] = {0};
-    for (size_t i = 0; i < count; ++i)
-    {
-        const long n = read_small(from[i], asset, sizeof(asset));
-        if (n < 0)
-        {
-            fprintf(stderr, "litryn new: cannot read the starter's image %s\n", from[i]);
-            return NEW_OPERATIONAL;
-        }
-        if (exists(to[i]))
-        {
-            const long there = read_small(to[i], copied, sizeof(copied));
-            kept[i] = there == n && !memcmp(copied, asset, (size_t)n);
-            if (!kept[i])
-            {
-                return usage("the starter's image would replace a file:", to[i]);
-            }
-        }
-    }
-    for (size_t i = 0; i < count; ++i)
-    {
-        const long n = kept[i] ? 0 : read_small(from[i], asset, sizeof(asset));
-        if (!kept[i] && (n < 0 || !create(to[i], asset, (size_t)n)))
-        {
-            fprintf(stderr, "litryn new: cannot copy %s to %s\n", from[i], to[i]);
-            return NEW_OPERATIONAL;
-        }
-    }
-    if (!create(file, bytes, (size_t)length))
-    {
-        fprintf(stderr, "litryn new: cannot write %s\n", file);
-        return NEW_OPERATIONAL;
-    }
-    return NEW_DONE;
+    return status;
 }

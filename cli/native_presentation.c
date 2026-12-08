@@ -6206,7 +6206,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         {
             litryn_serialization_begin(profile, 1);
             s = litryn_native_inspection_segments(a, p.inspection, p.interaction.geometry, NULL,
-                                                  NULL, 16000000, &packet, &packet_ends);
+                                                  NULL, SIZE_MAX, &packet, &packet_ends);
             packet_length = packet.length;
             litryn_serialization_end(profile, 1);
         }
