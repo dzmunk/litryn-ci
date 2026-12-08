@@ -673,6 +673,7 @@ typedef struct litryn_tracking_intrinsic_cluster
     litryn_u32 units_per_em;
     int64_t design_advance;
     litryn_layout_unit natural_advance;
+    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_tracking_intrinsic_cluster;
 
 typedef struct litryn_tracking_intrinsic_request

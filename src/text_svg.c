@@ -1454,7 +1454,7 @@ static litryn_result svg_fill(writer *w, litryn_u32 color)
 }
 
 /* Fill color for what follows, inside a q ... Q. Absent, the page's black stands. */
-static litryn_result pdf_fill(writer *w, litryn_u32 color, const litryn_ink *ink)
+litryn_result litryn_text_svg_pdf_fill(writer *w, litryn_u32 color, const litryn_ink *ink)
 {
     if (!color)
     {
@@ -2263,7 +2263,7 @@ static litryn_result pdf_rule_path(writer *w, const litryn_text_display_view *v,
     else
     {
         TRY(literal(w, "q\n"));
-        TRY(pdf_fill(w, r->color, &r->ink));
+        TRY(litryn_text_svg_pdf_fill(w, r->color, &r->ink));
     }
     if (!points)
     {

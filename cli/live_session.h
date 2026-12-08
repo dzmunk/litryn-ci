@@ -478,17 +478,6 @@ typedef enum litryn_live_edit_refusal
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
                                                   size_t *length);
 
-/* The formatting a visual deletion takes away with all of its text, its caret kept where it stood
- * (EDITING "Inside fixed formatting"): with `kept`, the next litryn_live_edit, if it types text at
- * that caret in the revision the deletion made, writes the formatting's headers and closers around
- * it, the caret after the text inside them. The caller says whether the caret is the one the
- * deletion left (a move drops the style); every litryn_live_edit consumes it. A caret move never
- * edits source: nothing is written until text is typed. */
-void litryn_live_keep_style(litryn_live_session *, bool kept);
-/* While an edit that writes a kept style is applied (litryn_live_keep_style): the bytes its
- * headers and its closers take at the edit's ends; 0 and 0 otherwise. */
-void litryn_live_kept_spelling(const litryn_live_session *, size_t *open, size_t *close);
-
 /* App semantic selection: source bytes are accepted only after the app's native
  * source projection has mapped its UTF-16 range. Visual callers use opaque stops. */
 typedef struct litryn_live_format_selection
@@ -540,15 +529,12 @@ litryn_result litryn_live_paragraph_suppliers(litryn_live_session *, litryn_live
 
 /* A paragraph scope round one paragraph (LANGUAGE §6): its call, the style it names ("" for none,
  * the session's publication's until its next edit), whether it is the paragraph's own (it holds
- * no other paragraph) and whether it is a \\cell; `after` its `indent-after` (LANGUAGE §4) as
- * the publication resolved it from its options, its style and its `for:` styles, 1 true and 2
- * false, where it takes one (a heading or a block), and 0 where it takes none. */
+ * no other paragraph) and whether it is a \\cell. */
 typedef struct litryn_live_paragraph_scope
 {
     litryn_authored_handle call;
     const char *style;
     bool own, cell;
-    unsigned char after;
 } litryn_live_paragraph_scope;
 
 /* The written scopes round the one paragraph the target selects, nearest first, appended to *out
@@ -570,12 +556,6 @@ litryn_result litryn_live_paragraph_list(litryn_live_session *, litryn_live_edit
  * authority. */
 litryn_result litryn_live_paragraph_counted(litryn_live_session *, litryn_live_edit_target,
                                             litryn_source_id *, litryn_authored_handle *counted);
-
-/* The \\caption nearest round the one paragraph the target selects (LANGUAGE §8), whose
- * `label-separator:` its `for: \\caption` style writes; an invalid handle as for
- * litryn_live_paragraph_list. Source-only; grants no edit authority. */
-litryn_result litryn_live_paragraph_caption(litryn_live_session *, litryn_live_edit_target,
-                                            litryn_source_id *, litryn_authored_handle *caption);
 
 /* Current adopted publication's explanation records: same association as facts. */
 litryn_result litryn_live_explain(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,

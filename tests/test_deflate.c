@@ -107,7 +107,7 @@ static void make(unsigned kind, unsigned char *data, size_t n)
                                         "0 0 m ",
                                         "re f\n",
                                         "BT /F1 12 Tf ",
-                                        "[<0012001A>-1.5<0003>]TJ\n",
+                                        "/g12 Do ",
                                         "ET\n",
                                         ".012 0 0 -.012 ",
                                         "1 0 0 1 72 0 cm ",
@@ -392,8 +392,7 @@ static void stored(unsigned char *data, buffer *out, buffer *again)
     litryn_deflate_destroy(d);
 }
 
-/* The classic Huffman cost of these frequencies (two queues over sorted weights), unlimited; a
- * lone symbol still takes a one-bit code, as DEFLATE writes it. */
+/* The classic Huffman cost of these frequencies (two queues over sorted weights), unlimited. */
 static uint64_t huffman_cost(const uint32_t *frequency, unsigned n)
 {
     uint64_t leaves[300], merged[300];
@@ -411,7 +410,7 @@ static uint64_t huffman_cost(const uint32_t *frequency, unsigned n)
             leaves[at] = frequency[s];
         }
     }
-    uint64_t cost = m == 1 ? leaves[0] : 0;
+    uint64_t cost = 0;
     unsigned li = 0, mi = 0, mn = 0;
     for (unsigned k = 1; k < m; ++k)
     {
@@ -528,7 +527,7 @@ static void pinned(unsigned char *data, buffer *out)
         }
         printf("corpus (%s state): %zu bytes compressed, sha256 %s\n", pass ? "kept" : "full",
                all.length, hex);
-        CHECK(!strcmp(hex, "040c8bb0e976557cbb154dfdb68ac4c7a61dc1346173fb2862d781f99832d220"));
+        CHECK(!strcmp(hex, "2128b27f4623128c8fc9b432657684361179db76342c32881f9ec4d1782257e3"));
         free(all.data);
         litryn_deflate_destroy(d);
     }

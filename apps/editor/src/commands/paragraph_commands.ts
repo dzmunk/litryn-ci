@@ -163,25 +163,13 @@ function countedOption(context: CommandContext, arg: unknown, reset: boolean) {
         return refused(say('edits.numbering-choice', { n: '{n}' }));
     if ((name === 'mark-style' || name === 'label-style') && typed && !STYLE_NAME.test(typed))
         return refused(say('edits.style-name'));
-    // A caption's separator is its text as typed, spaces kept (LANGUAGE §8).
-    const separator = reset ? '' : (value ?? '');
-    if (
-        name === 'label-separator' &&
-        (new TextEncoder().encode(separator).length > 15 || /[\u0000-\u001f\u007f]/.test(separator))
-    )
-        return refused(say('edits.label-separator'));
     return write(context, document, (target) => ({
         kind: 'paragraph-fields',
         target,
         action: 'set',
         countedKind: {
-            field: name as
-                | 'numbering'
-                | 'reset-at'
-                | 'mark-style'
-                | 'label-style'
-                | 'label-separator',
-            value: name === 'label-separator' ? separator : typed,
+            field: name as 'numbering' | 'reset-at' | 'mark-style' | 'label-style',
+            value: typed,
         },
     }));
 }

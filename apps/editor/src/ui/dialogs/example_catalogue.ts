@@ -756,7 +756,7 @@ export const examples: Example[] = [
         filename: 'Optical edges.litryn',
         source: optical,
         tryThis:
-            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge. In the drop-cap paragraph, the line beside the cap starts at its edge, where its opening quotation mark would hang anywhere else. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
+            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge; set its Alignment to End and its closing quotation mark hangs past the right margin. In the drop-cap paragraph, the line beside the cap starts at its edge, where its opening quotation mark would hang anywhere else. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
     },
     {
         name: 'Mixed formatting and authority',

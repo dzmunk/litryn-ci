@@ -7,8 +7,8 @@
  * index, the publishing graph and Content construction. */
 
 /* A counter's `numbering:` (LANGUAGE §8): a style, or a format, the label itself, with `{n}` (or
- * `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}`), `{1}`...`{6}` the heading numbers, `{p}` the
- * parent item's label, `{tab}` a tab, and `{{` and `}}` a literal brace. */
+ * `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}`), `{1}`...`{6}` the heading numbers and `{p}` the
+ * parent item's label. */
 typedef enum litryn_counter_style
 {
     LITRYN_COUNTER_UNSET,
@@ -50,39 +50,8 @@ bool litryn_counter_text(unsigned style, unsigned value, char *out, size_t capac
  * takes a letter for each thousand and at most fifteen more; letters and symbols repeat once for
  * each turn of their alphabet, a symbol in at most three bytes. */
 size_t litryn_counter_capacity(unsigned style, unsigned value);
-/* The placeholder at `at` (its `{`, or the first `}` of `}}`): its length, and what it names,
- * 'n' with a style, '1'...'6', 'p', 't' for `{tab}`, or '{' and '}' for a literal brace; zero
- * when it is none. */
+/* The placeholder at `at` (its `{`): its length, and what it names, 'n' with a style, '1'...'6'
+ * or 'p'; zero when it is none. */
 size_t litryn_counter_placeholder(const char *bytes, size_t length, size_t at, char *what,
                                   unsigned char *style);
-
-/* What a format may hold besides its text, by the element it numbers (LANGUAGE §8): `{n}` and
- * the literal braces everywhere; `{1}`...`{6}` and `{tab}` in an element's label; `{p}` in a
- * list's. A page's format takes none of these: only text before one `{n}`. */
-#define LITRYN_COUNTER_TAKES_HEADINGS 1u
-#define LITRYN_COUNTER_TAKES_TAB 2u
-#define LITRYN_COUNTER_TAKES_PARENT 4u
-#define LITRYN_COUNTER_TAKES_ELEMENT (LITRYN_COUNTER_TAKES_HEADINGS | LITRYN_COUNTER_TAKES_TAB)
-#define LITRYN_COUNTER_TAKES_LIST (LITRYN_COUNTER_TAKES_ELEMENT | LITRYN_COUNTER_TAKES_PARENT)
-
-/* The first fault of a format taking `takes`: its offset and *fault its length, a `{` opening
- * no placeholder this format takes (to its `}`, or the format's end when none closes it), a
- * `}` that is not `}}`, or a control byte; `length` when there is none. */
-size_t litryn_counter_format_fault(const char *bytes, size_t length, unsigned takes, size_t *fault);
-
-/* A page's format (LANGUAGE §7): its text, `{{` and `}}` a brace, then one `{n}` (or `{n:i}`,
- * `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}`) last, exactly a PDF page label. Its number's style, its
- * text's bytes with each brace written once copied to `prefix` (room for `length` bytes, or NULL)
- * and their count in *prefix_length; LITRYN_COUNTER_UNSET with the first fault at *fault, its
- * length in *fault_length, as litryn_counter_format_fault finds one. */
-/* A caption's `label-separator:` (LANGUAGE §8), the text between its label and its text: at most
- * LITRYN_COUNTER_SEPARATOR_MAX bytes, none a control byte; ". " without one, as in "Figure 3.
- * The river". */
-#define LITRYN_COUNTER_SEPARATOR_MAX 15u
-#define LITRYN_COUNTER_SEPARATOR_DEFAULT ". "
-bool litryn_counter_separator_valid(const char *bytes, size_t length);
-
-unsigned char litryn_counter_page_format(const char *bytes, size_t length, char *prefix,
-                                         size_t *prefix_length, size_t *fault,
-                                         size_t *fault_length);
 #endif

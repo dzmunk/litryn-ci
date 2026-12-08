@@ -118,15 +118,6 @@ static bool admitted(const litryn_value_row *row, const char *value, bool *out)
     litryn_publishing_view view = {0};
     bool accepted = graph.outcome == LITRYN_PUBLISHING_READY &&
                     litryn_publishing_get(graph.result, &view) == LITRYN_OK && !view.problem_count;
-    /* Nor is a label's option its semantic index reports, which stands in at its default
-     * (LANGUAGE §8). */
-    const litryn_semantic_index *index =
-        accepted ? litryn_publishing_semantics(graph.result) : NULL;
-    for (size_t k = 0; index && k < index->issues.length; ++k)
-    {
-        accepted &= ((const litryn_semantic_issue *)index->issues.data)[k].kind !=
-                    LITRYN_SEMANTIC_LABEL_OPTION;
-    }
     if (accepted && row->stage == LITRYN_VALUE_EVALUATION)
     {
         litryn_document_request q = document_policy(f.source, f.authored, source_id);
