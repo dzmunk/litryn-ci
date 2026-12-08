@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionState } from './session_state';
-import { completePages, pump, QUIET } from './session_queue';
+import { completePages, inSlot, pump, QUIET } from './session_queue';
 
 // The session's completion of pages left pending (PUBLISHING "Pending pages"), over a page whose
 // shown publication states its pending pages and a host that answers each completion at once.
@@ -50,6 +50,8 @@ function setup(pages: number) {
         async post(route: string, body: Record<string, unknown>) {
             assert.equal(route, 'render');
             asked.push(body.complete);
+            // Asked for every page, the host leaves none pending.
+            if (body.complete === 0) shown.pending = null;
             return current('1');
         },
     };
@@ -145,5 +147,44 @@ test('what reads every page completes them all first, then goes on', async () =>
     shown.upToDate = false;
     s.state.current = { ...s.state.current!, preview: 'outdated' } as never;
     await assert.rejects(completePages(s), /a problem stops the whole document/);
+    s.state.current = null;
+});
+
+test('what reads every page goes on once the completion is shown and its reads end', async () => {
+    const { s, asked, shown } = setup(5);
+    const publication = s.deps.publication as unknown as Record<string, unknown>;
+    // The completion's publication installs until the test shows it; showing it starts a read in
+    // the host slot (a format refresh), which the test ends.
+    let install = () => {};
+    let installation: object | null = null;
+    publication.prepareFrame = () => {
+        installation = {};
+        shown.upToDate = false;
+    };
+    Object.defineProperty(publication, 'installation', { get: () => installation });
+    publication.installed = () =>
+        installation ? new Promise<void>((resolve) => (install = resolve)) : Promise.resolve();
+    let endRead = () => {};
+    const input = s.deps.input as { refreshFormats: () => Promise<void> };
+    input.refreshFormats = () =>
+        inSlot(s, () => new Promise<void>((resolve) => (endRead = resolve)));
+    let done = false;
+    const completed = completePages(s).then(() => (done = true));
+    await wait(10);
+    assert.deepEqual(asked, [0]);
+    assert.equal(s.state.querying, true, 'its adoption started a read');
+    const drain = async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    endRead();
+    await drain();
+    assert.equal(done, false, 'the completed publication is still installing');
+    installation = null;
+    shown.upToDate = true;
+    shown.pending = null;
+    install();
+    await drain();
+    assert.equal(done, true, 'it goes on at the end of the installation, not at a later look');
+    await completed;
     s.state.current = null;
 });

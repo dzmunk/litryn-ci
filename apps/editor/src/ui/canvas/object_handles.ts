@@ -68,7 +68,7 @@ function publish(h: Handles, object: CanvasObject, dx: number, dy: number, resiz
     const { inst } = h;
     const { context, ports } = inst;
     try {
-        if (!inst.current()) throw refusal('canvas.select-again');
+        if (!inst.kept()) throw refusal('canvas.select-again');
         const intention = objectChange(object, context.graph, dx, dy, resize);
         if (context.root.activeElement === h.groups.get(objectKey(object)))
             h.gestures.focusFrame = objectKey(object);
