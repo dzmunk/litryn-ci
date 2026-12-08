@@ -79,7 +79,7 @@ async function ask(context: CommandContext, visual: boolean) {
 export async function reveal(context: CommandContext, visual: boolean) {
     const { services } = context;
     if (visual && services.revealSubject()) return;
-    const blocked = await settle(services, 'page');
+    const blocked = await settle(services, visual ? 'page' : 'whole');
     if (blocked) return context.notify(blocked);
     try {
         await ask(context, visual);

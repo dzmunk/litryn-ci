@@ -148,6 +148,12 @@ try {
         await clickExample(b, 'Anchored objects');
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'clicking Figure 1 shows its Anchor and Align';
         // The figure is measured again for each try: a click that lands while the page's paint
@@ -187,6 +193,12 @@ try {
         );
         assert.equal(await source(), example, 'Selecting a figure changes nothing');
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Align: End moves the figure to the column end, one Undo step';
         const step = (await state()).cursor;
@@ -206,6 +218,12 @@ try {
         await until(example);
         await b.wait(async () => Math.abs((await painted()).left - centred.left) < 0.001);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "Anchor: Top moves the figure to the column's top, one Undo step";
         // A5 with an 18 mm margin: the column's top is 18/210 of the page down.
@@ -237,6 +255,12 @@ try {
         await until(example);
         await b.wait(async () => Math.abs((await painted()).top - centred.top) < 0.001);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Anchor: Inside margin moves the green post to the left margin, one Undo step';
         // The post: the figure painted in its green. A5 with 18 mm margins, 148 mm wide.
@@ -274,6 +298,12 @@ try {
         await until(example);
         await b.wait(async () => (await post()).left > 130 / 148);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'a margin note opening a list item: Anchor: Inside margin moves it, one Undo step';
         // The pier light, `\\figure(pier, anchor: outside)` on lines of its own first in the
@@ -320,6 +350,12 @@ try {
         await until(example);
         await b.wait(async () => (await pier()).left > 130 / 148);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'a margin note written in its line stands beside that line and follows its text';
         // The amber flag, `\\flag(anchor: outside, …)` written after "a smaller mark",
@@ -353,6 +389,12 @@ try {
         await until(example);
         await b.wait(async () => Math.abs((await flag()).top - inLine.top) < 0.001);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage =
             'a click just after a margin note in its line and Backspace remove its whole command';
@@ -375,6 +417,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Span: All columns sets Figure 4 across both columns, one Undo step';
         // Figure 4 is the figure on the second page, centred in its 53 mm column (A5, 18 mm
@@ -409,6 +457,12 @@ try {
         await until(example);
         await b.wait(async () => Math.abs((await chart()).left - inColumn.left) < 0.001);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Backspace after an object in its line removes its whole command';
         const can = '\\group(alt: "Red can"){\\can} ';
@@ -429,6 +483,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'an artwork edited in Source resizes the group showing it at its natural size';
         // The can's group writes no size: it is its artwork's. Widening its rectangle from 3mm to
@@ -453,6 +513,12 @@ try {
         await until(example);
         await b.wait(async () => Math.abs((await rust()).total - narrow.total) < 0.5);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Image in text writes the named image at the Source caret, painted in its line';
         const images = () =>
@@ -469,6 +535,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Artwork figure writes a figure showing the first artwork, painted, one Undo step';
         // Its picture is the use written directly, at the buoy's natural size; the page paints one
@@ -496,6 +568,12 @@ try {
         await until(example);
         await b.wait(async () => (await figures()) === counted);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Backspace after an artwork use in its line removes the whole use';
         const cone = '\\cone(alt: "Green cone") ';
@@ -515,6 +593,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Enter just before an artwork use in its line splits its paragraph there';
         // A click in the cone's left quarter puts the caret before it; Enter there is the text's
@@ -532,6 +616,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'Insert artwork in text writes the first artwork at the Source caret, painted';
         const sand = () =>
@@ -539,6 +629,12 @@ try {
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path,svg.page rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length`,
             );
         const sanded = await sand();
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + 'pre-insert' + ' ' + d);
+        }
         const word = example.indexOf('starboard');
         await caretAtOffset(b, word);
         const inserted = (await state()).cursor;
@@ -549,6 +645,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage =
             'Insert shape in text writes a drawn shape at the Source caret, painted in its line';
@@ -572,6 +674,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "objects stand in a heading's line, a note's and a table header row's";
         // The second page's heading ends with a cone, its table's header row holds a can and its
@@ -600,6 +708,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "an artwork's text frame in text is set where its use stands";
         // The pilot's tag, `\\tag` in the second page's last paragraph, holds a text frame,
@@ -623,6 +737,12 @@ try {
         await until(example);
         await b.wait(async () => (await pageGlyphs(1)) === secondPage);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'a y nudge moves an object in text and leaves its line where it was';
         // The perch, `\\rectangle(width: 1.5mm, height: 5mm, y: 1mm, fill: ink)`, sinks 1mm below
@@ -651,6 +771,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "a figure's x nudge moves its caption's lines with its picture";
         // The leading light's figure, its caption above its star: `x: 6mm` moves every glyph of
@@ -689,6 +815,12 @@ try {
         );
         await undoTo(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "a table's x nudge moves its rows' text";
         // The tide table, `\\table(anchor: above, …)`: `x: -4mm, ` moves every glyph of its cells
@@ -713,6 +845,12 @@ try {
         );
         await undoTo(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = "a use's input given in text paints it as its artwork's input does";
         // The second page's amber cone, `\\cone(tone: amber, …)` (LANGUAGE §3): its input
@@ -734,6 +872,12 @@ try {
         await undoTo(example);
         await b.wait(async () => (await second('rgb(220, 160, 30)')) === amberBefore);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'an object style named by a use in text is checked at its name';
         // The cone given `style: plate`, a name no style has: a problem at the name, in the
@@ -750,6 +894,12 @@ try {
         );
         await undoTo(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'a paragraph break before the objects moves them down';
         const top = (await painted()).top;
@@ -777,6 +927,12 @@ try {
         await click(hook('edit.undo'));
         await until(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
 
         stage = 'the exported PDF tags an object in its line with alt as a Figure';
         // The PDF proof of the source now, read and then removed from the browser's own download
@@ -832,6 +988,12 @@ try {
         );
         await undoTo(example);
         console.log(`PASS ${stage}`);
+        {
+            const d = await b.evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return JSON.stringify({rev:s.revision,pub:s.artifact?.publication,ppub:p?.identity?.publication,pending:p?.pendingPages?.(),pages:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>[...g.querySelectorAll('path,rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length),figs:[...f.contentDocument.querySelectorAll('svg.page')].map((g)=>g.querySelectorAll('[data-figure]').length)});})()`,
+            );
+            console.log('DIAG ' + stage.slice(0, 30) + ' ' + d);
+        }
         assert.deepEqual(b.errors, []);
         console.log(
             'PASS anchored objects: the figure form offers Anchor and Align, Align writes source in one ' +

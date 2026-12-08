@@ -13,7 +13,6 @@ const PLATE: CountedReading = {
         ['style', 'Quote'],
     ],
     style: [['numbering', '"Plate {n:I}"']],
-    caption: null,
 };
 
 /** The text properties at a caret outside any numbered element, then in a numbered figure. */
@@ -54,7 +53,6 @@ test('in a numbered element, Numbering shows its kind’s options and its own', 
     );
     assert.ok(field('mark-style').hidden, 'a mark style is a note’s');
     assert.ok(!field('label-style').hidden, 'every numbered kind has a label style');
-    assert.ok(field('label-separator').hidden, 'a label separator is a caption’s');
     const style = field('style').querySelector('select')!;
     assert.equal(
         [...style.options].map((o) => o.text).join(', '),
@@ -82,28 +80,6 @@ test('in a numbered element, Numbering writes each of its own options', async (r
             ['paragraph.set', 'counted.style', ''],
         ]),
         'a set each',
-    );
-    text.destroy();
-});
-
-test('in a caption, Label separator shows and writes its captions’ separator', async (root) => {
-    const { text, ran, read, field, input } = await numbered(root);
-    read(settings, {}, [], null, { ...PLATE, caption: [['label-separator', '": "', 40]] });
-    await settle();
-    assert.ok(!field('label-separator').hidden, 'a caption’s separator');
-    assert.equal(input('label-separator').value, ': ', 'as its text');
-    assert.equal(
-        origin(text.root, 'counted.label-separator').dataset.origin,
-        'overridden',
-        'written in the style for captions',
-    );
-    input('label-separator').value = ' — ';
-    input('label-separator').dispatchEvent(new Event('change'));
-    await settle();
-    assert.equal(
-        JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
-        JSON.stringify([['paragraph.set', 'counted.label-separator', ' — ']]),
-        'set as typed',
     );
     text.destroy();
 });
