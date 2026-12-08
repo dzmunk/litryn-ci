@@ -328,7 +328,9 @@ ties away from zero) before every width consumer, and glyph geometry multiplies 
 scale; tracking is not scaled. Vertical scale and slant are paint: the draw's `lean` holds
 (−tan(slant) × vertical scale, vertical scale) in Q31.32, the tangent exact
 (`litryn_affine_tangent`). The baseline shift adds to a prose script's raise (`litryn_layout_raise`).
-No transform changes ascent, descent, leading or caret stops.
+No transform changes ascent, descent, leading or caret stops. PDF keeps each contribution apart: a
+glyph's horizontal scale is its `Tz`, spacing and tracking the moves that place it, and the lean
+its text matrix ([OUTPUT](OUTPUT.md#pdf-fonts)).
 
 ### Inline objects
 
@@ -812,7 +814,8 @@ paragraph's direction is embedded a level above
 
 - `start` and `end` are logical; `center` is symmetric; `justify` fills either way; an empty
   paragraph without `direction` is left to right.
-- Caret, selection and hit regions use native edit geometry; PDF text runs left to right.
+- Caret, selection and hit regions use native edit geometry; PDF text runs left to right
+  ([OUTPUT](OUTPUT.md#pdf-text-order)).
 - Split lanes, spanning paragraphs (`span: 2`), a length `box-width`, tabs (`at: end` is the left in
   RTL) and leader grids measure from the column's start edge; a decimal stop puts the edge of its
   first full stop facing the tab at the stop; within one tab's segment runs take UAX #9 L2 order, the

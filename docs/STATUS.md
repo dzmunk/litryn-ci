@@ -315,7 +315,8 @@ A book is one document composed from the files its root `\include`s name, each f
 | Placed SVG percentages, nested viewports, `use`; Crop tool's faint copy | works | [OUTPUT](OUTPUT.md) "Placed SVG drawings" | other percentages 3116; bad `overflow` or bad `use` 3108; past 16,384 elements or 64 levels 3118 |
 | Placed SVG text in declared fonts | works | [OUTPUT](OUTPUT.md) "Placed SVG drawings" | 3115: no declared family or face, a missing glyph, right-to-left or mixed-script runs |
 | PDF compression with a compressor sized to its longest stream, shortest numbers, an effect's paint one pixel under its PNG soft mask, decode-only libpng | works | [OUTPUT](OUTPUT.md) "PDF output size" | `--pdf-uncompressed` writes streams as they are |
-| PDF form boxes and SVG mask regions bound their paint at any zoom (glyphs, gradient strokes, groups, masks) | works | [OUTPUT](OUTPUT.md) "Outline backend", [PUBLISHING](PUBLISHING.md#processing-order) | none |
+| PDF text in embedded subset fonts (Type 0, Identity-H, widths per cluster, ToUnicode), in reading order where paint allows | works (gate pending) | [OUTPUT](OUTPUT.md) "PDF fonts", "PDF text order" | a stroke on gradient text is drawn as an outline; text painted under a later overlapping shape keeps paint order; a face forbidding subsetting is embedded whole; no veraPDF or PDF/UA check |
+| PDF form boxes and SVG mask regions bound their paint at any zoom (gradient strokes, groups, masks) | works | [OUTPUT](OUTPUT.md) "Outline backend", [PUBLISHING](PUBLISHING.md#processing-order) | none |
 | Direct calls in linear time and memory | works | [FRONTEND](FRONTEND.md) "Publication and limits", [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Direct calls" | not reduced: lowering's syntax cache and scratch vectors, the remaining peak |
 
 ## Editor and workspace

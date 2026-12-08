@@ -62,11 +62,21 @@ typedef struct writer
     size_t stream_depth;
     bool effect_stack[64];
     size_t effect_depth;
-    /* PDF: the searchable text. Each distinct cluster text has one code in a Type 3 font whose
-     * glyphs draw nothing, so the outlines stay what paints and the text is what extracts. */
-    litryn_u32 *text_codes; /* Per cluster: code, or UINT32_MAX for none. */
+    /* PDF: what each cluster reads as, one entry per distinct text (pdf_text_index). */
+    litryn_u32 *text_codes; /* Per cluster: its entry, or UINT32_MAX for none. */
     struct pdf_text_entry *text_entries;
-    size_t text_entry_count, text_font_base, text_procedure;
+    size_t text_entry_count;
+    /* PDF: the embedded fonts text is shown in, and each glyph's code (text_svg_pdf_fonts.c). */
+    struct pdf_fonts *font_plan;
+    size_t font_object_base;
+    /* PDF: the order text is written in (text_svg_pdf_order.c): one line's, one page's units, and
+     * each line's place in reading order; order_capacity draws and units_capacity units. */
+    struct pdf_line_order *line_order;
+    struct pdf_unit *units, *units_spare;
+    struct pdf_block *order_blocks;
+    size_t *line_rank;
+    size_t order_capacity, units_capacity, line_rank_count;
+    bool overprint_fill, overprint_stroke; /* ExtGStates /ovf and /ovs: one ink overprints. */
     /* PDF: what the pass before the pages works out. Sizes are in plan_sizes, in field order. */
     const litryn_text_svg_structure *structure;
     size_t *line_scope;   /* Per line: its innermost OPEN record, or SIZE_MAX. */
@@ -180,8 +190,33 @@ typedef struct pdf_text_entry
 {
     const unsigned char *text;
     size_t length;
-    int64_t width; /* Thousandths of an em. */
 } pdf_text_entry;
+
+/* Showing glyphs in a PDF text object (text_svg_pdf_fonts.c): what the stream has set inside the
+ * one open, so each operator is written only where it changes. */
+typedef struct pdf_show
+{
+    /* The block: SIZE_MAX none, else its kind (pdf_show_block), its shade and overprinting state.
+     */
+    size_t block, shade;
+    unsigned overprint;
+    bool array, hex; /* Inside a TJ array, and a string in it. */
+    bool placed;     /* A text matrix is set: m (written), from origin (exact). */
+    size_t resource, cluster;
+    double size, scale, rise, x, m[6], origin[2];
+    int64_t axes[4];
+    bool turned;
+    litryn_u32 color, stroke_color;
+    litryn_ink ink, stroke_ink;
+    bool stroked;
+    litryn_layout_unit stroke_width;
+    unsigned char join, mode;
+    /* A span replacing the text of the glyphs shown from the next on (a formula's): its text,
+     * whether it is wanted, and whether it is open in the current text object. */
+    const unsigned char *span_text;
+    size_t span_length;
+    bool span_wanted, span_open;
+} pdf_show;
 
 /* The blend modes' names, in litryn_text_svg_scope.blend order: CSS's, and PDF's (ISO 32000-1
  * 11.3.5), which define each the same way. */
@@ -231,6 +266,107 @@ size_t litryn_text_svg_page_masks(const litryn_text_svg_graphic *graphics, size_
 litryn_result litryn_text_svg_pdf_image_index(writer *w);
 
 void litryn_text_svg_pdf_image_index_release(writer *w);
+
+/* A marked-content sequence of a line's text (OUTPUT "Tagged PDF profile"): a link's words are
+ * their own, under its element, and so is maths, under its Formula, read as its notation, and a
+ * span's, under its own (a Span or a note's Lbl). SIZE_MAX names none. */
+typedef struct pdf_key
+{
+    size_t link, formula, span;
+} pdf_key;
+
+/* The sequence cluster `cluster` of `line` (on page `page`) is shown in, and its first byte;
+ * false for a cluster that reads as nothing. */
+bool litryn_text_svg_pdf_cluster_key(const writer *w, const litryn_text_display_view *v,
+                                     size_t page, size_t line, litryn_u32 cluster, pdf_key *key,
+                                     size_t *logical);
+bool litryn_text_svg_pdf_key_same(const pdf_key *a, const pdf_key *b);
+
+/* A run of one line's glyphs shown in one sequence: [first, end) of its order, a formula's span
+ * replacing its text opening at `span`; its key, the first byte of its first cluster and the
+ * least of its clusters'; `reads` false for a line that reads as nothing, shown as decoration. */
+typedef struct pdf_run
+{
+    pdf_key key;
+    size_t first, span, end, logical, least;
+    bool reads;
+} pdf_run;
+
+/* One line's order (litryn_text_svg_pdf_line_order): its shown draws as written, and its runs.
+ * run_of and boxes are scratch, per draw of the line. Each holds order_capacity. */
+typedef struct pdf_line_order
+{
+    size_t *order, *run_of;
+    pdf_run *runs;
+    double *boxes;
+    size_t count, run_count;
+} pdf_line_order;
+
+litryn_result litryn_text_svg_pdf_line_order(const writer *w, const litryn_text_display_view *v,
+                                             size_t page, size_t first, size_t end,
+                                             pdf_line_order *order);
+
+/* A page's units (litryn_text_svg_pdf_page_order): a graphic (index), a line's draws [index,
+ * end) with the rules drawn after them, or the page's last rules; [rule_first, rule_end). */
+enum
+{
+    PDF_UNIT_GRAPHIC,
+    PDF_UNIT_LINE,
+    PDF_UNIT_RULES
+};
+
+typedef struct pdf_unit
+{
+    unsigned kind;
+    size_t index, end, rule_first, rule_end, key;
+    double box[4];
+} pdf_unit;
+
+/* Page `page`'s units in the order they are written, its graphics from next_graphic and its rules
+ * from next_rule; rank: each line's place in reading order. */
+litryn_result litryn_text_svg_pdf_page_order(const writer *w, const litryn_text_display_view *v,
+                                             size_t page, size_t next_graphic, size_t next_rule,
+                                             const size_t *rank, pdf_unit *units, size_t *count);
+/* What the order needs, sized by the largest page (after pdf_plan), and its release. */
+litryn_result litryn_text_svg_pdf_order_plan(writer *w, const litryn_text_display_view *v);
+void litryn_text_svg_pdf_order_release(writer *w);
+
+/* PDF fonts (OUTPUT "PDF fonts"). The plan reads which lines show (line_scope) and the clusters'
+ * texts (text_codes); it subsets each face once and numbers its objects from font_object_base. */
+litryn_result litryn_text_svg_pdf_fonts_plan(writer *w, const litryn_text_display_view *v,
+                                             hb_font_t **fonts);
+size_t litryn_text_svg_pdf_font_objects_count(const writer *w);
+/* Draw i's cluster (UINT32_MAX for none), and whether the writer shows it in a font. */
+litryn_u32 litryn_text_svg_pdf_draw_cluster(const writer *w, size_t draw);
+bool litryn_text_svg_pdf_draw_shown(const writer *w, size_t draw);
+/* Whether draw i reads as text (it shows its cluster's), and the box it paints in (a stroke's
+ * miter included; empty, left above right, for one that paints nothing). */
+bool litryn_text_svg_pdf_draw_reads(const writer *w, size_t draw);
+litryn_result litryn_text_svg_pdf_draw_box(const writer *w, const litryn_text_display_view *v,
+                                           size_t page, size_t draw, double box[4]);
+litryn_result litryn_text_svg_pdf_font_resources(writer *w);
+litryn_result litryn_text_svg_pdf_font_objects(writer *w, size_t *offsets);
+void litryn_text_svg_pdf_fonts_release(writer *w);
+/* Show draw i of the page, opening a text object (and its graphics state) as it needs; end closes
+ * what is open. The state starts as {0} with block SIZE_MAX, outside any text object. */
+litryn_result litryn_text_svg_pdf_show(writer *w, pdf_show *s, const litryn_text_display_view *v,
+                                       size_t page, size_t i, hb_font_t **fonts,
+                                       hb_draw_funcs_t *draw_funcs);
+litryn_result litryn_text_svg_pdf_show_end(writer *w, pdf_show *s);
+/* The glyphs shown from the next until show_end read as `text` (ISO 32000-1 14.9.4): a span
+ * inside their text object, continued, reading as nothing, in the next if paint closes it. */
+void litryn_text_svg_pdf_show_span(pdf_show *s, const unsigned char *text, size_t length);
+litryn_result litryn_text_svg_pdf_text_string(writer *w, const unsigned char *text, size_t length);
+/* What text_svg_pdf.c writes objects with, for the font writer. */
+litryn_result litryn_text_svg_pdf_object(writer *w, size_t *offsets, size_t id);
+litryn_result litryn_text_svg_pdf_reference(writer *w, size_t id);
+litryn_result litryn_text_svg_pdf_generated(writer *w, const unsigned char *data, size_t count);
+litryn_result litryn_text_svg_pdf_body_begin(writer *w);
+litryn_result litryn_text_svg_pdf_body_end(writer *w, size_t *offsets);
+bool litryn_text_svg_pdf_scope_hidden(const writer *w, size_t scope);
+size_t litryn_text_svg_utf8_scalar(const unsigned char *bytes, size_t length, litryn_u32 *out);
+bool litryn_text_svg_text_overprints(litryn_u32 color, const litryn_ink *ink);
+extern const litryn_ink litryn_text_svg_black_ink;
 
 litryn_result litryn_text_svg_emit_pdf(writer *w, const litryn_text_display_view *v,
                                        hb_font_t **fonts, hb_draw_funcs_t *draw, entry *entries,
