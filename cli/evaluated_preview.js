@@ -1,0 +1,2647 @@
+'use strict';
+const litrynPreviewLifetime = { retired: false, geometry: null, listeners: new AbortController() };
+window.litrynPreviewLifecycle = Object.freeze({
+    retire: () => {
+        litrynPreviewLifetime.retired = true;
+        litrynPreviewLifetime.listeners.abort();
+        litrynPreviewLifetime.geometry?.retire();
+        litrynPreviewLifetime.geometry = null;
+        litrynPreviewLifetime.adoptRoot = null;
+        window.litrynPreview?.retire(window.litrynPreview.publication);
+    },
+});
+addEventListener('pagehide', () => window.litrynPreviewLifecycle.retire(), { once: true });
+// The page's one keyboard owner (EDITOR_APP "One keyboard owner"): one hidden input field and
+// one input adapter for the window's life. Every publication adopted in place binds its
+// callbacks to them, so the field keeps focus across each edit landing and a phone's on-screen
+// keyboard stays open; it is never disabled. The adapter answers for the publication shown now
+// (window.litrynPreview); a publication made but not yet shown, or retired, has no say. Between a
+// publication retired by its edit and the next one shown, what is typed goes to the editor's
+// continuation, which applies it at the next page's exact caret.
+const litrynKeyboard = (() => {
+    let sink = null,
+        transport = null;
+    const bindings = new Map();
+    const bound = () => bindings.get(window.litrynPreview?.publication) ?? null;
+    const host = () =>
+        document.documentElement.dataset.litrynEditor === 'true' && window.parent !== window
+            ? window.parent.litrynEditorFrame
+            : null;
+    // Keys no shown publication takes, in the editor: the continuation's, as on the page.
+    const ACTIONS = { Enter: 1, Backspace: 2, Delete: 3 };
+    const between = (event) => {
+        const editor = host();
+        if (bound() || !editor) return;
+        const kind = litrynCaretKey(event);
+        if (kind) editor.typed?.(window, kind);
+        if (transport.keydown(event) || editor.keydown?.(window, event)) return;
+        const action = ACTIONS[event.key];
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            editor.pending?.(window, 'cancel');
+        } else if (action) {
+            event.preventDefault();
+            if (
+                event.isTrusted &&
+                !event.isComposing &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.altKey &&
+                !event.metaKey
+            )
+                editor.pending?.(window, 'action', action);
+        }
+    };
+    const create = () => {
+        sink = document.createElement(typeof EditContext === 'function' ? 'div' : 'textarea');
+        if (typeof EditContext === 'function') {
+            sink.tabIndex = 0;
+            sink.setAttribute('role', 'textbox');
+            sink.editContext = new EditContext();
+        }
+        sink.id = 'litryn-input';
+        sink.setAttribute('aria-label', 'Committed native text input');
+        sink.style.cssText =
+            'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none';
+        // Outside the body, which an install replaces.
+        document.documentElement.append(sink);
+        transport = window.litrynNativeInput({
+            sink,
+            eligible: () => !!bound()?.eligible(),
+            selection: () => bound()?.selection() ?? null,
+            submit: (...args) => bound()?.submit(...args),
+            report: (...args) => bound()?.report(...args),
+            caretBounds: () => bound()?.caretBounds() ?? null,
+            pending: () => {
+                const b = bound();
+                return b ? b.pending() : !!host();
+            },
+            forward: (kind, value) => {
+                const b = bound();
+                if (b) b.forward?.(kind, value);
+                else host()?.pending?.(window, kind, value);
+            },
+            owner: () => window.litrynPreview?.publication ?? null,
+            remove: (forward, word) => {
+                const b = bound();
+                if (b) b.remove?.(forward, word);
+                else if (!word) host()?.pending?.(window, 'action', forward ? 3 : 2);
+            },
+        });
+        sink.addEventListener('keydown', between);
+    };
+    return Object.freeze({
+        /** The field and its adapter, made once. */
+        get sink() {
+            if (!sink) create();
+            return sink;
+        },
+        get transport() {
+            if (!sink) create();
+            return transport;
+        },
+        /** Binds a publication's callbacks until `signal` aborts. */
+        bind(token, binding, signal) {
+            bindings.set(token, binding);
+            signal.addEventListener(
+                'abort',
+                () => {
+                    if (bindings.get(token) === binding) bindings.delete(token);
+                },
+                { once: true },
+            );
+        },
+    });
+})();
+// What a key does to the caret (native_caret.js): types text, deletes, moves it, or nothing.
+const litrynCaretKey = (event) =>
+    event.isComposing || event.altKey || event.ctrlKey || event.metaKey
+        ? /^(Arrow|Home|End|Page)/.test(event.key)
+            ? 'move'
+            : null
+        : event.key === 'Backspace' || event.key === 'Delete'
+          ? 'delete'
+          : event.key.length === 1 || event.key === 'Enter'
+            ? 'insert'
+            : /^(Arrow|Home|End|Page)/.test(event.key)
+              ? 'move'
+              : null;
+// A press on a pending page (PUBLISHING "Update transport"), in that page's own
+// coordinates: it waits for a publication in which the page is exact, which takes it as it is
+// adopted, unless another press or a key comes first.
+let litrynHeldPress = null;
+// The caret shown, by its stops, each stop's place and the document and revision it stands in. A
+// later publication of that same revision (pages left pending completed, PUBLISHING "Pending
+// pages") takes it where it stands, its stops being the same, rather than the edit's relocation.
+let litrynShownCaret = null;
+const litrynHoldPress = (press) => {
+    litrynHeldPress = press;
+    if (press) document.documentElement.dataset.pressWaiting = '';
+    else delete document.documentElement.dataset.pressWaiting;
+};
+const litrynBuildPreview = async (
+    root,
+    artifactUrl,
+    litrynPreviewLifetime,
+    suppliedData = null,
+    // The supplied snapshot with every unit parsed (litrynSnapshotParts), when first asked.
+    completeData = null,
+) => {
+    const rawEditorHost =
+        document.documentElement.dataset.litrynEditor === 'true' && window.parent !== window
+            ? window.parent.litrynEditorFrame
+            : null;
+    // A persistent realm no longer makes Window identity a publication token.
+    // Bind every outgoing callback to this exact active publication instead.
+    const associated = () => active && window.litrynPreview?.publication === pageToken;
+    const editorHost = rawEditorHost
+        ? Object.freeze({
+              pointer: (win) => {
+                  if (associated()) rawEditorHost.pointer?.(win);
+              },
+              report: (win, text) => {
+                  if (associated()) rawEditorHost.report?.(win, text);
+              },
+              selection: (win) => {
+                  if (associated()) rawEditorHost.selection(win);
+              },
+              history: (win, redo) => {
+                  if (associated()) rawEditorHost.history(win, redo);
+              },
+              clipboard: (win, target, cut) =>
+                  associated() ? rawEditorHost.clipboard(win, target, cut) : Promise.resolve(),
+              keydown: (win, event) => (associated() ? rawEditorHost.keydown(win, event) : false),
+              typed: (win, kind) => {
+                  if (associated()) rawEditorHost.typed?.(win, kind);
+              },
+              defer: (win, action) => {
+                  if (associated()) rawEditorHost.defer(win, action);
+              },
+              ready: (win) => {
+                  if (associated()) rawEditorHost.ready(win);
+              },
+              problem: (win, invocation, x, y) => {
+                  if (associated()) rawEditorHost.problem?.(win, invocation, x, y);
+              },
+              // Whether the editor's continuation holds input typed meanwhile.
+              continuing: (win) => associated() && !!rawEditorHost.continuing?.(win),
+              // Input typed while an edit lands, for the continuation: text, a paste, an
+              // action (Enter 1, Backspace 2, Delete 3) or a cancel.
+              pending: (win, kind, value) => {
+                  if (associated()) rawEditorHost.pending?.(win, kind, value);
+              },
+              blurred: (win) => {
+                  if (associated()) rawEditorHost.blurred?.(win);
+              },
+              submit: (win, target, action, text, typed) =>
+                  associated()
+                      ? rawEditorHost.submit(win, target, action, text, typed)
+                      : Promise.resolve({ committed: false }),
+          })
+        : null;
+    performance.mark('litryn-preview-start');
+    // A complete publication's snapshot is admitted in two parts: its head now (identities,
+    // story headers, components and calls), its stories' text, mappings, contexts and source when
+    // first asked (litrynSnapshotHead). A selected story's is read whole.
+    const raw = suppliedData || JSON.parse(root.querySelector('#snapshot').textContent);
+    const head = window.litrynSnapshotHead(raw);
+    let whole = head ? null : window.litrynSnapshot(raw);
+    const data = head || whole;
+    if (!data.native) throw Error('Native editor packet required');
+    const integer = (x) => Number.isSafeInteger(x) && x >= 0;
+    const bounded = (a) => Array.isArray(a);
+    const unhex = (s) => {
+        if (typeof s !== 'string' || s.length % 2) throw Error('Invalid byte data');
+        // Packet-sized transport: decode directly into its final byte buffer.
+        // match(/../g) creates one temporary string per byte on every frame.
+        const out = new Uint8Array(s.length / 2);
+        const digit = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : -1);
+        for (let i = 0; i < out.length; ++i) {
+            const high = digit(s.charCodeAt(i * 2)),
+                low = digit(s.charCodeAt(i * 2 + 1));
+            if (high < 0 || low < 0) throw Error('Invalid byte data');
+            out[i] = high * 16 + low;
+        }
+        return out;
+    };
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const decode = (s) => decoder.decode(unhex(s));
+    if (![2, 3].includes(data.version) || !bounded(data.components) || !bounded(data.calls))
+        throw Error('Invalid snapshot');
+    let pane = root.querySelector('#document');
+    const nav = root.querySelector('#components'),
+        inspector = root.querySelector('#inspector'),
+        excerpt = root.querySelector('#source');
+    const paneListeners = [];
+    const listenPane = (type, listener) => {
+        const options = { signal: litrynPreviewLifetime.listeners.signal };
+        paneListeners.push([type, listener, options]);
+        pane.addEventListener(type, listener, options);
+    };
+    litrynPreviewLifetime.adoptRoot = (nextRoot, nextPane) => {
+        for (const [type, listener, options] of paneListeners)
+            pane.removeEventListener(type, listener, options);
+        root = nextRoot;
+        pane = nextPane;
+        for (const args of paneListeners) pane.addEventListener(...args);
+    };
+    performance.mark('litryn-preview-snapshot');
+    litrynPreviewLifetime.generation = new URL(artifactUrl).pathname.split('/')[4];
+    const geometry = await window.litrynNativeGeometry(data, pane, unhex, litrynPreviewLifetime);
+    litrynPreviewLifetime.geometry = geometry;
+    if (litrynPreviewLifetime.retired) {
+        geometry?.retire();
+        return;
+    }
+    const pageToken =
+        data.publication +
+        ':' +
+        Array.from(crypto.getRandomValues(new Uint32Array(4)), (x) => x.toString(16)).join('-');
+    const buttons = [];
+    let selected = null,
+        inspections = 0,
+        active = true,
+        editController = null;
+    const inRange = (s, n, total) => integer(s) && integer(n) && s <= total && n <= total - s;
+    for (const [i, c] of data.components.entries()) {
+        if (
+            !Array.isArray(c) ||
+            c.length !== 5 ||
+            !integer(c[0]) ||
+            c[0] >= data.calls.length ||
+            !integer(c[3]) ||
+            c[3] <= i ||
+            c[3] > data.components.length ||
+            (c[1] !== null && (!integer(c[1]) || c[1] >= i)) ||
+            !integer(c[2]) ||
+            c[2] > i
+        )
+            throw Error('Invalid component');
+    }
+    // The components standing in for problems (LANGUAGE "Problems and their stand-ins"), which
+    // the page marks.
+    const problemComponents = data.components.flatMap((c, i) =>
+        data.calls[c[0]].problem === true ? [i] : [],
+    );
+    // The stories' text, source, paragraphs and each component's coverage, admitted when first
+    // asked; a snapshot that fails then refuses that inspection, never the publication's editing.
+    let held = null;
+    const inspectionData = () => {
+        if (held) return held;
+        if (!whole) whole = window.litrynSnapshot(completeData ? completeData() : raw);
+        const full = whole;
+        if (
+            !['paragraphs', 'items', 'contexts', 'components', 'mappings', 'calls'].every((k) =>
+                bounded(full[k]),
+            ) ||
+            full.components.length !== data.components.length ||
+            full.calls.length !== data.calls.length
+        )
+            throw Error('Invalid snapshot');
+        const text = unhex(full.text),
+            source = unhex(full.source);
+        if (BigInt(full.sourceLength) !== BigInt(source.length))
+            throw Error('Source length mismatch');
+        const paragraphs = [],
+            coverage = data.components.map(() => []);
+        for (const [pi, p] of full.paragraphs.entries()) {
+            if (
+                !Array.isArray(p) ||
+                !inRange(p[0], p[1], text.length) ||
+                !inRange(p[2], p[3], full.items.length) ||
+                !inRange(p[4], p[5], full.mappings.length)
+            )
+                throw Error('Invalid paragraph');
+            const pr = { start: p[0], length: p[1] };
+            paragraphs.push(pr);
+            for (let i = p[4]; i < p[4] + p[5]; ++i) {
+                const m = full.mappings[i];
+                if (
+                    !inRange(m.start, m.length, text.length) ||
+                    m.start < p[0] ||
+                    m.start + m.length > p[0] + p[1] ||
+                    (m.component !== null &&
+                        (!integer(m.component) || m.component >= data.components.length))
+                )
+                    throw Error('Invalid mapping');
+                if (m.component !== null) coverage[m.component].push({ ...m, paragraph: pi });
+            }
+        }
+        held = { text, source, paragraphs, coverage, contexts: full.contexts };
+        return held;
+    };
+    // Coverage remains nearest-owner records; preorder subtree intervals identify
+    // enclosing selection without copying ancestry into each contributor.
+    const sourceRange = (r) => {
+        if (!active) return null;
+        if (!Array.isArray(r) || r.length !== 2) throw Error('Invalid source range');
+        const start = BigInt(r[0]),
+            length = BigInt(r[1]);
+        const { source } = inspectionData();
+        if (start < 0n || length < 0n || start + length > BigInt(source.length))
+            throw Error('Source range outside snapshot');
+        const n = Number(length > 4096n ? 4096n : length),
+            bytes = source.subarray(Number(start), Number(start) + n);
+        // Exact byte display, preserving newline encodings and invalid/NUL bytes.
+        let display = '';
+        for (const b of bytes)
+            display +=
+                b === 10
+                    ? '\\n\n'
+                    : b === 13
+                      ? '\\r'
+                      : b === 9
+                        ? '\\t'
+                        : b >= 32 && b < 127
+                          ? String.fromCharCode(b)
+                          : '\\x' + b.toString(16).padStart(2, '0');
+        return `Source ${data.sourceId}, revision ${data.revision}, bytes [${start}, ${start + length})\n${display}${length > 4096n ? '\n[truncated after 4096 bytes]' : ''}`;
+    };
+    const line = (label, value) => {
+        const p = document.createElement('p');
+        const strong = document.createElement('strong');
+        strong.textContent = label + ': ';
+        p.append(strong, document.createTextNode(value));
+        inspector.append(p);
+        if (label.endsWith('refused')) editorHost?.report?.(window, `${label}: ${value}`);
+    };
+    const action = (label, fn, parent = inspector) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.addEventListener('click', (event) => {
+            if (active) fn(event);
+        });
+        parent.append(b);
+        return b;
+    };
+    const exact = (r) => (r[2] ? '-' : '') + r[0] + '/' + r[1];
+    const formatValue = (v) => {
+        if (v === null) return 'absent';
+        if (typeof v === 'boolean') return String(v);
+        if (Object.hasOwn(v, 'bytes'))
+            return JSON.stringify(decode(v.bytes)) + ' (UTF-8 bytes: ' + v.bytes + ')';
+        if (Object.hasOwn(v, 'list')) return '[' + v.list.map(formatValue).join(', ') + ']';
+        if (Object.hasOwn(v, 'rgb')) return '#' + v.rgb.toString(16).padStart(6, '0');
+        if (Object.hasOwn(v, 'coefficients'))
+            return (
+                ['Number', 'Length', 'Percentage', 'Angle'][v.kind] +
+                ' [' +
+                v.coefficients.map(exact).join(', ') +
+                ']'
+            );
+        return `Content input ${v.ordinal}, handle ${v.handle}, caller ${v.identity}/${v.version} (opaque source reference)`;
+    };
+    const clearInspection = () => {
+        geometry.clear();
+        selected = null;
+        buttons.forEach((b) => b.setAttribute('aria-pressed', 'false'));
+        inspector.replaceChildren();
+        excerpt.textContent = '';
+    };
+    const clear = () => {
+        if (!active) return;
+        editClear();
+        clearInspection();
+    };
+    const select = (target, requestContext = true) => {
+        if (
+            !active ||
+            (editorHost && !associated()) ||
+            !target ||
+            target.publication !== pageToken ||
+            !integer(target.component) ||
+            target.component >= data.components.length
+        )
+            return false;
+        clear();
+        let inspected;
+        try {
+            inspected = inspectionData();
+        } catch (error) {
+            line('Inspection refused', 'Publication snapshot: ' + error.message);
+            return false;
+        }
+        let nativeCoverage = null;
+        try {
+            nativeCoverage = geometry.select(target.component, requestContext);
+        } catch (error) {
+            line(requestContext ? 'Inspection refused' : 'Component coverage', error.message);
+            if (!requestContext) action('Load complete component coverage', () => select(target));
+            return false;
+        }
+        ++inspections;
+        selected = target.component;
+        const c = data.components[selected],
+            call = data.calls[c[0]],
+            route = call.route;
+        buttons[selected].setAttribute('aria-pressed', 'true');
+        line('Written command', decode(route[0].name));
+        line(
+            'Canonical implementation',
+            route.at(-1).native === null
+                ? decode(route.at(-1).name) + ' (Lua definition)'
+                : ['Text', 'Sequence', 'Strong', 'Emphasis', 'Strike', 'Style'][
+                      route.at(-1).native
+                  ] + ' (native presentation)',
+        );
+        line(
+            'Occurrence',
+            `${selected}; source call ${c[0]} (${call.appearances} appearance(s)); evaluation ${data.evaluation}; publication ${data.publication}`,
+        );
+        line(
+            'Editing',
+            data.native.edits
+                ? 'Component selection grants no edit authority. Click one explicitly forwarded Text supplier.'
+                : 'Generated component; direct editing not enabled. Input dependencies do not imply an inverse edit.',
+        );
+        line(
+            'Source',
+            `${data.sourceId} / revision ${data.revision} / length ${data.sourceLength}; invocation [${call.invocation[0]}, +${call.invocation[1]})`,
+        );
+        line('Definition route', route.map((d) => decode(d.name) + ' #' + d.ordinal).join(' → '));
+        if (c[1] !== null)
+            action('Select parent', () => select({ publication: pageToken, component: c[1] }));
+        for (let i = selected + 1; i < c[3]; ++i)
+            if (data.components[i][1] === selected)
+                action(
+                    `Inspect child ${i}: ${decode(data.calls[data.components[i][0]].route[0].name)}`,
+                    () => select({ publication: pageToken, component: i }),
+                );
+        action('Show invocation source', () => {
+            excerpt.textContent = sourceRange(call.invocation);
+        });
+        // A library's setup lives in its own file, not this document's source.
+        if (call.setup)
+            action('Show setup source', () => {
+                excerpt.textContent = sourceRange(call.setup);
+            });
+        for (const f of call.fields) {
+            line(
+                decode(f.name) +
+                    ' · ' +
+                    [
+                        'String',
+                        'Boolean',
+                        'Number',
+                        'Length',
+                        'Percentage',
+                        'Angle',
+                        'Content',
+                        'Symbol',
+                        'Colour',
+                        'Paint',
+                        'Geometry',
+                        'List',
+                    ][f.type] +
+                    ' · ' +
+                    ['supplied', 'defaulted', 'absent'][f.presence],
+                formatValue(f.value),
+            );
+            if (f.origin)
+                action('Show input source: ' + decode(f.name), () => {
+                    excerpt.textContent = sourceRange(f.origin);
+                });
+        }
+        const contexts = new Set(),
+            evidence = [];
+        for (let i = selected; i < c[3]; ++i)
+            for (const m of inspected.coverage[i]) {
+                contexts.add(m.context);
+                evidence.push(m);
+            }
+        line(
+            'Presentation',
+            contexts.size > 1
+                ? 'Multiple resolved contexts (shown below)'
+                : 'Resolved receiving context',
+        );
+        for (const id of contexts) {
+            const s = inspected.contexts[id];
+            line(
+                `Context ${id}`,
+                `${s.pt}pt; exact ${exact(s.exact)} inch; requested family ${JSON.stringify(decode(s.family))}; supplied native font resources; ${decode(s.language)}; ${s.bold ? 'bold' : 'normal'} / ${s.italic ? 'italic' : 'upright'}${s.strike ? ' / strike' : ''}; suppliers [domain, rank, contribution, em basis] ${JSON.stringify(s.suppliers)}`,
+            );
+        }
+        if (!nativeCoverage) line('Visible coverage', 'Empty; no document placeholder or caret.');
+        line(
+            'Contributors',
+            `${evidence.length} records, including suppressed whitespace; authored/generated/source-trivia are separate domains.`,
+        );
+        const details = document.createElement('details'),
+            summary = document.createElement('summary'),
+            origins = document.createElement('pre');
+        summary.textContent = 'Inspect contribution ranges (up to 64 records)';
+        origins.textContent =
+            JSON.stringify(evidence.slice(0, 64), null, 2) +
+            (evidence.length > 64 ? '\n[remaining records omitted from this bounded excerpt]' : '');
+        details.append(summary, origins);
+        inspector.append(details);
+        return true;
+    };
+    for (const [i, c] of data.components.entries()) {
+        const b = action(
+            `${i}: ${decode(data.calls[c[0]].route[0].name)} · source call ${c[0]}`,
+            () => select({ publication: pageToken, component: i }),
+            nav,
+        );
+        b.dataset.component = String(i);
+        b.setAttribute('aria-pressed', 'false');
+        buttons.push(b);
+    }
+    root.querySelector('#clear').addEventListener('click', clear);
+    // A selection made by unit (a double click's word, a triple click's paragraph, a Ctrl+click's
+    // sentence): dragging from it and Shift+click extend it by that unit, from the unit first
+    // selected. It holds while the selection it made stands.
+    let unitSelection = null;
+    let nativeSelection = null,
+        // A finger's selection handles and menu (native_touch.js), following the selection.
+        touchSelection = null,
+        dragging = false,
+        inputSink = null,
+        preferredX = null,
+        inputTransport = null;
+    const editable = Boolean(data.native.edits);
+    const editClear = (keepPaint = false) => {
+        inputTransport?.selectionChanged();
+        nativeSelection = null;
+        preferredX = null;
+        dragging = false;
+        if (!keepPaint) geometry.editClear();
+        touchSelection?.update();
+    };
+    // Copy, or Cut, of the selection through the editor (Ctrl+C/X, the sink's own copy and cut, a
+    // finger's menu).
+    const toClipboard = (cut) => {
+        if (editController || inputTransport?.observe().hasIntent) {
+            editorHost?.report?.(window, 'Clipboard refused: finish pending native input first.');
+            return;
+        }
+        const target = window.litrynPreview?.commandSelection(pageToken);
+        if (!target || !editorHost?.clipboard) {
+            editorHost?.report?.(window, 'Clipboard refused: select current native text.');
+            return;
+        }
+        void editorHost.clipboard(window, target, cut);
+    };
+    const editHit = (result) => {
+        if (!editable) return;
+        const messages = [
+            'Generated output; no edit lens.',
+            '',
+            'Authored provenance exists without an admitted visual editing capability.',
+            'Repeated source input; direct editing requires an explicit repeat policy.',
+            'Multiple visual suppliers; no native caret is inferred.',
+        ];
+        if (!result?.caret) {
+            line(
+                'Editing',
+                messages[result?.editState || 0] || 'No exact native cluster-edge caret.',
+            );
+            return;
+        }
+        line(
+            'Editing',
+            `Admitted source target ${result.caret.target}; native cluster-edge caret/range.`,
+        );
+    };
+    // Native stops and lines are in a frame's local coordinates. The parent states each frame's
+    // matrix from the graph of this revision; only a singular frame is refused, with its reason. A
+    // page with a transform and no list yet refuses too: the list arrives with that same graph.
+    // Until that list arrives (or the parent settles that none will), such a page is not ready for
+    // keys that need its stops: edit keys are handed to the parent's pending input, which applies
+    // them at the exact caret once the page is ready; other keys and clicks are refused visibly.
+    let frameList = null,
+        framesSettled = false,
+        textRefused = null;
+    const framesPending = () =>
+        data.version === 3 &&
+        !frameList &&
+        !framesSettled &&
+        !!document.querySelector('svg.page g[data-scope][transform]');
+    const refusedStop = (id) => {
+        if (data.version !== 3) return false;
+        if (!frameList) return !!document.querySelector('svg.page g[data-scope][transform]');
+        return geometry.frameOfStop(geometry.stop(id))?.state === 'refused';
+    };
+    const updating = 'Document updating: this page is not yet placed; wait for its caret.';
+    const refuseStop = (id) => {
+        if (!frameList || !textRefused) {
+            const why = framesPending()
+                ? updating
+                : 'This page has no frame positions; its text stays editable in Source.';
+            if (editorHost) editorHost.report?.(window, why);
+            else line('Edit refused', why);
+            return;
+        }
+        textRefused(geometry.frameOfStop(geometry.stop(id))?.id ?? null);
+    };
+    // Navigation moves among stops, which need no frame: before the page is placed a move is
+    // made and painted once placed, where setFrameMap checks it as it checks a relocated caret.
+    // Into a refused frame it is refused visibly.
+    const navigable = (next) => {
+        if (next === null) return false;
+        if (framesPending() || !refusedStop(next)) return true;
+        refuseStop(next);
+        return false;
+    };
+    // While an edit lands, the editor's continuation takes what is typed meanwhile
+    // (EDITOR_APP "One keyboard owner").
+    const pendingInput = () => !!editorHost && (!!editController || editorHost.continuing(window));
+    // A key that no in-flight edit or caret can take is refused visibly, never dropped.
+    const refuseKey = () => {
+        const why =
+            editController || pendingInput()
+                ? 'Document updating: the key was refused while an edit lands.'
+                : 'No native caret: the key was refused. Click text to place one.';
+        if (editorHost) editorHost.report?.(window, why);
+        else line('Edit refused', why);
+    };
+    // A stop's place: its owner, page, line, cluster, logical position and side.
+    const stopPlace = (id) => {
+        const s = geometry.stop(id);
+        return [s.target, s.page, s.line, s.cluster, s.logical, s.after].join();
+    };
+    const setRange = (a, f, vertical = false, activate = true) => {
+        const x = geometry.stop(f).x;
+        const next = geometry.editRange(a, f);
+        inputTransport?.selectionChanged();
+        nativeSelection = next;
+        litrynShownCaret = {
+            document: location.pathname.split('/')[3],
+            revision: data.revision,
+            stops: [a, f],
+            places: [stopPlace(a), stopPlace(f)],
+        };
+        touchSelection?.update();
+        if (!vertical) preferredX = x;
+        if (activate) {
+            editorHost?.selection(window);
+            inputSink?.focus({ preventScroll: true });
+            inputTransport?.position();
+            pane.dataset.inputFocused = String(
+                document.hasFocus() && document.activeElement === inputSink,
+            );
+        }
+    };
+    const submit = async (
+        value,
+        action = 0,
+        expected = nativeSelection,
+        encoded = null,
+        selection = expected,
+        typed = false,
+    ) => {
+        if (!active) return;
+        if (!nativeSelection || editController || nativeSelection !== expected) {
+            if (nativeSelection && !editController)
+                line('Edit refused', 'The selection changed before the edit was sent.');
+            else refuseKey();
+            return;
+        }
+        if (!value.isWellFormed() || /[\x00-\x08\x0b-\x1f\x7f]/.test(value)) {
+            line('Edit refused', 'Committed Unicode text without unsupported controls required.');
+            return;
+        }
+        const bytes = encoded ?? new TextEncoder().encode(value);
+        if (
+            action
+                ? bytes.length ||
+                  (action !== 1 &&
+                      selection === expected &&
+                      (!selection.collapsed || selection.anchor !== selection.focus))
+                : selection.collapsed && !bytes.length
+        )
+            return;
+        let continuing = false;
+        try {
+            const parts = new URL(artifactUrl).pathname.split('/');
+            if (parts.length !== 6 || parts[2] !== 'artifact')
+                throw Error('Edit host association unavailable');
+            const request = new Uint8Array(96 + bytes.length),
+                v = new DataView(request.buffer);
+            v.setUint32(0, 4);
+            v.setUint32(4, request.length);
+            const ids = [
+                parts[3],
+                parts[4],
+                data.revision,
+                data.evaluation,
+                data.publication,
+                data.evaluation,
+                data.native.resources,
+                selection.target,
+                selection.anchor,
+                selection.focus,
+            ];
+            if (editorHost) {
+                // Not disabled: a key the host's pending input does not take reaches this page,
+                // which refuses it visibly (refuseKey) instead of losing it to a disabled sink.
+                editController = new AbortController();
+                const reply = await editorHost.submit(
+                    window,
+                    ids.map(String),
+                    action,
+                    value,
+                    typed,
+                );
+                continuing = reply.continuing === true;
+                if (reply.committed) {
+                    window.litrynPreview.retire(pageToken, true);
+                    return;
+                }
+                return;
+            }
+            ids.forEach((n, i) => v.setBigUint64(8 + 8 * i, BigInt(n)));
+            v.setUint32(88, bytes.length);
+            v.setUint32(92, action);
+            request.set(bytes, 96);
+            editController = new AbortController();
+            const timer = setTimeout(() => editController?.abort(), 30000);
+            let response;
+            try {
+                response = await fetch(new URL('../../../edit', location.href), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream' },
+                    body: request,
+                    signal: editController.signal,
+                });
+            } finally {
+                clearTimeout(timer);
+            }
+            if (!response.ok)
+                throw Error(
+                    'Native range refused; source unchanged unless host reports a committed derived failure.',
+                );
+            const reply = await response.json();
+            if (reply.committed) {
+                window.litrynPreview.retire(pageToken);
+                return;
+            }
+        } catch (error) {
+            if (active) line('Edit refused', error.message);
+        } finally {
+            editController = null;
+            if (active && !continuing && associated()) inputSink.focus({ preventScroll: true });
+        }
+    };
+    // Backspace (forward false) or Delete at the selection, by character or by word: the page's
+    // keys and a keyboard's deletion that names no key (an Android keyboard's `beforeinput`
+    // `deleteContentBackward` or `deleteWordBackward` after key 229, EDITOR_APP "One
+    // keyboard owner") alike.
+    const removeAt = (forward, word = false) => {
+        if (!active) return;
+        const action = forward ? 3 : 2;
+        if (pendingInput()) {
+            // The continuation deletes by character; a word deletion waits for its caret.
+            if (word) refuseKey();
+            else editorHost.pending(window, 'action', action);
+            return;
+        }
+        if (!nativeSelection || editController) {
+            refuseKey();
+            return;
+        }
+        // Its neighbour's frame is unknown until the page is placed: the editor's
+        // continuation takes the key and applies it at the caret then.
+        if (nativeSelection.collapsed && framesPending()) {
+            if (editorHost && !word) editorHost.defer(window, action);
+            else line('Edit refused', updating);
+            return;
+        }
+        try {
+            if (nativeSelection.collapsed) {
+                const focus = nativeSelection.focus;
+                // A word deletion takes the text to the word edge Ctrl+Left or Ctrl+Right reaches
+                // in the caret's own text; with none there (a text's edge) it deletes as the
+                // plain key does, joining paragraphs.
+                const edge = word ? geometry.wordMove(focus, forward ? 1 : 0) : null;
+                const next =
+                    edge !== null && geometry.stop(edge).target === nativeSelection.target
+                        ? edge
+                        : geometry.adjacent(focus, forward);
+                // Typed: held, its deletions are one Undo step (EDITOR_APP "Typing and Undo").
+                if (next === null) {
+                    void submit('', action, nativeSelection, null, nativeSelection, true);
+                    return;
+                }
+                if (refusedStop(next)) {
+                    refuseStop(next);
+                    return;
+                }
+                // The key with the range to the stop it reaches: the session moves its far end
+                // past a stop inside a grapheme (EDITING "Unicode boundaries").
+                const deletion = geometry.editRange(focus, next, false);
+                void submit('', action, nativeSelection, null, deletion, true);
+                return;
+            }
+            void submit('');
+        } catch (error) {
+            line('Edit refused', error.message);
+        }
+    };
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+    if (editable) {
+        inputSink = litrynKeyboard.sink;
+        const listening = { signal: litrynPreviewLifetime.listeners.signal };
+        const paintFocus = () => {
+            if (active)
+                pane.dataset.inputFocused = String(
+                    document.hasFocus() && document.activeElement === inputSink,
+                );
+        };
+        for (const target of [inputSink, window])
+            for (const type of ['focus', 'blur'])
+                target.addEventListener(type, () => queueMicrotask(paintFocus), {
+                    signal: litrynPreviewLifetime.listeners.signal,
+                });
+        pane.dataset.inputFocused = 'false';
+        litrynKeyboard.bind(
+            pageToken,
+            {
+                eligible: () => active && !editController && !!nativeSelection,
+                caretBounds: () =>
+                    root.querySelector('[data-native-edit="caret"]')?.getBoundingClientRect(),
+                selection: () => nativeSelection,
+                submit: (value, selection, bytes, typed = false) =>
+                    void submit(value, 0, selection, bytes, selection, typed),
+                report: line,
+                pending: pendingInput,
+                forward: editorHost
+                    ? (kind, value) => editorHost.pending(window, kind, value)
+                    : null,
+                remove: removeAt,
+            },
+            litrynPreviewLifetime.listeners.signal,
+        );
+        // The window's one adapter: what this publication asks of it, only while it is shown.
+        const shared = litrynKeyboard.transport;
+        inputTransport = Object.freeze({
+            cancel: () => associated() && shared.cancel(),
+            position: () => associated() && shared.position(),
+            selectionChanged: () => associated() && shared.selectionChanged(),
+            moved: () => associated() && shared.moved(),
+            keydown: (event) => shared.keydown(event),
+            observe: () => shared.observe(),
+        });
+        // Leaving the field while the continuation holds input ends it.
+        inputSink.addEventListener(
+            'blur',
+            () => {
+                if (associated() && pendingInput()) editorHost.blurred(window);
+            },
+            listening,
+        );
+        const clipboard = (event) => {
+            if (!associated()) return;
+            event.preventDefault();
+            if (!event.isTrusted || !active) return;
+            toClipboard(event.type === 'cut' || event.key?.toLowerCase() === 'x');
+        };
+        for (const type of ['copy', 'cut']) inputSink.addEventListener(type, clipboard, listening);
+        if (editorHost)
+            inputSink.addEventListener(
+                'drop',
+                (event) => {
+                    if (event.isTrusted && associated())
+                        editorHost.report?.(
+                            window,
+                            'Visual drop is not supported. Use Paste for plain text.',
+                        );
+                },
+                listening,
+            );
+        if (editorHost)
+            inputSink.addEventListener(
+                'beforeinput',
+                (event) => {
+                    if (
+                        !associated() ||
+                        (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo')
+                    )
+                        return;
+                    event.preventDefault();
+                    if (
+                        event.isTrusted &&
+                        !event.isComposing &&
+                        !inputTransport.observe().hasIntent
+                    )
+                        editorHost.history(window, event.inputType === 'historyRedo');
+                },
+                { capture: true, ...listening },
+            );
+        // The input's place follows the caret when the window resizes or the editor scales the
+        // pages without a scroll (a pinch, `litryn-view`).
+        for (const type of ['resize', 'litryn-view'])
+            addEventListener(type, () => inputTransport?.position(), {
+                signal: litrynPreviewLifetime.listeners.signal,
+            });
+        let restTimer = 0;
+        inputSink.addEventListener('keydown', (event) => {
+            if (!associated()) return;
+            // A key acts at the caret shown: a press still waiting for its page is not taken.
+            if (event.isTrusted && litrynHeldPress) {
+                litrynHoldPress(null);
+                editorHost?.report?.(
+                    window,
+                    'The press on a page still being laid out was not taken: the key acts at the caret.',
+                );
+            }
+            const caretKey = litrynCaretKey(event);
+            if (caretKey && editorHost) editorHost.typed(window, caretKey);
+            else if (caretKey) {
+                // A page shown alone rests as the editor does (core/typing_rest.ts).
+                window.litrynCaret?.typed(caretKey);
+                clearTimeout(restTimer);
+                restTimer = setTimeout(() => window.litrynCaret?.rested(), 400);
+            }
+            if (inputTransport.keydown(event)) return;
+            if (editorHost?.keydown(window, event)) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                if (pendingInput()) editorHost.pending(window, 'cancel');
+                editClear();
+                return;
+            }
+            const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(
+                event.key,
+            );
+            if (direction >= 0) {
+                event.preventDefault();
+                // Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph (Option on a Mac), as Word
+                // moves; with Shift each extends the selection.
+                const unit =
+                    !event.metaKey &&
+                    (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
+                const word = unit && direction < 2;
+                const paragraph = unit && direction >= 2;
+                if (
+                    !event.isTrusted ||
+                    event.isComposing ||
+                    (!unit && (event.ctrlKey || event.altKey || event.metaKey)) ||
+                    !active
+                )
+                    return;
+                if (!nativeSelection || pendingInput() || editController || preferredX === null) {
+                    refuseKey();
+                    return;
+                }
+                try {
+                    const next = word
+                        ? geometry.wordMove(nativeSelection.focus, direction)
+                        : paragraph
+                          ? paragraphKey(nativeSelection.focus, direction === 3, event.shiftKey)
+                          : geometry.move(nativeSelection.focus, direction, preferredX);
+                    if (
+                        navigable(next) &&
+                        (!event.shiftKey ||
+                            !word ||
+                            geometry.stop(next).target === nativeSelection.target)
+                    )
+                        setRange(
+                            event.shiftKey ? nativeSelection.anchor : next,
+                            next,
+                            direction >= 2 && !paragraph,
+                        );
+                } catch (error) {
+                    line('Navigation refused', error.message);
+                }
+                return;
+            }
+            if (event.key === 'Home' || event.key === 'End') {
+                // The line's first or last native caret position; Shift extends the selection's
+                // focus there from its anchor, wherever that is, as a drag to that stop does:
+                // over an inline picture or maths at the line's start or end (its own target), a
+                // selection across targets, the native range deciding. Ctrl/Cmd+Home and End have
+                // no story move.
+                event.preventDefault();
+                if (
+                    !event.isTrusted ||
+                    event.isComposing ||
+                    event.ctrlKey ||
+                    event.altKey ||
+                    event.metaKey ||
+                    !active
+                )
+                    return;
+                if (!nativeSelection || pendingInput() || editController) {
+                    refuseKey();
+                    return;
+                }
+                try {
+                    const next = geometry.lineEdge(nativeSelection.focus, event.key === 'End');
+                    if (navigable(next))
+                        setRange(event.shiftKey ? nativeSelection.anchor : next, next);
+                } catch (error) {
+                    line('Navigation refused', error.message);
+                }
+                return;
+            }
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                if (event.isTrusted && !event.isComposing && event.shiftKey)
+                    editorHost?.report?.(
+                        window,
+                        'Shift+Enter line breaks are not supported in native editing. Plain Enter creates a Paragraph; source editing can insert a newline command.',
+                    );
+                if (
+                    event.isTrusted &&
+                    !event.isComposing &&
+                    !event.shiftKey &&
+                    !event.ctrlKey &&
+                    !event.altKey &&
+                    !event.metaKey &&
+                    active
+                ) {
+                    if (pendingInput()) editorHost.pending(window, 'action', 1);
+                    else if (!nativeSelection || editController) refuseKey();
+                    else void submit('', 1);
+                }
+                return;
+            }
+            if (event.key === 'Backspace' || event.key === 'Delete') {
+                event.preventDefault();
+                // Ctrl+Backspace and Ctrl+Delete (Option on a Mac) delete by word, as Word does.
+                const word =
+                    !event.metaKey &&
+                    (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
+                if (
+                    event.isTrusted &&
+                    !event.isComposing &&
+                    active &&
+                    (word || (!event.ctrlKey && !event.altKey && !event.metaKey))
+                )
+                    removeAt(event.key === 'Delete', word);
+                return;
+            }
+            if (event.ctrlKey || event.altKey || event.metaKey) {
+                const paste =
+                    event.key.toLowerCase() === 'v' &&
+                    !event.altKey &&
+                    !event.shiftKey &&
+                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+                const all =
+                    event.key.toLowerCase() === 'a' &&
+                    !event.altKey &&
+                    !event.shiftKey &&
+                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+                if (all) {
+                    event.preventDefault();
+                    if (event.isTrusted && !event.isComposing && active) selectStory();
+                    return;
+                }
+                if (!paste) {
+                    event.preventDefault();
+                    if (
+                        !event.altKey &&
+                        !event.shiftKey &&
+                        (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+                        ['c', 'x'].includes(event.key.toLowerCase())
+                    )
+                        clipboard(event);
+                }
+                return;
+            }
+        });
+    }
+
+    {
+        const details = document.createElement('details'),
+            summary = document.createElement('summary'),
+            transcript = document.createElement('pre');
+        summary.textContent = 'Read-only logical text transcript (not a geometry or caret surface)';
+        // Written when first opened, from the snapshot's text then admitted.
+        details.addEventListener(
+            'toggle',
+            () => {
+                if (!details.open || transcript.textContent) return;
+                try {
+                    const { text, paragraphs } = inspectionData();
+                    transcript.textContent = paragraphs
+                        .map((p) => decoder.decode(text.subarray(p.start, p.start + p.length)))
+                        .join('\n\n');
+                } catch (error) {
+                    transcript.textContent = 'Transcript refused: ' + error.message;
+                }
+            },
+            { signal: litrynPreviewLifetime.listeners.signal },
+        );
+        details.append(summary, transcript);
+        nav.append(details);
+    }
+    // The last problemMarks request, drawn again once the frames are placed.
+    let markRequest = null;
+    let boxesDrawn = false;
+    const drawMarks = () => {
+        const { typing, sourceCaret, boxes } = markRequest;
+        // A publication with no problem draws nothing: its layer is new and empty.
+        if (!problemComponents.length && !boxes.length && !boxesDrawn) return 0;
+        boxesDrawn = boxes.length > 0;
+        let caret = null;
+        try {
+            caret = typing && nativeSelection ? geometry.stop(nativeSelection.focus) : null;
+        } catch {
+            caret = null;
+        }
+        const byte = typing && !caret ? sourceCaret() : null,
+            slack = 4294967296n / 72n;
+        let held = 0;
+        // A problem's box touching the caret waits as its stand-in's mark does.
+        const shown = boxes.filter((mark) => {
+            const [start, length] = mark.invocation,
+                touches =
+                    (byte !== null && byte >= start && byte <= start + length) ||
+                    (caret !== null &&
+                        caret.page === mark.page &&
+                        Number(caret.x) / 4294967296 >= mark.box[0] - 0.05 &&
+                        Number(caret.x) / 4294967296 <= mark.box[2] + 0.05 &&
+                        Number(caret.top) / 4294967296 < mark.box[3] + 0.05 &&
+                        Number(caret.bottom) / 4294967296 > mark.box[1] - 0.05);
+            held += touches;
+            return !touches;
+        });
+        geometry.marks(
+            problemComponents,
+            (component, boxes) => {
+                const [start, length] = data.calls[data.components[component][0]].invocation;
+                const touches =
+                    (byte !== null && byte >= start && byte <= start + length) ||
+                    (caret !== null &&
+                        boxes.some(
+                            (b) =>
+                                b.page === caret.page &&
+                                caret.x >= b.left - slack &&
+                                caret.x <= b.right + slack &&
+                                caret.top < b.bottom &&
+                                caret.bottom > b.top,
+                        ));
+                held += touches;
+                return touches;
+            },
+            shown,
+        );
+        return held;
+    };
+    const inspectPointer = (event) => {
+        if (!active) return;
+        let result;
+        try {
+            result = geometry.point(event);
+        } catch (error) {
+            clear();
+            line('Inspection refused', error.message);
+            return;
+        }
+        if (result?.pending !== undefined) {
+            // The caret stays where it is shown: a key pressed while the press waits acts there.
+            clearInspection();
+            line('Page updating', 'This page is still being laid out; a press on it waits for it.');
+            return result;
+        }
+        const ids = result?.ids;
+        if (ids?.length === 1 && !result.ordinary) {
+            select({ publication: pageToken, component: ids[0] }, !result.caret);
+            // A problem's stand-in: the editor offers its problems and their fixes there.
+            const call = data.calls[data.components[ids[0]][0]];
+            if (call.problem === true)
+                editorHost?.problem(window, call.invocation, event.clientX, event.clientY);
+        } else {
+            clear();
+            // A problem's box where no text is: the editor offers its problems there.
+            const boxed =
+                !ids?.length && !result?.caret
+                    ? geometry.boxAt(event.clientX, event.clientY)
+                    : null;
+            if (boxed) editorHost?.problem(window, boxed, event.clientX, event.clientY);
+            if (ids?.length) {
+                line(
+                    'Ambiguous inspection',
+                    'Overlapping text or several component contributors. No editable owner is inferred.',
+                );
+                ids.forEach((id) =>
+                    action('Inspect candidate ' + id, () =>
+                        select({ publication: pageToken, component: id }),
+                    ),
+                );
+            }
+        }
+        if (result?.native) line('Native hit', result.native);
+        try {
+            editHit(result);
+        } catch (error) {
+            clear();
+            line('Edit inspection refused', error.message);
+        }
+        return result;
+    };
+    // Ctrl+A: the text of the story holding the caret, from its first target holding text to its
+    // last (generated text has no stops, so it is never selected).
+    const selectStory = () => {
+        if (!nativeSelection || editController) {
+            refuseKey();
+            return;
+        }
+        const target = geometry.stop(nativeSelection.focus).target;
+        const story =
+            data.version === 3
+                ? data.stories?.find(
+                      (s) => target >= s.firstTarget && target < s.firstTarget + s.targetCount,
+                  )
+                : null;
+        if (!story) return;
+        let start = null,
+            end = null;
+        for (let i = 0; i < story.targetCount && start === null; ++i)
+            start = geometry.targetEdge(story.firstTarget + i, false);
+        for (let i = story.targetCount - 1; i >= 0 && end === null; --i)
+            end = geometry.targetEdge(story.firstTarget + i, true);
+        try {
+            if (navigable(start) && navigable(end)) setRange(start, end);
+        } catch (error) {
+            line('Selection refused', error.message);
+        }
+    };
+    // Ctrl+Down and Ctrl+Up: the next paragraph's start, or this one's (the one before's at its
+    // start). With Shift, Down extends to this paragraph's end, then to each next one's, so a
+    // selection holds whole paragraphs without the next one's start.
+    const paragraphKey = (focus, down, shift) => {
+        if (!down || !shift) return geometry.unitStep(focus, PARAGRAPH, down);
+        const here = geometry.unitRange(focus, PARAGRAPH);
+        if (here && geometry.stop(here.end).logical > geometry.stop(focus).logical) return here.end;
+        const next = geometry.unitStep(focus, PARAGRAPH, true);
+        return next === null ? null : (geometry.unitRange(next, PARAGRAPH)?.end ?? null);
+    };
+    // Selection units (native word, sentence and paragraph edges, never browser geometry).
+    const WORD = 0,
+        SENTENCE = 1,
+        PARAGRAPH = 2;
+    // The selection from the unit first selected to the one holding `caret`, as a drag or a
+    // Shift+click extends it; false when the native edges do not hold that unit.
+    const extendByUnit = (caret) => {
+        const u = unitSelection;
+        const r = geometry.unitRange(caret, u.unit);
+        if (!r || refusedStop(r.start) || refusedStop(r.end)) return false;
+        if (geometry.stop(r.start).logical >= geometry.stop(u.start).logical)
+            setRange(u.start, r.end);
+        else setRange(u.end, r.start);
+        u.selection = nativeSelection;
+        return true;
+    };
+    // Presses in a row: within half a second and 4 pixels of the one before, as a double click
+    // counts (a pointerdown's own `detail` is 0 in some browsers).
+    let lastPress = null;
+    const pressCount = (event) => {
+        const near =
+            lastPress &&
+            event.timeStamp - lastPress.time < 500 &&
+            Math.abs(event.clientX - lastPress.x) <= 4 &&
+            Math.abs(event.clientY - lastPress.y) <= 4;
+        const count = Math.max(event.detail || 0, near ? lastPress.count + 1 : 1);
+        lastPress = { time: event.timeStamp, x: event.clientX, y: event.clientY, count };
+        return count;
+    };
+    // The unit a click selects: a double click a word, a triple click (or more) a paragraph, a
+    // Ctrl+click (Cmd+click on a Mac) a sentence; null for a click that places the caret.
+    const clickUnit = (event, count) =>
+        count === 2
+            ? WORD
+            : count >= 3
+              ? PARAGRAPH
+              : !event.shiftKey &&
+                  !event.altKey &&
+                  (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+                ? SENTENCE
+                : null;
+    let takeHeldPress = null;
+    if (editable) {
+        // A press at a point: the caret there, the unit `count` presses select, or Shift's
+        // extension; `drag` lets a held button go on extending it. On a pending page it waits.
+        const pressAt = (event, count, drag = true) => {
+            inputTransport?.moved();
+            const previous = nativeSelection;
+            let result;
+            try {
+                result = event.shiftKey && previous ? geometry.point(event) : inspectPointer(event);
+            } catch (error) {
+                line('Edit refused', error.message);
+                return;
+            }
+            if (result?.pending !== undefined) {
+                holdPress(event, result.pending, count, drag);
+                return;
+            }
+            if (!result?.caret) {
+                if (!event.shiftKey) editClear();
+                if (result?.refused) textRefused?.(result.refused);
+                return;
+            }
+            if (refusedStop(result.caret.id)) {
+                if (!event.shiftKey) editClear();
+                refuseStop(result.caret.id);
+                return;
+            }
+            try {
+                const unit = clickUnit(event, count);
+                const range = unit === null ? null : geometry.unitRange(result.caret.id, unit);
+                if (range && !refusedStop(range.start) && !refusedStop(range.end)) {
+                    setRange(range.start, range.end);
+                    unitSelection = { unit, ...range, selection: nativeSelection };
+                } else if (
+                    event.shiftKey &&
+                    previous &&
+                    unitSelection?.selection === previous &&
+                    extendByUnit(result.caret.id)
+                ) {
+                    /* Extended by the unit first selected. */
+                } else
+                    setRange(
+                        event.shiftKey && previous ? previous.anchor : result.caret.id,
+                        result.caret.id,
+                    );
+                dragging = drag;
+            } catch (error) {
+                line('Edit refused', error.message);
+            }
+        };
+        const documentId = () => location.pathname.split('/')[3];
+        const pressKeys = (event) => ({
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+        });
+        const holdPress = (event, page, count, drag) => {
+            const matrix = litrynCurrentPaint?.pages[page]?.svg.getScreenCTM?.();
+            if (!matrix) return;
+            const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+                new DOMMatrix([
+                    matrix.a,
+                    matrix.b,
+                    matrix.c,
+                    matrix.d,
+                    matrix.e,
+                    matrix.f,
+                ]).inverse(),
+            );
+            if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
+            litrynHoldPress({
+                document: documentId(),
+                page,
+                x: at.x,
+                y: at.y,
+                count,
+                down: drag,
+                keys: pressKeys(event),
+            });
+        };
+        // The held press, taken where its page now stands once that page is exact.
+        takeHeldPress = () => {
+            const held = litrynHeldPress;
+            if (!held || geometry.pagePending(held.page)) return;
+            litrynHoldPress(null);
+            const svg = held.document === documentId() && litrynCurrentPaint?.pages[held.page]?.svg,
+                matrix = svg?.isConnected && svg.getScreenCTM();
+            if (!matrix) {
+                editorHost?.report?.(
+                    window,
+                    'The press waited for a page this document no longer has.',
+                );
+                return;
+            }
+            const at = new DOMPoint(held.x, held.y).matrixTransform(matrix);
+            pressAt(
+                { clientX: at.x, clientY: at.y, target: svg, ...held.keys },
+                held.count,
+                held.down,
+            );
+        };
+        const touch = window.litrynTouchSelection({
+            document,
+            signal: litrynPreviewLifetime.listeners.signal,
+            usable: () => active && !editController,
+            // A point as a press there: the page under it, never a handle.
+            press: (x, y, count) =>
+                pressAt(
+                    {
+                        clientX: x,
+                        clientY: y,
+                        target:
+                            document
+                                .elementsFromPoint(x, y)
+                                .find((element) => element.closest?.('svg.page')) ?? pane,
+                        shiftKey: false,
+                        altKey: false,
+                        ctrlKey: false,
+                        metaKey: false,
+                    },
+                    count,
+                    false,
+                ),
+            // The selection's end the handle holds moved to the stop nearest the point.
+            extend: (fixed, x, y) => {
+                const target = document
+                    .elementsFromPoint(x, y)
+                    .find((element) => element.closest?.('svg.page'));
+                if (!target || !nativeSelection) return;
+                try {
+                    const result = geometry.point({ clientX: x, clientY: y, target });
+                    if (result?.caret && !refusedStop(result.caret.id))
+                        setRange(fixed, result.caret.id);
+                } catch {
+                    /* Keep the last proved end. */
+                }
+            },
+            selection: () => nativeSelection,
+            ends: () => ({
+                anchor: root.querySelector('[data-native-edit=anchor]'),
+                focus: root.querySelector('[data-native-edit="caret"]'),
+            }),
+            clipboard: toClipboard,
+        });
+        touchSelection = touch;
+        for (const type of ['resize', 'litryn-view'])
+            addEventListener(type, () => touch.update(), {
+                signal: litrynPreviewLifetime.listeners.signal,
+            });
+        listenPane('pointerdown', (event) => {
+            if (event.isTrusted && event.button === 0) editorHost?.pointer?.(window);
+            if (!active || editController || event.button !== 0) return;
+            // No compatible mouse press follows: the field keeps focus and the keyboard.
+            event.preventDefault();
+            // A newer press replaces one still waiting.
+            litrynHoldPress(null);
+            if (event.pointerType === 'touch') {
+                touch.down(event);
+                return;
+            }
+            touch.hide();
+            pressAt(event, pressCount(event));
+        });
+        // A finger held on the page selects; the browser's own menu and text selection do not.
+        listenPane('contextmenu', (event) => {
+            if (touch.touching()) event.preventDefault();
+        });
+        document.addEventListener(
+            'pointermove',
+            (event) => {
+                if (!active || !dragging || !nativeSelection || editController) return;
+                if (!(event.buttons & 1)) {
+                    dragging = false;
+                    return;
+                }
+                try {
+                    const result = geometry.point(event);
+                    if (result?.caret && !refusedStop(result.caret.id)) {
+                        if (unitSelection?.selection !== nativeSelection)
+                            setRange(nativeSelection.anchor, result.caret.id);
+                        else if (!extendByUnit(result.caret.id))
+                            setRange(unitSelection.start, result.caret.id);
+                    }
+                } catch {
+                    /* Keep last proved focus. */
+                }
+            },
+            { signal: litrynPreviewLifetime.listeners.signal },
+        );
+        document.addEventListener(
+            'pointerup',
+            () => {
+                dragging = false;
+                if (litrynHeldPress) litrynHeldPress.down = false;
+            },
+            { signal: litrynPreviewLifetime.listeners.signal },
+        );
+        document.addEventListener(
+            'pointercancel',
+            () => {
+                dragging = false;
+            },
+            { signal: litrynPreviewLifetime.listeners.signal },
+        );
+    } else listenPane('click', inspectPointer);
+    listenPane('keydown', (event) => {
+        if (event.key === 'Escape') clear();
+    });
+    for (const type of ['beforeinput', 'paste', 'cut', 'drop'])
+        listenPane(type, (event) => event.preventDefault());
+    // Read-only observation seam for repository browser acceptance. No executable
+    // native service, mutation command or persistent cross-page token is exported.
+    // Read-only capacity facts from this immutable native publication. They
+    // grant no edit permission and disappear when the reader is retired.
+    const publishingStories = Object.freeze(
+        (data.version === 3
+            ? data.stories
+            : data.native.story
+              ? [{ id: data.native.story, overset: data.native.overset }]
+              : []
+        ).map((story) => Object.freeze({ id: decode(story.id), overset: story.overset === true })),
+    );
+    performance.mark('litryn-preview-ready');
+    return Object.freeze({
+        select,
+        clear,
+        sourceRange,
+        // The complete snapshot as staged, a copy (the page's node holds its identities only).
+        snapshot: () => structuredClone(completeData ? completeData() : raw),
+        publication: pageToken,
+        identity: Object.freeze({
+            generation: litrynPreviewLifetime.generation,
+            publication: data.publication,
+            revision: data.revision,
+            evaluation: data.evaluation,
+            sourceLength: data.sourceLength,
+            sourceId: data.sourceId,
+            presentation: 'native',
+            resources: data.native.resources || '0',
+            measure: data.native.measure || '0',
+            pageExtent: data.native.pageExtent || '0',
+        }),
+        isActive: () => active && (!editorHost || associated()),
+        // Its pages left pending (PUBLISHING "Pending pages"): the exact ones before the first
+        // pending page, of how many; null when every page is exact.
+        pendingPages: () => {
+            const pending = litrynPreviewLifetime.pendingPages;
+            return pending ? { exact: pending.indexOf(true), pages: pending.length } : null;
+        },
+        cancelInput: (token) => {
+            if (token !== pageToken || !active || (editorHost && !associated())) return false;
+            inputTransport?.selectionChanged();
+            return true;
+        },
+        positionInput: (token) => {
+            if (token !== pageToken || !active || (editorHost && !associated())) return false;
+            inputTransport?.position();
+            return true;
+        },
+        focusInput: (token) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !nativeSelection ||
+                editController
+            )
+                return false;
+            inputSink?.focus({ preventScroll: true });
+            inputTransport?.position();
+            return true;
+        },
+        // A new document's initial caret: its first editable position, which belongs to
+        // a real story on a real page. A convention of the editor, with no source effect;
+        // with no placed region there is no position and no caret is invented.
+        focusOwner: (token) => {
+            if (token !== pageToken || !active || (editorHost && !associated()) || editController)
+                return false;
+            if (nativeSelection) {
+                inputSink?.focus({ preventScroll: true });
+                inputTransport?.position();
+                return true;
+            }
+            // A new document's caret starts where reading starts: its first page with text.
+            const first = geometry.firstInPageOrder();
+            if (first === null) return false;
+            setRange(first, first, false, true);
+            return true;
+        },
+        commandSelection: (token) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !nativeSelection ||
+                editController ||
+                inputTransport?.observe().hasIntent
+            )
+                return null;
+            const parts = new URL(artifactUrl).pathname.split('/');
+            return [
+                parts[3],
+                parts[4],
+                data.revision,
+                data.evaluation,
+                data.publication,
+                data.evaluation,
+                data.native.resources,
+                nativeSelection.target,
+                nativeSelection.anchor,
+                nativeSelection.focus,
+            ].map(String);
+        },
+        deletionSelection: (token, forward, count = 1) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !nativeSelection?.collapsed ||
+                editController ||
+                inputTransport?.observe().hasIntent ||
+                !Number.isSafeInteger(count) ||
+                count < 1 ||
+                count > 256
+            )
+                return null;
+            let focus = nativeSelection.focus,
+                consumed = 0;
+            // Coalesce only a bounded run of existing target-local deletion
+            // edges. A Paragraph/blank boundary needs a separate fresh commit.
+            while (consumed < count) {
+                const next = geometry.adjacent(focus, forward);
+                if (next === null) break;
+                // A refused frame's text is not deleted from here, as the page's own key.
+                if (refusedStop(next)) {
+                    if (!consumed) return null;
+                    break;
+                }
+                focus = next;
+                consumed++;
+            }
+            const target = window.litrynPreview.commandSelection(token);
+            if (!target) return null;
+            if (consumed) {
+                target[8] = String(nativeSelection.focus);
+                target[9] = String(focus);
+            }
+            // The key, with the range to the stop it reached: the session moves that end past a
+            // stop inside a grapheme (EDITING "Unicode boundaries").
+            return { target, action: forward ? 3 : 2, consumed: consumed || 1 };
+        },
+        inspectionSelection: (token) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                selected === null
+            )
+                return null;
+            const parts = new URL(artifactUrl).pathname.split('/');
+            return [
+                parts[3],
+                parts[4],
+                data.revision,
+                data.evaluation,
+                data.publication,
+                data.evaluation,
+                data.native.resources,
+                selected,
+                0,
+                0,
+            ].map(String);
+        },
+        // Find's matches on the page, each [anchor, focus] stops of one story's text, painted
+        // under the selection; an empty list clears them. How many it painted, or -1 refused.
+        findHighlights: (token, ranges) => {
+            if (token !== pageToken || !active || !Array.isArray(ranges) || ranges.length > 10000)
+                return -1;
+            try {
+                const stops = ranges.map(([anchor, focus]) => [Number(anchor), Number(focus)]);
+                if (!stops.every((pair) => pair.every(Number.isSafeInteger))) return -1;
+                const painted = geometry.findRanges(stops);
+                // The selection's own range stands as the engine's current one again.
+                if (nativeSelection)
+                    geometry.editRange(nativeSelection.anchor, nativeSelection.focus, false);
+                return painted;
+            } catch {
+                return -1;
+            }
+        },
+        revealSelection: (token, target, anchor, focus) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !editable ||
+                editController ||
+                inputTransport?.observe().hasIntent
+            )
+                return false;
+            try {
+                target = Number(target);
+                anchor = Number(anchor);
+                focus = Number(focus);
+                if (
+                    ![target, anchor, focus].every(Number.isSafeInteger) ||
+                    geometry.stop(anchor).target !== target
+                )
+                    return false;
+                setRange(anchor, focus);
+                inputTransport?.moved();
+                root.querySelector('[data-native-edit=caret]')?.scrollIntoView({
+                    block: 'nearest',
+                    inline: 'nearest',
+                });
+                inputSink?.focus({ preventScroll: true });
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        // Draws the problem marks, the stand-ins' and `boxes`, the marks of problems no text
+        // stands in for. While the person types (`typing`), a mark touching the page's caret, or
+        // the source caret's byte offset `sourceCaret()` gives, is held until typing rests or the
+        // caret leaves it; the others show at once. How many it held.
+        problemMarks: (token, typing = false, sourceCaret = () => null, boxes = []) => {
+            if (token !== pageToken || !active) return 0;
+            markRequest = { typing, sourceCaret, boxes: Array.isArray(boxes) ? boxes : [] };
+            return drawMarks();
+        },
+        adopted: (token, activate = true, restore = true) => {
+            if (token !== pageToken || !active || (editorHost && !associated())) return false;
+            const shown = litrynShownCaret;
+            let kept = false;
+            if (
+                restore &&
+                editable &&
+                shown?.document === location.pathname.split('/')[3] &&
+                shown.revision === data.revision
+            )
+                try {
+                    if (shown.stops.every((stop, i) => stopPlace(stop) === shown.places[i])) {
+                        setRange(shown.stops[0], shown.stops[1], false, activate);
+                        kept = true;
+                    }
+                } catch {}
+            if (!kept && restore && editable && data.native.relocation) {
+                const [target, stop] = data.native.relocation;
+                try {
+                    if (geometry.stop(stop).target !== target)
+                        throw Error('Relocation target mismatch');
+                    setRange(stop, data.native.relocationFocus ?? stop, false, activate);
+                    // Undo and Redo's caret may stand anywhere: this view scrolls to it, and
+                    // only this view (scrollIntoView would scroll the editor round the frame too).
+                    const caret = data.native.relocationReveal
+                        ? root.querySelector('[data-native-edit=caret]')?.getBoundingClientRect()
+                        : null;
+                    if (caret) {
+                        const { clientWidth: width, clientHeight: height } =
+                            document.documentElement;
+                        const by = (low, high, extent) =>
+                            low < 0 ? low : high > extent ? Math.min(low, high - extent) : 0;
+                        window.scrollBy(
+                            by(caret.left, caret.right, width),
+                            by(caret.top, caret.bottom, height),
+                        );
+                    }
+                    performance.mark('litryn-caret-placed');
+                } catch (error) {
+                    editClear();
+                    line('Relocation refused', error.message);
+                }
+            }
+            takeHeldPress?.();
+            pane.dataset.inputFocused = String(
+                document.hasFocus() && document.activeElement === inputSink,
+            );
+            return true;
+        },
+        retire: (token, keepPaint = false) => {
+            if (token !== pageToken) return false;
+            keepPaint = !!editorHost && keepPaint === true;
+            if (!active) {
+                if (!keepPaint) geometry.editClear();
+                return true;
+            }
+            editClear(keepPaint);
+            clearInspection();
+            geometry.retire(keepPaint);
+            active = false;
+            litrynPreviewLifetime.listeners.abort();
+            editController?.abort();
+            // The window's one input field is not this publication's: it is never disabled.
+            root.querySelectorAll('button,textarea,input').forEach((b) => {
+                if (b !== inputSink) b.disabled = true;
+            });
+            return true;
+        },
+        publishing: () => (active && associated() ? publishingStories : null),
+        planReuse: () => data.planReuse?.slice() || null,
+        storage: () => ({
+            active,
+            // What this preview holds: the transcript only once something asked for it.
+            sourceBytes: held ? held.source.length : 0,
+            textBytes: held ? held.text.length : 0,
+            native: geometry.storage(),
+        }),
+        // Each frame's text state, which the parent reads from the current graph. A caret drawn
+        // before it arrived is placed now, or retired if its frame is refused.
+        // Whether keys that need this page's stops can be taken now (framesPending).
+        inputReady: (token) => token === pageToken && active && !framesPending(),
+        // `frames` null: the parent has no map for this publication (its graph refused or
+        // failed), so none is awaited and its transformed frames stay refused.
+        setFrameMap: (token, frames, refused) => {
+            if (token !== pageToken || !active) return;
+            textRefused = refused;
+            const pending = framesPending();
+            if (frames === null) {
+                framesSettled = true;
+                if (pending) editorHost?.ready(window);
+                return;
+            }
+            const key = JSON.stringify(frames);
+            if (key === frameList) return;
+            frameList = key;
+            geometry.setFrames(
+                frames.map((frame) => {
+                    const story = data.stories?.find((s) => decode(s.id) === frame.story);
+                    return {
+                        ...frame,
+                        firstTarget: story?.firstTarget ?? -1,
+                        targetCount: story?.targetCount ?? 0,
+                        left: BigInt(frame.left),
+                        top: BigInt(frame.top),
+                        right: BigInt(frame.right),
+                        bottom: BigInt(frame.bottom),
+                        matrix: frame.matrix.map((value) => BigInt(value)),
+                    };
+                }),
+            );
+            if (markRequest) drawMarks();
+            // The caret or range is painted in its frame now, and stays the same selection: a
+            // word the keyboard is composing at it goes on (its input holds while the selection
+            // does).
+            if (nativeSelection && !editController)
+                try {
+                    geometry.editRange(nativeSelection.anchor, nativeSelection.focus);
+                } catch {
+                    const focus = nativeSelection.focus;
+                    editClear();
+                    refuseStop(focus);
+                }
+            if (pending) editorHost?.ready(window);
+        },
+        focusStory: (token, id, frame = null) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !editable ||
+                editController ||
+                inputTransport?.observe().hasIntent ||
+                data.version !== 3
+            )
+                return false;
+            const story = data.stories.find((story) => decode(story.id) === id);
+            if (!story) return false;
+            try {
+                // That frame's first position when it has one, else the story's first it can draw.
+                const stop =
+                    (frame === null
+                        ? null
+                        : geometry.firstEditable(
+                              story.firstTarget,
+                              story.targetCount,
+                              (s) => geometry.frameOfStop(s)?.id === frame,
+                          )) ??
+                    geometry.firstEditable(
+                        story.firstTarget,
+                        story.targetCount,
+                        (s) => !refusedStop(s.id),
+                    );
+                if (stop === null || refusedStop(stop)) return false;
+                setRange(stop, stop);
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        // Layers hid the caret's frame: this workspace retires it. No source effect.
+        clearSelection: () => {
+            if (active && !editController) editClear();
+        },
+        selectionState: () => ({
+            framesKnown: frameList !== null,
+            nativeSelection,
+            story:
+                nativeSelection && data.version === 3
+                    ? (() => {
+                          const s = data.stories.find(
+                              (s) =>
+                                  nativeSelection.anchorTarget >= s.firstTarget &&
+                                  nativeSelection.anchorTarget < s.firstTarget + s.targetCount &&
+                                  nativeSelection.focusTarget >= s.firstTarget &&
+                                  nativeSelection.focusTarget < s.firstTarget + s.targetCount,
+                          );
+                          return s ? decode(s.id) : null;
+                      })()
+                    : null,
+            focusPage: nativeSelection ? geometry.stop(nativeSelection.focus).page : null,
+            pages: geometry.pageCount,
+        }),
+        writing: () => (active && associated() ? data.native.writing || null : null),
+        observe: () => ({
+            planReuse: data.planReuse,
+            active,
+            selected,
+            inspections,
+            nativeSelection,
+            focusPage: nativeSelection ? geometry.stop(nativeSelection.focus).page : null,
+            input: inputTransport?.observe(),
+            preferredX: preferredX === null ? null : String(preferredX),
+            native: geometry.observe(),
+            // Read only by observers that ask for them (the editor reads input on every event).
+            get paragraphs() {
+                const { text, paragraphs } = inspectionData();
+                return paragraphs.map((p) =>
+                    decoder.decode(text.subarray(p.start, p.start + p.length)),
+                );
+            },
+            calls: data.calls.length,
+            components: data.components.length,
+            get coverage() {
+                return selected === null
+                    ? []
+                    : inspectionData()
+                          .coverage.slice(selected, data.components[selected][3])
+                          .flat()
+                          .map((m) => ({
+                              paragraph: m.paragraph,
+                              start: m.start,
+                              length: m.length,
+                              context: m.context,
+                              domain: m.domain,
+                              occurrence: m.occurrence,
+                          }));
+            },
+        }),
+    });
+};
+window.litrynPreviewReady = litrynBuildPreview(document, location.href, litrynPreviewLifetime).then(
+    (preview) => {
+        if (preview) window.litrynPreview = preview;
+    },
+);
+// Attach the failure observer before iframe load. Keep the original promise
+// rejected for the adopting host; early failures must never become an active
+// frame or an unhandled rejection while that host waits for load.
+window.litrynPreviewReady.catch((error) => {
+    window.litrynPreviewLifecycle.retire();
+    const inspector = document.getElementById('inspector');
+    if (inspector)
+        inspector.textContent = 'Native preview unavailable: ' + String(error).slice(0, 512);
+});
+
+// Where the page looks (EDITOR_APP "Protocol"): the last page in the viewport plus one, 0
+// before a page is shown. The editor states it with each request, so the worker composes those
+// pages exactly first. Measured once a frame after a scroll, a resize, a change of scale or an
+// installation, never while a request is made.
+let litrynViewportEndValue = 0,
+    litrynViewportMeasuring = 0;
+const litrynViewportMeasure = () => {
+    litrynViewportMeasuring = 0;
+    const pages = document.querySelectorAll('svg.page'),
+        bottom = window.innerHeight;
+    // Pages stand in order down the document: the first whose top is below the viewport.
+    let low = 0,
+        high = pages.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (pages[middle].getBoundingClientRect().top < bottom) low = middle + 1;
+        else high = middle;
+    }
+    litrynViewportEndValue = low;
+};
+const litrynViewportChanged = () => {
+    if (!litrynViewportMeasuring)
+        litrynViewportMeasuring = requestAnimationFrame(litrynViewportMeasure);
+};
+window.addEventListener('scroll', litrynViewportChanged, { capture: true, passive: true });
+window.addEventListener('resize', litrynViewportChanged);
+window.addEventListener('litryn-view', litrynViewportChanged);
+window.addEventListener('load', litrynViewportChanged);
+window.litrynViewportEnd = () => litrynViewportEndValue;
+
+// One immutable current paint key and at most one candidate. The app still owns
+// URL/revision adoption and source queues; this shell owns only presentation.
+let litrynCurrentPaint = null,
+    litrynStaging = null,
+    litrynInstalledRoot = null,
+    // Sections paint defines each file's picture once, before the pages, and places it by a
+    // <use> of its id (PUBLISHING "Update transport"). The definitions stand here, outside
+    // the pages, and one a publication still has keeps its element, so it is not decoded again.
+    litrynPictures = null;
+// A picture's definition exactly as text_svg.c writes it, or none.
+const litrynPicture =
+    /<svg width="0" height="0" aria-hidden="true"><defs><symbol id="(litryn-image-[0-9a-f]{64})" viewBox="0 0 [1-9][0-9]{0,9} [1-9][0-9]{0,9}" preserveAspectRatio="none"><image width="[1-9][0-9]{0,9}" height="[1-9][0-9]{0,9}" style="image-orientation:none" preserveAspectRatio="none" href="data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]*={0,2}"\/><\/symbol><\/defs><\/svg>/g;
+// A section tag's attributes, as the HTML parser reads them, for a kept page whose section is not
+// parsed again: only name="value" pairs with no character reference; anything else is parsed.
+const litrynSectionTag = (before) => {
+    const end = before.indexOf('>');
+    if (!before.startsWith('<section ') || end < 0) return null;
+    const attributes = new Map(),
+        rest = before
+            .slice(8, end)
+            .replace(/ ([a-z][a-z0-9-]*)="([^"&<>]*)"/g, (_, name, value) => {
+                if (attributes.has(name)) return '!';
+                attributes.set(name, value);
+                return '';
+            });
+    return rest ? null : attributes;
+};
+const litrynInstallWork = {
+    begun: 0,
+    committed: 0,
+    cancelled: 0,
+    reusedPages: 0,
+    parsedPages: 0,
+};
+const litrynPublicationLifetime = (lifetime, preview) =>
+    Object.freeze({
+        retire: () => {
+            lifetime.retired = true;
+            lifetime.listeners.abort();
+            preview.retire(preview.publication);
+            lifetime.geometry?.retire();
+            lifetime.geometry = null;
+            lifetime.adoptRoot = null;
+        },
+    });
+window.litrynPreviewInstallation = Object.freeze({
+    version: 1,
+    visualMetadata: 1,
+    sections: 1,
+    observe: () => ({
+        ...litrynInstallWork,
+        retainedPaintCodeUnits:
+            litrynCurrentPaint?.pages.reduce((n, p) => n + p.prepared.paint.length, 0) || 0,
+        diagnosticDraws: litrynCurrentPaint?.pages.reduce((n, p) => n + p.draws.length, 0) || 0,
+        staging: litrynStaging ? 1 : 0,
+        stagedHeapBytes: litrynStaging?.storage() || 0,
+        keyCodeUnits: litrynCurrentPaint
+            ? litrynCurrentPaint.pages.reduce(
+                  (n, page) => n + page.visual.keyCodeUnits + page.after.length,
+                  0,
+              ) + [...litrynCurrentPaint.resources.values()].reduce((n, path) => n + path.length, 0)
+            : 0,
+    }),
+    // Whether a page shows the publication's glyphs over a rectangle (client coordinates, as the
+    // caret's): its paint is that publication's, installed, and each glyph run shown there drawn.
+    // The typing endpoint ends only in a frame where the caret's page and rectangle answer true,
+    // so the caret is never counted ahead of the character it follows.
+    painted: (publication, page, at) =>
+        !!window.litrynPreview?.isActive() &&
+        window.litrynPreview.publication === publication &&
+        litrynCurrentPaint?.publication === publication &&
+        !!litrynCurrentPaint.pages[page] &&
+        !!at &&
+        window.litrynGlyphDrawnAt(litrynCurrentPaint.pages[page].layers, at),
+    diagnostic: (publication, page, index) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            !Number.isSafeInteger(page) ||
+            !Number.isSafeInteger(index) ||
+            page < 0 ||
+            index < 0
+        )
+            return null;
+        const draw = litrynCurrentPaint?.pages[page]?.draws[index];
+        // Its matrix too: a glyph on a path is turned.
+        return draw
+            ? { outline: draw.id, fields: draw.fields.slice(), matrix: draw.matrix.slice() }
+            : null;
+    },
+    // The page's `paint:glyphs:rules` runs, one per frame painting there, in paint order. Read
+    // from the section as installed for this publication: a retained section keeps older bytes.
+    frameRuns: (publication, page) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            !litrynCurrentPaint?.pages[page]
+        )
+            return null;
+        const runs = / data-frames="([0-9: ]+)"/.exec(litrynCurrentPaint.pages[page].before);
+        return runs
+            ? runs[1].split(' ').map((run) => {
+                  const [paint, glyphs, rules] = run.split(':').map(Number);
+                  return { paint, glyphs, rules };
+              })
+            : [];
+    },
+    // The page's `paint:source` pairs: each source a frame's own layer paints there (its box's
+    // fill and stroke, its column rules, its paragraph boxes) with that frame's paint position,
+    // read as frameRuns reads its runs.
+    framePaints: (publication, page) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            !litrynCurrentPaint?.pages[page]
+        )
+            return null;
+        const pairs = / data-frame-paints="([0-9: ]+)"/.exec(litrynCurrentPaint.pages[page].before);
+        return pairs
+            ? pairs[1].split(' ').map((pair) => {
+                  const [paint, source] = pair.split(':').map(Number);
+                  return { paint, source };
+              })
+            : [];
+    },
+    // The glyphs painted now, in page and paint order, Layers' hidden ones left out: each one's
+    // page, draw index, outline name, glyph matrix, ink box in page inches and text-stroke (its
+    // width in page inches, colour and join, or null) and gradient (its form, geometry in page
+    // inches and stops, or null). For tests and tools that read the canvas
+    // paint as they would read glyph nodes; never edit authority.
+    glyphs: (publication) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            !litrynCurrentPaint
+        )
+            return null;
+        return litrynCurrentPaint.pages.flatMap((page, p) =>
+            page.layers.flatMap((layer) =>
+                layer.paints.flatMap((paint, i) =>
+                    layer.hidden?.has(layer.first + i)
+                        ? []
+                        : [
+                              {
+                                  page: p,
+                                  index: layer.first + i,
+                                  outline: page.draws[layer.first + i].id,
+                                  matrix: paint.matrix.slice(),
+                                  ink: paint.ink && paint.ink.slice(),
+                                  stroke: paint.stroke && { ...paint.stroke },
+                                  gradient: paint.gradient && {
+                                      radial: paint.gradient.radial,
+                                      geometry: paint.gradient.geometry.slice(),
+                                      stops: paint.gradient.stops.map((stop) => stop.slice()),
+                                  },
+                              },
+                          ],
+                ),
+            ),
+        );
+    },
+    // The outline path data a producer name denotes in the current publication.
+    outline: (publication, id) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            typeof id !== 'string'
+        )
+            return null;
+        const path = litrynCurrentPaint?.resources.get(id);
+        return path === undefined ? null : path.slice(path.indexOf(' d="') + 4, -3);
+    },
+    // Presentation-only hiding (Layers): these draws of the page are not painted.
+    hideGlyphs: (publication, page, indices) => {
+        if (
+            !window.litrynPreview?.isActive() ||
+            window.litrynPreview.publication !== publication ||
+            !litrynCurrentPaint?.pages[page] ||
+            !Array.isArray(indices)
+        )
+            return false;
+        window.litrynGlyphHide(litrynCurrentPaint.pages[page].layers, new Set(indices));
+        return true;
+    },
+    cancel: () => {
+        litrynStaging?.cancel();
+    },
+    stage: async (html, artifactUrl, expected) => {
+        if (!document.documentElement.dataset.litrynEditor || window.parent === window)
+            throw Error('Editor shell required');
+        if (litrynStaging) throw Error('Publication staging already occupied');
+        expected = Object.freeze({
+            document: expected.document,
+            revision: expected.revision,
+            publication: expected.publication,
+            ...(expected.generation === undefined ? {} : { generation: expected.generation }),
+        });
+        if (
+            !Object.values(expected).every(
+                (id) => typeof id === 'string' && /^[0-9]{1,20}$/.test(id),
+            )
+        )
+            throw Error('Invalid publication identity');
+        const url = new URL(artifactUrl, location.href);
+        if (
+            url.origin !== location.origin ||
+            url.pathname.split('/')[3] !== expected.document ||
+            (expected.generation !== undefined &&
+                url.pathname.split('/')[4] !== expected.generation) ||
+            !/^\/[^/]+\/artifact\/\d+\/\d+\/index\.html$/.test(url.pathname)
+        )
+            throw Error('Invalid publication capability');
+        if (
+            typeof html !== 'string' &&
+            (!html ||
+                html.version !== 1 ||
+                (!Array.isArray(html.bodyUnits) && typeof html.body !== 'string') ||
+                (typeof html.snapshot !== 'string' && !Array.isArray(html.snapshotParts)) ||
+                !Number.isSafeInteger(html.completeBytes) ||
+                html.completeBytes > Number.MAX_SAFE_INTEGER)
+        )
+            throw Error('Publication sections refused');
+        performance.clearMarks();
+        performance.mark('litryn-install-start');
+        const publication = typeof html === 'string' ? window.litrynPublicationBody(html) : html;
+        // The body as its units where they have the producer's layout: an unchanged page is then
+        // known by its unit's key, and the whole body is never joined or scanned. Else read whole.
+        const units = window.litrynPaintUnits(publication.bodyUnits);
+        let head, tail, parts;
+        if (units) ({ head, tail } = parts = units);
+        else {
+            const body = publication.body;
+            const begin = body.indexOf('<article id="document"'),
+                content = body.indexOf('>', begin) + 1,
+                end = body.indexOf('</article>', content);
+            if (begin < 0 || !content || end < content) throw Error('Native document missing');
+            parts = window.litrynPaintParts(body.slice(content, end));
+            head = body.slice(0, content);
+            tail = body.slice(end);
+        }
+        const previous = litrynCurrentPaint;
+        // Definitions in the unit the installed ones were: the same outlines and pictures.
+        const sameDefinitions =
+            !!parts.definitionsKey && parts.definitionsKey === previous?.definitionsKey;
+        const nativeResources = sameDefinitions
+            ? previous.resources
+            : window.litrynPaintResources(parts.definitions);
+        // Each picture's element: the installed one where it stands already, else parsed now.
+        const pictures = sameDefinitions ? new Map(previous.pictures) : new Map();
+        for (const [markup, id] of sameDefinitions
+            ? []
+            : parts.definitions.matchAll(litrynPicture)) {
+            if (pictures.has(id)) throw Error('Duplicate native picture');
+            const installed = previous?.pictures?.get(id);
+            if (installed) pictures.set(id, installed);
+            else {
+                const parsed = new DOMParser().parseFromString(markup, 'text/html').body;
+                if (parsed.childElementCount !== 1) throw Error('Invalid native picture');
+                pictures.set(id, parsed.firstElementChild);
+            }
+        }
+        if (!sameDefinitions && parts.definitions.includes('litryn-image-') && !pictures.size)
+            throw Error('Unknown native picture structure');
+        performance.mark('litryn-install-sections');
+        const parsedSnapshot =
+            typeof html !== 'string' && html.snapshotParts
+                ? window.litrynSnapshotParts(html.snapshotParts)
+                : (() => {
+                      const data = JSON.parse(publication.snapshot);
+                      return { data, complete: () => data };
+                  })();
+        const snapshotData = parsedSnapshot.data;
+        if (typeof html !== 'string') {
+            // The packet as its units' views (the reader keys each by its digest), or in one view
+            // when the units carried none.
+            const units = html.packetUnits;
+            if (
+                snapshotData.native?.packet !== null ||
+                snapshotData.native.packetEncoding !== 'base64-v1' ||
+                !Number.isSafeInteger(html.packetLength) ||
+                (units
+                    ? !Array.isArray(units) ||
+                      units.some(
+                          (u) =>
+                              typeof u?.key !== 'string' ||
+                              !ArrayBuffer.isView(u.bytes) ||
+                              u.bytes.BYTES_PER_ELEMENT !== 1,
+                      ) ||
+                      units.reduce((n, u) => n + u.bytes.length, 0) !== html.packetLength
+                    : !ArrayBuffer.isView(html.packet) ||
+                      html.packet.BYTES_PER_ELEMENT !== 1 ||
+                      html.packet.length !== html.packetLength)
+            )
+                throw Error('Native packet section mismatch');
+            snapshotData.native.packetEncoding = 'bytes-v1';
+            snapshotData.native.packet = units ? null : html.packet;
+            snapshotData.native.packetUnits = units;
+        }
+        const resourceIdentity = snapshotData.native?.resources;
+        const sameResources = !!previous && resourceIdentity === previous.resourceIdentity;
+        // Each page's state, from the page table (PUBLISHING "Update transport"); a
+        // publication read whole has none, and every page of it is exact. A pending page shows
+        // the shown publication's page as it stands (its section, svg, paint and the tag it was
+        // given), marked; one the shown publication lacks, drew under other outlines or was
+        // loaded whole with (no page installed in place to keep), shows what this publication
+        // carries for it, marked alike.
+        const states = typeof html === 'string' ? null : html.pages?.states;
+        if (states && states.length !== parts.pages.length)
+            throw Error('Native page table mismatch');
+        const pending = parts.pages.map((_, i) => !!states && !(states[i] & 1));
+        const records = [],
+            tags = [];
+        const shownPending = pending.map((wait, i) => {
+            if (!wait || !sameResources || !previous.pages[i]) return false;
+            const tag = previous.pages[i].tag ?? litrynSectionTag(previous.pages[i].before) ?? null;
+            records[i] = tag && previous.geometry?.pageRecord(i);
+            if (!records[i]) return false;
+            tags[i] = new Map(tag).set('data-pending', '');
+            return true;
+        });
+        // A page whose paint unit is the installed page's, under the same outlines, is that page's
+        // prepared paint as it stands: nothing of it is read again.
+        const preparedPaint = parts.pages.map((page, i) =>
+            shownPending[i]
+                ? previous.pages[i].prepared
+                : sameResources &&
+                    sameDefinitions &&
+                    page.key &&
+                    page.key === previous.pages[i]?.key &&
+                    page.before.slice(page.before.indexOf('<s' + 'vg class="page" ')) ===
+                        previous.pages[i].prepared.visual.viewport
+                  ? previous.pages[i].prepared
+                  : window.litrynPrepareVisualPaint(
+                        page,
+                        nativeResources,
+                        sameResources ? previous.pages[i]?.prepared : null,
+                    ),
+        );
+        const visual = preparedPaint.map((page) => page.visual);
+        // Whole pages kept as they are; and kept pages whose glyph runs changed, whose layers
+        // repaint only what changed. A kept page keeps its section, svg and overlays as they
+        // stand (its record in the shown reader), its section tag's attributes read from its
+        // text, so nothing of it is parsed or built again. Anything else is parsed and drawn again.
+        const kept = parts.pages.map(
+            (page, i) =>
+                shownPending[i] ||
+                (sameResources &&
+                    page.after === previous.pages[i]?.after &&
+                    visual[i].skeleton === previous.pages[i].visual.skeleton &&
+                    visual[i].viewport === previous.pages[i].visual.viewport &&
+                    !!(records[i] = previous.geometry?.pageRecord(i)) &&
+                    !!(tags[i] =
+                        page.before === previous.pages[i].before && previous.pages[i].tag
+                            ? previous.pages[i].tag
+                            : litrynSectionTag(page.before))),
+        );
+        // A page whose prepared paint is the previous one's (the same paint bytes, and every
+        // outline it draws the same path) is equal as it stands: only the others are compared.
+        const reuse = kept.map(
+            (keep, i) =>
+                keep &&
+                (preparedPaint[i] === previous.pages[i].prepared ||
+                    window.litrynVisualEqual(
+                        visual[i],
+                        previous.pages[i].visual,
+                        nativeResources,
+                        previous.resources,
+                    )),
+        );
+        performance.mark('litryn-install-keys');
+        const outlineOf = (id) => {
+            const path = nativeResources.get(id);
+            return path === undefined ? undefined : path.slice(path.indexOf(' d="') + 4, -3);
+        };
+        const paint = parts.pages
+            .map((page, i) => (kept[i] ? '' : page.before + visual[i].skeleton + page.after))
+            .join('');
+        const parsed = new DOMParser().parseFromString(head + paint + tail, 'text/html');
+        const root = document.createElement('div');
+        root.append(...parsed.body.childNodes);
+        // A pending page drawn from what this publication carries is marked as a retained one is.
+        if (pending.some((wait, i) => wait && !kept[i])) {
+            const sections = [...root.querySelectorAll('#document section[data-page]')];
+            pending.forEach((wait, i) => {
+                const section = kept[i] ? null : sections.shift();
+                if (wait && section) section.setAttribute('data-pending', '');
+            });
+        }
+        const snapshot = document.createElement('script');
+        snapshot.type = 'application/json';
+        snapshot.id = 'snapshot';
+        // The node names the publication; the complete snapshot is litrynPreview.snapshot().
+        snapshot.textContent = JSON.stringify({
+            version: snapshotData.version,
+            publication: snapshotData.publication,
+            revision: snapshotData.revision,
+            evaluation: snapshotData.evaluation,
+            sourceId: snapshotData.sourceId,
+            sourceLength: snapshotData.sourceLength,
+            complete: false,
+        });
+        root.append(snapshot);
+        performance.mark('litryn-install-html');
+        const lifetime = {
+            retired: false,
+            geometry: null,
+            listeners: new AbortController(),
+            retained: kept.some(Boolean)
+                ? kept.map((keep, i) => (keep ? { record: records[i], attributes: tags[i] } : null))
+                : null,
+            pendingPages: pending.some(Boolean) ? pending : null,
+        };
+        let preview = null,
+            committed = false;
+        const cancel = () => {
+            if (committed || lifetime.retired) return;
+            lifetime.retired = true;
+            litrynInstallWork.cancelled++;
+            lifetime.listeners.abort();
+            preview?.retire(preview.publication);
+            lifetime.geometry?.retire();
+            lifetime.geometry = null;
+            lifetime.adoptRoot = null;
+            if (litrynStaging === candidate) litrynStaging = null;
+        };
+        const candidate = {
+            cancel,
+            storage: () => lifetime.geometry?.storage().wasmHeapBytes || 0,
+        };
+        litrynStaging = candidate;
+        litrynInstallWork.begun++;
+        try {
+            preview = await litrynBuildPreview(
+                root,
+                url.href,
+                lifetime,
+                snapshotData,
+                parsedSnapshot.complete,
+            );
+            if (lifetime.retired || litrynStaging !== candidate) {
+                cancel();
+                return null;
+            }
+            if (
+                !preview ||
+                preview.identity.revision !== expected.revision ||
+                preview.identity.publication !== expected.publication
+            )
+                throw Error('Candidate publication association mismatch');
+            // The candidate's svg for each page parsed; a kept page has none.
+            const parsedSvgs = [...root.querySelectorAll('#document svg.page')];
+            if (parsedSvgs.length !== kept.filter((keep) => !keep).length)
+                throw Error('Candidate paint cardinality mismatch');
+            const svgs = kept.map((keep) => (keep ? null : parsedSvgs.shift()));
+            // A new page's paint, its runs as glyph layers, grouped in its svg. A kept page keeps
+            // its group and layers; its changed runs plan a repaint.
+            const layers = [],
+                plans = [];
+            const groups = svgs.map((svg, i) => {
+                if (kept[i]) {
+                    layers[i] = previous.pages[i].layers;
+                    if (!reuse[i])
+                        plans[i] = visual[i].runs.map((run, k) =>
+                            window.litrynGlyphPlan(
+                                layers[i][k],
+                                previous.pages[i].visual.runs[k],
+                                run,
+                                outlineOf,
+                            ),
+                        );
+                    return previous.pages[i].group;
+                }
+                layers[i] = window.litrynGlyphCanvas(svg, visual[i].runs, outlineOf);
+                const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                for (const node of [...svg.children])
+                    if (
+                        node.matches(
+                            'foreignObject[data-glyphs], rect.paper, path[data-graphic], path[data-rule], svg[data-image], g[data-scope], clipPath, mask, filter, defs',
+                        )
+                    )
+                        group.append(node);
+                return group;
+            });
+            const ui = ['header', 'aside', '#snapshot'].map((selector) => {
+                const next = root.querySelector(selector),
+                    current = litrynInstalledRoot?.querySelector(selector);
+                if (!next || (litrynInstalledRoot && !current))
+                    throw Error('Incomplete native presentation shell');
+                return { next, current };
+            });
+            const stats = {
+                reusedKeys: preparedPaint.filter((page, i) => page === previous?.pages[i]?.prepared)
+                    .length,
+                pages: parts.pages.length,
+                pendingPages: pending.filter(Boolean).length,
+                reusedPages: reuse.filter(Boolean).length,
+                parsedPages: reuse.filter((x) => !x).length,
+                retainedRoots: kept.filter(Boolean).length,
+                reusedDraws: visual.reduce(
+                    (n, page, i) =>
+                        n +
+                        (reuse[i]
+                            ? page.draws.length
+                            : plans[i]
+                              ? plans[i].reduce((m, plan) => m + plan.kept, 0)
+                              : 0),
+                    0,
+                ),
+            };
+            return Object.freeze({
+                preview,
+                stats,
+                cancel,
+                commit: () => {
+                    if (
+                        committed ||
+                        lifetime.retired ||
+                        litrynStaging !== candidate ||
+                        litrynCurrentPaint !== previous
+                    )
+                        throw Error('Stale publication candidate');
+                    // No await beyond this point: fresh validated geometry, paint and
+                    // input callbacks become current in the same JavaScript task.
+                    window.litrynPreviewLifecycle.retire();
+                    // Changed runs of kept pages repaint only what changed.
+                    plans.forEach((page) => {
+                        let first = 0;
+                        for (const plan of page || []) {
+                            window.litrynGlyphApply(plan, first);
+                            first += plan.paints.length;
+                        }
+                    });
+                    svgs.forEach((svg, i) => {
+                        if (svg) svg.prepend(groups[i]);
+                    });
+                    // Replaced pages' layers are released; a new page replacing one near the
+                    // viewport draws at once, the others when they come near.
+                    const currentPane = litrynInstalledRoot?.querySelector('#document'),
+                        oldSections = currentPane ? currentPane.children : [];
+                    const shown = svgs.map(
+                        (svg, i) => !!svg && window.litrynGlyphShown(oldSections[i]),
+                    );
+                    previous?.pages.forEach((page, i) => {
+                        if (!kept[i]) window.litrynGlyphRetire(page.layers);
+                    });
+                    // A kept page's section, svg and overlays stay as they are, given the
+                    // attributes that differ; only parsed pages' sections move in.
+                    if (lifetime.retained) lifetime.geometry.bindRetained();
+                    if (litrynInstalledRoot) {
+                        const replaced = svgs.flatMap((svg, i) =>
+                            svg ? [[i, svg.closest('section[data-page]')]] : [],
+                        );
+                        const old = [...replaced].map(([i]) => oldSections[i]);
+                        replaced.forEach(([, section], k) => {
+                            if (old[k]) old[k].replaceWith(section);
+                            else currentPane.append(section);
+                        });
+                        while (oldSections.length > parts.pages.length)
+                            oldSections[parts.pages.length].remove();
+                        // Keep the article and unchanged pages in place. Only the
+                        // candidate's source/diagnostic UI and input sink move in.
+                        for (const { next, current } of ui) current.replaceWith(next);
+                        for (const child of [...litrynInstalledRoot.children])
+                            if (!child.matches('header,main,#snapshot')) child.remove();
+                        for (const child of [...root.children])
+                            if (!child.matches('header,main,#snapshot'))
+                                litrynInstalledRoot.append(child);
+                        lifetime.adoptRoot(litrynInstalledRoot, currentPane);
+                    } else {
+                        for (const child of [...document.body.childNodes]) child.remove();
+                        document.body.append(root);
+                        litrynInstalledRoot = root;
+                    }
+                    svgs.forEach((svg, i) => {
+                        if (svg) window.litrynGlyphAdopt(layers[i], shown[i]);
+                    });
+                    // Pictures no page uses now leave; new ones come in; kept ones stay put.
+                    if (pictures.size && !litrynPictures?.isConnected) {
+                        litrynPictures = document.createElement('div');
+                        litrynPictures.id = 'litryn-pictures';
+                        litrynPictures.setAttribute('aria-hidden', 'true');
+                        litrynPictures.style.cssText =
+                            'position:absolute;width:0;height:0;overflow:hidden';
+                        document.body.append(litrynPictures);
+                    }
+                    if (litrynPictures) {
+                        const wanted = new Set(pictures.values());
+                        for (const node of [...litrynPictures.children])
+                            if (!wanted.has(node)) node.remove();
+                        for (const node of wanted)
+                            if (node.parentNode !== litrynPictures) litrynPictures.append(node);
+                    }
+                    history.replaceState(null, '', url.href);
+                    litrynViewportChanged();
+                    litrynCurrentPaint = {
+                        publication: preview.publication,
+                        resources: nativeResources,
+                        pictures,
+                        resourceIdentity,
+                        definitionsKey: parts.definitionsKey ?? null,
+                        geometry: lifetime.geometry,
+                        pages: parts.pages.map((carried, i) => {
+                            // A pending page shown as it stood is the shown page still; its tag,
+                            // marked, is read again from `before` once it is exact.
+                            const page = shownPending[i] ? previous.pages[i] : carried;
+                            return {
+                                key: page.key ?? null,
+                                prepared: preparedPaint[i],
+                                before: page.before,
+                                // The tag's attributes as read from `before`, for a kept page.
+                                tag: shownPending[i] ? null : (tags[i] ?? null),
+                                after: page.after,
+                                draws: visual[i].draws,
+                                group: groups[i],
+                                layers: layers[i],
+                                svg: svgs[i] || previous.pages[i].svg,
+                                visual: visual[i],
+                            };
+                        }),
+                    };
+                    window.litrynPreview = preview;
+                    window.litrynPreviewLifecycle = litrynPublicationLifetime(lifetime, preview);
+                    performance.mark('litryn-install-adopted');
+                    committed = true;
+                    litrynStaging = null;
+                    litrynInstallWork.committed++;
+                    litrynInstallWork.reusedPages += stats.reusedPages;
+                    litrynInstallWork.parsedPages += stats.parsedPages;
+                    return stats;
+                },
+            });
+        } catch (error) {
+            cancel();
+            throw error;
+        }
+    },
+});
