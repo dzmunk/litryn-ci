@@ -69,9 +69,7 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)
-    add_library(litryn_editor_session STATIC app/editor_session.c app/editor_session_publishing.c
-        app/editor_session_objects.c app/editor_session_styles.c app/editor_session_queries.c
-        app/editor_session_library.c app/frame_fit.c)
+    add_library(litryn_editor_session STATIC app/editor_session.c app/frame_fit.c)
     target_include_directories(litryn_editor_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_editor_session PUBLIC litryn_live_session)
     litryn_configure_target(litryn_editor_session)
