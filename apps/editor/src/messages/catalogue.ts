@@ -6,6 +6,9 @@ export const MESSAGES = Object.freeze({
     "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which takes shapes but no frames or placed images: choose Page › Add Page and place one on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
     "canvas.finish-gesture": "Finish moving or resizing the object first.",
+    "canvas.free-no-extent": "That leaves the object no width or height, or a line its two ends at one point: drag less far, or past the opposite side.",
+    "canvas.in-text-no-drop": "Drop the object on text: it moves to the place the drop caret shows.",
+    "canvas.line-turned": "A line written in text runs right of and below its start: drag its end there, or hold the line in a group sized to it.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
     "commands.cmyk-file": "A CMYK profile is an ICC file (.icc or .icm) of colour space CMYK.",
     "commands.exceptions-format": "Hyphenation exceptions are words with a hyphen where each may break, separated by commas or spaces, such as tide-way, harbour-master.",
@@ -222,6 +225,7 @@ export const MESSAGES = Object.freeze({
     "input.text-kept": "Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.",
     "layers.both-width-height": "Give both width and height, or neither.",
     "layers.both-x-y": "Give both x and y, or neither.",
+    "layers.choose-in-text": "Select an object written in text first: with Select on its page, or in Layers › In text.",
     "layers.decoration-scope": "Decoration of artwork {artwork}: edit the artwork in Source to change it on every page. Its inputs are given in its decorations entry, in Source.",
     "layers.drop-clip": "Clip {target} with {shape}",
     "layers.drop-clip-group": "A clip goes on a group.",
@@ -506,6 +510,9 @@ export interface MessageValues {
     "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
     "canvas.finish-gesture": {};
+    "canvas.free-no-extent": {};
+    "canvas.in-text-no-drop": {};
+    "canvas.line-turned": {};
     "canvas.select-again": {};
     "commands.cmyk-file": {};
     "commands.exceptions-format": {};
@@ -722,6 +729,7 @@ export interface MessageValues {
     "input.text-kept": {};
     "layers.both-width-height": {};
     "layers.both-x-y": {};
+    "layers.choose-in-text": {};
     "layers.decoration-scope": { "artwork": string | number };
     "layers.drop-clip": { "shape": string | number; "target": string | number };
     "layers.drop-clip-group": {};
