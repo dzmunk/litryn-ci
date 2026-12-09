@@ -1,0 +1,891 @@
+{
+  "bundle": "1",
+  "families": [
+    {
+      "family": "Noto Serif",
+      "scripts": [
+        "Latn",
+        "Grek",
+        "Cyrl"
+      ],
+      "directory": "noto-serif",
+      "version": "2.013",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserif/OFL.txt",
+        "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"
+      },
+      "faces": [
+        {
+          "file": "NotoSerif-Italic-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserif/NotoSerif-Italic[wdth,wght].ttf",
+          "italic": true,
+          "bytes": 2448496,
+          "sha256": "e87acbc6c0efd0d9a20d6a8cbbda2b266c14be3a3a6f5af8ec9d7b2460570ad1"
+        },
+        {
+          "file": "NotoSerif-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserif/NotoSerif[wdth,wght].ttf",
+          "bytes": 1887192,
+          "sha256": "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Armenian",
+      "scripts": [
+        "Armn"
+      ],
+      "directory": "noto-serif-armenian",
+      "version": "2.008",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifarmenian/OFL.txt",
+        "sha256": "0468358b316f69f405b55cadf8a8314e16e3610b8feaad96772bd5d968112d02"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifArmenian-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifarmenian/NotoSerifArmenian[wdth,wght].ttf",
+          "bytes": 292528,
+          "sha256": "9354b74384d093d59f9a4ad958e188808d58b6f15debeaab18e07bc432f8ce0c"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Georgian",
+      "scripts": [
+        "Geor"
+      ],
+      "directory": "noto-serif-georgian",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgeorgian/OFL.txt",
+        "sha256": "8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifGeorgian-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgeorgian/NotoSerifGeorgian[wdth,wght].ttf",
+          "bytes": 381592,
+          "sha256": "a13a90c44a612ab80f79032d3edbbc7f6757f0c6b1613dba1a92f38077cccc57"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Hebrew",
+      "scripts": [
+        "Hebr"
+      ],
+      "directory": "noto-serif-hebrew",
+      "version": "2.004",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifhebrew/OFL.txt",
+        "sha256": "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifHebrew-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifhebrew/NotoSerifHebrew[wdth,wght].ttf",
+          "bytes": 183600,
+          "sha256": "93caef921360788dc3b0e32136bb26f16bc57717ec482d48fc7fd43820617165"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Arabic",
+      "scripts": [
+        "Arab"
+      ],
+      "directory": "noto-sans-arabic",
+      "version": "2.012",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansarabic/OFL.txt",
+        "sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
+      },
+      "faces": [
+        {
+          "file": "NotoSansArabic-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansarabic/NotoSansArabic[wdth,wght].ttf",
+          "bytes": 844676,
+          "sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Syriac",
+      "scripts": [
+        "Syrc"
+      ],
+      "directory": "noto-sans-syriac",
+      "version": "3.000",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssyriac/OFL.txt",
+        "sha256": "6442860dad2700aabece2ac7252680b1a5bfc0987cec1ca0c3d605ab8f0b7975"
+      },
+      "faces": [
+        {
+          "file": "NotoSansSyriac-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssyriac/NotoSansSyriac[wght].ttf",
+          "bytes": 171996,
+          "sha256": "775585cc3c12877115d588f70af3aa140c78cb440f9d42c98273bf05bed3f6b1"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Thaana",
+      "scripts": [
+        "Thaa"
+      ],
+      "directory": "noto-sans-thaana",
+      "version": "3.001",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansthaana/OFL.txt",
+        "sha256": "5de6fbfe9ca25509fd60e47be3fab3cc236abe20bc1b123a5c2bd12f067fd13c"
+      },
+      "faces": [
+        {
+          "file": "NotoSansThaana-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansthaana/NotoSansThaana[wght].ttf",
+          "bytes": 114724,
+          "sha256": "a296795c892a9ec2b0f4d3af315568506ef9fd55920386170992d3935d8866ca"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans NKo",
+      "scripts": [
+        "Nkoo"
+      ],
+      "directory": "noto-sans-nko",
+      "version": "2.004",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansnko/OFL.txt",
+        "sha256": "ddddb5913f75b8f4af1e50386b5ecdfa909b58685994f120b116a3ae5a1c8c48"
+      },
+      "faces": [
+        {
+          "file": "NotoSansNKo-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansnko/NotoSansNKo-Regular.ttf",
+          "weight": 400,
+          "bytes": 79696,
+          "sha256": "97954444367ad6708c36e85a89aec2830720e34968398d9caf07e7c3307c7993"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Adlam",
+      "scripts": [
+        "Adlm"
+      ],
+      "directory": "noto-sans-adlam",
+      "version": "3.001",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansadlam/OFL.txt",
+        "sha256": "0e86b3990089b054d8e6a29520589ac7ff3926738e2868e20d1b7f137d337d14"
+      },
+      "faces": [
+        {
+          "file": "NotoSansAdlam-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansadlam/NotoSansAdlam[wght].ttf",
+          "bytes": 136472,
+          "sha256": "fda98eedbbad51d6c80319065bb193a1b3c9410a8309f09063082b768a54159f"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Tifinagh",
+      "scripts": [
+        "Tfng"
+      ],
+      "directory": "noto-sans-tifinagh",
+      "version": "2.006",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanstifinagh/OFL.txt",
+        "sha256": "030b53206585ee108e261d15e3674ea3f8969cd59bbeccbd0028027a0eb22d6a"
+      },
+      "faces": [
+        {
+          "file": "NotoSansTifinagh-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanstifinagh/NotoSansTifinagh-Regular.ttf",
+          "weight": 400,
+          "bytes": 117568,
+          "sha256": "b08755bdee9835ebbca1095460e36a9e2f3ae396919fd0fa2377d9b4a3388f7e"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Ethiopic",
+      "scripts": [
+        "Ethi"
+      ],
+      "directory": "noto-serif-ethiopic",
+      "version": "2.102",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifethiopic/OFL.txt",
+        "sha256": "72606b23f312cb25973958f2892d4d2c2012deabadbf0f763232624a9649fc69"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifEthiopic-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifethiopic/NotoSerifEthiopic[wdth,wght].ttf",
+          "bytes": 1057996,
+          "sha256": "49d5daa6c3477a427f5d4f8a5ae9ea7f0a04ea7f865fc21f7e08fc4aed70d92a"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Devanagari",
+      "scripts": [
+        "Deva"
+      ],
+      "directory": "noto-serif-devanagari",
+      "version": "2.006",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifdevanagari/OFL.txt",
+        "sha256": "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifDevanagari-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifdevanagari/NotoSerifDevanagari[wdth,wght].ttf",
+          "bytes": 757692,
+          "sha256": "1191e07bfeb062d80e252eb85b0eafdfbda1e350707a2a60628668e8f677dbbb"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Bengali",
+      "scripts": [
+        "Beng"
+      ],
+      "directory": "noto-serif-bengali",
+      "version": "3.000",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifbengali/OFL.txt",
+        "sha256": "754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifBengali-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifbengali/NotoSerifBengali[wdth,wght].ttf",
+          "bytes": 981812,
+          "sha256": "083180a7b47cf3b101ed55a8724aa1b38869daa9baf23b7cf198f9d225365aba"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Gurmukhi",
+      "scripts": [
+        "Guru"
+      ],
+      "directory": "noto-serif-gurmukhi",
+      "version": "2.004",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgurmukhi/OFL.txt",
+        "sha256": "3f7451b7e2c8381be0c5712f7b0dd5c2d75fe787ae16a99f18b7fa45627a0fde"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifGurmukhi-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgurmukhi/NotoSerifGurmukhi[wght].ttf",
+          "bytes": 144664,
+          "sha256": "0d15ba8362035a032156c0516038cb8ed93507f7a7762df3e65eaad9218d764b"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Gujarati",
+      "scripts": [
+        "Gujr"
+      ],
+      "directory": "noto-serif-gujarati",
+      "version": "2.106",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgujarati/OFL.txt",
+        "sha256": "c0b88977aa18b5e4fd05d646d560da89fde61b6581fa4507cb00dd90bd1bf7d4"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifGujarati-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifgujarati/NotoSerifGujarati[wght].ttf",
+          "bytes": 378356,
+          "sha256": "b76ad2086be5faa06a2e0d89e2ff58691d3754d1bb20f9dff0d7b10516c18831"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Oriya",
+      "scripts": [
+        "Orya"
+      ],
+      "directory": "noto-serif-oriya",
+      "version": "1.051",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriforiya/OFL.txt",
+        "sha256": "c90ff15ade263a49148e35af34e9c177c6d56881e81260b29f10123e9e227eca"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifOriya-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriforiya/NotoSerifOriya[wght].ttf",
+          "bytes": 241144,
+          "sha256": "9fa2a08cb6a677d155a823bc58b4c587613780bd43013fd362369c251001502a"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Tamil",
+      "scripts": [
+        "Taml"
+      ],
+      "directory": "noto-serif-tamil",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftamil/OFL.txt",
+        "sha256": "f8ff8ce7d0a81bf8d5e121c635ef027250c531f2fd37d5988b8dd6e45f19d7f1"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifTamil-Italic-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftamil/NotoSerifTamil-Italic[wdth,wght].ttf",
+          "italic": true,
+          "bytes": 422328,
+          "sha256": "fd83887a38aa103aade5e6f73437386bf010bec2afac5b5973e4996c1a98193b"
+        },
+        {
+          "file": "NotoSerifTamil-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftamil/NotoSerifTamil[wdth,wght].ttf",
+          "bytes": 420124,
+          "sha256": "4b10fe56ee22907a80136c16dbe386ee20f3bf116332b35128bb35eeb775d91e"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Telugu",
+      "scripts": [
+        "Telu"
+      ],
+      "directory": "noto-serif-telugu",
+      "version": "2.005",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftelugu/OFL.txt",
+        "sha256": "481c72a8f1b4f645a7e6b10326be41b2da2c15cb470ff48a07fab773eed00102"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifTelugu-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftelugu/NotoSerifTelugu[wght].ttf",
+          "bytes": 543100,
+          "sha256": "32210d8d514d9aad43bf927fbd47c7e3066ee6a20c0258678f2ee45915012a26"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Kannada",
+      "scripts": [
+        "Knda"
+      ],
+      "directory": "noto-serif-kannada",
+      "version": "2.005",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifkannada/OFL.txt",
+        "sha256": "9d49a4e56df9b36403b139f48bf07fd87cc5e716cb3203c54b04b674adb16238"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifKannada-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifkannada/NotoSerifKannada[wght].ttf",
+          "bytes": 495384,
+          "sha256": "3d97c98dd59251a85fcc6e95edf9be02b60147e92486927390247f1cd4d5eb37"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Malayalam",
+      "scripts": [
+        "Mlym"
+      ],
+      "directory": "noto-serif-malayalam",
+      "version": "2.104",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmalayalam/OFL.txt",
+        "sha256": "1df18163a0bf60f02131401ba1609df90051f40c4047684dda1c8a2e9586f7f2"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifMalayalam-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmalayalam/NotoSerifMalayalam[wght].ttf",
+          "bytes": 242048,
+          "sha256": "eed354cadb35992df6e8b32fdb7edb399989b165f0f25e7a921009683db26e8e"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Sinhala",
+      "scripts": [
+        "Sinh"
+      ],
+      "directory": "noto-serif-sinhala",
+      "version": "2.007",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifsinhala/OFL.txt",
+        "sha256": "2d6f7c43bce61f4b1919379f901bc613484f5285f520b6d29bb7c1f31b17e841"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifSinhala-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifsinhala/NotoSerifSinhala[wdth,wght].ttf",
+          "bytes": 1026928,
+          "sha256": "2b0df6b8bde56d3b934ba89fada82486b1ec50ee06842c81be36496f8c9b5ac9"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Thai",
+      "scripts": [
+        "Thai"
+      ],
+      "directory": "noto-serif-thai",
+      "version": "2.002",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifthai/OFL.txt",
+        "sha256": "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifThai-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifthai/NotoSerifThai[wdth,wght].ttf",
+          "bytes": 292188,
+          "sha256": "34a7ad11647c845303aabdde639059806c56b84719e5d2ceb28eb038711bdf53"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Lao",
+      "scripts": [
+        "Laoo"
+      ],
+      "directory": "noto-serif-lao",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriflao/OFL.txt",
+        "sha256": "a42993999944845fb5af693ea678a372a053db1f0981d55e911dcfa9d330f279"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifLao-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriflao/NotoSerifLao[wdth,wght].ttf",
+          "bytes": 217332,
+          "sha256": "c35bb3fbbdbd88c0d8ce5ee13e4854cb51471d9b809108570876b48c8f970df6"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Khmer",
+      "scripts": [
+        "Khmr"
+      ],
+      "directory": "noto-serif-khmer",
+      "version": "2.004",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifkhmer/OFL.txt",
+        "sha256": "be0407f060aea48787ff9e75d8d3aedef70aef113b3ce9aca26fdaacd10b1870"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifKhmer-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifkhmer/NotoSerifKhmer[wdth,wght].ttf",
+          "bytes": 498288,
+          "sha256": "50ad032042491e98b440e41490d26b716d8d43886eebfafa9735f6284c1980e2"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Myanmar",
+      "scripts": [
+        "Mymr"
+      ],
+      "directory": "noto-serif-myanmar",
+      "version": "2.001",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/OFL.txt",
+        "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifMyanmar-Black.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Black.ttf",
+          "weight": 900,
+          "bytes": 258784,
+          "sha256": "3bc1073eba29f4ea86d05922cae88216e0ac36170614fa5e99487ebc70bd0879"
+        },
+        {
+          "file": "NotoSerifMyanmar-Bold.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Bold.ttf",
+          "weight": 700,
+          "bytes": 270276,
+          "sha256": "4188186da169f55df6cba7b01b9e08c9f44516e0ad66766fc8b46e806b423a7e"
+        },
+        {
+          "file": "NotoSerifMyanmar-ExtraBold.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-ExtraBold.ttf",
+          "weight": 800,
+          "bytes": 255928,
+          "sha256": "74a006beaa2d64d5204a620530c564366b316dcb443a2278039997a34978f0e0"
+        },
+        {
+          "file": "NotoSerifMyanmar-ExtraLight.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-ExtraLight.ttf",
+          "weight": 200,
+          "bytes": 235964,
+          "sha256": "444025fd3d29e7d8a454e632a8ecfd02468d7c5236c39c75f6ad2067ce7e6b6d"
+        },
+        {
+          "file": "NotoSerifMyanmar-Light.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Light.ttf",
+          "weight": 300,
+          "bytes": 244356,
+          "sha256": "68b4f774195520f0b6e9ba54aa6ae951eea9a9a6f6ba6a766de11eed00a570a0"
+        },
+        {
+          "file": "NotoSerifMyanmar-Medium.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Medium.ttf",
+          "weight": 500,
+          "bytes": 246872,
+          "sha256": "007c08a5d7554c82a6b6fc3482e897625cf867c7dc22e7f9b7ebf55c9451bb0d"
+        },
+        {
+          "file": "NotoSerifMyanmar-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Regular.ttf",
+          "weight": 400,
+          "bytes": 260396,
+          "sha256": "f88d1da5a75a8e09ff0b073fe3c861d095a72e94fea3235f09f80e6c5b2c9933"
+        },
+        {
+          "file": "NotoSerifMyanmar-SemiBold.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-SemiBold.ttf",
+          "weight": 600,
+          "bytes": 247700,
+          "sha256": "5c82e1c2780a8ce1bc49abee4fa5392bc39333a65acd5affff7589df934a4c90"
+        },
+        {
+          "file": "NotoSerifMyanmar-Thin.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoserifmyanmar/NotoSerifMyanmar-Thin.ttf",
+          "weight": 100,
+          "bytes": 235484,
+          "sha256": "91d7c3a9402a3ed18e6c087a511b7542a096801ead8669027f0dfa617f50466f"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif Tibetan",
+      "scripts": [
+        "Tibt"
+      ],
+      "directory": "noto-serif-tibetan",
+      "version": "2.103",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftibetan/OFL.txt",
+        "sha256": "0077789fc3cb20f358278ba4c6437eb14ade97d4d3e3281eaa42853efcd9dc8b"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifTibetan-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notoseriftibetan/NotoSerifTibetan[wght].ttf",
+          "bytes": 2063504,
+          "sha256": "060ec022b04c306de3f58d051fb0e1cf81a5b610c5910fbfc43bba154c057cda"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Mongolian",
+      "scripts": [
+        "Mong"
+      ],
+      "directory": "noto-sans-mongolian",
+      "version": "3.103",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansmongolian/OFL.txt",
+        "sha256": "dbaad9386f1579930e60139d1cf36913da6c45f032433798bb8bf2e5912c8467"
+      },
+      "faces": [
+        {
+          "file": "NotoSansMongolian-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansmongolian/NotoSansMongolian-Regular.ttf",
+          "weight": 400,
+          "bytes": 388172,
+          "sha256": "caea465b44ff4a2c0ab7bc4a2da4abcb1cf10658d70c5e49f08c9e07ae589c3a"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Javanese",
+      "scripts": [
+        "Java"
+      ],
+      "directory": "noto-sans-javanese",
+      "version": "2.005",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansjavanese/OFL.txt",
+        "sha256": "8a5665bd3b16a64f953b24a71f12e298f5233be8a4ed17424129c5524a397892"
+      },
+      "faces": [
+        {
+          "file": "NotoSansJavanese-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansjavanese/NotoSansJavanese[wght].ttf",
+          "bytes": 252904,
+          "sha256": "0bcb88de05a855aec38471d6317e860fa2a40d1c3ca93f2736b7c34ad9288d90"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Cherokee",
+      "scripts": [
+        "Cher"
+      ],
+      "directory": "noto-sans-cherokee",
+      "version": "2.001",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanscherokee/OFL.txt",
+        "sha256": "d7f9ca0cf1b9bcb7e94697bce31b2ec7a5571c51deb8f1f2f411ddf9a67859dd"
+      },
+      "faces": [
+        {
+          "file": "NotoSansCherokee-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanscherokee/NotoSansCherokee[wght].ttf",
+          "bytes": 224360,
+          "sha256": "865d9e644f5011f2020a10325b7242f85c9c8ef0edece00e5ed743e5dfb275fd"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Canadian Aboriginal",
+      "scripts": [
+        "Cans"
+      ],
+      "directory": "noto-sans-canadian-aboriginal",
+      "version": "2.004",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanscanadianaboriginal/OFL.txt",
+        "sha256": "507cc466e43d021662b9e9320a55a81798d293ed6a4a80c8d519f917bd90fdeb"
+      },
+      "faces": [
+        {
+          "file": "NotoSansCanadianAboriginal-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanscanadianaboriginal/NotoSansCanadianAboriginal[wght].ttf",
+          "bytes": 292524,
+          "sha256": "81b0f7e7ca48b28e343bb6a523a066743acedfbb29f374cbe4501e6d5f08f7af"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Ol Chiki",
+      "scripts": [
+        "Olck"
+      ],
+      "directory": "noto-sans-ol-chiki",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansolchiki/OFL.txt",
+        "sha256": "b30754bbe6bea30b666a60d513ae80435a197979c9500e8380f83acd99dc763b"
+      },
+      "faces": [
+        {
+          "file": "NotoSansOlChiki-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansolchiki/NotoSansOlChiki[wght].ttf",
+          "bytes": 91152,
+          "sha256": "c9c31988656f49eccec9588825ab3b5045099c2f850ef98f356f976e8a596b4d"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Yi",
+      "scripts": [
+        "Yiii"
+      ],
+      "directory": "noto-sans-yi",
+      "version": "2.002",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansyi/OFL.txt",
+        "sha256": "e231e5bdb5cea3b5a3a9055d3ddc8ea9225dd9eb46db6404a8cd8b0cb5b0c4dc"
+      },
+      "faces": [
+        {
+          "file": "NotoSansYi-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosansyi/NotoSansYi-Regular.ttf",
+          "weight": 400,
+          "bytes": 331328,
+          "sha256": "ee4de376a1e4f3c4bc7e116f4f46538348716b8408b86a0fc18c1c6128d2e56d"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Symbols",
+      "scripts": [
+        "Zyyy"
+      ],
+      "directory": "noto-sans-symbols",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssymbols/OFL.txt",
+        "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
+      },
+      "faces": [
+        {
+          "file": "NotoSansSymbols-Variable.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssymbols/NotoSansSymbols[wght].ttf",
+          "bytes": 372684,
+          "sha256": "f7e7e04b4a24b6c78893d50cbfd2b2f6cae49617ab047bfef668d252adb128f7"
+        }
+      ]
+    },
+    {
+      "family": "Noto Sans Symbols 2",
+      "scripts": [
+        "Zyyy"
+      ],
+      "directory": "noto-sans-symbols-2",
+      "version": "2.008",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssymbols2/OFL.txt",
+        "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
+      },
+      "faces": [
+        {
+          "file": "NotoSansSymbols2-Regular.ttf",
+          "upstream": "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf",
+          "weight": 400,
+          "bytes": 1233128,
+          "sha256": "7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21"
+        }
+      ]
+    },
+    {
+      "family": "Noto Serif CJK",
+      "scripts": [
+        "Hani",
+        "Hira",
+        "Kana",
+        "Hang",
+        "Bopo"
+      ],
+      "directory": "noto-serif-cjk",
+      "version": "2.003",
+      "licence": "OFL-1.1",
+      "licenceFile": {
+        "file": "OFL.txt",
+        "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/LICENSE",
+        "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+      },
+      "faces": [
+        {
+          "file": "NotoSerifCJK-VF.otf.ttc",
+          "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc",
+          "index": 0,
+          "language": "ja",
+          "bytes": 57488648,
+          "sha256": "24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9"
+        },
+        {
+          "file": "NotoSerifCJK-VF.otf.ttc",
+          "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc",
+          "index": 1,
+          "language": "ko",
+          "bytes": 57488648,
+          "sha256": "24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9"
+        },
+        {
+          "file": "NotoSerifCJK-VF.otf.ttc",
+          "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc",
+          "index": 2,
+          "language": "zh-hans",
+          "bytes": 57488648,
+          "sha256": "24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9"
+        },
+        {
+          "file": "NotoSerifCJK-VF.otf.ttc",
+          "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc",
+          "index": 3,
+          "language": "zh-hant",
+          "bytes": 57488648,
+          "sha256": "24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9"
+        },
+        {
+          "file": "NotoSerifCJK-VF.otf.ttc",
+          "upstream": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/Variable/OTC/NotoSerifCJK-VF.otf.ttc",
+          "index": 4,
+          "language": "zh-hk",
+          "bytes": 57488648,
+          "sha256": "24720ea76c8b13e822059d155cefb0f9f6be1cfdee1e2bb67b61c96067de42c9"
+        }
+      ]
+    }
+  ]
+}

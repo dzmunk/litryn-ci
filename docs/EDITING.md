@@ -1,0 +1,995 @@
+# Editing
+
+Editing turns a visual or source intention into one exact, owned transaction on the authored
+source bytes. This document owns the source store and its transitions, the private planners' edit
+contract, the editing profiles, forwarded and native edit authority, whitespace and line-break
+editing, and deletion with its Unicode boundaries. [LANGUAGE](LANGUAGE.md) owns what source means;
+[FRONTEND](FRONTEND.md) lexing, parsing, lowering and their incremental replacement;
+[EDITOR_APP](EDITOR_APP.md) the session, protocol, history and browser gestures; [OUTPUT](OUTPUT.md)
+cells, stops, packets and their versions.
+
+Every route keeps these invariants:
+
+- Source bytes are the one authority. An edit proves an owner and a source mapping and emits exact
+  byte edits; it never reserializes a model, invents an inverse, flattens content or guesses a
+  selection. Unsupported structure is an explicit refusal, never permission to delete.
+- An edit is staged completely and bounded before commitment; a refusal or failure before commit
+  changes no source, revision, history, publication, selection or output. A real change is one
+  source transaction, one revision and one Undo step.
+- Stale or wrong-object requests refuse even when bytes and revision numbers match; revision
+  wraparound refuses. Lost responses replay and changed payloads refuse as
+  [EDITOR_APP](EDITOR_APP.md#source-replacements) states, and after commit a derived failure never
+  rolls source back ([EDITOR_APP](EDITOR_APP.md#ownership-and-commit-boundary)).
+- The caret relocates only to the plan's exact finalized post-selection; nothing snaps, searches
+  or reuses an old stop.
+- Preedit and composition never mutate source. Geometry, hit regions, component ancestry,
+  provenance and navigation groups grant no edit authority; generated content is edited only
+  through an explicit forward.
+- Full lexing, parsing, lowering and profile construction, and a cold session compile after each
+  committed test edit, are the oracles of every incremental path.
+
+## Source and journal
+
+### Bytes are authority
+
+Editable source bytes are the persistent authored representation; syntax and semantic models
+derive from them. New documents are UTF-8 without a BOM. The store keeps arbitrary bytes exactly
+(BOMs, malformed UTF-8, NUL, high bytes, CRLF, LF, lone CR), with no normalization, repair,
+newline conversion, terminator or C-string reading; encoding errors are diagnosed above it. Offsets
+and lengths count bytes. A byte offset is a position in one revision, not an identity. No anchors or
+public snapshots exist.
+
+[`include/litryn/source.h`](../include/litryn/source.h) declares an opaque `litryn_source` and
+states each call's contract: `litryn_source_create` (initial revision 1), `litryn_source_destroy`,
+`litryn_source_length`, `litryn_source_revision`, `litryn_source_copy` and `litryn_source_visit` at
+an expected revision, `litryn_source_apply` (one atomic batch) and `litryn_source_compact`. Its
+allocator owns all backing, its context borrowed until destruction; there is no global registry.
+Invalid or stale copies leave the destination untouched. Traversal visits nonempty borrowed spans in
+logical order without flattening or allocating, its chunk boundaries unspecified, and a callback
+error stops it. Borrowed spans live until the next byte-changing commit, successful compaction or
+destruction (across failed edits and no-ops); they are not snapshots, and a visitor must not mutate
+its source. Insertion spans may alias each other or borrowed spans. Nothing public exposes a piece
+index or backing tag.
+
+### Batches and revisions
+
+An edit is `(start, delete_length, insert_pointer, insert_length)` over the half-open pre-edit
+range. All edits of a batch refer to the same revision; insertions do not shift later starts (in
+`abcdef`, `[1,3)`→`X` and `[3,5)`→`Y` give `aXYf`). Starts strictly increase, each at or after the
+previous deletion's end; adjacent edits are valid, duplicate starts and insertions inside a
+deletion are not. Empty insertions and batches are valid; NULL only with zero counts.
+
+Apply and range reads require the expected revision, else `LITRYN_ERROR_REVISION_MISMATCH`, even for
+an identical batch. Each byte-changing transaction increments the revision once; zero is reserved.
+At `UINT64_MAX` a change returns `LITRYN_ERROR_LIMIT` while a byte-identical batch still succeeds. A
+result identical to the committed stream (edits cancelling at different offsets included) succeeds
+with no allocation, backing change or revision. Revisions identify states of one source only. On
+any failure bytes, length, revision and borrowed spans are unchanged. Hosts serialize access;
+allocator callbacks must not reenter, and their side effects are not transactional.
+
+### Piece tree
+
+The private store has an immutable base backing, an append-only add buffer and a high-fanout piece
+B-tree of dense piece descriptors (backing, offset, nonzero length) and checked child widths and
+counts. Nodes (up to 32 records, half-full target; private tuning) come from fixed-capacity slabs by
+integer index, so growth never relocates them; empty source has no root. Published nodes are
+immutable: a transaction copies only mutated paths under checked reference counts; commit publishes
+and releases the old root, abort rolls back new slots. Contiguous pieces of one backing coalesce,
+so typing at one cursor stays compact.
+
+A seek costs O(tree height + leaf capacity); copy and visit cost one seek plus what they visit. An
+edit streams only the changed envelope when the length is equal, returning early when identical,
+stages insertion bytes (so they may alias), applies edits from the highest offset down, and
+reserves the add buffer last, after which nothing can fail. Edit work scales with tree height,
+boundary leaves, affected regions, payload and nodes released, never the total piece count
+([measurements](EDITOR_PERFORMANCE.md#source-storage)).
+
+### Compaction
+
+`litryn_source_compact(source, expected_revision)` is explicit maintenance, never run by edits. A
+stale revision returns `LITRYN_ERROR_REVISION_MISMATCH`; success keeps bytes, length, identity and
+revision (also at `UINT64_MAX`) and emits no transition, so token streams and trees stay current.
+Canonical storage returns `LITRYN_OK` without allocating; otherwise a minimal replacement is staged,
+validated and swapped in, failure destroying only the staged copy. Success invalidates borrowed
+spans; peak memory briefly holds the old storage plus one copy.
+
+### Transitions
+
+`include/litryn/change.h` describes one committed byte-changing transition from revision R to R+1:
+per change its old start, deleted and inserted lengths, starts strictly increasing, deletions
+disjoint, lengths, arithmetic and consecutive nonzero revisions checked. The caller supplies the
+transaction actually committed; the value cannot prove history. A no-op or compaction makes no
+transition. Mapping helpers translate only wholly unchanged ranges; a zero-width position touching
+a change is rejected. Every derived layer updates from it
+([FRONTEND](FRONTEND.md#incremental-parsing-and-lowering)).
+
+### One journal
+
+Source editing (a revision-bound UTF-16/LF projection, independent of rendering), visual and
+formatting commands share one source transaction participant and byte journal; source editing is
+never a fallback for a refused visual command. Undo restores exact bytes as a new revision, also
+while syntax is broken; no-op and refused commands keep redo
+([typing and Undo](EDITOR_APP.md#typing-and-undo)).
+
+A story with no Content has one transient caret line and no marker; typing there inserts between
+its braces through the gap planner. Deleting a story's last `\blankline{}` or last text, leaving
+only whitespace, empties its braces (comments keep the marker). The caret line is no Paragraph: a
+paragraph style there refuses. A `\document` declaration is protected non-rendering source; a
+document with no story has no editable target, and no clearing removes metadata.
+
+## The edit contract
+
+### Planners and admission
+
+The private planners cover literal input, Enter, Backspace and Delete at a caret or over a range,
+formatting ranges, paragraph styles, joins and blank-marker and gap correction. The editor session
+plans each through its scoped Content entry points and the range, flow, container and anchored
+planners: the one product route. Ordinary story text has DIRECT_STORY authority, supplied Content
+FORWARD_INPUT ([below](#forwarded-editing)). Planners own no clipboard, history, IME or shaping;
+each command proves its own interior domain, and arbitrary owner mutation is refused.
+
+An intention names the exact source object, SourceId, revision, syntax/authored result and
+current publication; handles and stops are snapshot-local. Payload pointer/length consistency is
+checked before decoding (NULL with nonzero length is INVALID_ARGUMENT); NULL/zero is an empty
+payload, refused as literal input; Enter ignores payload contents. Outcomes are a prepared change,
+an approved no-op or an unsupported capability (`litryn_authored_edit_capability`:
+UNSUPPORTED_TARGET, UNSUPPORTED_BODY, UNSUPPORTED_SELECTION, UNSUPPORTED_REPLACEMENT,
+UNSUPPORTED_MALFORMED_TEXT, UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_EMPTY_BLOCK,
+UNSUPPORTED_PARAGRAPH, UNSUPPORTED_EMPTY_SIDE, UNSUPPORTED_BOUNDARY_TRIVIA,
+UNSUPPORTED_WORD_SELECTION, UNSUPPORTED_PROFILE, UNSUPPORTED_CREATION_BOUNDARY); invalid or stale
+associations and operational failures are errors. The session names every refusal of an edit on
+a current target to the person, located at the bytes it would have changed: `structure`
+(STRUCTURED_BOUNDARY, CREATION_BOUNDARY, PARAGRAPH, TARGET, BODY), `spacing` (BOUNDARY_TRIVIA),
+`empty` (EMPTY_BLOCK, EMPTY_SIDE), `selection` (SELECTION, WORD_SELECTION, and Enter over a
+selection holding no text), `profile` (PROFILE), `source` (MALFORMED_TEXT, REPLACEMENT), and
+`cell-boundary` for a range across a table cell's edge.
+
+### Selection and mapping
+
+A selected slice uses BEFORE_NEXT at its start and AFTER_PREVIOUS at its end; an empty slice at a
+Paragraph edge keeps that endpoint's content-side affinity, a caret its own. Atoms map whole:
+
+| Atom | Display | Source |
+| --- | --- | --- |
+| LiteralBytes | its UTF-8 scalars | exact bytes |
+| EscapedPunctuation | one scalar | the whole escape |
+| HorizontalWhitespace | one ordinary U+0020 | the whole ASCII space/tab run |
+| SoftWhitespace | one ordinary U+0020 | the whole LF, CR or CRLF |
+| ExplicitSpace | one preserved U+0020 | the whole command |
+| HardBreak | one LF | the whole command, with derived line-edge coverage |
+
+No position inside a scalar, escape, command or CRLF is invented; empty blocks use their insertion
+origin, never a fabricated Text; relied-on UTF-8 must be valid. Carets are the native stops. A
+mapped range is a coordinate, not permission.
+
+### Plans and finalization
+
+A plan owns its bytes, the exact source-object/revision expectation and its post-selection (a
+range for formatting, else a caret tagged POST_TEXT, POST_BLANKLINE or POST_PARAGRAPH_START),
+keeps no borrowed span and may outlive its frontends; same-revision compaction keeps it valid. A
+no-op emits zero edits and keeps the revision; satisfied formatting keeps its range, literal
+replacement collapses to its caret. The shared finalizer checks revision, length, every edit's
+pointer, bounds, order, disjointness and arithmetic, footprint bounds and endpoint roles (a
+zero-byte Text caret needs matching affinities; before-block and empty-marker roles BEFORE_NEXT,
+after-block AFTER_PREVIOUS); planners separately prove SourceId, publication and admission.
+Per-edit no-op filtering compares exact spans in constant state, never recognising global
+cancellation. The finalizer takes edits in strictly increasing order; the format planner sorts its
+own in place in O(E log E) (`format_edits_order`), equal positions keeping every record for the
+conflict checks. The caret comes from the actual spelling, shields and headers included; hosts
+never subtract guessed lengths or try the other affinity. A private raw-batch seam tests
+finalization alone and is no command entry.
+
+### Literal input
+
+Input is displayed text, never markup: typing `\format{hello}` inserts escaped source. Only `\`,
+`{`, `}` and, directly in a row's body, `|` are escaped; hyphens are written as typed, and a `--` an
+edit leaves at a line's start is written `\--`. Other punctuation, at a line's start too (`=`, `-`,
+`1.`, `//`), stays as typed. A name character typed after a bare atom gets `{}` at that seam;
+commands may begin intraword (`pre\format(font-weight: 700){fix}es`). An edit that would change
+whether text opens a line comment refuses. Spellings are never normalized on load, save or
+unrelated edits. Malformed UTF-8, CR, NUL and controls refuse; a tab is one intended space; LF
+becomes `\newline{}`; spaces follow the [literal encoder](#literal-spaces). Typing over a selection
+what it already shows (a space over `\space{}` or a run of spaces) keeps bytes, revision and
+publication. Only necessary bytes change; newly exposed punctuation may need a shield or wider
+footprint, and line endings, BOM and stored bytes are never repaired.
+
+Retained command boundaries are checked against the whole proposed batch by CST atom identity and
+the parser's adjacency rule: unwrapping `a\space\strong{word}` gives `a\space{}word`, and
+`a\newline\strong{word}` keeps its break. A shield goes only at a retained atom's end; attaching a
+body or literal group, or losing argument-list comments, refuses. An exposed `{` or literal opener
+at a command's end refuses as UNSUPPORTED_STRUCTURED_BOUNDARY unless a source-preserving route
+proves it; an empty `{}` is its command's one body, so a later `{` is a bare group (`BARE_GROUP`):
+Strong ON for `A` in `A[[B]]` refuses, in `A [[B]]` gives `\strong{A} [[B]]`. A generated
+`\space{}` suffix, shields included, must not attach a surviving Content sibling or literal group:
+in `a {b}` a space at 2/AFTER_PREVIOUS refuses, at 1/BEFORE_NEXT gives `a\space{} {b}`; deleting X
+from `a X {b}` refuses, from `a X{b}` gives `a {b}`. Text, formatting commands, escaped braces,
+opaque owners, EOF, closers and any retained gap are safe.
+
+### Formatting
+
+Strong, Emphasis, Strike, Underline, the prose scripts (`^{…}`, `_{…}`) and named formats share one
+scope-boundary operation (`authored_edit_format.c`, `litryn_authored_content_format_range_create`,
+`litryn_authored_format_range_plan`) over one operation-local `litryn_authored_format_range`. ON
+wraps each contiguous selected portion lacking the mark (selected `Hello Litryn` with Litryn strong
+becomes `\emph{Hello }\strong{\emph{Litryn}}`); OFF closes retained prefix paths, deletes selected
+matching delimiters and reopens suffix paths, each shared scope once. Other marks and unselected
+content stay; coincident boundaries leave no empty wrapper; redundant markup is never normalized. A
+satisfied command is a zero-edit plan. Both endpoints map through the finalized edits, keeping
+highlight and direction. Ranges may cross Text owners and Paragraphs of one body; markers between
+stay and hold no mark; a range ending at a marker's cell refuses. The session certifies grapheme
+endpoints over whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or
+header-trivia scopes, comments, malformed and opaque content refuse.
+
+Text inside a `\format` or `\block` takes the wrapper inside its body
+(`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a
+neighbour. OFF of a wrapper holding a span reopens the span with its own header bytes
+(`ab \strong{\format(font-size: 11pt){cd} ef}`, `cd` selected, becomes
+`ab \format(font-size: 11pt){cd}\strong{ ef}`); a header with a line break or comment, or a
+container inside the wrapper, refuses. Where the scope's properties set the mark (`font-weight`
+700 or more, `italic: true`), or a mark the profile does not read (a named style's, `strike`'s,
+the document's) shows on every selected character, ON is a no-op and OFF refuses with
+UNSUPPORTED_PROFILE; where it covers part of the selection, or a named style removes a wrapper's
+mark (`\strong{\format(light){…}}`), both refuse with UNSUPPORTED_PROFILE.
+
+### Ranges
+
+`LITRYN_LIVE_EDIT_REPLACE_RANGE` replaces a range with a literal payload; with none it is the
+range's [deletion](#range-deletion). Its ends are stops at grapheme boundaries, certified across
+Text owners over whole Paragraph projections, every seam checked in the displayed text
+([displayed seams](#displayed-seams)), so no combining mark alone is replaced. In one Paragraph the
+first selected content's scope path supplies the marks, whatever the direction; the start path
+closes after the payload and only the suffix path reopens; a span or link on an edge's path
+reopens with its header copied once (`splice_headers`). Across Paragraphs, splice facts
+(`document_splice_facts`) derive edge paths and envelopes once and one batch removes edge content,
+middle Paragraphs and markers, leaving one populated Paragraph streamed as kept prefix, payload and
+kept suffix in one state. The caret lands after the payload, AFTER_PREVIOUS. Comments (but a
+comment line held whole), configured, malformed, opaque and recovery content, Style, structural
+endpoints and block structure refuse, keeping the range and direction. Trusted plain-text paste
+uses this route.
+
+### Enter
+
+Enter, and Backspace or Delete at a paragraph's edge, are planned by
+`litryn_authored_content_structure_plan_create` (BREAK, DELETE_BACKWARD, DELETE_FORWARD) under the
+supplied scope: the split stage (`paragraph_break_plan`) or the join stage
+(`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
+by default, immutable; the session requests the document's first line ending); existing bytes are
+untouched and sufficient separation is reused. Text written beside a `\quote`, `\block` or heading
+with no blank line between is one source paragraph with it; Enter at that text's edge beside the
+block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
+next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
+place has no stop, stands at the first stop after it.
+
+| Target | Source effect | Caret |
+| --- | --- | --- |
+| MIDDLE `Hel\|lo` | `Hel⏎⏎lo` | right Text start, BEFORE_NEXT |
+| beside spaces `Hello\| world` | `Hello⏎⏎ world`: a space/tab run stays where it is written, ending the paragraph before or starting the one after, where it shows nothing | right Text start |
+| END `Hello\|` | `Hello⏎⏎\blankline{}`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline{}⏎⏎each`) | the new marker |
+| START `\|Hello` | `\blankline{}⏎⏎Hello` | the text's start |
+| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline{}⏎\quote{…}`: the line ending written before the block stays the marker's | the new marker |
+| START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline{}⏎⏎Hello` | the text's start |
+| END of a heading or a caption | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item)) | the new marker |
+| END of a list item | a new empty item; on an empty item the list ends there | the new item |
+| END in a `\block` (a named block style) or a `\quote` | an empty paragraph in the block, its style continued | the new marker |
+| a marker | one following marker | the new marker |
+| an empty supplied Content's GAP | `\blankline{}` | the new marker |
+
+In a `\block`'s or `\quote`'s body Enter splits the paragraph within it, and both halves keep its
+style, as Word continues a paragraph's style. A body's paragraphs, parted by blank lines, share one
+source paragraph with the block, so START and END find the caret paragraph's own line start or end
+there: Enter at a paragraph's end in a block writes its empty paragraph after that paragraph, never
+at the block's start or end. A second Enter at the new marker writes another after it, before the
+line endings that followed the first (they set it apart from what follows, so they set the second
+apart too); Backspace on each marker then takes back exactly what each Enter wrote
+([marker correction](#marker-correction)), and Backspace or Delete on a marker in a block's body
+is planned in that body when the story's Content cannot (another marker or the body's edge beside
+it).
+
+START and END write inside the innermost `\block` holding that edge, outside suppressed edge
+whitespace and comment lines. Explicit `\space` and hard breaks at the caret are
+UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
+unsupported neighbours are barriers. Shift+Enter and modified Enter refuse; there is no newline
+fallback.
+
+A fixed scope's or span's body is inline text (LANGUAGE §12), so Enter inside one closes every
+scope and span up to the paragraph or a `\block`'s body and reopens them outer first, a span with
+its header bytes: `\strong{Lit|ryn}` becomes `\strong{Lit}⏎⏎\strong{|ryn}`. A non-canonical fixed
+header, or a span header holding a line break or comment, refuses; a `\link` never splits. Whole
+edge scopes stay on their populated side. Enter over a selection is one batch, never deletion then
+Enter: it removes the selection, closes prefix scopes, writes the separator and reopens suffix
+scopes, each side keeping its marks. An empty side becomes `\blankline{}`, so a whole selection
+gives two markers, the caret on the second (POST_BLANKLINE); otherwise the caret is the right
+side's start. Selected HardBreaks and blank, GAP or structural endpoints refuse.
+
+#### Enter in a heading or a list item
+
+Enter at a caret, or over a selection in one Text, of a heading's or item's own text splits it
+(`litryn_authored_container_break_plan`, tried first in `litryn_forward_target_plan`); a selection
+goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
+
+- A heading splits in two, as Word keeps both halves' style: it closes at the caret and the rest
+  becomes the next heading after a blank line (document line ending, heading indent), written
+  with the same `level` and `style` and no id, as ids are unique (`\heading(intro, level: 2){Ti|tle}`
+  → `\heading(intro, level: 2){Ti}⏎⏎\heading(level: 2){tle}`); the first keeps its id and
+  options, the closing stays where it is written. At its text's end an empty plain paragraph in
+  the body style follows and takes the caret; at its start one precedes and the caret stays in the
+  heading. A heading ends the paragraph before it and starts the one after it wherever it is
+  written (LANGUAGE "Blocks inside a paragraph"), so text may stand on the lines beside it with no
+  blank line between: an empty paragraph Enter writes beside the heading gets the line endings
+  that set it apart from that text. Text beside such a heading is a paragraph of its own: Enter
+  at its edge beside the heading writes an empty paragraph between, as beside a `\block`.
+- A `\caption` holds one paragraph and a figure one caption: Enter at the caption's text's end
+  writes an empty plain paragraph after the figure, in the body style, which takes the caret
+  (`\figure{…\caption{Cap.|}}⏎⏎ab` → `\figure{…\caption{Cap.}}⏎⏎\blankline{}⏎⏎ab`); elsewhere in
+  a caption Enter refuses (UNSUPPORTED_PROFILE). Backspace or Delete on that empty paragraph takes
+  it back: a paragraph holding only calls (a figure, a table, an equation) takes no caret, so the
+  caret goes to the text on the other side.
+- An item's rest becomes the next item, with the item's header (`\item(…){`) and leading spaces. At
+  its end an empty `\item{}` follows and takes the caret; at its start one precedes. An item of
+  several paragraphs splits alike. Enter on an empty item's caret line ends the list there: the
+  item becomes an empty paragraph after it and later items a list with the header copied.
+- Scopes at the cut close and reopen with their bytes; at a scope's edge the cut goes outside it.
+  Spaces starting the rest stay as written, showing nothing there, so a join gives the bytes back;
+  the caret is at the rest's first text. A rest starting at a call holding no text (a mark, an
+  object, a reference, a field), or a selection ending at a scope's edge, refuses
+  (UNSUPPORTED_STRUCTURED_BOUNDARY).
+
+Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
+paragraph of a story's or block's flow, deletes it as written and breaks there
+(`litryn_authored_anchored_break_plan`), an empty paragraph on a side the selection empties; in a
+heading's or item's text the proved range goes to the container rule. A selection ending inside a
+mark, across scopes, or inside a fixed scope of an ordinary paragraph refuses.
+
+Backspace and Delete at a caret follow Word (`litryn_authored_container_join_plan`, tried first).
+Backspace at an item's text's start makes it a plain paragraph, as Word takes its bullet away: the
+list closes before it and opens again after it with its header copied where items follow
+(`\list{\item{A}⏎\item{|B}⏎\item{C}}` → `\list{\item{A}}⏎⏎B⏎⏎\list{\item{C}}`); in a nested
+list the item joins the item before. Backspace on an empty item ends the list there, as Enter on it
+does. A second Backspace joins the paragraph to the list's last item, a list with the same header
+right after it joining this one, so Enter then Backspace twice gives the bytes back. Delete at an
+item's end joins the next item, or the paragraph after the list; Delete on an empty item takes it,
+and at a list's end an empty paragraph after the list goes. Deleting all of an item's text leaves
+`\item{}`. Backspace at the start of an ordinary paragraph after a heading, or Delete at the
+heading's end, moves the heading's closing to the paragraph's end (inline content only); Delete at
+the end of an ordinary paragraph before a heading or a list takes the heading's or first item's
+text into it, the list opening again before its other items; Delete at a heading's end before
+another heading, or Backspace at a heading's start after one of the same `level` and `style`,
+joins the two, the first's options kept (the inverse of Enter's split); Backspace at a heading's
+start after an empty paragraph takes that paragraph, the inverse of Enter at the heading's start;
+Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
+it apart from text written beside it. Deleting all of a heading's or caption's text refuses
+(UNSUPPORTED_EMPTY_BLOCK): the language has no empty heading (3301). Scopes stay as
+written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
+(`two_paragraphs` in `cli/live_session.c`) applies only to an insertion.
+
+### Fixed-format leaves
+
+An ordinary Paragraph may hold several Text leaves under valid Strong/Emphasis scopes.
+`litryn_authored_formatted_text_query` (its scope required) acquires the canonical Paragraph
+projection in the Content the session names, with wrapper ancestry, origins and Paragraph-wide
+whitespace; it rejects Style, opaque and malformed content. Comments outside the edit are kept,
+edits spanning them refuse, and envelope changes need comment-free headers. The caller destroys the
+projection; plans never borrow it. [Leaf deletion](#inside-fixed-formatting) is deletion's.
+
+### Containers and cells
+
+A range takes, for each end, the supplied Content's child holding its Text as its Paragraph. A
+table, list or figure on its own lines is a standalone construct, so the range looks through core
+scopes (table, row, cell, list, item, figure, caption, block) to the Paragraph of their body
+holding the Text, both ends in one body; a Paragraph refused for holding such a container is
+looked through alike, so formats over a cell's or item's text write there in either placement. A
+caption's Text stands beside its picture: Format retries once with a deletion's window, where only a
+container (row, cell, item, caption) is a boundary. This serves wrappers and named formats only
+(`litryn_authored_content_scope.containers`), each after the plain attempt refused; paragraph styles
+and composition in a container refuse. A `\quote` is a block. A row or item on its own lines is
+transparent to the edge scan, so a line break typed there is `\newline{}`.
+
+In a cell, Enter with both ends in it is a typed line break; one into another cell refuses.
+Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking the caret; a deletion
+leaving an item with no text leaves `\item{}`, and one leaving a heading or caption with none
+refuses (`litryn_authored_container_delete_plan`).
+A cell turned by `rotation` (LANGUAGE §8) edits as upright; its source-break cell has no stops; the
+empty line a final break opens is bent as the nearest earlier line (`turned_cell_breaks`). An empty
+line's hard-line stop starts a deletion as a cluster's does (`litryn_native_edit_adjacent`), so
+Backspace or Delete there takes that `\newline{}`; on an empty first or last line they go collapsed
+(`cell_empty_line_backspace`). The session tests `quote_editing`, `container_text_editing`,
+`table_cell_deletion`, `turned_cell_deletion`, `cell_enter_and_empty` and `cell_edges_and_formats`
+hold each placement to the bytes of the construct written inside a Paragraph.
+
+### Publication and evidence
+
+Every commit republishes the same way; the live session reuses unchanged paragraphs, and each
+committed test edit equals a cold session. Admission implies no typography resolution. Witnesses:
+`test_editing.c`; the editor session tests (`test_editor_session_*.c`, shared checks in
+`test_editor_session.h`); `test_session_text_edits.c` (planner cases as hosts send them, the caret
+checked; `--stops` maps every byte to whether a caret stands there) with `test_paragraph_start.h`,
+`test_blankline.h` and `test_generated_space_boundaries.h`; `litryn.session_text_edit_histories`
+(200-step typing, deletion and Enter histories, each step equal to an independent byte model and
+every fiftieth to a cold session); and `litryn.session_text_edit_allocation` (each allocation of an
+edit failed in turn, bytes and revision kept, the edit then committing). Failure controls fail a
+named assertion with an ordinary nonzero exit ([VALIDATION](VALIDATION.md)).
+
+## Profiles
+
+A profile decides which authored shapes project into the editor and which transformations are safe
+for them. It is derived, never rewrites source, and is no serialization authority; rejection is
+not deletion. Unsupported shapes (a Paragraph in inline Content, configured or unknown wrapper
+variants, malformed or missing bodies, unknown invocations) stay preserved and noninteractive. The
+source planner may admit a Text beside Content that the visual profile cannot.
+
+### Presentation flow
+
+One root Content child projects at a time: ordinary Paragraphs and valid `\blankline` markers,
+several logical blocks through transparent wrappers sharing the real owner. Strong/Emphasis and
+exact local Style share Text, whitespace and separator traversal; Style is read only for
+`font-weight` (1 to 1000, strong from 700) and Boolean `italic`, by exact spelling. The selected
+Style profile needs its complete owner. Wrappers on their own line add no boundary.
+
+A windowed projection (`windowed` in the profile request: deletion, typing and Enter over a range,
+and collapsed Backspace or Delete, windowed at the caret) also reads `\underline`, `\color(…)`,
+`\nobreak{…}`, a `\format`'s other properties and named style as Style scopes setting no mark, so
+text kept on one line (`Mrs.\nobreak{ }Halvorsen`) deletes and splits like any other, and a `\link`
+as a span whose header never splits: an edit reopens the part it leaves with its header and deletes
+it with its target when it takes all its text, joins pair it with nothing, Enter in or across it
+refuses, and formatting treats it as a container (`container` in `litryn_edit_format_scope`). Block
+structure a separator (a blank line, or a row's `|`) parts from the range (heading, list, figure,
+table, `\verbatim`, note, `\endnotes`, nested block, anchored object, `\blankline{}`) is an opaque
+neighbour; structure the range reaches stays unsupported, never entered or deleted. Headings, items,
+captions and cells (and their list, figure, table and row) contain their text: only the paragraph
+holding the window projects, and a flow separator reads as its paragraph's edge, so an emptied side
+takes `\blankline{}`. Formatting and other caret projections are not windowed.
+
+An inline object (a sized `\group` in its line, LANGUAGE §5), inline maths, a note's mark, a `\ref`,
+a field and a `\verb` beside a window are each one ATOM event: owned by its construct, visible, never text,
+no paragraph edge. A range holding a whole one is the anchored planner's
+(`litryn_authored_anchored_delete_plan`): everything between the ends deleted as written, a space
+after (or before, at the end) going where two spaces or an edge space would remain, a whole
+paragraph leaving `\blankline{}` (never the story's only text). Typing over such a range, or a
+range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
+windowed and committed only where the window holds an ATOM (`atoms` in
+`litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
+planned windowed at its start (`format_selection` in `cli/live_session.c`,
+`litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
+another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
+scope closes before the whitespace ending its last line. A window in a note's body plans there.
+
+### Markers and whitespace
+
+A valid `\blankline` projects a BLANKLINE block with no runs; its command-start target authorizes
+whole-marker replacement. Malformed or misplaced markers are unsupported; a comment in its argument
+list projects but refuses expansion. A marker is never a range endpoint; markers between the ends
+go with the range. Projection keeps whole fragment events with suppressed prefix/suffix lengths
+and same-Text suffix extents, folding ordinary whitespace through Strong/Emphasis and Style
+([normalization](#normalization)). A whitespace-only Paragraph is unsupported, with no target.
+HardBreak projects one LF and ends an ordinary sequence at each line edge; break-only content is
+populated.
+
+## Forwarded editing
+
+### Forward lenses
+
+A forward lens is permission, not an inferred inverse. `doc.forward(input.body)` accepts only the
+direct native Content imported from a supplied field of the executing registered command binding;
+the binding adapter and Content builder check the field, call, ordinal, source identity, revision,
+length and authored reference. Generated Text, sequences, wrappers and an already forwarded value
+refuse. A forward adds a transparent node and occurrence metadata, no whitespace, paragraph or
+shaping boundary, and mutates nothing; a plain return of `input.body` grants nothing.
+
+The detached view validates lens records against its call and field records and counts every
+placement of each supplied root: one placed twice is read-only. `forward_targets` joins Text
+mappings to unique lenses; capture combines them with every cluster contributor, and the query
+returns none, one target, authored without permission, repeated input or mixed suppliers. A
+generated ligature or combining cluster has no target. The application adds DIRECT_STORY targets
+for story text and markers; story-to-forward and cross-forward ranges refuse. Wasm runs the
+read-only query only.
+
+### Scope and permission
+
+The permission root is the exact supplied Content of one unique forward (or the story); a Text
+target and stop name the site. Each intention revalidates epoch, generation, revision, attempt,
+publication, evaluation, font namespace, forward declaration, Content reference and current
+ownership (`litryn_authored_content_scope`), followed from the Content to the Text across native
+wrappers, never another invocation. The finalized footprint and every edit site lie inside the
+BODY interior from current delimiter origins, never its braces, header, other arguments or outer
+prose. Collected endnote text keeps the story's authority but plans in the note's body
+(`litryn_forward_target.scope`); a range across notes, or a note and text, refuses. The page sends
+typed text as strict UTF-8 of at most 65,536 bytes without CR, LF or NUL (`payload` in
+`cli/native_input.js`).
+
+The coordinator stages a plan's edits within the session policy's edit and storage limits and calls
+`litryn_live_apply` once. Planning charges 100,000 records and a byte allowance of 1 MB or four
+times the source length, whichever is larger (`forward_limits` in `cli/live_session.c`). A session
+accepts 1,000,000 edit operations, no-ops included. Capture of targets, GAPs and stops has no fixed
+ceiling (`litryn_native_capture_default_limits`,
+[DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): counts are bounded by the memory they take,
+debited and reported; one stop query is bounded at 8,000,000 visits. Planning work is reported apart
+from evaluation and shaping.
+
+### Stops
+
+The `native_edit` owner copies cells in visual order with spatial and per-target logical indexes. A
+stop stands only at a grapheme boundary of an eligible target's displayed text
+([OUTPUT](OUTPUT.md#graphemes-of-several-cells)); LTR left/right map to logical start/end, RTL
+reverses. Generated, repeated, mixed and discretionary material has no stops; zero-width cells are
+ambiguous; escapes expose only outer edges; collapsed whitespace maps to its group. Suppressed wrap
+spaces and a cluster showing nothing of its own or only generated material (a soft hyphen) bridge a
+range without stops; Backspace after or Delete before removes the whole `\-` or U+00AD.
+
+An inline object, inline maths and each field (a note's mark, a `\ref`'s label, `\page-number`,
+`\page-count`) is one OBJECT cell of its own target, its stops at the construct's ends
+(`field_object` in `forward_targets.c`); a collected note's label has none. Broken inline maths has
+a continuation cell on each earlier line (packet flags 2048, 4096, 8192), outside cover and word
+edges, its start stop on the opening one. Backspace after an object or Delete before it deletes the
+construct through the anchored planner (a note with its body, an edge space too); other edits at
+its stops are the neighbouring Text's. Where no Text is beside that end, typing, paste and a cell's
+Enter are written at the construct's end (`litryn_authored_anchored_type_plan`; a bare name gains
+`{}`, `\page-number{}Next`), refusing where they would join the source beside. Enter at an object's
+paragraph edge (`litryn_authored_anchored_edge`) writes an empty paragraph
+(`litryn_authored_anchored_enter_plan`), elsewhere refuses; Backspace before an object starting
+its paragraph or Delete after one ending it joins (`litryn_authored_anchored_join_plan`,
+`litryn_authored_flow_join_plan` in a `\block`). A paragraph style at an object selects its
+paragraph by its Texts (`paragraph_selection`).
+
+The point query needs the region union to name one target, then takes the nearer cell edge;
+midpoints and conflicts are ambiguous. Ranges normalize to logical order across reverse drags and
+disconnected bidi or page coverage. Queries allocate nothing, never read source, have visit and
+output limits and keep outputs on failure. Collapsed Backspace and Delete send the range to the
+adjacent stop (`litryn_native_edit_adjacent`), or the key alone where there is none (NONE).
+
+### Relocation
+
+After commit only the plan's exact caret relocates: source ID, new revision, position and affinity
+must match exactly one new stop (POST_BLANKLINE a marker's start, BEFORE_NEXT; POST_PARAGRAPH_START a
+fresh GAP or caret line). No old index is reused; no or several matches publish no selection,
+except for Undo and Redo, below. Evidence survives a derived failure for a same-revision retry. The
+caret stands after typed text, at a deletion's start, at the new paragraph's text after Enter (past
+whitespace and comment lines), on the new empty paragraph after Enter at an end; a format keeps its
+selection.
+
+### Undo and Redo
+
+Undo and Redo of text leave a caret, visible and at a valid stop, the view scrolled to it. It stands
+at the restored text's end: Undo of a deletion after the text it restores, Undo of typing where the
+typing began, Redo at the end of the edit it makes again. Both views take that one position: the
+source pane selects the restored range, and the publication relocates the page's caret
+(POST_RESTORED, AFTER_PREVIOUS) to the stop at that end, of either affinity when the exact one is
+absent. Where the end has no stop, the caret takes, in order: the stop past the whitespace after it,
+before the next paragraph's text (Undo of a join); the last stop inside the restored text (a
+`\nobreak{…}` whose closing brace has none, or a restored `\blankline{}`); the stop before the
+whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`). Across
+stories an earlier of these places wins. A step restoring two places, as a join across a block's
+edge (the seam, and the block's closing or header), ends at the later one. Restored text with none of them, as a setting, a page box
+or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on
+what they show, and only the source pane selects the restored range.
+
+Undo and Redo keep the keyboard where the person was. Pressed on the page while it holds a caret
+(its keys, or the Edit menu while the page last held the caret), the page keeps the keyboard with
+its caret at the restored end; the source pane's selection moves without taking focus. Pressed in
+the source pane, or on a page holding no caret (a frame chosen with the selection tool, a setting
+changed), the source pane takes the keyboard with the restored range selected, and the page's caret
+moves too where the restored text has one, so switching views later shows the same place.
+
+### Empty paragraphs and gaps
+
+A [BLANK_PARAGRAPH](OUTPUT.md#explicit-editable-geometry) cell's one stop carries
+marker-start/BEFORE_NEXT evidence; blank-to-Text endpoint ranges refuse. Enter writes a following marker, input replaces the marker, Backspace and
+Delete remove it ([marker correction](#marker-correction)), one per event.
+
+GAP is a third target kind: the supplied Content of a unique forward with no flags, issues or
+children and checked OPEN/BODY/CLOSE origins. `{}` and blank-line trivia keep their bytes; `{ }`
+holds an authored Paragraph and is no GAP. Placement uses final mappings, O(C log C + C log I +
+inspected mapping pieces + F log C). A GAP gets a cell only at one exact `(page,line,x)` cluster
+edge, hit only in unoccupied line-edge space; nothing is manufactured. Input returns POST_TEXT, Enter writes a marker, deletion is a no-op, movement returns NONE. Queries are paper-local; GAP and blank
+intervals never enter margins.
+
+### Keyboard navigation
+
+`litryn_native_edit_move` queries only the detached owner. Left/Right move in physical x order on a
+line, then to the adjacent line holding the target, across pages; the two affinities of one
+boundary (`same_boundary`) are one position, the `after` member when co-located, and each step
+strictly changes rank. At a target's end a Text caret continues into the adjacent Text of its
+navigation group (a read-only publication-local partition), skipping the shared boundary;
+fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
+nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
+(`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
+bands; stretches of one row beside a wrap are one row, so a both-sides wrap in a one-line column
+steps stretch by stretch and one-line lanes of unequal heights can merge. Different meanings tied
+return AMBIGUOUS; NONE, AMBIGUOUS and failure keep the range and preferred x.
+
+The shell keeps one signed i64 preferred x (BigInt), reset by pointer, horizontal moves and
+relocation, cleared by Escape, retirement and pagehide. Shift moves only the focus within its
+target. Only trusted noncomposing arrows are handled, sending no edit: plain, Shift, and Ctrl
+(Option on macOS) by word or paragraph; other modified arrows do nothing. Moves use no browser
+geometry, source, Lua or layout; vertical queries cost O(log stops-on-line + inspected records). The
+index keeps cells in page chunks (`litryn_native_edit_reader`, `litryn_native_edit_adopt`,
+`litryn_native_edit_assemble`), reusing a matched page's chunk only when every cell equals it. The
+worker builds its owners `without_movement` and `without_points`
+(`litryn_live_native_policy.queries_elsewhere`), where moves refuse; the inspection module builds
+those indexes.
+
+### Ranges across targets
+
+Drag and Shift-click extend between Text targets of one forward or story; C validates the range,
+whose target is its anchor's. A logical group index yields disconnected highlights and interior
+blanks in O(log N + selected records). Both ends must be nonsuppressed Text stops. At mutation
+`forward_range` revalidates and `litryn_editor_range_certify` certifies endpoints, survivors and
+seams (core has no utf8proc); container Enter and joins are tried first.
+
+### Word movement, paste and committed input
+
+Ctrl+Left/Right (Option on macOS) move by the pinned Unicode default word algorithm over final
+target bytes, without dictionaries or `Intl.Segmenter`, to existing stops only. Ctrl+Backspace and
+Ctrl+Delete delete to the word stop in the target, one range deletion, or as plain keys at its edge;
+while an edit lands only plain deletions continue. A deletion the platform names no key for (an
+Android keyboard's `Unidentified`/229 with `deleteContentBackward`, `deleteContentForward`,
+`deleteWordBackward` or `deleteWordForward`) is the page's Backspace or Delete, by character or
+by word.
+
+Trusted paste reads only synchronous `clipboardData.getData('text/plain')`: at most 65,536 UTF-16
+units, then 65,536 UTF-8 bytes after CR/CRLF become LF; LF becomes a hard break, other controls but
+tab refuse, empty paste deletes nothing, and no HTML, DOM text or asynchronous read supplies
+authority.
+
+The IME adapter (IDLE, COMPOSING, FINALIZING, CANCELLED; one per page) keeps bounded transient
+preedit and commits as [EDITOR_APP](EDITOR_APP.md#composition-and-platform-input) states: no
+preedit, candidate key, sink diff or end event alone grants a commit, and the coordinator
+revalidates the captured stops. Admitted terminal protocols: the textarea's (Firefox
+157 / IBus Anthy: trusted nonempty `compositionend`, then trusted `input insertCompositionText`)
+and EditContext's (Chrome 154 / IBus Anthy: a trusted `compositionend` whose data is the text its
+`textupdate` events gave, [EDITOR_APP](EDITOR_APP.md#the-fields-text)). Unknown orders, untrusted
+ends and legacy `textInput` refuse; pointer, focus and selection changes, and pointer movement
+during preedit, give a composition up; empty, cancelled or invalid completion never deletes a
+selection; duplicates cannot recommit; candidate Enter cannot split a Paragraph
+([VALIDATION](VALIDATION.md)).
+
+## Whitespace and line breaks
+
+[LANGUAGE](LANGUAGE.md#prose-and-formatting) states the language: blank lines separate paragraphs;
+`\space`, `\space(kind)`, `\tab`, `\newline` and `\blankline`; ordinary spaces merging into them and
+`{}` ending a name (§12 "Tokens"); literal groups' whitespace
+([Literal text](LANGUAGE.md#literal-text)); the blocks that end a paragraph (§12 "Paragraphs"); an
+inline body ending before a blank line. This section owns the exact normalization, the projection
+and how edits spell whitespace. Witnesses sit inside a `\story(...){...}`; `⏎` is a source line
+ending.
+
+### Normalization
+
+A maximal run of ASCII spaces and tabs in prose is one ordinary U+0020; SoftWhitespace keeps a
+continuation newline's spelling. In a semantic Paragraph ordinary contributions form maximal
+sequences: one separator inside, nothing at the true start or end, collapsing across
+Strong/Emphasis/Style but never through ExplicitSpace, escapes or opaque owners. Braces never trim
+(`a \format{ b} c` is `a b c`, `a\format{}b` is `ab`). Comments contribute nothing but begin only at
+a line's start, so the line ending before separates (`a⏎-- note⏎b` is `a b`); comment-only lines
+make no Paragraph. Non-ASCII whitespace is outside the rule. Lone spaces stay inside LiteralBytes;
+longer runs and lone tabs lower to HorizontalWhitespace with one origin.
+
+| Source | Logical spaces |
+| --- | ---: |
+| `a b`, `a      b`, `a<TAB><SPACE><TAB>b`, `a\space{}b` | 1 |
+| `a\space b`, `a \space{}b`, `a\space\space{}b` | 2 |
+| `a \space b` | 3 |
+
+`\space` is exact unqualified core identity with no options or body (`\space(3)` is no count): one
+ExplicitSpace U+0020 with its command origin, present content, neither measured nor non-breaking.
+Malformed forms keep `SPACE` syntax and lower to InvalidContent; a kind other than thin, hair, em,
+en or figure is problem 19. `a\space{}\space{}b` shows `a  b`, source boundaries 1, 9, 17 mapping to
+display 1, 2, 3.
+
+### Content-side carets
+
+Suppression walks the whole Paragraph (`Hello \strong{ world } tail` shows `Hello world tail`); the
+first ordinary separator supplies the survivor's marks. For `   test` display 0 is source
+3/BEFORE_NEXT; for `test   ` the end is 4/AFTER_PREVIOUS. Typing X gives `   Xtest` or `testX   `;
+Space gives `   \space{}test` (11) or `test\space{}   ` (12). Outward Backspace/Delete there cannot
+consume hidden bytes. In `Hello   ⏎    world` the sequence [5,13) is display [5,6): BEFORE 5, AFTER
+13, 6 to 12 misses; typing X gives `HelloX   ⏎    world` (6) or `Hello   ⏎    Xworld` (14), and
+Backspace after it removes [5,13). A sequence never crosses Text ownership (in
+`Hello⏎\strong{ world}` the outside AFTER is 6, the word's BEFORE 15); a Text-only edit cutting a
+shared sequence at its owner's edge refuses (UNSUPPORTED_STRUCTURED_BOUNDARY).
+
+### Literal spaces
+
+The encoder writes N typed spaces or tabs as one raw space and N−1 `\space{}`; against retained
+ordinary whitespace, beside an explicit space or at a Paragraph edge all N are explicit (a space at
+5 in `test1      test2` gives `test1\space{}      test2`, 13). An insertion starting with visible
+content converts the first of an immediately preceding run of canonical `\space` commands to a raw
+space (`test\space{}` + t gives `test t`, `test\space{}\space{}` gives `test \space{}t`), only after
+a LiteralBytes fragment ending in visible content of that Text; it keeps explicit spelling beside a
+following separator or break, at a Text's start and for non-canonical or comment-bearing commands,
+and is not done for selection replacement. When a deletion brings two ordinary separators together,
+the right one is re-spelled: deleting X from `a X b` gives `a \space{}b` (caret 2), from `a X` gives
+`a\space{}` (9), from `   X a` gives `   \space{}a` (3/BEFORE_NEXT). Hidden formatting never counts
+as an intended space.
+
+### Forced line breaks
+
+`\newline` lowers to one `HardBreak` atom (U+000A, its command origin); adjacent breaks stay
+separate, break-only content is populated, `\br` is an unknown name. Ordinary sequences touching a
+break contribute nothing (`a\space\newline\space{}b` shows `a ⏎ b`). In `a\newline{}b` the origin is
+[1,11) and display 1, 2 map to 1, 11. Same-Text formatting beside a break is its editing coverage:
+in `a   \newline{}   b` the sides are 1 and 17; between breaks it belongs to the earlier; true edge
+formatting stays outside (`   \newline{}   ` exposes 3 and 13); coverage never crosses owners.
+
+A typed line break (an LF payload, as paste sends it) is `\newline{}`: `ab` at 1 gives
+`a\newline{}b`, 11/AFTER_PREVIOUS. At either boundary of one visible same-Text separator it survives
+on its side: in `a b`, [1,2) becomes `\newline{}\space{}` (11) or `\space{}\newline{}` (19). Hidden
+indentation is not materialized, nor the line break after a heading, `\block`, `\contents` or
+`\endnotes`, nor a separator merged into a tab or `\space(kind)` (`a\space(thin) \newline{}b`,
+`a\newline{} \tab b`). Partial edits beside retained same-Text horizontal break formatting are
+admitted after the planner proves coverage:
+
+| Edit | Result | POST_TEXT |
+| --- | --- | --- |
+| Delete a from `a   \newline{}   b` | `   \newline{}   b` | 3/BEFORE_NEXT |
+| Delete b from the same | `a   \newline{}   ` | 14/AFTER_PREVIOUS |
+| Delete X from `a\newline{}   X   \newline{}b` | `a\newline{}      \newline{}b` | 17/AFTER_PREVIOUS |
+
+Retained physical-newline seams refuse (removing X from `a\newline⏎X⏎\newline{}b` could open a blank
+line), as do cross-owner sequences and comment-bearing commands. A composed empty hard line keeps
+its box, its caret from the adjoining break.
+
+### Empty paragraphs
+
+`\blankline{}` is exact, unqualified and self-delimiting (`\blankline\blankline` is two); a
+`CORE_BLANKLINE` invocation with no Content child, its malformed arguments, bodies and InlineFlow
+placement diagnosed in place. Raw blank lines stay separators. Its one target is the command start,
+never inside the spelling. Typing replaces the envelope (`First.⏎⏎\blankline⏎⏎Last.` + `New` →
+`First.⏎⏎New⏎⏎Last.`, 11), Space as `\space{}`, adding only missing line endings
+(`First.\blankline{}Last.` + `New` gives the same). Comment-bearing markers, unsafe neighbours and
+Content capture refuse. A gap has no Paragraph or Text, addressed only in an empty supplied Content
+or a story with no Content; there is no caret between paragraphs. Typing in a gap writes implicit
+prose; empty input, formatting and ranges refuse.
+
+### Comment lines in text
+
+A paragraph's text may hold comment lines (`A⏎-- c⏎B` reads `A B`): its Text has a hole of
+whitespace and whole comment lines, stops on both sides. No plan writes onto a comment's line or
+takes its line ending (`litryn_forward_comments_kept`):
+
+- Typing and Enter work in each half; a marker Enter writes goes outside the comment lines
+  (`A⏎-- c⏎⏎B` → `A⏎⏎\blankline{}⏎-- c⏎⏎B`); a join keeps each comment on its line
+  (`A⏎⏎-- c⏎⏎B` → `A⏎-- c⏎B`).
+- A selection holding a comment's whole line and line endings, with text, deletes it
+  (`litryn_edit_comment_cover_of`); part of a line, or an end inside it, refuses.
+- Deleting only the space the line endings read as moves a word, never the comment
+  (`litryn_authored_comment_space_plan`): the word after goes before the lines
+  (`Ax⏎-- c⏎yB more` → `AxyB⏎-- c⏎more`), else the word before after them. In a wrapper the word
+  moves past the closing braces to the next whitespace or the paragraph's end
+  (`a\strong{b⏎-- c⏎c}d` → `a\strong{bc}d⏎-- c⏎`); a word running into anything else refuses.
+  Typing over that space writes between the joined words; Enter over it is Enter at its start.
+- Re-spelt whitespace goes on the text's line (`⏎-- c⏎\space{}B`, `A\space{}⏎-- c⏎`,
+  `keep_comment_lines` in `litryn_authored_plan_batch`), as does a typed break
+  (`A⏎-- c⏎\newline{}\space{}B`).
+- Formatting over a range holding a comment line refuses.
+
+### What composition receives
+
+Composition consumes this projection unchanged
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#itemization)). `\space(kind)` is a fixed-width space from
+the font (U+2009, U+200A, U+2003, U+2002, U+2007) that never stretches or shrinks; breaking around
+it follows Unicode, so a figure space never breaks. Justification suppresses a soft-wrap edge's
+ordinary spaces by an advance adjustment, never an explicit `\space`, keeping bytes, provenance and
+glyphs ([word-space justification](TEXT_COMPOSITION.md#word-space-justification)). Generated Content
+uses the same collapse and edge suppression; its LF/CRLF/CR give soft or blank-line separation,
+never HardBreak, and other C0 controls and DEL refuse
+([SCRIPTING](SCRIPTING.md#generated-whitespace-and-paragraphs)). Returned Content joins its
+receiving flow once; an empty call between spaces collapses to one, and setup or comment interiors
+supply no blank lines ([SCRIPTING](SCRIPTING.md#frozen-source-assembly)). Consecutive
+`\blankline{}` markers are distinct PERSISTENT_EMPTY paragraphs at one logical offset; accidental
+empty paragraphs are discarded.
+
+## Deletion
+
+### From stops to source
+
+Backspace and Delete arrive as the range from the caret's stop to its adjacent stop, or collapsed
+where none stands in its text (a paragraph's edge, beside an object, an empty line). Stops stand at
+grapheme boundaries, so a key's range covers whole default extended grapheme clusters in logical
+order and never snaps. A range's deletion (`LITRYN_LIVE_EDIT_REPLACE_RANGE` with no payload) is one
+operation with the keys, independent of direction. Unicode deletion is admitted for an ordinary
+Paragraph of one direct Text and for Text leaves of a fixed-format Paragraph, with or without root
+configuration (never a target); unsupported owners and unproved interiors refuse; suppressed edge
+whitespace is validated but no target. The planner proves a representable result, shielding
+exposed punctuation, and finalizes the caret: a surviving prefix AFTER_PREVIOUS, only a suffix
+BEFORE_NEXT, nothing POST_BLANKLINE at the new marker.
+
+### Range deletion
+
+In one Paragraph a range may cross Text owners under fixed scopes, spans and links: it borrows one
+projection, shares replacement's scope paths, trims consumed envelopes and shields surviving
+separators. A HardBreak in one Text is admitted; a range across scopes holding one refuses. A
+command's comment lines go with it where the selection holds each whole. A document range covers
+Paragraphs and markers of one Content: both slots are found by identity and their interval walked;
+Style, generic, opaque or configured owners, declarations, comments, recovery and invisible empty
+scopes are barriers that cannot be skipped. Two surviving sides become one Paragraph with their own
+paths (`x \underline{a[b}⏎⏎\emph{c]d} y` → `x \underline{a}\emph{d} y`), inventing no separator or
+mark; one survivor pass streams kept prefix and suffix in one state. Exterior bytes are unchanged
+(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range of only separators is no native range.
+
+| Source, range | Result | Caret |
+| --- | --- | --- |
+| `abcdef`, [2,4) | `abef` | 2/AFTER_PREVIOUS |
+| `abcdef`, [0,2) | `cdef` | 0/BEFORE_NEXT |
+| `a\space{}\space{}b`, [1,17) | `ab` | 1/AFTER_PREVIOUS |
+| `Hello world`, [0,11) | `\blankline{}` | marker 0 |
+| `   Hello   `, [3,8) | `   \blankline{}   ` | marker 3 |
+
+### Clearing
+
+Deleting all visible text of a Paragraph among others writes one `\blankline{}` for its text and
+the scopes it empties, keeping suppressed exterior bytes; a story's only text empties its braces
+([One journal](#one-journal)). The range must be exactly the visible extent; it skips the survivor
+pass. It is one structural transaction expanding only through whole comment-free fixed scopes:
+`  \strong{Hello} \emph{world}   ` → `  \blankline{}   ` (marker 2); with a leading CRLF or CR the
+marker follows it. Visible survivors prevent clearing (deleting X in `a X` keeps `a\space{}`); a
+canonical single marker may clear as a no-op.
+
+### Inside fixed formatting
+
+Validation runs over the whole Paragraph; wrapper boundaries are no grapheme boundaries. The two
+source representatives of a transparent boundary reach the same grapheme
+(`litryn_native_edit_beside`): Delete after `a` in `a\strong{bc}d` deletes `b`, the caret never
+moving. A grapheme across owners is deleted as a range. A whole leaf beside other text goes with
+its scopes kept (`a\strong{bc}`). Deleting all of a wrapper's text deletes the wrapper (`ad`) and
+any scope it empties, the caret where it stood, in one transaction that Undo restores whole, for
+every inline format (`\strong`, `\emph`, `\strike`, `\underline`, `\color`, `\format`, `\nobreak`, a
+prose script), so editing leaves no empty one (LANGUAGE warns of one written by hand, 4600); typing
+over it keeps the wrapper (`a\strong{x}d`, a space as `a\strong{ }d`, `\strong{\space{}}` at a
+paragraph's start). A `\link` behaves alike, deleted with its target (`a\link(intro){bc}d` →
+`ad`). A space left inside a paragraph stays; at a whole paragraph's edges it goes with the scope. A
+line end left before a forced break, or hidden trivia preventing exact envelope removal, refuses.
+
+The caret keeps the style of the wrappers such a deletion took away, a link's apart
+(`litryn_live_keep_style`): text typed at once, in the deletion's typing run with nothing between
+(EDITOR_APP "Typing and Undo"), is written in them again (`ad`, then `a\strong{x}d`), the caret
+going on inside them, and typing on there joins that Undo step. A caret move, any other change or
+typing in Source drops the style; nothing is written into the source until text is typed.
+
+### Joins
+
+Backspace at a paragraph's first stop or Delete at its last joins two immediate ordinary siblings of
+one body: CST separator ownership and indexed adjacency are proved, both sides need supported
+content, and unsupported or declaration owners are never skipped (comment lines are kept,
+[above](#comment-lines-in-text)). A scope of either paragraph closing before the left one's end or
+opening after the right one's start, as a `\quote` written in the same source paragraph with no
+blank line between, is not at the seam: the join leaves it as it is (a join at the quote's own
+edge is below). The separator and suppressed
+edge whitespace go, but the spaces and tabs written at the seam stay as they are written: the
+left paragraph's run when it ends with one, else the right paragraph's (`a ⏎⏎ b` → `a b`,
+`a  ⏎⏎b` → `a  b`, `a⏎⏎ b` → `a b`); with none, nothing is added (`Hel⏎⏎lo` → `Hello`). A
+line ending past the blank line, with only line endings, spaces and tabs between, is a space
+written as one and the last stays (`for⏎⏎⏎each` → `for⏎each`). Enter leaves a run where it is
+written, a line ending too (`for⏎each` → `for⏎⏎⏎each`), so a join just after Enter gives back the
+bytes before it exactly (`corner. ⏎⏎Yet` → `corner. Yet`). A scope holding only spaces (`\nobreak{ }`),
+delimiters, explicit spaces and breaks stay; no separator or mark is added. Wrappers of one kind
+(prose scripts too) closing the earlier and opening the later paragraph join outermost first
+(`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`, `\strong{a }⏎⏎\strong{b}` → `\strong{a b}`), spans while
+their headers are the same bytes; other kinds, headers and links stay apart. `1⏎⏎. item` joins to
+`1. item`. The caret stays at the text it stood beside, AFTER_PREVIOUS: Backspace's after the kept
+spaces (`corner. |Yet`), Delete's before them (`corner.| Yet`), as Word keeps it.
+
+A [`\break`](LANGUAGE.md#space-newline-tab-nobreak-blankline-break) between the two is a marker,
+as an empty paragraph's `\blankline{}` is (`litryn_edit_position_child`): Backspace at the next
+paragraph's first stop, or Delete at the previous one's last, removes the whole break, its options
+with it, through [marker correction](#marker-correction), and the paragraphs stay apart, as Word
+removes a page break. One event removes one break, one Undo step.
+
+A `\block`'s paragraphs are flow, served through nested scopes by
+`litryn_authored_flow_delete_plan` (`flow_remove_nested`: ranges between paragraphs, deleted or
+typed over, and whole paragraphs), `litryn_authored_flow_join_plan` (joins and empty markers) and
+`litryn_authored_flow_blank_plan` (a marker with its blank line: one, two line endings, towards the
+paragraph beside, as Enter writes it, past ones staying as written, so
+`\block{⏎a}` → Enter → `\block{\blankline{}⏎⏎⏎a}` → Backspace gives the bytes back; the
+paragraph beside may start or end with a scope or a script). A `\block`'s braces are paragraph
+edges; inline scopes are read past (`\block{a⏎⏎\strong{b}}` → `\block{a\strong{b}}`;
+`\strong{a}⏎⏎\emph{b}` → `\strong{a}\emph{b}`), and a range ending in a scope keeps it with its
+remaining text. Everything between must be clean Text, separators or such scopes; the result is the
+written bytes, a join's seam keeping its spaces as above (the left paragraph's when both have
+some), refusing where two ordinary spaces meet otherwise, an ordinary space is left at an edge,
+`-` meets `-`, or a scope keeps only spaces.
+
+Across a `\block`'s or `\quote`'s own edge, whether it shares a source paragraph with the text
+beside it or stands after a blank line, the paragraphs join as Word joins paragraphs of two styles,
+the earlier one's kept (`litryn_authored_block_join_plan`, tried where the planners above refuse).
+Backspace at the block's first text, or Delete at the end of the text before it, joins that first
+paragraph to the text: the seam and the block's header go, and the header opens the block again
+before the paragraphs it keeps, else its closing goes, with the line endings that keep text
+written after it a paragraph of its own (`a⏎\quote{b⏎⏎c}` → `ab⏎⏎\quote{c}`,
+`a⏎\quote{b}⏎c` → `ab⏎⏎c`). Backspace at the start of the text after the block, or Delete at its
+last text's end, joins that text into its last paragraph: the seam goes and the closing moves to
+the end of the text's run (`\quote{a}⏎b` → `\quote{ab}`). One space or tab written at the seam
+stays, as above. An empty paragraph at that edge of the block (its marker) goes instead with the
+blank line beside it, as the inverse of Enter; at the story's edge the key is a no-op.
+
+At a proved outer Content edge (the first or last child, only whitespace to the boundary) the key
+is an owned zero-edit no-op; configuration and unsupported owners are boundaries, never skipped,
+and a join across configuration refuses.
+
+### Marker correction
+
+`LITRYN_LIVE_EDIT_DELETE_BACKWARD` and `LITRYN_LIVE_EDIT_DELETE_FORWARD` at a marker, gap or Text
+edge use one private entry with a checked direction and no payload; a correction deletes no
+grapheme.
+
+| Target | Backspace | Delete |
+| --- | --- | --- |
+| a marker | remove it; caret to the previous Text end or marker, else the next | remove it; caret to the next Text start or marker, else the previous |
+| a marker leaving nothing | the caret line or the GAP (POST_PARAGRAPH_START) | the same |
+| a GAP | no-op | no-op |
+| a Text's first stop, marker before | remove it; the Text's start, BEFORE_NEXT | — |
+| a Text's last stop, marker after | — | remove it; the Text's end, AFTER_PREVIOUS |
+
+In `A\blankline{}B` Backspace on the marker gives `A⏎⏎B` at 1, Delete at 3. A marker standing
+apart from both neighbours goes with the line endings on one side only, the other side's staying
+as written when they set the neighbours apart (two line endings, one beside a `\block`, `\quote`
+or heading, none at the body's edge): the side with fewer, else the shorter; between two
+paragraphs the side with more, a line ending past the blank line being a space written as one. So
+it takes back exactly the empty paragraph Enter wrote: `A⏎⏎\blankline{}⏎⏎B` → `A⏎⏎B`,
+`for⏎⏎⏎\blankline{}⏎⏎each` → `for⏎⏎⏎each`,
+`A⏎⏎\blankline{}⏎\quote{…}` → `A⏎\quote{…}`, `A.⏎⏎\blankline{}⏎}` → `A.⏎}`. One marker per
+event, never with a grapheme or a join. Otherwise removal normalizes only the comment-free boundary
+it touches (the envelope, adjoining ASCII space/tab and line-ending trivia, a neighbour's
+terminating line ending its CST proves): two populated Paragraphs keep two line endings, markers
+need none, CRLF is never split. Both survivors must be markers or
+supported Paragraphs. A comment line beside the marker keeps its side's trivia whole
+(`A⏎⏎-- c⏎\blankline{}⏎⏎B` → `A⏎⏎-- c⏎B`) and, being no blank line, counts as separation on either
+side; a comment in the marker's own spelling refuses.
+
+### Forced breaks
+
+HardBreak contributes one U+000A with its coverage to the one stream of the original, range and
+survivor passes. Deleting the break in `a\newline{}b` removes [1,11), returns 1/AFTER_PREVIOUS and
+gives `ab`, joining lines, never Paragraphs; break-only clearing uses POST_BLANKLINE.
+
+### Unicode boundaries
+
+Segmentation lives in the optional editing library; the core has none. `litryn_editing` links one
+pinned utf8proc 2.12.0 (Unicode 18.0.0, UAX #29 revision 49, `dependencies/utf8proc/`) privately;
+no platform text API, locale or normalization participates. GB9c follows that revision: the
+Balinese, Bengali and Zanabazar witnesses at `GraphemeBreakTest.txt` lines 871, 875 and 879 are one
+cluster each, deleted whole. Typesetting uses the same pin and never calls editing; an upgrade moves
+both together ([TYPESETTING](TYPESETTING.md)). Shaping clusters are not grapheme clusters.
+
+`litryn_editor_range_certify` (called by `forward_range`) validates a range against the source,
+revision, authored result, domain or projections; it never searches, mutates or owns a plan.
+`litryn_editor_delete_validate_range` proves both endpoints in one streaming pass and validates
+every relied-on literal byte. The collapsed selector `litryn_editor_delete_select()` (driven by
+`tests/unicode/work_sharing.c`) and its `discover` and `survivors` passes stream spans with bounded
+state, build no buffer or caret map, reject invalid UTF-8 and keep exact intervals; `survivors`
+accepts only an extent `discover` or `validate_range` certified on unchanged inputs. Outcomes are
+semantic: selected cluster, edge, noninteractive representation, non-boundary caret,
+unrepresentable edit, merged seam. A fixed-format logical boundary is consumed once (Backspace at
+its after-previous representative, Delete at its before-next one).
+
+Consecutive same-Text ordinary contributions stream as one U+0020; grapheme state crosses
+fragments, so a cluster may hold an escape or space followed by combining marks; unsupported
+fragments stop the command. A grapheme shaped as several clusters, or lying across texts
+(`a\emph{́}`), keeps a cell per cluster and text, joined (`litryn_native_edit_cell.joined_before`)
+with no stop inside, each stop's source in its own text; Backspace or Delete beside it takes it
+whole, with a span it empties. A joiner opening a paragraph and a line or paragraph separator are
+graphemes of their own; a ligature across texts keeps a stop between; a grapheme not only of texts
+(a `\verb`'s, a generated reference's) has no joining cell, and a key beside it refuses.
+
+#### Displayed seams
+
+A native edit joining text across a paragraph break, or typing over a range ending in another
+paragraph, proves its seams in the evaluated text it shows
+(`litryn_editor_delete_validate_text_seam`, called by the live session before commit): the kept
+text from the first paragraph's start, the typed text and the first kept scalar after stream
+through one grapheme context, and every seam must be a boundary. Backspace at a paragraph's start
+and Delete at its end stream both whole paragraphs. A combining mark, ZWJ continuation, Hangul jamo
+continuation or regional-indicator pair across the seam refuses with the bytes kept; any other
+scalar joins as written; a typed tab streams as a space. Root text, a `\block`'s body and an inline
+scope use the same proof.
+
+#### Conformance and evidence
+
+The official `GraphemeBreakTest` data (853 vectors, 3061 boundary positions, 661 non-breaks, the
+manifest, runtime and native and Wasm probes agreeing), allocation traps and negative controls run
+on GCC, Clang, sanitizer and wasm32 builds ([the Unicode README](../tests/unicode/README.md)).
+Regression tooling compares production with a test-only full-pair reference, requiring identical
+results and non-increasing boundary work; symbol and link-map checks isolate the ten stream entry
+points. Tests cover multilingual, combining, ZWJ, Indic and emoji clusters, escapes and
+SoftWhitespace, invalid UTF-8, fragmented and compacted source, exact patches and carets, direction
+symmetry, edge no-ops, refusal matrices, stale associations, detached lifetime, allocation sweeps
+and equality of every session commit with a cold session (`litryn.session_text_edits`).
