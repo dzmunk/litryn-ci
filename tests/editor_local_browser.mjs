@@ -394,6 +394,15 @@ try {
                         `!!window.recoveryOther?.document.querySelector(".cm-content") && !!recoveryOther.document.querySelector(${jsHook('recovery.item')})`,
                     ),
                 );
+                // Its panel loads when its item first opens it.
+                await b.evaluate(
+                    `recoveryOther.document.querySelector(${jsHook('recovery.item')}).click()`,
+                );
+                await b.wait(() =>
+                    b.evaluate(
+                        `!!recoveryOther.document.querySelector(${jsHook('recovery.enabled')})`,
+                    ),
+                );
                 await b.evaluate(
                     `(()=>{const e=recoveryOther.document.querySelector(${jsHook('recovery.enabled')});e.checked=true;e.dispatchEvent(new recoveryOther.Event("change"));})()`,
                 );

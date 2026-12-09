@@ -87,6 +87,13 @@ typedef struct litryn_native_html_parts
      * are given and copied otherwise. */
     const unsigned char *const *external_paint;
     const size_t *external_paint_lengths;
+    /* Optional, sections with page_spans: each page's lines of glyph run text within its paint,
+     * [start, end) pairs relative to the paint's start in ascending order, and per page the end
+     * of its pairs (paint_cut_ends, page_span_count / 2 of them). A page's paint is then its
+     * units: its lead before its first line and the rest after each line (kind 1), and each line
+     * (kind 5), so a line moved elsewhere keeps its unit. NULL: each page's paint is one unit. */
+    const size_t *paint_cuts;
+    const size_t *paint_cut_ends;
     /* Optional [start, end) of the outline definitions within svg, reused like a page. */
     size_t definitions[2];
     /* Optional, sections: the snapshot's source chunks as cut for this source
@@ -104,19 +111,21 @@ typedef struct litryn_native_html_parts
      * outline definitions and before the pages (litryn_text_svg_paging.image_units). */
     const size_t *image_spans;
     size_t image_span_count;
-    /* Diagnostic tuple v2; no reader/source authority. */
-    size_t plan_reuse[5];
+    /* Diagnostic tuple v3 (hits, misses, key bytes, compared bytes, probes, restacked); no
+     * reader/source authority. */
+    size_t plan_reuse[6];
     size_t story_reuse[2]; /* Stories captured for this publication, and stories retained. */
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other
-     * pages, and those of them whose editing cells were taken from the last capture. */
-    size_t page_reuse[5];
+     * pages, those of them whose editing cells were taken from the last capture, and those of
+     * them carried, their display records referenced unbuilt. */
+    size_t page_reuse[6];
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then
      * whether the session took its face selection from the last one, then whether the compile
      * built no minimum graph. */
-    size_t paragraph_edits[20];
+    size_t paragraph_edits[21];
     /* Pages left pending (PUBLISHING "Pending pages"): compositions made again because a story
      * stopped short of another's stop, then stories made whole instead of stopping, by cause
      * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint): the
@@ -164,14 +173,16 @@ typedef struct litryn_native_html_story
     size_t chunk_count;
     /* Optional out, an initialized vector of size_t: each chunk's [start, end) in the output. */
     litryn_vector *chunk_ranges;
-    /* Optional: the story's contexts as written for a view whose contexts are equal
-     * (litryn_snapshot_contexts_match), contexts_length bytes, written in their place where
-     * contexts_known. */
-    const unsigned char *contexts_bytes;
-    size_t contexts_length;
-    bool contexts_known;
-    /* Optional out: the contexts' [start, end) in the output. */
-    size_t *contexts_range;
+    /* Optional, per context unit of this view (context_firsts, litryn_snapshot_context_firsts):
+     * the unit's bytes as written for contexts that write the same (litryn_snapshot_context_
+     * units_match), or NULL. Sections refer to a known unit (a piece of kind 3) instead of
+     * copying it; the others are written. Ignored unless the firsts are this view's. */
+    litryn_section_unit *const *context_units;
+    const size_t *context_firsts;
+    size_t context_unit_count;
+    /* Optional out, an initialized vector of size_t: each context unit's first context and its
+     * [start, end) in the output. */
+    litryn_vector *context_ranges;
 } litryn_native_html_story;
 
 /* The end of the snapshot source chunk starting at `at`: after the first blank line ending past
@@ -183,6 +194,20 @@ size_t litryn_source_chunk_end(const unsigned char *source, size_t length, size_
  */
 litryn_result litryn_snapshot_contexts_match(const litryn_evaluated_view *last,
                                              const litryn_evaluated_view *now, bool *equal);
+
+/* The first context of each of the view's snapshot context units, appended to *firsts (an
+ * initialized vector of size_t, emptied first): none without contexts. A unit's bytes depend on
+ * its contexts alone, and a paragraph inserted changes only the units of its own contexts. */
+litryn_result litryn_snapshot_context_firsts(const litryn_evaluated_view *, litryn_vector *firsts);
+
+/* For each context unit k of now (from now_firsts[k] to the next first or the end): a unit of
+ * last that writes the same bytes, or SIZE_MAX, in match[k]. The same unit is tried, then the one
+ * as far from the end; every value written is compared. */
+litryn_result litryn_snapshot_context_units_match(const litryn_evaluated_view *last,
+                                                  const size_t *last_firsts, size_t last_count,
+                                                  const litryn_evaluated_view *now,
+                                                  const size_t *now_firsts, size_t now_count,
+                                                  size_t *match);
 
 /* For two views of one story whose paragraphs [p, p + m) of last became [p, p + n) of now:
  * whether every context and occurrence outside those paragraphs' is the one it was, the same

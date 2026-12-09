@@ -1305,8 +1305,7 @@ static bool figure_forms(void)
     /* A picture names its file: `resource:` is unknown there too. */
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",resource:pic") "}\n"),
                      "resource:pic"));
-    /* A picture group fits, aligns and clips its image or its use, as any group fits its children
-     * (LANGUAGE "Figures"), into the box it needs for that. */
+    /* An image picture is fitted, aligned and clipped by its group, as any group does. */
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:contain", FIGURE_FILE) "}\n")));
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(
         ",fit:cover,content-align:top-left,clip:bounds,alt:\"A\"", FIGURE_FILE) "}\n")));
@@ -1319,11 +1318,9 @@ static bool figure_forms(void)
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",content-align:top", FIGURE_FILE) "}\n"),
                      "top)"));
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",clip:box", FIGURE_FILE) "}\n"), "box"));
-    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
-                                       "\\dot}}\n")));
-    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:2in,height:1in,fit:cover,"
-                                       "content-align:top-left,clip:bounds){\\dot}}\n")));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(fit:contain){\\dot}}\n"), "contain"));
+    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
+                                         "\\dot}}\n"),
+                     "contain"));
     /* A bare image is its own picture, at its file's size or scaled in proportion by one length,
      * and so is a use of an artwork written directly, which takes its alternative text too; the
      * figure owns its anchor (LANGUAGE §5, §8). */

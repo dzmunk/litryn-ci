@@ -152,7 +152,8 @@ litryn_result litryn_native_scene_svg_page(const litryn_native_scene *, litryn_a
                                            size_t page, litryn_text_svg_limits, litryn_vector *,
                                            litryn_text_svg_work *);
 /* Raw RGB vector proof of this immutable scene. No recomposition or trust
- * decision. The exporting coordinator must preflight overset/errors first. */
+ * decision. The exporting coordinator must preflight overset/errors first. A scene with no
+ * pages is INVALID_ARGUMENT: a PDF holds pages. */
 litryn_result litryn_native_scene_pdf(const litryn_native_scene *, litryn_allocator,
                                       litryn_text_svg_limits, litryn_vector *,
                                       litryn_text_svg_work *);

@@ -1,11 +1,11 @@
-// Local recovery's status bar item and panel: the item says whether copies are kept and when the
-// last was ("Recovery copy 17:04"), and opens the panel under the workspace: the choice to keep
-// copies in this tab, its state line, and each kept copy with Restore, Download and Discard. Local
-// recovery itself is a core service the root hands over as a `RecoveryPort`.
+// Local recovery's panel, under the workspace, which its status bar item opens
+// (ui/shell/recovery_item.ts) and loads when first opened: the choice to keep copies in this tab,
+// its state line, and each kept copy with Restore, Download and Discard. Local recovery itself is
+// a core service the root hands over as a `RecoveryPort`.
 import './recovery_panel.css';
 import { fault, say, shown } from '../../messages/say';
 import { button } from '../kit/button';
-import { make, uid } from '../kit/dom';
+import { make } from '../kit/dom';
 
 /** One kept copy as the panel lists it. */
 export interface RecoveryRow {
@@ -16,7 +16,7 @@ export interface RecoveryRow {
 }
 
 /** What the panel asks of local recovery. */
-interface RecoveryPort<Row extends RecoveryRow> {
+export interface RecoveryPort<Row extends RecoveryRow> {
     readonly enabled: boolean;
     enable(on: boolean): void;
     retry(): void;
@@ -51,36 +51,15 @@ function row<Row extends RecoveryRow>(
     return element;
 }
 
-/** The status bar's item: off, on, or the time of the last copy kept; it opens `panel`. */
-function recoveryItem(panel: HTMLElement) {
-    const item = button({ label: 'Recovery off', variant: 'quiet', test: 'recovery.item' });
-    panel.id = uid('recovery');
-    item.setAttribute('aria-controls', panel.id);
-    item.setAttribute('aria-expanded', 'false');
-    item.addEventListener('click', () => {
-        panel.hidden = !panel.hidden;
-        item.setAttribute('aria-expanded', String(!panel.hidden));
-    });
-    const label = item.querySelector('.kit-button__label') as HTMLElement;
-    let kept: Date | null = null;
-    return {
-        item,
-        show(on: boolean, status: string) {
-            if (status === say('recovery.kept') || status === say('recovery.kept-source'))
-                kept = new Date();
-            const at = kept?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            label.textContent = !on ? 'Recovery off' : at ? `Recovery copy ${at}` : 'Recovery on';
-            item.title = status;
-        },
-    };
-}
-
-export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryPort<Row>) {
+/** The panel; `item` is the status bar's, which says what the panel's state line says. */
+export function createRecoveryPanel<Row extends RecoveryRow>(
+    recovery: RecoveryPort<Row>,
+    item: { show(on: boolean, status: string): void },
+) {
     const root = make('section', 'recovery-panel');
     root.dataset.test = 'recovery.panel';
     root.setAttribute('aria-label', 'Local recovery');
     root.hidden = true;
-    const state = recoveryItem(root);
     const choice = make('input');
     choice.type = 'checkbox';
     choice.dataset.test = 'recovery.enabled';
@@ -95,12 +74,12 @@ export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryP
     let generation = 0;
     const report = (text: string) => {
         if (status.textContent !== text) status.textContent = text;
-        state.show(recovery.enabled, text);
+        item.show(recovery.enabled, text);
     };
     async function refresh() {
         const asked = ++generation;
         choice.checked = recovery.enabled;
-        state.show(recovery.enabled, status.textContent ?? '');
+        item.show(recovery.enabled, status.textContent ?? '');
         try {
             const copies = await recovery.copies();
             if (asked !== generation) return;
@@ -121,6 +100,6 @@ export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryP
     root.append(label, status, again, rows);
     void refresh();
     // `report` shows the service's state line; `refresh` follows its choice and kept copies.
-    return { root, item: state.item, report, refresh };
+    return { root, report, refresh };
 }
 export type RecoveryPanel = ReturnType<typeof createRecoveryPanel>;

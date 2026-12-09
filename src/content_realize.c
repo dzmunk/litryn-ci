@@ -851,7 +851,6 @@ static litryn_result enter(builder *b, frame *f)
         litryn_text_object object = {.width = f->shape.object_width,
                                      .height = f->shape.object_height,
                                      .artwork = f->shape.object_artwork,
-                                     .sized = f->shape.object_sized,
                                      .fit = f->shape.object_fit,
                                      .align = f->shape.object_align,
                                      .clip = f->shape.object_clip,
@@ -951,7 +950,6 @@ static litryn_result enter(builder *b, frame *f)
                 .width = f->shape.object_width,
                 .height = f->shape.object_height,
                 .artwork = f->shape.object_artwork,
-                .sized = f->shape.object_sized,
                 .fit = f->shape.object_fit,
                 .align = f->shape.object_align,
                 .clip = f->shape.object_clip,
@@ -982,8 +980,8 @@ static litryn_result enter(builder *b, frame *f)
         TRY(litryn_text_flow_object(
             &b->flow, occurrence.owner, f->node, f->context, whole_origin, f->shape.object_width,
             f->shape.object_height, f->shape.object_resource, f->shape.object_digest,
-            f->shape.object_artwork, f->shape.object_sized, f->shape.object_fit,
-            f->shape.object_align, f->shape.object_clip, f->shape.object_place,
+            f->shape.object_artwork, f->shape.object_fit, f->shape.object_align,
+            f->shape.object_clip, f->shape.object_place,
             f->shape.object_nudged ? f->shape.object_nudge : NULL, &f->shape.object_wrap));
         object_spans(b, f->shape.object_span);
         if (f->shape.figure_keep)
@@ -1001,8 +999,8 @@ static litryn_result enter(builder *b, frame *f)
         TRY(litryn_text_flow_object(
             &b->flow, b->late.owner, b->late.node, b->late.context, b->late.origin,
             late->object_width, late->object_height, late->object_resource, late->object_digest,
-            late->object_artwork, late->object_sized, late->object_fit, late->object_align,
-            late->object_clip, late->object_place, late->object_nudged ? late->object_nudge : NULL,
+            late->object_artwork, late->object_fit, late->object_align, late->object_clip,
+            late->object_place, late->object_nudged ? late->object_nudge : NULL,
             &late->object_wrap));
         object_spans(b, late->object_span);
         TRY(keep_with_next(b, 2, b->late.first));

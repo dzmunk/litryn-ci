@@ -1754,11 +1754,6 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *, const li
                                              char *bytes, size_t capacity,
                                              litryn_publishing_graphic_plan *);
 
-/* An exact absolute length spelled as the editor writes a drawn value (`36pt`, `-1.125pt`, as
- * litryn_publishing_free_graphic writes one), NUL-ended into `out`. INVALID_ARGUMENT for a share
- * of the line (em); LIMIT when it does not fit. */
-litryn_result litryn_publishing_length_spelling(litryn_quantity_length, char *out, size_t size);
-
 /* The drawn rectangle, ellipse or line spelled at source byte `at`, standing free in text (`anchor:
  * free`), moved by `delta` or, with `resize`, resized by it (its width and height, which stay
  * positive, or a line's `to:`, whose ends stay apart): only those values are written, exactly. Its

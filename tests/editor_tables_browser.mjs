@@ -191,6 +191,7 @@ try {
 
         stage = 'the Outline lists each table by its number and caption';
         // Tables is a closed group under the headings: opened, its rows follow it a level down.
+        await click(hook('left.outline'));
         await click(`${hook('outline.entry')}[data-test-key="tables"] .kit-tree__disclosure`);
         const listed = () =>
             b.evaluate(

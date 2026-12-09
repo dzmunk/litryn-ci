@@ -15,6 +15,7 @@ import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const fontFiles = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
@@ -266,6 +267,8 @@ try {
         await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
 
         stage = 'place an image';
@@ -1611,7 +1614,7 @@ try {
                 ),
                 'the page as a form of its box',
             );
-            assert(form.includes(Buffer.from('/FontBBox [0 0 700 700]')), 'with its own font');
+            assert(pdfText(form).includes('/FontBBox [0 0 700 700]'), 'with its own font');
             await mutate({ kind: 'undo' }, witness.plain, 'undo the PDF page');
 
             // Output is the document's: an export is the same bytes each time, and non-printing

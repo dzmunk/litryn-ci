@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type InTextSubject, initialState, type ObjectSubject } from '../state/slices';
+import { initialState, type ObjectSubject } from '../state/slices';
 import { createStore } from '../state/store';
 import { createSelection } from './selection';
 
@@ -142,39 +142,4 @@ test('a format state read for the range standing takes nothing from a subject ch
     selection.formats({ state: 'none' }, false);
     selection.formats({ state: 'busy' });
     assert.deepEqual(subject(), { kind: 'text', page: false }, 'a range the person chose');
-});
-
-test('an object in text chosen is the subject until text or another object is chosen', () => {
-    const { store, writers } = createStore(initialState());
-    const selection = createSelection(writers.selection);
-    const subject = () => store.get().selection.subject;
-    const inText = (publication: string, key = 'body 0'): InTextSubject => ({
-        kind: 'in-text',
-        key,
-        what: 'Rectangle',
-        page: 1,
-        publication,
-    });
-    selection.object(frame('p1'), true);
-    selection.inText(inText('p1'), true);
-    assert.deepEqual(subject(), inText('p1'), 'chosen over the frame');
-    selection.object(frame('p1'));
-    selection.object(null);
-    assert.deepEqual(subject(), inText('p1'), "the canvas's re-reads take nothing back");
-    selection.inText(inText('p2', 'body 1'));
-    assert.deepEqual(subject(), inText('p1'), 'a re-read of another object changes nothing');
-    selection.inText(inText('p2'));
-    assert.deepEqual(subject(), inText('p2'), 'the same one read under a new publication');
-    selection.formats({ state: 'busy' });
-    assert.deepEqual(subject(), { kind: 'text', page: false }, 'a text range');
-    selection.inText(inText('p2'), true);
-    assert.deepEqual(subject(), inText('p2'), 'chosen again over the text');
-    selection.object(frame('p2'), true);
-    assert.deepEqual(subject(), frame('p2'), 'a frame chosen');
-    selection.inText(inText('p2'), true);
-    selection.inText(null);
-    assert.deepEqual(subject(), frame('p2'), 'gone from the reading: the frame stays');
-    selection.inText(inText('p2'), true);
-    selection.page('cover', true);
-    assert.deepEqual(subject(), { kind: 'nothing' }, 'a page chosen');
 });

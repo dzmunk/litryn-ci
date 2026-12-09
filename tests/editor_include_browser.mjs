@@ -132,6 +132,8 @@ try {
 
         stage = "every file's pages, numbered across the files";
         await b.wait(async () => (await pages()) === 5);
+        // The Outline lists them once its tab is open.
+        await click(hook('left.outline'));
         await b.wait(async () => (await outline()).some((e) => /4 The sea wall/.test(e)));
         const headings = await outline();
         for (const label of ['1 The weir', '2 The ford', '3 The tide', '4 The sea wall'])
@@ -417,6 +419,8 @@ try {
             ))
         )
             await click(hook('pages.toggle'));
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} li:nth-child(1) button`);
         await b.wait(() =>
             b.evaluate(
@@ -949,6 +953,8 @@ try {
         )
             await click(hook('pages.toggle'));
         await click(`${hook('pages.list')} li:last-child button`);
+        // This page was loaded again since Layers last showed (a reloaded chapter session).
+        await click(hook('left.layers'));
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHook('layers.list', ' li[data-layer=gloss]')})`,

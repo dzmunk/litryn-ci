@@ -2520,6 +2520,9 @@ try {
             if (route === 'wasm') {
                 stage = 'editorial-recovery';
                 await click(hook('recovery.item'));
+                await b.wait(() =>
+                    b.evaluate(`!!document.querySelector(${jsHook('recovery.enabled')})`),
+                );
                 assert.equal(
                     await b.evaluate(
                         `document.querySelector(${jsHook('recovery.enabled')}).checked`,

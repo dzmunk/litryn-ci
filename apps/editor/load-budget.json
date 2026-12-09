@@ -6,6 +6,9 @@
         "fonts": 96256,
         "total": 1230848
     },
+    "requests-native": {
+        "script": 2
+    },
     "native-chrome": {
         "firstPaintMs": 1300,
         "firstEditableMs": 1900,
@@ -24,6 +27,9 @@
         "style": 8192,
         "fonts": 96256,
         "total": 352256
+    },
+    "requests-wasm": {
+        "script": 2
     },
     "wasm-chrome": {
         "firstPaintMs": 1100,

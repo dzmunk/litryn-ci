@@ -177,6 +177,8 @@ try {
         await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
 
         stage = 'rows are the tree, front first';

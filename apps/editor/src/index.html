@@ -111,7 +111,7 @@
                     hidden
                 />
             </nav>
-            <aside data-test="pages.panel" id="pages-panel" aria-label="Pages">
+            <aside data-test="pages.panel" id="pages-panel" aria-label="Pages" hidden>
                 <div id="left-pages">
                     <ol data-test="pages.list" id="page-list"></ol>
                     <div class="left-panel__icons" role="toolbar" aria-label="Page actions">
@@ -174,6 +174,7 @@
                     data-test="layers.panel"
                     id="layers"
                     aria-label="Layers"
+                    inert
                     title="Front at the top. Order, groups and names are source; hide, isolate and lock stay in this workspace."
                 >
                     <small data-test="layers.page" id="layers-page"></small>
@@ -196,7 +197,6 @@
                         <h4>Shapes and artwork</h4>
                         <ul data-test="layers.sources" id="layers-sources"></ul>
                     </section>
-                    <div id="layers-in-text-slot"></div>
                     <div data-test="layers.drop" id="layers-drop" hidden></div>
                     <ul
                         data-test="layers.list"

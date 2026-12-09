@@ -6,6 +6,7 @@ import { elementTarget, storyName } from './protocol';
 import type { EditorPorts } from './editor_ports';
 import { Refusal, say } from './messages/say';
 import type { OutlineTree } from './ui/pages/outline_tree';
+import { whenShown } from './ui/kit/dom';
 
 // Read-only navigation over the native semantic index. Ranges are revision-bound
 // reveal positions: they grant no edit authority and nothing here inverts generated
@@ -109,9 +110,10 @@ export function createOutlinePanel(ports: Ports) {
         why = $<HTMLButtonElement>('semantic-why'),
         whyResult = $('semantic-why-result'),
         error = $('semantic-error');
-    // The tree loads after the page is shown, as the outline is read once a publication is.
+    // The tree loads when the Outline first shows: a first view on another tab never fetches it.
     let list: OutlineTree | null = null;
-    void import('./ui/pages/outline_tree').then(({ outlineTree }) => {
+    const mountTree = async () => {
+        const { outlineTree } = await import('./ui/pages/outline_tree');
         list = outlineTree({
             choose: (i) => reveal(outline.entries[i]!),
             reveal: (i) => inSource(outline.entries[i]!.reveal),
@@ -122,7 +124,8 @@ export function createOutlinePanel(ports: Ports) {
         if (!key) return;
         render();
         describe();
-    });
+    };
+    whenShown($('outline-panel'), () => void mountTree());
     let outline: Outline = { available: false, entries: [], references: [] };
     let key = '',
         reading = false,

@@ -110,11 +110,7 @@ typedef enum litryn_editor_command_kind
      * from its index among its story's figures; to 1 to resize, 0 to move; text the displacement
      * across and down in sixty-fourths of an inch, each eight big-endian bytes of a two's
      * complement integer, then the story's id. */
-    LITRYN_EDITOR_FREE_MOVE,
-    /* An object written in a story's text (litryn_live_text_object_at) given options: from its
-     * index among its story's figures; text the story's id, then each option's name and its
-     * spelling, each NUL-ended, an empty spelling removing it. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_SET
+    LITRYN_EDITOR_FREE_MOVE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -250,16 +246,6 @@ litryn_result litryn_editor_session_publishing(litryn_editor_session *, litryn_u
  * reported inside the JSON. Exact current revision. */
 litryn_result litryn_editor_session_command_schema(litryn_editor_session *, litryn_u64 revision,
                                                    size_t cap, litryn_vector *out);
-/* Bounded JSON of the objects written in the text of the last good publication's stories, which
- * it must have composed from `revision` (EDITOR_APP "Objects in text"): `{"objects":[…]}`, each
- * its `story` id, `figure` (its index among the story's figures), `page` (the index of the page
- * its line stands on), `command` (its name: `rectangle`, `group`, `image`, an artwork's or a
- * command's), `free`, `inLine`, `sized` (its own options size what it draws: Select resizes it),
- * `source` (its whole command, projection offsets of this revision) and the `options` Properties
- * writes that it writes itself, each `[name, value as written or null, value start]`. Reads only;
- * grants no authority. */
-litryn_result litryn_editor_session_text_objects(litryn_editor_session *, litryn_u64 revision,
-                                                 size_t cap, litryn_vector *out);
 /* Bounded canonical JSON of the semantic index: logical-order headings and figures
  * with level, number, title, label, story, source range and non-reading flag, and
  * every reference with its resolved target. Source-derived: no layout, trust or

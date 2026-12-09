@@ -93,6 +93,9 @@ export function createUi(
         | 'stageTiming'
     >,
 ): Ui {
+    // No form submits the page (its policy is `form-action 'none'`): each form's own handler acts,
+    // and a form whose part has not loaded yet does nothing.
+    document.addEventListener('submit', (event) => event.preventDefault(), true);
     let activePane = 'source';
     let zoom = 1;
     let fitWidth = false;
