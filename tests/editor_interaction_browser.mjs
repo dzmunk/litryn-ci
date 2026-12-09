@@ -10,6 +10,7 @@ import {
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -33,12 +34,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             if (!selector.endsWith('>summary')) await b.reveal(selector);
             await b.wait(() =>

@@ -209,7 +209,9 @@ export const MESSAGES = Object.freeze({
     "input.copied-not-cut": "The text was copied but not cut: cut it again.",
     "input.copy-failed": "This selection could not be copied.",
     "input.cut": "Cut to the clipboard.",
+    "input.move-again": "Too many keys were pressed while the document updated: move the caret again.",
     "input.paste-again": "The document is still updating, so that was not pasted: paste it again.",
+    "input.place-caret": "Click in the text to place the caret: that key had no caret to act at.",
     "input.retype": "The document is still updating, so that was not typed: type it again.",
     "input.select-to-copy": "Select text to copy or cut.",
     "input.selection-changed": "The selection changed meanwhile: select the text again.",
@@ -696,7 +698,9 @@ export interface MessageValues {
     "input.copied-not-cut": {};
     "input.copy-failed": {};
     "input.cut": {};
+    "input.move-again": {};
     "input.paste-again": {};
+    "input.place-caret": {};
     "input.retype": {};
     "input.select-to-copy": {};
     "input.selection-changed": {};
