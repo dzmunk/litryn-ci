@@ -138,16 +138,13 @@ const appOptions = {
 // first load. Every lazy part therefore also imports what main.ts imports (loaded first in any
 // case), which keeps the first view in one chunk; a first pass finds the parts and those imports.
 const firstPass = (await build({ ...appOptions, write: false, sourcemap: false })).metafile;
-// esbuild's metafile names a file relative to the working directory with forward slashes on every
-// system; this build names it as an absolute path in the system's own form.
 const input = (name) => path.resolve(process.cwd(), name);
-const metafileKey = (file) => path.relative(process.cwd(), file).split(path.sep).join('/');
 const lazyParts = new Set(
     Object.values(firstPass.outputs)
         .map((output) => output.entryPoint && input(output.entryPoint))
         .filter((entry) => entry && entry !== mainModule),
 );
-const firstView = firstPass.inputs[metafileKey(mainModule)].imports
+const firstView = firstPass.inputs[path.relative(process.cwd(), mainModule)].imports
     .filter((imported) => imported.kind === 'import-statement')
     .map((imported) => input(imported.path));
 const app = await build({
@@ -188,12 +185,12 @@ const appOutput = Object.entries(app.metafile.outputs).find(([name]) =>
 const preloads = appOutput.imports
     .filter((imported) => imported.kind === 'import-statement')
     .map((imported) => `<link rel="modulepreload" href="${path.basename(imported.path)}" />`);
+const page = await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8');
+const stylePreload = '<link rel="preload" href="style.css" as="style" />';
+if (!page.includes(stylePreload)) throw Error('index.html does not preload its stylesheet');
 await fs.writeFile(
     path.join(out, 'index.html'),
-    (await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8')).replace(
-        '<link rel="stylesheet" href="style.css" />',
-        (line) => [line, ...preloads].join('\n    '),
-    ),
+    page.replace(stylePreload, (line) => [line, ...preloads].join('\n    ')),
 );
 // The page's icon, named by the page (and the publishing page), so a browser asks for no other.
 await fs.copyFile(path.join(root, 'apps/editor/src/icon.svg'), path.join(out, 'icon.svg'));
@@ -328,18 +325,19 @@ if (browser) {
             define: { LITRYN_ENGINE_SHA256: JSON.stringify(workerSha256) },
             legalComments: 'linked',
         });
-    // The page shows nothing until its start script keeps it (browser/start.mjs): one that starts
-    // again at its own address first never lays out, so it begins no load of an interface face
-    // that its navigation would abort.
+    // The page shows its start mark alone until its start script keeps it (browser/start.mjs): one
+    // that starts again at its own address first never lays out its shell, so it begins no load of
+    // an interface face that its navigation would abort.
     const index = await fs.readFile(path.join(out, 'index.html'), 'utf8');
+    if (!index.includes('<html lang="en" data-starting>'))
+        throw Error('index.html starts unmarked');
     await fs.writeFile(
         path.join(out, 'index.html'),
-        // Here app.js and its chunks load under the release's names (browser/start.mjs), which the
-        // page's preloads would not match.
+        // Here app.js loads under its release's name (browser/start.mjs); the first view's chunk,
+        // named by its content, is preloaded at the origin's root, where app.js imports it.
         index
             .replace('src="app.js"', 'src="browser-start.js"')
-            .replace('<body>', '<body hidden>')
-            .replace(/\n *<link rel="modulepreload"[^>]*>/g, ''),
+            .replace('<html lang="en" data-starting>', '<html lang="en" data-starting="held">'),
     );
     for (const name of [
         'dependencies/lua-5.1.5/COPYRIGHT',

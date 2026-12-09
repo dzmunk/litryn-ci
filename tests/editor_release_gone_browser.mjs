@@ -1,8 +1,9 @@
 // A page keeps its release when a deploy replaces it (docs/EDITOR_APP.md, "Serving the browser
-// app"): a page of release A is open; release B is deployed, and the host has pruned A's packs.
-// Choosing a new language asks for A's pack, which the host no longer has (404): the text is set
-// unhyphenated with its usual warning (4042), the page shows the catalogue's one message with Save
-// and Reload, nothing reloads by itself, and the source keeps every edit.
+// app"). First, a part of the app's code whose first fetch fails loads when fetched again, with
+// nothing said. Then a page of release A is open; release B is deployed, and the host has pruned
+// A's packs. Choosing a new language asks for A's pack, which the host no longer has (404): the
+// text is set unhyphenated with its usual warning (4042), the page shows the catalogue's one
+// message with Save and Reload, nothing reloads by itself, and the source keeps every edit.
 //
 //   node tests/editor_release_gone_browser.mjs <worker> <browser> wasm
 import { createHash } from 'node:crypto';
@@ -89,13 +90,41 @@ try {
             return last;
         };
         await b.evaluate(`(() => { window.confirm = () => true; window.litrynLoaded = true; })()`);
+        // A part of the app's code whose first fetch fails loads on its retry: the service worker
+        // holds the release, less its code's chunks, and the host drops the next chunk asked for,
+        // the Examples list's.
+        await b.evaluate(`new Promise((resolve) => {
+            navigator.serviceWorker.addEventListener('message', (event) => {
+                if (event.data?.kind === 'litryn-filled') resolve(true);
+            });
+            navigator.serviceWorker.controller.postMessage({ kind: 'litryn-fill' });
+        })`);
+        await b.evaluate(`(async () => {
+            for (const name of await caches.keys()) {
+                const cache = await caches.open(name);
+                for (const request of await cache.keys())
+                    if (/\/chunk-[A-Z0-9]+\.js$/.test(new URL(request.url).pathname))
+                        await cache.delete(request);
+            }
+            return true;
+        })()`);
+        const before = app.requested.length;
+        app.dropOnce(/^chunk-/);
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.examples'));
         await clickExample(b, 'English automatic breaks');
+        const chunks = app.requested.slice(before).filter((name) => /^chunk-/.test(name));
+        check(
+            chunks.length >= 2 && chunks.indexOf(chunks[0], 1) > 0,
+            `The Examples list's code loads on its retry: ${chunks.join(' ')}`,
+        );
         const english = await settled((s) => s.usage?.automaticBreaks === 3);
         const message = () =>
             b.evaluate(`document.querySelector(${jsHook('release.gone')})?.textContent ?? null`);
-        check((await message()) === null, 'No message while the release is there');
+        check(
+            (await message()) === null,
+            'No message while the release is there, a retried fetch included',
+        );
 
         // B is deployed, and the host no longer has A's packs.
         await app.deploy(scratch);
