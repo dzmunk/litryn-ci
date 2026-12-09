@@ -1950,8 +1950,9 @@ export async function createEditorHost({
                     Buffer.from(body.expression, 'utf8'),
                 ]);
             } else if (body.kind === 'free-move' && route === 'command') {
-                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
-                // across and down in sixty-fourths of an inch, then its story's id.
+                // Its index among its story's figures, the grip dragged (0 its box; free_drag.ts
+                // dragWord), the pointer's displacement across and down in sixty-fourths of an
+                // inch, then its story's id.
                 const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
                 if (
                     typeof body.story !== 'string' ||
@@ -1959,14 +1960,16 @@ export async function createEditorHost({
                     body.story.includes('\0') ||
                     !Number.isSafeInteger(body.figure) ||
                     body.figure < 0 ||
-                    typeof body.resize !== 'boolean' ||
+                    !Number.isInteger(body.grip) ||
+                    body.grip < 0 ||
+                    body.grip > 63 ||
                     !step(body.dx) ||
                     !step(body.dy)
                 )
                     throw Error('Invalid free move');
                 const head = Buffer.alloc(32);
                 head.writeBigUInt64BE(BigInt(body.figure));
-                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
+                head.writeBigUInt64BE(BigInt(body.grip), 8);
                 head.writeBigInt64BE(BigInt(body.dx), 16);
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;

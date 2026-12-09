@@ -41,6 +41,7 @@ import type {
 import { objectStyleChanges } from './edits/heading_source';
 import { nameableStyle } from './edits/styles';
 import { onChange } from './state/store';
+import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
 import {
     add,
@@ -958,6 +959,7 @@ export function createPublishing(
     );
     // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
     onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
+    onChange(ports.store, (s) => s.model.textObjects, sync);
     $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
     $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
     // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
@@ -1486,8 +1488,10 @@ export function createPublishing(
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
+            inText: commandsInText(ports.store.get().model.textObjects, state),
         };
     }
+    const commandsInText = inTextCommands();
     /* Each frame's reach for visual text: plain, mapped by a translation, or refused with a reason. */
     function textStates() {
         return graph && graph.outcome === 0 ? frameTextStates(graph) : [];
@@ -1542,7 +1546,8 @@ export function createPublishing(
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context) => void createObject(page, bounds, context),
-        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
+        readInText: (painted, wanted) =>
+            void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);

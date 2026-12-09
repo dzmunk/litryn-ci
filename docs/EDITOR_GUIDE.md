@@ -1435,8 +1435,10 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    rectangle: Properties shows its Anchor, X, Y, Width, Height, Fill and Stroke as Source writes
    them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step. Choose
    **Above, on lines of its own** in **Anchor**: its `x:` and `y:` go and a blank line parts it from
-   the text, one Undo step; Undo brings back every byte. Press Shift+F10 on its row and choose
-   **Show in Source**: its whole `\rectangle(…)` is selected. Undo each step.
+   the text, one Undo step; Undo brings back every byte. With the rectangle chosen, **Float** on
+   the action bar is pressed: press it, and the rectangle goes back into its line, `anchor:`, `x:`
+   and `y:` gone, one Undo step. Press Shift+F10 on its row and choose **Show in Source**: its
+   whole `\rectangle(…)` is selected. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
