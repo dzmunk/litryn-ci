@@ -23,7 +23,6 @@ const app = await launchEditor({
 });
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
 const fixed = await fs.readFile('examples/starters/fixed-page.litryn', 'utf8');
-// Each drawing tool: its name, its control and what it writes.
 const SHAPES = [
     ['rectangle', hook('tool.rectangle'), /\\rectangle\(/g],
     ['ellipse', hook('tool.ellipse'), /\\ellipse\(/g],
@@ -69,8 +68,8 @@ try {
             await queriesQuiet(b);
             await b.drag(from, await point(page, x + 1, y + 1));
         };
-        const choose = async (control) => {
-            await click(control);
+        const choose = async (tool) => {
+            await click(tool);
             await b.wait(() => b.evaluate(`!!${frame}.querySelector('[data-publishing-draw]')`));
         };
         const count = (text, pattern) => (text.match(pattern) ?? []).length;
@@ -88,10 +87,10 @@ try {
         // Draws each shape on `page`, one Undo step each, then undoes them all.
         const drawEach = async (page, y) => {
             const start = await source();
-            for (const [k, [tool, control, pattern]] of SHAPES.entries()) {
-                stage = `${tool} on page ${page + 1}`;
+            for (const [k, [name, tool, pattern]] of SHAPES.entries()) {
+                stage = `${name} on page ${page + 1}`;
                 const before = await source();
-                await choose(control);
+                await choose(tool);
                 await drag(page, 1 + 2 * k, y);
                 await b.wait(async () => count(await source(), pattern) > count(before, pattern));
                 await ready();
@@ -116,9 +115,9 @@ try {
         );
         await click(hook('view.workspace-design'));
         // The paginate's page holds only its text: a drag there writes nothing and says why.
-        for (const [tool, control] of SHAPES) {
-            stage = `${tool} on the paginate's page`;
-            await choose(control);
+        for (const [name, tool] of SHAPES) {
+            stage = `${name} on the paginate's page`;
+            await choose(tool);
             assert(
                 await b.evaluate(`!!${frame}.querySelector('[data-publishing-draw-refused]')`),
                 'the generated page takes the tool, to say why it draws nothing',

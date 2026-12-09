@@ -7,13 +7,11 @@ import { type Hooked, hooked, make, uid } from './dom';
 import { prependIcon } from './icons';
 import { type DropPosition, dropPosition } from './tree_drop';
 
-export type TreeNode = {
+type TreeNode = {
     key: string;
     label: string;
     detail?: string;
     icon?: string;
-    /** Shown open, unless the person closed it. */
-    open?: boolean;
     children?: TreeNode[];
 };
 type KitTree = HTMLElement & { setNodes(nodes: TreeNode[]): void; selected: string | null };
@@ -29,8 +27,6 @@ type TreeState = {
     box: KitTree;
     nodes: TreeNode[];
     open: Set<string>;
-    /** The keys the person closed: a node given `open` stays closed. */
-    shut: Set<string>;
     rows: Visible[];
     current: string | null;
     dragged: string | null;
@@ -84,13 +80,8 @@ function render(s: TreeState) {
 }
 
 function toggle(s: TreeState, key: string, open = !s.open.has(key)) {
-    if (open) {
-        s.open.add(key);
-        s.shut.delete(key);
-    } else {
-        s.open.delete(key);
-        s.shut.add(key);
-    }
+    if (open) s.open.add(key);
+    else s.open.delete(key);
     render(s);
 }
 
@@ -161,7 +152,6 @@ export function tree(options: TreeOptions): KitTree {
         box,
         nodes: [],
         open: new Set(),
-        shut: new Set(),
         rows: [],
         current: null,
         dragged: null,
@@ -169,12 +159,6 @@ export function tree(options: TreeOptions): KitTree {
     };
     box.setNodes = (nodes) => {
         s.nodes = nodes;
-        const learn = (list: TreeNode[]) =>
-            list.forEach((node) => {
-                if (node.open && !s.shut.has(node.key)) s.open.add(node.key);
-                learn(node.children ?? []);
-            });
-        learn(nodes);
         render(s);
     };
     Object.defineProperty(box, 'selected', {

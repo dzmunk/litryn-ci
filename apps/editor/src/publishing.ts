@@ -1,5 +1,5 @@
 import { convertibleType, convertOnPlace } from './image_repair';
-import { trapFocus } from './ui/kit/dialog';
+import { trapFocus } from './ui/kit';
 import { pageRow, pageRowMenu } from './ui/pages/page_row';
 import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
@@ -1614,12 +1614,16 @@ export function createPublishing(
         panel.dataset.open = 'true';
         refreshPublishing();
     });
-    // Window › Properties shows or hides its panel.
+    // Window › Properties and Window › Pages show or hide their panels.
     ports.events.on('toggle-panel', (name) => {
         if (name === 'properties') {
             panel.hidden = !panel.hidden;
             panel.dataset.open = String(!panel.hidden);
             refreshPublishing();
+        } else if (name === 'pages') {
+            const p = $('pages-panel');
+            p.hidden = false;
+            p.dataset.open = String(p.dataset.open !== 'true');
         }
     });
     $('publication-advanced').addEventListener('toggle', () => sync());
@@ -3393,7 +3397,9 @@ export function createPublishing(
                 : Promise.resolve(say('editor.still-updating'));
         if (action === 'decorations') openDecorations();
         else {
-            ports.events.emit('show-panel', 'pages');
+            const pages = $('pages-panel');
+            pages.hidden = false;
+            pages.dataset.open = 'true';
             $('pages-master').focus();
         }
         return Promise.resolve('');
@@ -3443,6 +3449,11 @@ export function createPublishing(
         panel.dataset.open = 'true';
         workspace();
     }
+    $('pages-close').addEventListener('click', () => {
+        const p = $('pages-panel');
+        p.hidden = true;
+        p.dataset.open = 'false';
+    });
     {
         // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
         const dialog = $<HTMLDialogElement>('export-dialog');

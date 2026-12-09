@@ -134,14 +134,18 @@ litryn_result litryn_vector_append(litryn_vector *vector, const void *elements, 
     {
         return LITRYN_OK;
     }
-    if (count > SIZE_MAX - vector->length)
+    /* Growth is the uncommon case: an append into capacity it has costs one comparison. */
+    if (count > vector->capacity - vector->length)
     {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    result = litryn_vector_reserve(vector, vector->length + count);
-    if (result != LITRYN_OK)
-    {
-        return result;
+        if (count > SIZE_MAX - vector->length)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        result = litryn_vector_reserve(vector, vector->length + count);
+        if (result != LITRYN_OK)
+        {
+            return result;
+        }
     }
     memcpy((unsigned char *)vector->data + vector->length * vector->element_size, elements,
            count * vector->element_size);
