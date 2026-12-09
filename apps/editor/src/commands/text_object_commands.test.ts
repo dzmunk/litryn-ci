@@ -121,31 +121,3 @@ test('Show in Source shows the selected object’s whole command', async () => {
     const other = setup();
     assert.equal(revealInText(other.context), false, 'no object in text selected');
 });
-
-test('Float frees the chosen object where it stands, or puts a free one back in its line', async () => {
-    const spec = (id: string) => textObjectSpecs.find((s) => s.id === id)!;
-    const float = spec('object.float-in-text');
-    const subject: Subject = {
-        kind: 'in-text',
-        key: 'body 1',
-        what: 'Group',
-        page: 3,
-        publication: 'p',
-    };
-    const none = setup();
-    assert.equal(float.hidden!(none.context.state()), true, 'shown only for an object in text');
-    const free = setup('p', subject);
-    assert.equal(float.hidden!(free.context.state()), false);
-    assert.equal(float.checked!(free.context.state()), true, 'pressed for a free object');
-    assert.deepEqual(await float.run!(free.context), { kind: 'ok' });
-    assert.deepEqual(free.log, [
-        'read',
-        [
-            { kind: 'text-object-set', story: 'body', figure: 1, options: [['anchor', 'inline']] },
-            '1',
-            '4',
-        ],
-    ]);
-    const stale = setup('old', subject);
-    assert.equal(typeof float.enabled!(stale.context.state()), 'string', 'not read: why not');
-});

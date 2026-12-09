@@ -2269,22 +2269,17 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_FREE_MOVE)
         {
-            /* Its index among its story's figures, the grip dragged (0 its box: a move; else the
-             * edge held across in bits 0-1 and down in bits 2-3, 1 the left or top and 2 the right
-             * or bottom, Alt in bit 4, Shift in bit 5), the pointer's displacement across and down
-             * in sixty-fourths of an inch, then its story's id. The session moves, or resizes by
-             * the bottom right corner (10) alone; any other grip, Alt or Shift refuses. */
-            const litryn_u64 grip = payload_length > 32 ? decode(payload + 8, 8) : 64;
-            const bool resized = grip == (2u | 2u << 2);
+            /* Its index among its story's figures, 1 to resize or 0 to move, its displacement
+             * across and down in sixty-fourths of an inch, then its story's id. */
             if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX ||
-                (grip && !resized))
+                decode(payload + 8, 8) > 1)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
                 command.from = (size_t)decode(payload, 8);
-                command.to = resized;
+                command.to = (size_t)decode(payload + 8, 8);
                 command.text = payload + 16;
                 command.length = payload_length - 16;
             }

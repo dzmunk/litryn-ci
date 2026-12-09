@@ -333,7 +333,7 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
 | 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
-| 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, the grip dragged (0 its box; else the side held across in bits 0–1 and down in bits 2–3, 1 left or top and 2 right or bottom, Alt bit 4, Shift bit 5) and the pointer's displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, resizing one its options do not size, or a grip but the bottom right one without Alt or Shift refuses. |
+| 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, move or resize and the displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, or resizing one its options do not size refuses. |
 | 116 `text_object_set`; 117 `text_objects` | One option of an object in text written, its value as spelled or none (route `command`, `text-object-set`; [objects in text](#objects-in-text)), a new `anchor` converting what the old one read and the new one does not, one structural edit and Undo step, a problem it would make refusing with that problem; the objects written in the current publication's stories as JSON (route `text-objects`), read only for a publication that paints one. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
@@ -593,27 +593,16 @@ spelled alike, or written one after another where no text stands between them, a
 asked for. With Select, each object standing free in text takes a box over its paint, on any page (a
 repeated row's copies of one take none): a drag moves it, its `x` and `y` displaced exactly by the
 drag on the 1/64-inch grid, one Undo step, nothing else in its command changing. Where its own
-options size what it draws, its box has eight grips, at its corners and the middles of its sides, as
-InDesign's have (a side shorter than three grips takes none at its middle): a rectangle or ellipse drawn directly and a group (its width and height, and `fit:
-stretch` where it fits nothing, so what it holds takes the box dragged, as a page's group fits its
-children); a bare image or an artwork's use, whose proportions are kept unasked (its one written
-length, its width when it writes none); and a line drawn directly, whose two grips are its ends (its
-`x` and `y`, its `to:`). Which it is comes from its command, read as the next paragraph says, so
-Select reads the objects in text once a page it shows paints a free one; unread, the box takes the
-eight grips. A grip moves the sides it holds, the opposite side fixed; Shift keeps the proportions
-by the larger of the two scales (a line its direction), and Alt sizes about the centre, the opposite
-side moving as far the other way. A grip dragged past the opposite side turns the box over, drawn
-there with a positive width and height, and a line's end goes where it is dragged; one left with no
-width or height, or a line with its two ends at one point, draws a line or a dot there and refuses
-on release. The canvas sends the grip and the pointer's exact displacement (`free_move`); the
-session works out the new place and size from the written values. The session takes a move and the
-bottom right grip alone: another grip, Shift, Alt or a box turned over refuses
-([STATUS](STATUS.md)). A path, which its points size, and a visual call, which takes no option, only
-move. An `x` or `y` written as a name or a share of the line refuses, as does a size that would
-vanish. A click on a box, or a drag, selects that object.
+options size what it draws, its box has a corner, whose drag resizes it, one Undo step: a rectangle,
+ellipse or line drawn directly (its width and height, a line's `to:`), a bare image or an artwork's
+use (its one written length, its width when it writes none) and a group (its width and height, and
+`fit: stretch` where it fits nothing, so what it holds takes the box dragged, as a page's group fits
+its children). The corner stops a sixty-fourth of an inch short of the opposite one, so the box never
+turns over; a level line's zero extent stays zero. A path, which its points size, and a visual call,
+which takes no option, only move. An `x` or `y` written as a name or a share of the
+line refuses, as does a size that would vanish. A click on a box, or a drag, selects that object.
 
-Once the objects in text are wanted, when Layers is first shown, one is first chosen by its box or
-Select shows a page painting a free one,
+Once the objects in text are wanted, when Layers is first shown or one is first chosen by its box,
 the app reads the objects of its stories (`text_objects`, the `model` slice's `textObjects`, keyed
 by document, revision and publication), and again whenever pages paint after; a publication
 painting none is not asked and holds none. Layers lists under **In text** those whose
@@ -627,9 +616,7 @@ each as it writes it or empty; a committed field writes that one option (`text_o
 Undo step. A new Anchor converts the object: free or in its line drops `align` and `span`, leaving
 free drops `x` and `y`, in its line drops `wrap`, and above, top or bottom parts it from its text
 with a blank line on either side, so that the change is one step and Undo restores every byte. A
-field the language refuses says its problem under that field, writing nothing. **Float**, on the
-action bar and the Object menu while an object in text is the subject (pressed for a free one),
-converts it as Anchor does: a free one into its line, any other free, one Undo step.
+field the language refuses says its problem under that field, writing nothing.
 
 ## History and scheduling
 
