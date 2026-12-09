@@ -322,10 +322,11 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 49 `page_create`; 37 `page_order` | A `\page` with a reference page's settings; pages moved by a complete permutation of the current page IDs as exact-byte units. |
 | 55 `flow_set` | One `\paginate` page-geometry field everywhere it occurs: a length, columns (1 or more), `column-balance`, an edge of its own `bleed:` (one an inside or outside entry decides refuses), or `size:` replacing a written `width:` and `height:` (a comment inside them is 3326). |
 | 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (any number of artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
-| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
+| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created (on a paginate's page, free in its text: [drawing there](#drawing-on-a-paginates-page)) or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
 | 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
+| 115 `free_move` | A drawn shape standing free in text ([drawing on a paginate's page](#drawing-on-a-paginates-page)) moved or resized: its story's id, its first logical byte there, move or resize and the displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. Another byte, a written name or a vanishing size refuses. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -555,6 +556,27 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
   takes typing, deletion and Enter beside it, the mark kept whole; the mark itself takes no edit.
 - Generated structure's only source is its call, where Reveal goes; Rename id does not apply to it.
 - Edit Style's Italic offers **Toggle**, which writes `italic: toggle`.
+
+### Drawing on a paginate's page
+
+A drag with Rectangle, Ellipse or Line on a page a paginate generates writes the shape into the
+paginate's text as a [free object](LANGUAGE.md#anchored-objects), one Undo step: before the first
+character of the line of that text under the drag's start, or of the line nearest it on the page
+(by height, then across), with `anchor: free`, its size as drawn and its `x` and `y` the drag's
+start from that line's column's left edge and top, on the drawing grid of 1/64 inch. It then moves
+with that line. A line whose start the source does not spell (a list marker, a generated number,
+another file's text) or that stands in a turned cell is passed over. On a page holding no line of
+the text it goes at the text's start, inside the braces of an empty one. Frame and Image refuse on
+such a page, naming Page › Add Page.
+
+With Select, each drawn rectangle, ellipse or line standing free in text takes a box over its
+paint, on any page: a drag moves it, its `x` and `y` displaced exactly by the drag on the 1/64-inch
+grid, and a drag of its corner resizes it, its width and height (a line's `to:`), one Undo step
+each; nothing else in its command changes. Native paint names it by its story and its first
+logical byte there (`data-free`), and the session finds it again in the current publication: two
+shapes spelled alike are each the one asked for. An `x` or `y` written as a name or a share of the
+line refuses, as does a size that would vanish. Like every object in text it has no row in Layers or
+Properties; its other options are edited in Source.
 
 ## History and scheduling
 

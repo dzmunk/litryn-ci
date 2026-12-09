@@ -76,6 +76,10 @@ struct litryn_typography_result
 #define LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE 32u
 #define LITRYN_TYPOGRAPHY_OBJECT_INSIDE 64u
 #define LITRYN_TYPOGRAPHY_OBJECT_MARGIN 96u
+/* Free beside its anchor line (`anchor: free`): equal to LITRYN_TEXT_OBJECT_FREE. */
+#define LITRYN_TYPOGRAPHY_OBJECT_FREE 128u
+/* Standing beside its anchor line, taking no room there: a margin note or a free object. */
+#define LITRYN_TYPOGRAPHY_OBJECT_BESIDE 224u
 
 /* A cell spanning rows below its own while its table is read: its columns and the row its span
  * ends before (rows counted from zero). */

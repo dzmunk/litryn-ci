@@ -1334,9 +1334,7 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
-   Blank document's), which holds only its text, a drag writes nothing and says so: choose
-   **Page › Add Page** and draw on the page it adds.
+   step. **Draw rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
 3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.
@@ -1347,6 +1345,15 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    `\path`, and the leaves look the same. Undo both.
 6. Select the clipped group: **Clip** in Layers offers `leaf` and `porthole`. Choose `leaf`: the
    rectangles show through a leaf. Undo.
+7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
+   text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
+   …)` inside `\paginate(text){…}`, one Undo step, a shape that stands free beside its line
+   ([anchored objects](LANGUAGE.md#anchored-objects)). Type a paragraph, then draw an ellipse
+   over its second line: Source writes it just before that line's first word, its `x` and `y`
+   the drag's start from that line's column edge and top. Type more text before it: the ellipse
+   moves down with its line, in front of the text, which takes no room for it. Choose **Select
+   objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
+   and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1666,7 +1673,11 @@ it.
    breaks as without it, and a kern between the letters either side of it is not applied. Written
    first in its paragraph, or on lines of its own, a note stands beside the first line of the
    paragraph after it, as the green post does; a captionless `\figure(anchor: outside)` written
-   after text of its paragraph stands in its line as the flag does.
+   after text of its paragraph stands in its line as the flag does. The rust ring round "The tide
+   table", `\ellipse(anchor: free, …)`, stands from that line's column edge and top, moved by its
+   `x` and `y`, in front of the text and taking no room. With **Select objects** drag it right:
+   only its `x:` changes, one Undo step; drag its corner: only its width and height. Undo both.
+   Type a sentence before "Further in": the ring moves down with its line. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its

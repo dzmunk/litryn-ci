@@ -234,6 +234,38 @@ litryn_result litryn_live_image_placed(const litryn_live_session *, litryn_u64 r
  * *out unchanged, when no publication was composed from `revision`. */
 litryn_result litryn_live_face_uses(const litryn_live_session *, litryn_u64 revision,
                                     litryn_vector *out);
+
+/* Where a drawing on a paginate's page is written as a free object (`anchor: free`, LANGUAGE
+ * "Anchored objects"): `at`, the source byte it goes before, and its `x` and `y`, the drawn point
+ * from its anchor's point, rounded to the nearest sixty-fourth of an inch (half away from zero),
+ * the drawing tools' grid. */
+typedef struct litryn_live_free_place
+{
+    size_t at;
+    litryn_quantity_length x, y;
+} litryn_live_free_place;
+
+/* The free place for a drawing whose top left is `point` (x, y; paper-local, of either sign) on
+ * page `page` of `graph`, a page its paginate generated (EDITOR_APP "Drawing on a paginate's
+ * page"): the start of the line of the paginate's text under the point, or nearest it on that page
+ * (by height, then across), its anchor that line's column's left edge and its top. On a page
+ * holding no line of that text, the start of the text: before its first line's first character,
+ * anchored there, or inside the braces of a text holding no line, anchored at the left edge and top
+ * of the first column it has on the page. A line whose start no character written in this
+ * document's source holds (a generated label, a turned cell's line, another file's text) is passed
+ * over. REVISION_MISMATCH, *out unchanged, when the last good publication was not composed from
+ * `revision`; INVALID_ARGUMENT for any other page. */
+litryn_result litryn_live_free_anchor(litryn_live_session *, litryn_u64 revision,
+                                      const litryn_publishing *graph, size_t page,
+                                      const litryn_quantity_length point[2],
+                                      litryn_live_free_place *out);
+/* The source byte the free object (`anchor: free`) at logical byte `logical` of story `story` is
+ * written at, and its command in the current authored result, a drawn shape the editor moves
+ * (EDITOR_APP "Drawing on a paginate's page"): REVISION_MISMATCH when the last good publication
+ * was not composed from `revision`; INVALID_ARGUMENT, *at and *command unchanged, where no free
+ * object written in this document's source stands there. */
+litryn_result litryn_live_free_at(litryn_live_session *, litryn_u64 revision, size_t story,
+                                  size_t logical, size_t *at, litryn_authored_handle *command);
 /* The files the last composition from `revision` found missing or differing from their pins,
  * once Lua in text had run, a picture's that only Lua makes among them (LANGUAGE §9): their count,
  * *out the session's, valid until it composes again; 0 when it found none or the files changed. */

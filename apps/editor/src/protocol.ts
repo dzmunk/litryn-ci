@@ -343,6 +343,9 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
+    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
+    // first logical byte there, moved or resized by (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; logical: number; dx: number; dy: number; resize: boolean }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between

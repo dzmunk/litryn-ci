@@ -1,5 +1,5 @@
 {
-  "version": 180,
+  "version": 183,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -353,7 +353,8 @@
     "embedding_licensed": 108,
     "value_given": 112,
     "table_join": 113,
-    "use_place": 114
+    "use_place": 114,
+    "free_move": 115
   },
   "limits": {
     "problems": 4294967295,
