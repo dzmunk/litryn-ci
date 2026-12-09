@@ -1285,15 +1285,7 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             goto paragraph_complete;
         }
         TRY(litryn_optimizer_candidates(b, pi));
-        /* A plan found elsewhere in a uniform story is its forced path, placed by the exact
-         * search, whose lines are composed at their measure (flow_measure) and never read the
-         * index: its paragraph is not indexed. */
-        const bool forced_exact = replayed && b->uniform_flow && b->fast && compose == segment &&
-                                  !b->cap_lines && !b->span_measure && b->first_end == SIZE_MAX;
-        if (!forced_exact)
-        {
-            TRY(litryn_optimizer_fast_paragraph(b, pi));
-        }
+        TRY(litryn_optimizer_fast_paragraph(b, pi));
         if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
         {
             return LITRYN_OK;
@@ -1381,17 +1373,8 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             const size_t paragraph_line = b->result->plan.length;
-            /* A plan found elsewhere is placed without its search where only placement decides
-             * where its lines stand. */
-            bool restacked = false;
-            if (forced_exact && flow_compose == litryn_optimizer_exact_segment)
-            {
-                TRY(litryn_optimizer_reuse_restack(b, pi, &summary, &restacked));
-            }
             litryn_result composed =
-                restacked
-                    ? LITRYN_OK
-                    : passes(b, flow_compose, 0, b->candidates.length - 1, start, &summary, &p);
+                passes(b, flow_compose, 0, b->candidates.length - 1, start, &summary, &p);
             litryn_vector_clear(&b->forced);
             TRY(composed);
             if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)

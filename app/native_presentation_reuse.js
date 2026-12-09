@@ -48,15 +48,11 @@ window.litrynPaintParts = (markup) => {
     return { definitions, pages };
 };
 // The same partition read from the body's units (PUBLISHING "Update transport"): a page's
-// paint, its svg element, is its units (kind 1 its lead and the rest after each line, kind 5 each
-// line), keyed by their digests, between the units holding the section tags. Each page's parts are
-// views of its own units' text, so an unchanged page is found by its units' keys and nothing joins
-// or scans the whole body. Returns the body before the article's content
+// paint is one unit, its svg element, keyed by its digest, between the units holding the section
+// tags. Each page's parts are views of its own units' text, so an unchanged page is found by its key
+// and nothing joins or scans the whole body. Returns the body before the article's content
 // (`head`), after it (`tail`), the definitions (and their key when one unit holds them) and the
 // pages with their keys; null when the units do not have this layout, and the body is read whole.
-// Whether two pages' units (litrynPaintUnits `keys`) are the same units in order.
-window.litrynSameUnits = (a, b) =>
-    !!a && !!b && a.length === b.length && a.every((key, i) => key === b[i]);
 window.litrynPaintUnits = (units) => {
     if (!Array.isArray(units)) return null;
     const isPage = (unit) => unit.text.startsWith('<s' + 'vg class="page" ');
@@ -79,48 +75,21 @@ window.litrynPaintUnits = (units) => {
     let section = opening.slice(sectionAt),
         tail = null;
     for (let i = first; i < units.length; ) {
-        // The page's units: its lead, then its lines and the rest after each.
-        let last = i + 1;
-        while (
-            last < units.length &&
-            (units[last].kind === 5 || (units[last].kind === 1 && !isPage(units[last])))
-        )
-            last++;
-        // Its svg's opening tag is in its lead and its closing tag ends its last unit, so only a
-        // page whose paint is read joins its units.
-        const own = units.slice(i, last),
-            keys = own.every((u) => u.key) ? own.map((u) => u.key) : null,
-            lead = own[0].text,
-            final = own[own.length - 1].text,
-            open = lead.indexOf('>'),
-            close = final.lastIndexOf('</s' + 'vg>');
-        if (open < 0 || close < 0 || close + 6 !== final.length) return null;
-        if (own.length === 1 && close < open) return null;
+        const unit = units[i],
+            svg = unit.text,
+            open = svg.indexOf('>'),
+            close = svg.lastIndexOf('</s' + 'vg>');
+        if (open < 0 || close < open || close + 6 !== svg.length) return null;
         let between = '';
-        for (i = last; i < units.length && !isPage(units[i]); i++) between += units[i].text;
+        for (i++; i < units.length && !isPage(units[i]); i++) between += units[i].text;
         const end = between.indexOf('</section>') + 10;
         if (end < 10 || !section.startsWith('<section data-page="' + pages.length + '" '))
             return null;
-        let paint = own.length === 1 ? lead.slice(open + 1, close) : null;
         pages.push({
-            keys,
-            // One key for the page's units together, made only when asked.
-            get key() {
-                return keys && keys.join('');
-            },
-            before: section + lead.slice(0, open + 1),
-            get paint() {
-                if (paint === null)
-                    paint =
-                        lead.slice(open + 1) +
-                        own
-                            .slice(1, -1)
-                            .map((u) => u.text)
-                            .join('') +
-                        final.slice(0, close);
-                return paint;
-            },
-            after: final.slice(close) + between.slice(0, end),
+            key: unit.key || null,
+            before: section + svg.slice(0, open + 1),
+            paint: svg.slice(open + 1, close),
+            after: svg.slice(close) + between.slice(0, end),
         });
         section = between.slice(end);
         if (i === units.length) tail = section;

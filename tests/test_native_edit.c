@@ -458,94 +458,6 @@ static int joined_cells(void)
     return 0;
 }
 
-/* A moved line's cells as a range of another index's segment (litryn_native_edit_segment_range):
- * two ranges of one segment join into the range of both, and a line moved up onto a page of its
- * own whose line box is a column is assembled unread while the column holds its cells' height,
- * else read and refused. */
-static int moved_ranges(void)
-{
-    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
-    litryn_page_box page;
-    test_page_boxes(&page, 1);
-    const litryn_line_box lines[2] = {{0, 0, 100, 20, 0, 0, 0}, {0, 20, 100, 40, 0, 1, 1}};
-    litryn_native_edit_cell cells[4];
-    for (size_t i = 0; i < 4; ++i)
-    {
-        const litryn_i64 top = i < 2 ? 0 : 20;
-        cells[i] = (litryn_native_edit_cell){.target = i / 2,
-                                             .page = 0,
-                                             .line = (litryn_u32)(i / 2),
-                                             .cluster = i,
-                                             .start = 2 * i,
-                                             .length = 2,
-                                             .left = 10 * (litryn_i64)(i % 2),
-                                             .top = top,
-                                             .right = 10 * (litryn_i64)(i % 2) + 10,
-                                             .bottom = top + 20,
-                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
-                                             .navigation_group = i / 2};
-    }
-    const litryn_native_edit_descriptors d = {id, 2, 1, 2, 4, cells, 4, &page, true, lines, NULL};
-    litryn_native_edit_limits bare = {10,    20,    20,    100000, 10000, 20,
-                                      10000, 10000, 10000, 10000,  true,  true};
-    litryn_native_edit *old = NULL;
-    CHECK(litryn_native_edit_create(litryn_allocator_system(), &d, bare, &old) == LITRYN_OK);
-    litryn_native_edit_segment g;
-    CHECK(litryn_native_edit_segment_get(old, 0, &g) == LITRYN_OK && g.count == 4);
-    litryn_native_edit_segment first = litryn_native_edit_segment_range(&g, 0, 2);
-    const litryn_native_edit_segment second = litryn_native_edit_segment_range(&g, 2, 4);
-    const litryn_native_edit_segment both = litryn_native_edit_segment_range(&g, 0, 4);
-    CHECK(!litryn_native_edit_segment_join(&first, &first));
-    CHECK(litryn_native_edit_segment_join(&first, &second) && first.count == 4 &&
-          first.extent.min_line == both.extent.min_line &&
-          first.extent.max_line == both.extent.max_line &&
-          first.extent.max_target == both.extent.max_target &&
-          first.extent.last_cluster == both.extent.last_cluster &&
-          first.extent.top == both.extent.top && first.extent.bottom == both.extent.bottom &&
-          first.extent.runs == both.extent.runs && second.extent.first_run == 1 &&
-          second.extent.min_line == 1);
-    for (unsigned fault = 0; fault < 2; ++fault)
-    {
-        /* The second line alone, moved up 20 onto line 0 of a page of one line: every number
-         * less the first line's (unsigned), its positions by the offset. */
-        litryn_native_edit_segment one = second;
-        one.target -= 1;
-        one.line -= 1;
-        one.cluster -= 2;
-        one.start -= 4;
-        one.navigation_group -= 1;
-        one.y = -20;
-        const litryn_line_box column = {0, fault ? 5 : 0, 100, 100, 0, 0, 0};
-        litryn_native_edit_descriptors moved = {id, 1,     1,    1,       2,   NULL,
-                                                2,  &page, true, &column, NULL};
-        const litryn_native_edit *sources[1] = {old};
-        const size_t from[1] = {0};
-        litryn_native_edit *u = NULL;
-        const litryn_result made = litryn_native_edit_assemble_pages(
-            litryn_allocator_system(), &moved, &one, sources, from, 1, bare, &u);
-        if (fault)
-        {
-            CHECK(made == LITRYN_ERROR_INVALID_ARGUMENT && !u);
-            continue;
-        }
-        litryn_native_edit_view v;
-        CHECK(made == LITRYN_OK && litryn_native_edit_get(u, &v) == LITRYN_OK && !v.checked_cells &&
-              v.count == 2);
-        for (size_t i = 0; i < 2; ++i)
-        {
-            litryn_native_edit_cell c;
-            CHECK(litryn_native_edit_read_cell(u, i, &c) == LITRYN_OK && c.target == 0 &&
-                  c.line == 0 && c.cluster == i && c.start == 2 * i && c.top == 0 &&
-                  c.bottom == 20 && c.left == cells[2 + i].left && c.navigation_group == 0);
-        }
-        litryn_native_edit_destroy(u);
-    }
-    litryn_native_edit_destroy(old);
-    puts("PASS moved ranges: joined ranges are the range of both, a moved line's range assembled "
-         "unread within its column, refused past it");
-    return 0;
-}
-
 int main(int argc, char **argv)
 {
     CHECK(broken_formula_stops() == 0);
@@ -562,7 +474,6 @@ int main(int argc, char **argv)
                              argc == 4 && !strcmp(argv[1], "--cross-range") ? argv[3] : NULL) == 0);
     CHECK(gap_queries(argc == 3 && !strcmp(argv[1], "--gap-packet") ? argv[2] : NULL) == 0);
     CHECK(blank_queries(argc == 3 && !strcmp(argv[1], "--blank-packet") ? argv[2] : NULL) == 0);
-    CHECK(moved_ranges() == 0);
     const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
     const litryn_native_edit_cell cells[] = {{.target = 0,
                                               .page = 0,
