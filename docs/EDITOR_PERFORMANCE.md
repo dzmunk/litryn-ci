@@ -282,11 +282,8 @@ optimization leaves every bundled example's PDF byte-identical:
   (8.3 s when each paginate built a graph to count its pages too, with lengths summed through a
   128-bit bit division).
 - Sizing tries the last ready occurrence counts first ([PUBLISHING](PUBLISHING.md#continuation));
-  `report.flow_speculation` (none, exact, rejected or estimated) records which happened,
-  `report.flow_speculation_stops` the compositions stopped at placement, and
-  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case. An Enter
-  that moves the last line onto a new page (numbered-prose-1545, 103 to 104 pages) spends 19 ms of
-  CPU on the stopped composition instead of 36 ms on a whole one.
+  `report.flow_speculation` (none, exact, rejected or estimated) records which happened, and
+  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case.
 
 `tests/editor_typing_feel_browser.mjs` holds key-to-caret over bursts of keys to
 `apps/editor/typing-budget.json` ([EDITOR_APP](EDITOR_APP.md#the-caret)).
