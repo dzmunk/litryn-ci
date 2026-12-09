@@ -287,6 +287,14 @@ optimization leaves every bundled example's PDF byte-identical:
   `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case. An Enter
   that moves the last line onto a new page (numbered-prose-1545, 103 to 104 pages) spends 19 ms of
   CPU on the stopped composition instead of 36 ms on a whole one.
+- A paragraph inserted writes only its own snapshot typography context units; the others are
+  referred to as written ([PUBLISHING](PUBLISHING.md)). An Enter in numbered prose spends 18.5,
+  46 and 108 ms of CPU serializing at 100, 200 and 400 pages, against 29.5, 69 and 154 ms
+  writing every context.
+- A page's SVG paints its lines' records where their displays keep them: the publication's view
+  of each page is pieces of the stories' own page records, their numbers moved, rather than a copy
+  of every record (`src/text_svg_publication.c`); a PDF, which keeps the text, and the editor's
+  cold oracle (`litryn_text_svg_limits.copy_records`) copy them.
 
 `tests/editor_typing_feel_browser.mjs` holds key-to-caret over bursts of keys to
 `apps/editor/typing-budget.json` ([EDITOR_APP](EDITOR_APP.md#the-caret)).
