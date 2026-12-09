@@ -2459,19 +2459,20 @@ console.log(
     click('proof-pdf');
     await drain();
     panelPorts.current = proofState('1', '1', '8');
-    // The completed publication is on its way to the page: Preflight and Export stay offered,
-    // a click then is not lost, and what it asks waits for the page as this one does.
+    // The completed publication is on its way to the page and its graph is read: Preflight and
+    // Export stay offered, a click then is not lost, and what it asks waits for the page and the
+    // read as this one does.
     panelPorts.upToDate = () => false;
+    panelPorts.querying = true;
     queryGate = deferred();
     panel.refreshPublishing();
     await drain();
     assert.equal(
         element('publishing-proof-controls').disabled,
         false,
-        'a publication still installing does not take Preflight and Export away',
+        'a publication still installing, or a read, does not take Preflight and Export away',
     );
     panelPorts.upToDate = () => true;
-    panelPorts.querying = true;
     completion.resolve();
     await drain();
     assert.equal(element('publishing-proof-error').textContent, '', 'no refusal while it reads');
@@ -2493,6 +2494,50 @@ console.log(
     panelPorts.settled = async () => {};
     console.log(
         'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page, exact download and the wait for its own completion',
+    );
+}
+
+// A control's change asked while the graph of its source is on its way (a new revision's read)
+// waits for that read and is then made; it is never refused as still updating.
+{
+    panelPorts.current = proofState();
+    panelPorts.upToDate = () => true;
+    await refresh();
+    const asked = composers.length;
+    panelPorts.current = proofState('1', '2', '8');
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    panelPorts.querying = true;
+    selectGate = deferred();
+    element('pages-add').dispatchEvent(new Event('click'));
+    await drain();
+    assert.equal(composers.length, asked, 'nothing is asked before the graph of its source');
+    assert.equal(element('publishing-canvas-error').textContent, '', 'no refusal while it reads');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.deepEqual(composers.at(-1), [{ kind: 'page-create', pageId: 'p' }, '1', '2']);
+    selectGate.resolve();
+    await drain();
+    assert.equal(element('publishing-canvas-error').textContent, '');
+    // A read of the current source (the selection's typography once typing rests) leaves the
+    // controls and tools offered: a click then is not lost.
+    await refresh();
+    panelPorts.querying = true;
+    panel.refreshPublishing();
+    await drain();
+    for (const id of [
+        'publishing-graphic-controls',
+        'publishing-image-controls',
+        'publishing-page-controls',
+        'tool-rectangle',
+    ])
+        assert.equal(element(id).disabled, false, `${id} stays offered through a read`);
+    panelPorts.querying = false;
+    await refresh();
+    console.log(
+        'PASS a page added while its source is read is added once the read ends; a read takes no control away',
     );
 }
 
