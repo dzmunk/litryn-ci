@@ -71,9 +71,6 @@ typedef enum edit_class
                             which merges into it and stays (LANGUAGE §8) */
     CLASS_VISIBLE_NOOP,  /* typing over a selection what it already shows keeps its bytes
                             (a space over `\space{}` or a run of spaces) */
-    CLASS_MARKER_PAIR,   /* Backspace or Delete on a marker after another removes it with the
-                            blank line after it, a last one with the separator before it: the
-                            same paragraphs in other bytes */
     CLASS_ADMITS,        /* the session writes what the former route's narrower profiles
                             refused or left alone: an empty replacement deletes, a line break
                             in a wrapper, Strong inside a `\format`, a soft space kept as
@@ -116,10 +113,9 @@ typedef enum edit_class
 } edit_class;
 
 static const char *const class_names[CLASS_COUNT] = {
-    "same",        "line ending",    "story emptied",   "no vacancy", "gap target",
-    "no stop",     "visible no-op",  "marker pair",     "admits",     "seam spaces",
-    "marker side", "blank endpoint", "separators only", "break seam", "inside grapheme",
-    "across texts"};
+    "same",           "line ending",     "story emptied", "no vacancy",      "gap target",
+    "no stop",        "visible no-op",   "admits",        "seam spaces",     "marker side",
+    "blank endpoint", "separators only", "break seam",    "inside grapheme", "across texts"};
 
 typedef struct edit_case
 {

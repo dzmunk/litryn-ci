@@ -50,25 +50,16 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 - Action bar, below it: what is selected (**Text**, or an object such as **Image** · page 1)
   and its verbs: Strong, Emphasis, Underline, Strike, Superscript, Subscript, Link, Reference,
   Footnote, **Insert** (a menu), Find and **Show in Source**, which selects the selection's source.
-- **Left panel**, three tabs. **Pages**: the pages two a row, each paginate's run under its name
-  and page count and each designed page under its own (a paginate's pages are dashed), then icons
-  for Add Page, Add Paginate, Page Settings, Decorations and Delete Page, and the master page.
-  **Layers**: the chosen page's paint order and document layers, its icons, and each row's context
-  menu. **Outline**: the headings, icons for Insert Contents and Cross-reference, and list
-  numbering. **Window → Pages**, **Layers** and **Outline** open the panel on that tab, or close it
-  when it already shows that tab; **Write** opens Outline; the tab is remembered in this browser.
 - **Page** in the middle, **Source** beside it when open; drag the splitter between them. In a
   window narrower than 900 px the open pane fills the middle.
 - **Properties** at the right edits what is selected (**Page**, **Text** or an object), **Find a
-  property** narrows it, and the **Styles** dock stands at its foot. **Window** shows them too.
-- **Status bar**: the problems light (red with errors, amber with warnings, green with none) and
-  count (click for Review), the page, the caret's line and column while Source is open, a warning
-  when text is unplaced or stopped, the engine's state when it needs you, **Fit page**, the zoom
-  with **Fit width**, and whether the document is saved. **File → Document Info…** shows the
-  document's name, kind, encoding and line ending, problems and Undo steps.
+  property** narrows it, and the **Styles** dock stands at its foot. **Window** shows Pages,
+  Properties and Styles.
+- **Status bar**: the problems (click for Review), the page, the caret's line and column, the
+  encoding, the engine's state, the zoom with **Fit width**, and whether the document is saved.
 
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
-**Design** adds the drawing tools, **Review** the Problems list. **Object**
+**Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
 an empty paginate of the chosen page's size, leaving out a width or height the document's own
 page size already gives it. The workspace, the theme and the declaration
@@ -97,18 +88,6 @@ On macOS Ctrl is ⌘, except in Ctrl+Y and Ctrl+` (Control there too) and the wo
 **File → New…** has no key, since the browser keeps Ctrl+N. In a field (Find, the name, a
 property) the field keeps the text keys, and a key typed with AltGr or while an input method is
 composing is never taken. Selection keys: [Selection by unit](EDITOR_APP.md#selection-by-unit).
-
-#### Number fields
-
-A number field takes arithmetic: `12+2` is 14, `*1.5` and `/2` scale the value it holds, and a
-length in another unit (`1in`, `92mm + 3pt`) is written as typed. Arrow Up and Down step the
-value (Shift: ten steps); in the focused field each notch of the mouse wheel steps it once, while
-over any other field the wheel scrolls the panel. Escape puts back the value last written.
-
-1. Open **Baseline grid** and, with nothing selected, click
-   **Properties › Text defaults › Baseline grid** (12).
-2. Type `*2` and press Enter: the text stands double spaced, `baseline-grid: 24pt`. Undo.
-3. Click the field again and turn the wheel one notch up: the grid is 13 points. Undo.
 
 #### Look and theme
 
@@ -225,6 +204,26 @@ Open **Headings**.
 Rules: [\heading](LANGUAGE.md#heading),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
 
+#### Enter and Backspace
+
+Open **Bell Street**.
+
+1. Click after `corner. ` in the first paragraph and press Enter: the paragraph splits there and
+   both halves keep the `opening` style. Open Source: the space stays where it was written, at the
+   end of the first half. Press Backspace: the text is as it was, byte for byte.
+2. Click before `Yet` instead and press Enter twice: the second Enter leaves an empty paragraph
+   at the caret. Press Backspace twice, or Ctrl+Z twice: the source is as it was.
+3. Click in the middle of `Bell` in the heading and press Enter: it splits into two headings, the
+   second written with the first's level and style. Press Backspace: they join again. Press Enter
+   at the heading's end: a plain paragraph follows it, in the body's style.
+4. Click at the start of the quote's text (`Do not throw…`) and press Backspace: it joins the
+   paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
+   quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
+   made, the status bar says why and nothing changes.
+
+Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+[refusals](EDITING.md#planners-and-admission).
+
 #### Lists, links, references and figures
 
 Open **Technical article**.
@@ -249,8 +248,7 @@ Open **Technical article**.
    stands there. Type above it: the figure moves with the text, while a placed image stays on its
    page.
 7. The article opens with `\contents(depth: 2)`. Change it to `depth: 1`: the contents lists only
-   level 1. **Insert Contents**, the first icon under the Outline, writes one at an empty Source line;
-   **Insert → List of Tables** and **List of Figures** write those lists.
+   level 1. **Insert contents** in the Outline writes one at an empty Source line.
 
 Rules: [\list](LANGUAGE.md#list-item), [\link, \ref](LANGUAGE.md#link-ref),
 [\figure](LANGUAGE.md#figure-caption), [\contents](LANGUAGE.md#contents),
@@ -946,7 +944,7 @@ Open: **File → New…**, **Fixed page**: one page with a title frame, a notice
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
    notice: Source gains `\frame(frame1, …)` and `\story(story1, through: [frame1]){}`, one Undo
    step, and the caret is in the new frame. Type a sentence.
-2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖), click the new frame, press
+2. In **Pages**, press **Add page**. Choose **Select objects** (↖), click the new frame, press
    **Draw next frame →** in Properties and drag on page 2: the story's list reads
    `through: [frame1, frame2]`, and its text runs on from one frame into the other. Properties
    lists the thread's frames, with ↑ and ↓ to reorder them.
@@ -1023,7 +1021,7 @@ coordinates that runs across the spine.
    tints, on `art`, paint under everything.
 3. The map spread is written in the text of the paginate `notes`, after its first paragraph: it
    stands after that page, and the text goes on as though it were not there.
-4. **Layers → Document layers**: **Hide** on `art` hides the tint on every page, and
+4. **Pages → Layers → Document layers**: **Hide** on `art` hides the tint on every page, and
    **Lock** keeps everything on it from being picked on the canvas. Source does not change. Show
    and unlock it again.
 5. In Source write `arrange: column` on the first spread, `\spread(arrange: column){`: the second
@@ -1185,23 +1183,20 @@ Rules: [\frame](LANGUAGE.md#frame), [capacity](PUBLISHING.md#canvas-capacity-and
 
 #### Layers walkthrough
 
-Choose Page 1 in **Pages**, then open the **Layers** tab. It lists the page's tree, front at the
-top: the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
-painted first, the decoration `folios`. Its row of icons is Group, Ungroup, Bring Forward, Send
-Backward, Isolate and Delete; a row's context menu (right-click, or Shift+F10) has Show in Source,
-Bring to Front, Send to Back, Rename… and Move Into Group….
+Open **Layers** and choose Page 1 in **Pages**. **Layers** lists the page's tree, front at the top:
+the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
+painted first, the decoration `folios`.
 
-1. Select the Line and press **Send Backward** twice: it passes under the text, and in Source its line
+1. Select the Line and press **Backward** twice: it passes under the text, and in Source its line
    moves above the frames. Undo.
 2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group**: `\group{…}` wraps them
-   and nothing repaints. **Ungroup** takes it away. Right-click the Line and choose **Bring to
-   Front**, then **Show in Source**: Source selects its declaration. Undo.
+   and nothing repaints. **Ungroup** takes it away.
 3. Select the Group, type `1/4` in **Move ΔX (in)** and press **Move**: both rectangles move a
    quarter inch right. Undo.
 4. Select `note-frame`, type a new name and press **Rename**: the frame and the story's `through:`
    change together. **Delete** removes the frame, and the `note` story keeps its text, unplaced.
    Undo both.
-5. A row's eye (**Hide**) and padlock (**Lock**), and **Isolate**, change only this workspace: Source and Undo do not change,
+5. **Hide**, **Lock** and **Isolate** change only this workspace: Source and Undo do not change,
    and an exported proof holds everything.
 6. Choose Page 3, `plate`, written inside the text of `field-notes`: it follows the page its place
    in the text falls on, and its mark paints over the `wash` decoration it names.
@@ -1216,7 +1211,7 @@ declares paint order by name, bottom first.
 1. On page 1 the stamp is listed first in the paginate's `decorations:` yet paints above the
    text: its artwork's group is on `notes`. The paper grain, listed last, paints under everything
    on `background`.
-2. **Layers**: each top-level row names its layer after its kind.
+2. **Pages → Layers**: each top-level row names its layer after its kind.
 3. On the plate, in Source, swap the `background` group and the `notes` group: Problems locates
    the page's children out of the declared order. Undo.
 
@@ -1332,7 +1327,7 @@ bollard, a use of an artwork, each push the two columns' lines aside.
    wider side. Undo.
 3. Click the photograph and choose **Crop**: drag the window's left edge to the right. The lines
    beside it follow what shows, not the whole picture. Undo.
-4. In **Layers** click the lighthouse's **Group**: its **Text wrap** form reads Around
+4. In **Pages → Layers** click the lighthouse's **Group**: its **Text wrap** form reads Around
    what it shows. Choose **Jump over it**, then Undo. The bollard's row edits its wrap the same
    way.
 5. On page 3, click **tide (decoration)** in Layers: the sand tab's wrap is the decoration's, on
@@ -1373,12 +1368,10 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
-   Blank document's), which holds only its text, a drag writes nothing and says so: choose
-   **Page › Add Page** and draw on the page it adds.
+   step. **Draw rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
-3. Click the star: Layers lists it as **Path**, and its row's **Show in Source** shows its `\path(…){…}` in Source.
+3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.
    Drag it: only its `x:` and `y:` change, its segments staying as written. Undo.
 4. In Source add `\close` after the wave's last `\to`: the wave closes back to its start. Undo.
 5. In Layers, under **Shapes and artwork**, rename **leaf** to `petal` and press **Rename**: the
@@ -1386,6 +1379,15 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    `\path`, and the leaves look the same. Undo both.
 6. Select the clipped group: **Clip** in Layers offers `leaf` and `porthole`. Choose `leaf`: the
    rectangles show through a leaf. Undo.
+7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
+   text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
+   …)` inside `\paginate(text){…}`, one Undo step, a shape that stands free beside its line
+   ([anchored objects](LANGUAGE.md#anchored-objects)). Type a paragraph, then draw an ellipse
+   over its second line: Source writes it just before that line's first word, its `x` and `y`
+   the drag's start from that line's column edge and top. Type more text before it: the ellipse
+   moves down with its line, in front of the text, which takes no room for it. Choose **Select
+   objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
+   and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1466,7 +1468,7 @@ Rules: [character transforms](LANGUAGE.md#character-transforms).
 Open **Blend modes**: each cell blends an orange disc into the river and a blue band in its own
 mode.
 
-1. In **Layers** select the group around the second cell's disc (its row shows a
+1. In **Pages → Layers** select the group around the second cell's disc (its row shows a
    **blend** badge): **Blend** reads Multiply.
 2. Choose **Screen**: Source writes `blend: screen` and the disc lightens the picture. Choose
    **Normal**: `blend:` goes. Undo.
@@ -1479,7 +1481,7 @@ Rules: [\group](LANGUAGE.md#group).
 Open **Shadows and glows**: a card casts a shadow, a photograph a softer one, a rose spot is
 feathered, a badge and a word glow, and a star casts a shadow from its PNG's transparency.
 
-1. In **Layers** select the card's group (a **shadow** badge): **Shadow** is ticked, with
+1. In **Pages → Layers** select the card's group (a **shadow** badge): **Shadow** is ticked, with
    its colour, offset, blur and opacity.
 2. Type `3` in **Blur (mm)**: Source writes `blur: 3mm` and the shadow softens. Type `0`: a hard
    edge. Undo.
@@ -1525,7 +1527,7 @@ frame of text, and a line on the second page.
 
 1. With **Select objects** click the rectangle: under **Graphics** in Properties, type `3/4` in
    **X** and press **Apply graphic properties**: it moves.
-2. In **Layers** right-click it and choose **Bring to Front**: it paints over the text. Undo twice.
+2. In **Pages → Layers** select it and press **To front**: it paints over the text. Undo twice.
 3. Click the line: **Width / line ΔX** and **Height / line ΔY** are its run from its start,
    written as its `to:`.
 4. Choose a page and press **Create from these properties**: a copy is drawn there. **Delete
@@ -1705,7 +1707,11 @@ it.
    breaks as without it, and a kern between the letters either side of it is not applied. Written
    first in its paragraph, or on lines of its own, a note stands beside the first line of the
    paragraph after it, as the green post does; a captionless `\figure(anchor: outside)` written
-   after text of its paragraph stands in its line as the flag does.
+   after text of its paragraph stands in its line as the flag does. The rust ring round "The tide
+   table", `\ellipse(anchor: free, …)`, stands from that line's column edge and top, moved by its
+   `x` and `y`, in front of the text and taking no room. With **Select objects** drag it right:
+   only its `x:` changes, one Undo step; drag its corner: only its width and height. Undo both.
+   Type a sentence before "Further in": the ring moves down with its line. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its
@@ -2333,7 +2339,7 @@ Lua runs.
    page follows it. Undo.
 4. Choose the sidebar page in **Pages**: **Layers** lists its frame, the picture's group and the
    panel, and under them the folio and wash it takes from the feature. Select the panel and press
-   **Bring Forward**: it moves one step up, one Undo step.
+   **Forward**: it moves one step up, one Undo step.
 5. In Source change `reading-order` to list `dispatch` before `feature`: the dispatch's figure
    becomes Figure 1 and the channel Figure 2, while the pages and their paint stay as they were.
    Undo.
