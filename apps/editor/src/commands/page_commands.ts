@@ -1,0 +1,82 @@
+// The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, and a page
+// producer's numbering. Each committed field is one checked source edit and one Undo step,
+// refused with a reason the field shows under itself.
+import { MOST_COLUMNS, parseLength, typedUnit } from '../edits/pages';
+import { refusal, say } from '../messages/say';
+import type { FlowField, PublishingChange } from '../protocol';
+import { change, refused } from './property_commands';
+import type { CommandContext, CommandSpec } from './registry';
+
+/** A paginate field as Properties writes it: a length spelled with its unit, the named paper
+ * (`0` for none, `1` to `8`), a number of columns, or `true`/`false` for column balance. */
+type PaginateProperty = { paginate: string; field: FlowField; value: string };
+
+/** The planner's change for a field's text, or why the text is refused. */
+function paginateChange({ paginate, field, value }: PaginateProperty): PublishingChange | string {
+    const base = { kind: 'flow-set', flow: paginate, field } as const;
+    if (field === 'size') {
+        const paper = Number(value);
+        return Number.isInteger(paper) && paper >= 0 && paper <= 8
+            ? { ...base, columns: paper }
+            : say('pages.choose-paper');
+    }
+    if (field === 'columns') {
+        const columns = Number(value);
+        return /^\d+$/.test(value.trim()) && columns >= 1 && columns <= MOST_COLUMNS
+            ? { ...base, columns }
+            : say('pages.columns');
+    }
+    if (field === 'column-balance') return { ...base, balance: value === 'true' };
+    const length = parseLength(value);
+    if (typeof length === 'string') return length;
+    const unit = typedUnit(value);
+    return unit ? { ...base, value: length, unit } : { ...base, value: length };
+}
+
+function setPaginate(context: CommandContext, arg: unknown) {
+    const planned = paginateChange(arg as PaginateProperty);
+    if (typeof planned === 'string') return refused(planned);
+    const { session } = context.services;
+    return change(
+        context,
+        async () => {
+            const live = session.current;
+            if (!live) throw refusal('editor.no-document');
+            await session.changePublishing(planned, live.document, live.revision);
+        },
+        // A book's other file, or a refusal that names its problem, says so itself.
+        () => say('pages.paginate-refused'),
+    );
+}
+
+/** A producer's numbering (`numbering:`) or start (`start:`) as Properties writes it. */
+type NumberingProperty = { owner: string; field: 'numbering' | 'start'; value: string };
+
+function setNumbering(context: CommandContext, arg: unknown) {
+    const { owner, field, value } = arg as NumberingProperty;
+    const { session } = context.services;
+    return change(
+        context,
+        async () => {
+            const live = session.current;
+            if (!live) throw refusal('editor.no-document');
+            await session.changePublishing(
+                { kind: 'page-numbering', owner, field, value },
+                live.document,
+                live.revision,
+            );
+        },
+        // Another file's paginate or page in a book (LANGUAGE §7) says so itself.
+        () => say('pages.numbering-format', { n: '{n}' }),
+    );
+}
+
+export const pagePropertySpecs: readonly CommandSpec[] = [
+    { id: 'paginate.set', label: 'Set Paginate Property', scope: 'application', run: setPaginate },
+    {
+        id: 'page.set-numbering',
+        label: 'Set Page Numbering',
+        scope: 'application',
+        run: setNumbering,
+    },
+];

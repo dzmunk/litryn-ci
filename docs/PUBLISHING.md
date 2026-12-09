@@ -1,0 +1,1838 @@
+# Publishing
+
+This contract owns Litryn's one document model and how a document becomes a publication: the
+root, paginates, pages, stories and frames, the ordered page tree and visual composition, tables,
+block placement and pagination, exact values, the publication the editor and every output share,
+images and project bytes. The language's forms and their user-facing rules are
+[LANGUAGE](LANGUAGE.md) (§4 the two models, §5 visual composition, §7 pages); text inside a line
+is [TEXT_COMPOSITION](TEXT_COMPOSITION.md); what is made of a publication is [OUTPUT](OUTPUT.md);
+edit authority is [EDITING](EDITING.md); the editor's wire and controls are
+[EDITOR_APP](EDITOR_APP.md).
+
+- **One model.** Pages own physical geometry and order; frames own placed regions; text has one
+  owner, a `\paginate`, whose text runs through as many generated pages as it needs, or a
+  `\story`, whose text runs through the frames its `through:` list names. There is no
+  prose/publishing switch, no source conversion and no older source format; opening a file never
+  converts it or grants evaluation trust. "Template" means only a starter file copied at New.
+- **Three operations.** Fixed publication: `\page` and `\frame` place named regions exactly, and
+  text beyond the last frame is overset, visibly, never discarded. Intrinsic pagination:
+  `\paginate` derives the pages its text needs at its place in page order, nothing of them written
+  to source. Source-authoring assistance: checked planners insert, change or delete ordinary
+  declarations, keep unrelated bytes, leave omitted defaults absent and write exactly what a
+  person could type.
+- **One composition** serves editing and every output. The paragraph and line composers are
+  authored choices, never quality levels chosen by timing; there is no Writing/Optimize split,
+  quality upgrade or typing-time downgrade, and typography stays on during input. Cold and
+  incremental results agree across edit history, cache state and runtimes. A failed layout keeps
+  acknowledged source and history; old paint shown while a render is pending has no authority.
+- **Derived, never stored.** Generated pages and frames, layout and publications derive from
+  source on every composition; they are never written, saved or recorded as Undo steps. The same
+  bytes compose to the same layout whatever the history: typing across a page boundary and undoing
+  restores the page count by recomputation.
+- **Reuse is proved.** Exact dependency matches may reuse plans and records with fresh mappings and
+  placement; cold/full routes and cache-off controls stay independent oracles at every step.
+- **No artificial limits** ([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): pages, frames,
+  stories, artworks, values, nodes and bodies have no count ceiling; memory bounds a document. The
+  bounds that remain are listed under [Limits](#limits).
+
+| Build flag (default OFF) | Adds | Requires |
+| --- | --- | --- |
+| `LITRYN_BUILD_BLOCK_LAYOUT` | `litryn::block_layout` ([Block layout](#block-layout)) | `LITRYN_BUILD_LINE_GEOMETRY` |
+| `LITRYN_BUILD_PAGINATION` | `litryn::pagination` ([Fixed-extent pagination](#fixed-extent-pagination)) | `LITRYN_BUILD_BLOCK_LAYOUT` |
+
+The rest of the text stack's flags are [TEXT_COMPOSITION](TEXT_COMPOSITION.md#pipeline-and-build-options);
+the publication stack's are [OUTPUT](OUTPUT.md).
+
+## Document model
+
+### The root
+
+The root admits declarations, definitions, imports, setup, whitespace, comments and the preamble,
+each on its own line: `document`, `style`, `let`, `command`, `use`, `font`, `page`, `spread`,
+`paginate`, `story`, `include`, `artwork` and one `\lua{...}`. Placed objects live in
+[ordered bodies](#the-page-tree). Anything else has no owner and is refused where it stands: root
+text, a bare `{...}`, a registered or unregistered call, native vocabulary (`\heading`,
+`\blankline`), a second `\lua`, a declaration inside a line of text. The decision comes from the
+grammar and the declared names alone, before evaluation: no call is run to see whether it returns
+Content. The refusal names its location and says to put the text in `\paginate{...}`, in the
+problem list, the SDK and `litryn compile` stderr (exit 3). A refused document keeps its exact
+bytes and stays open, editable and saveable; nothing wraps, assigns, migrates or hides it.
+
+- **Empty source** (whitespace, comments, a BOM or only `\document(...)`) is a well-formed document
+  with no paginate, story, page or frame, and opening it changes nothing. Output needing pages says
+  so: `litryn compile` to PDF or SVG exits 8, the session's proof refuses, preflight and facts
+  report zero pages, and the editor offers New and the source. An authored empty `\page` is one
+  blank page.
+- **A story alone places nothing.** Until a frame reads it, it is valid content reported
+  *unplaced*: preflight blocks export (exit 7) and the status and inspector show it. Deleting a
+  story's last frame leaves its text in place and unplaced.
+- **No privileged name.** `main` and `body` are identifiers like any other; neither the first nor
+  the only text has special semantics, and renaming changes nothing else.
+- **Anonymous Content** stays with the construct that receives it (heading and list bodies, inline
+  scopes, arguments, captions, furniture, generated Content); an unused argument's Content is
+  never evaluated.
+- **`\document(...)`** holds document-wide defaults and creates nothing
+  ([LANGUAGE](LANGUAGE.md#root-configuration-and-values)).
+- **Names** follow [LANGUAGE](LANGUAGE.md#names). Pages, frames, stories and paginates share the
+  element-id namespace with headings, figures, equations and tables: a duplicate page, frame, story
+  or paginate is problem 3271 at the later one's id, which is left out: the element stays, and
+  references reach the first. A duplicate heading, figure, equation or table (a Lua-generated one
+  included) is 3271 too. Declarations named alike are 3168; a `\let` or an
+  artwork input named like a word of an option reading its kind is 3272. Forward references are
+  allowed. Missing, duplicate, cyclic and malformed values are located problems, each
+  standing in ([LANGUAGE](LANGUAGE.md#problems-and-their-stand-ins)).
+- **Order.** Declaration order is page order (pages, spreads, paginates, includes). Reading order
+  is page order ([LANGUAGE](LANGUAGE.md) §12 "Reading order"): a paginate's text at its first page,
+  a story at its first frame, `reading-order` moving the stories it lists to the front, an unplaced
+  story not read.
+
+**Styles and libraries.** A starter is copied once at New; a `\use` library is a live
+relationship ([LANGUAGE](LANGUAGE.md#project-local-libraries)): each file keeps its bytes and
+identity, and library edits reach dependents at their next prepare, with no revision, journal entry
+or Undo in the document. A library's artwork is used as the document's own are, its inputs given in
+the document's names and its body read in the library's. Composition settings, `composer:`
+included, resolve field by field by [LANGUAGE's resolution](LANGUAGE.md#resolution). A style's
+chain is of any length; cycles and dangling bases refuse.
+
+**Books.** `\include` stands for the file's root declarations in order
+([LANGUAGE](LANGUAGE.md#books-included-files)). The model stays one graph, one page sequence and one
+paint order; only Source differs, each file keeping its bytes and origins, so the main file's
+session edits the main file alone.
+
+### Paginate and page order
+
+A paginate's options and defaults are LANGUAGE §4 and §7 (A4, 0.75in margins, a 4mm gutter, one
+column), so `\paginate{...}` is complete. Its optional subject names both the paginate and its text.
+Id-less objects have derived names no source can spell: `@frameN` (a frame holding its own text),
+`@paginateN` and `@pageN` (numbered in source order among the id-less of their kind), the text
+`@@paginateN`, its pages `@@paginateN/k`, an id-less frame's story `@@frameN`, an undeclared artwork
+(a one-off mask, a shape in text) `@artworkN`, offered in no artwork list. Requests naming them
+carry their revision, and the editor drops a selection, chosen frame or page, Layers row state or
+story view held by such a name (or `#N`) when an id-less object is added, removed or reordered
+before it. Edits writing options to an option-less paginate add a list, and removing the last option
+removes it: no edit writes an id or `()`.
+
+Each generated page's text area is the page minus its margins in equal columns; a text area or column
+measure that is not positive refuses as geometry, located, before layout. A paginate expands at its
+declaration position to its current occurrences. A page's display number is its position in the
+resolved order, not an identity; generated pages and frames are `@id/N`, distinct from page numbers,
+source spans and editing tokens.
+
+- **Paper.** `size:` is exact (a millimetre is 5/127 inch); with `width:` or `height:` it is 3051.
+  **Paper** writes or replaces `size:` in one step (None removes it), replacing a written `width:` and
+  `height:` in the same edit, and a comment inside them refuses (3326).
+- **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
+  binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
+  or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
+  decorations by key; an inherited `first:` does not apply to a designed page.
+- **The page box.** Bleed and `slug:` are measured from the trim; the media reaches the farther of the
+  two on each edge (PDF MediaBox and CropBox; BleedBox the bleed, TrimBox the paper). A frame past it
+  warns (4003). `paper:` is painted under every page in the preview, where `paper` stands for it; output
+  leaves the paper unprinted and `paper` prints no ink.
+- **Columns.** Balance, rules, a frame's vertical alignment, first baseline and auto-size are LANGUAGE §5
+  and §8, placed by [Paragraph flow](#paragraph-flow). A column rule's gutter middle is the box's left
+  plus k column widths and k − 1/2 gutters, the width taken once; a shaped or path frame has no columns
+  to rule. An auto-size frame's Height is shown read-only, a canvas resize changes its width alone, and
+  Fit frame to text leaves it unchanged.
+
+**Pages written inside a paginate** follow the generated page holding the last line set before them,
+found line by line during sizing; that page fills normally. They take the paginate's paper and
+decorations unless they give their own, hold the full page tree and move with their paginate. In a
+story, frame text or artwork, `\page` is not a command of the text. A spread written there is placed
+alike.
+
+**A text owner's starting style and footnote area** are its `text-style:`, `footnote-rule:` and
+`footnote-space:` ([LANGUAGE](LANGUAGE.md#frames)). A text owner takes no composition
+of its own: a `\block` wrapping its text does, which the story composer control adds, changes or
+removes in one Undo step.
+
+### The paragraph box
+
+A paragraph's box (`fill:`, `stroke:`, `corner:`, `inset:`, `box-width:`) resolves and never
+inherits as [LANGUAGE](LANGUAGE.md#the-paragraph-box) says; a `corner:`, `inset:` or edge record may
+be a `\let` record, read as if written in place. `\format` refuses the box options and draws no box
+for a style it applies, and a document style's box applies to no paragraph. A boxed block in a
+table cell stands in the cell's content as in a column, the row as deep as the box.
+
+- The left and right insets narrow the measure, so lines break again, and the left one moves them
+  in whatever their direction (a list's marker hangs moved by it). The top and bottom insets are
+  inside the box; the first paragraph's `space-before` and the last one's `space-after` stay
+  outside, and at a column top, where `space-before` drops, the top inset stays.
+- `box-width:` `column` (default), `text` (as far as the lines reach, widened by the side insets)
+  or a positive length from the column's or cell's start edge (its right edge where the box's first
+  line there is right to left); it sets the box only, never line breaks.
+- Adjacent paragraphs whose boxes are equal, every value equal however written, share one box; a
+  list's marker stands in its item's box.
+- Paint: behind the text, after the frame's own paint, in the frame's scope, fill then stroke with
+  its corners. Each column, frame or page a box has lines in draws one part, from its first line's
+  top to its last line's bottom there, widened by the top inset where it starts and the bottom one
+  where it ends, never beyond its column. Where a box breaks it is open: that edge undrawn, its
+  corners square, a rounded box stroked by one line drawn as the outline open there; a rule above
+  is drawn once, where it starts. A box stroked by edge may round its corners, its edges running
+  along their arcs ([Drawn shapes](#drawn-shapes)).
+- Wrong values in a style are a frame's problems (3070 corner, 3071 edges, 3052 inset, 3072
+  box-width), located; as a `\block`'s own option the value is refused where written. Not
+  implemented: a boxed block inside another, or in a quarter-turned cell (refused where written);
+  the box as a frame's object style; the editor writing a
+  `\block`'s own box options.
+
+A paragraph's plan is keyed by its narrowed measure and its left and right insets apart, so a
+changed inset composes it afresh and an unchanged one reuses it; the box's paint is derived again at
+every composition. Edit Style's **Paragraph box** shows the options the style writes (*Written on
+this style*); Fill, Stroke, Stroke width, Rule above and below with their widths, Corner (all four
+as one length), Inset (one length in points, 0 removes) and Box width (`column` removes) each write
+one option of the `\style` in one Undo step; a box option is removed in Source, a value reading a
+shared value is changed at its `\let`, and a library's style in its own source.
+
+### Continuation
+
+Each frame has one text owner (LANGUAGE §4 rule 4): its own text, or the one story whose `through:`
+list names it; a frame has no story field. A frame's own text is a story of its own, `@f` for
+`\frame(f, …){…}`, else `@@frameN`, which Rename refuses as derived; it takes no story options, its
+frame is in no list, story style, composer, thread order, Extend and Draw next frame refuse it, and it
+is deleted with its frame. A story without `through:` is 3046; a frame with no owner, with two, or
+without text and without an id a list could name is 3047; a frame named twice in one list is refused;
+`through: []` is unplaced. A story in frames stops at its last frame and never continues onto generated
+pages; text never searches other frames or another text's pages.
+
+**Occurrences.** Paginate P has as many occurrences as receive its placed lines, at least one: a
+paginate with no text has one editable page. An empty text has one transient caret line in its first
+region, not source and painting nothing (unlike `\blankline`, `\newline` or a space): typing on it
+inserts between the braces, Enter makes two real empty paragraphs, and deleting the last text empties
+the braces again. An unplaced empty story has no caret.
+
+**Sizing.** For each paginate in page order the producer composes its text against the remaining
+capacity, records the occurrences used, then composes the publication against the resolved graph and
+checks it uses exactly those. Regions are consumed monotonically under keep, widow, orphan and break
+rules; no search repeats with one more guessed frame. Sizing starts from the current occurrences plus a
+quarter (at least sixteen) and, while a paginate fills its capacity and is still overset, at least
+doubles it (more when its placed lines' rate implies more, an eighth spare), reusing the last pass's
+plans, each pass composing the whole text on one capacity graph built for it. The first capacity is
+known from the counts (a graph has at most two pages a declared page and one an occurrence); only a
+graph that could near the 32-bit page numbers' end is built first to count its pages. A pass placing no more lines than the one before stops growth
+(3091). Under a binding, written pages are placed where the last pass found them and composition repeats,
+at most once more than there are written pages, until their sides settle. Each prepare reports
+`ready`, `unplaceable` (a line fits no region; the rest is overset) or `limit` (more pages than a 32-bit page number counts), with
+the count of unplaced stories. A refused evaluation stops sizing with the final report. No outcome
+relaxes typography, shrinks text or drops content; source and Save stay available.
+
+**Exact counts first.** With plan reuse, sizing tries the last ready counts; the composition is kept
+only when every line is placed with no spare occurrence. Else the counts it implies are tried once (a
+text that stopped short keeps the occurrences it used, an overset one adds what its unplaced lines would
+fill at its placed rate; `LITRYN_PUBLICATION_SPECULATION_ESTIMATED`), kept by the same proof alone, and
+failing that the text is sized as above (`flow_counts_tried_first`). Output equals cold composition
+either way; cache-off stays cold.
+
+**Notes.** An endnote's body is set where `\endnotes` collects it and sizes that text. A footnote makes a
+column's capacity depend on what it holds, which composition carries (the area's height and the note
+lines owed). Bodies are entered after their text when their mark is met, composed once at the thread's
+narrowest measure to learn their heights and again in order, and placed in footnote areas appended as
+columns of their own, each at its column's foot, in units: a marker with its line, a drop cap's lines
+together, a split paragraph's lanes in their least band. Placement checks each note's first line in its
+mark's column, each unit in one area, each area holding its lines exactly and no owed unit left out that
+would have fitted. A note carried past the last column is overset and grows a paginate.
+
+### The page tree
+
+Paint order and containment have one representation: ordered bodies (`\page`, `\spread`, `\group`,
+`\artwork`).
+
+- **Sibling order is the only paint order.** Earlier siblings paint first; a group paints its
+  descendants contiguously at its position. No identifier, page position, reading order or thread
+  order orders paint, and there is no `page:`, `z:` or identifier tie-break. Renaming does not
+  restack, and restacking does not rethread. Each leaf's flattened position is derived once per
+  graph build and carried on its row.
+- **A body holds** `\frame`, `\image`, [drawn shapes](#drawn-shapes) and `\group`, at most 15 levels
+  of group with a leaf as the 16th (3011); a document holds any number of nodes and bodies.
+- **A group, an image and a drawn shape have no id** (LANGUAGE §3): `id:` on one is an unknown
+  option. Each is node N of its revision, `#N`, in the editor and the SDK, never saved and
+  renumbered when the tree changes. Two are never one: an input, an `area:` or a shared value
+  reaches exactly the object that reads it.
+- **Containment is the only page ownership.** No parent, page or rank field could contradict it.
+- **A neutral group is the identity**: with no composition property its children keep their
+  parent's coordinates, it paints nothing and its bounds are derived; an empty group paints and
+  places nothing and keeps no page alive.
+- **Decorations paint first**, each named artwork whole, in list order, before the page's own
+  content ([LANGUAGE](LANGUAGE.md) §7). A record naming another key is problem 3045 (also `left:` or
+  `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
+  page, a fresh copy each, read after the text is laid out, so it may hold `\page-number`,
+  `\page-count` and running heads. Generated pages hold their text and decorations only: a
+  `\paginate` body is its text, and no command pins an object to a generated page.
+- **Paint order on a generated page**: its decorations, then its text. A frame's own paint and
+  paragraph boxes come before its text; with layers, each layer paints its decorations then its
+  content ([Layers](#layers)).
+
+### Drawn shapes
+
+`\rectangle`, `\ellipse`, `\line` and `\path` draw (LANGUAGE §5, §12 "Defaults and conflicts"), as do
+a declared outline written as a command and `\union`, `\intersect` and `\subtract` with a body. `id:`,
+`kind:` and `color:` are unknown options, and `fill:` and `area:` on a line.
+
+- **Geometry.** A rectangle or ellipse takes positive `width` and `height` or `area:`; the ellipse is
+  four cubics from one fixed kappa, exact under translation. `x` and `y` default to 0 on every placed
+  object, and an editor move writes only the axes it changes. A line's `to:` is in its own coordinates;
+  one ending where it starts is refused. A missing length or `to:` is 3014.
+- **Paths.** A `via` curve is the quadratic whose control point is 2 `via` − (start + end)/2, exact and
+  materialized once; a fill closes an open outline, a stroke does not; the fill rule is non-zero.
+  Problem 3066 locates a body holding anything but segments, drawing nothing, a `\move` not followed by
+  a `\to`, a `\close` with nothing to close or followed by anything but a `\move`, and a segment outside
+  a `\path`. A coordinate (or a `via`'s control point) beyond 4096in of the origin, or more than 4,096
+  segments, is 3017. Bounds (`litryn_path_bounds`) are the end points and each curve's own extremes as
+  materialized: a quadratic's exactly, rounded outward to 2^-32in; a cubic's by integer halving, at
+  most three units outside. Turning a shaped frame back into a rectangle writes those bounds, rounded up
+  to a hundredth of a millimetre where no plain spelling exists.
+- **Paint and lines.** `fill:` and every line's paint take a colour, tint or gradient
+  ([Shared values](#shared-values)); a shape other than a line painting neither paints nothing and is
+  warned of (4001, [LANGUAGE](LANGUAGE.md#5-visual-composition) "Paint"). `overprint:` on a line is
+  none or stroke, else 3073. Line defaults: 1pt, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
+  PDF and SVG do. A rectangle, ellipse and boolean take paint, width, dash, cap, join and position; a
+  path and drawn outline every part but `offset`; a line every part but `position` and `offset`. A part
+  the shape does not take, an unknown or repeated part or a wrong value is 3067 at that part; a record's
+  first part decides whether it is a line or a colour. A `\let` line is used whole by its name, checked
+  where declared and where used; it is no paint (`fill: hairline` is 3035) and no number.
+- **Alignment** is drawn by clipping: inside, twice as wide clipped to the outline; outside, twice as
+  wide clipped to its outside (a rectangle four widths beyond, outline taken out even-odd) beneath the
+  fill, so `outside` on a `\path`, which may cross itself, needs a fill. Aligned strokes need closed
+  outlines; both refusals are 3068. The stroke paints over the fill (beneath it when outside) as one
+  more record.
+- **Arrowheads** are filled in the stroke's paint, from its width w: `arrow` tip 3w beyond, back corners
+  w behind and 2w aside; `triangle` base 4w, tip 4w beyond; `circle` 4w across; `bar` w by 4w across.
+  Each covers the stroke's end, is never dashed, and points from the last differing point (a curve's
+  control point), materialized once in integer arithmetic. A path's `start` and `end` are its first
+  outline's start and last outline's end; on a closed end either is 3069.
+- **Corners** (a rectangle, frame or box): one length or a record merging with zero, a `\let` record read
+  as if in place (a library's on a drawn rectangle and a frame only). A negative radius, a plain number,
+  or an unknown, repeated or unnamed corner is 3070; `corner:` elsewhere is an unknown option. Each
+  radius is materialized once and limited to half the shorter side, Litryn's rule. The outline runs
+  clockwise from the top edge's start, each corner one cubic with handles at radius × 4(√2 − 1)/3
+  (Q0.62, rounded once); with no radius it is the plain rectangle byte for byte. Bounds stay the box.
+- **Edges.** A box's `stroke:` may be an edge record of `top`, `right`, `bottom`, `left`, each a box line
+  merging with the default; an edge unwritten, `none` or without paint is not stroked. A malformed edge
+  record or a line record holding an edge is 3071, located where the record leaves its first part's
+  kind; an edge record on an ellipse, line, path, boolean or drawn outline is refused as a colour
+  (3059); in a geometry value `stroke:` is 3016. Edges are drawn clockwise from the top in runs of
+  neighbours painting alike, each run one open outline whose ends take its cap, runs in the order of
+  their first edges; four alike paint exactly as one `stroke:`. An aligned edge's line moves half its
+  width (rounded once); a run's corner is where its lines cross. At a rounded corner each line follows
+  the arc at the corner's radius less its shift, a run turning the whole arc and an unlike edge stopping
+  at its middle with its own cap; where the shift reaches the radius the lines meet the diagonal. Arcs
+  split at their middle by halving, so two edges of one line make exactly the rounded rectangle's stroke.
+
+**Editing** writes one part or option per control and one Undo step. The tools draw
+`\rectangle(x:, y:, width:, height:, fill:)` and `\line(x:, y:, to:, stroke:)`. A stroke control writes
+one part into `stroke:`: replaced where written, added to a record, a bare paint becoming the record's
+paint, a line with none gaining `stroke: (width: 0.5pt)`; a default removes the part, a record left with
+its paint alone becomes that paint, an empty one goes. Controls are off for a shape stroking nothing, a
+part it does not take, or a stroke written as a line's name (edited at its `\let`); an alignment or
+arrowhead its outline cannot draw refuses. Swatches write a colour's name. A path or drawn outline is
+moved by `x` and `y` only (resizing refuses), its segments and operands edited in Source; Duplicate
+copies a shape's whole declaration a quarter inch on (an arranged shape refuses). There is no pen tool.
+
+### A frame's own paint
+
+A frame's `fill:`, `stroke:` (a box line without arrowheads, or an edge record) and `corner:` are
+read as a rectangle's (LANGUAGE §5) and painted in the frame's box (`x`, `y`, `width`, `height` or
+its `area:`) in its own coordinates and scope, so a turned frame turns its paint: fill, then stroke
+(beneath the fill when aligned outside), before its text, at the frame's place in sibling order.
+Nothing of the paint reaches the text: no property, clip or line break (a rounded corner does not
+shape text; that is `shape:`). A frame in an artwork paints where it stands among the artwork's
+leaves, in the box each use resolves, its text over all the leaves; a `\body` frame of a use without
+a body still paints. Generated body frames of a paginate have none. With no fill and no painted
+stroke a frame paints nothing.
+
+The frame inspector's **Fill** and **Stroke** choose none, a built-in colour or one of the
+document's colours or gradients; **Stroke width** merges into the stroke and is off until it strokes
+or while it is a line's name; **Corner** writes one radius. Each is one checked edit and one Undo
+step: added after the id, replaced where written, a record without a paint gaining it, `None`
+removing the option; an equal value changes nothing, and a comment in what changes, a line's name or
+a corner reading a shared value refuses. Paint written otherwise (a record, a tint) is shown as
+written and edited in Source. **Corners** chooses All or one corner: one corner's change turns a
+one-length corner into the four-corner record (the others copied as written), replaces, adds after
+the last part or, at 0, removes a part; a corner reading a shared value or named with `\let` refuses.
+**Edge**, **Edge stroke** and **Edge width** change one edge: on an edge record that edge's line
+changes as a whole stroke's does (None removing it, the stroke with its last edge); on a stroke of
+one line the line is written out as its four edges with the change spliced into one (`stroke: rust`
+with the bottom made black becomes `(top: rust, right: rust, bottom: black, left: rust)`); on a box
+stroking nothing a paint writes `stroke: (top: rust)`. An edge's width needs it painted; an edge or
+stroke written as a line's name, a width reading a shared value, or a comment anywhere in the stroke
+refuses. A fill, stroke or corner taken from the object's `style:` is
+[no value of its own](LANGUAGE.md#named-styles) (*From its style: …*): a change writes the style's
+value with the change on the object (records do not merge), whitespace runs collapsed, and a removal
+writes `none` or `corner: 0pt`. **Hide** in Layers takes a frame's paint with its text, and Extend
+copies it to the frames it adds.
+
+### Spreads, sides and numbering
+
+- **Spreads** (LANGUAGE §7): fewer than two pages or an arrangement other than `row`, `column` or
+  `free` is problem 3055; only a `free` spread's pages take `x` and `y`. Its other children are in
+  spread coordinates and paint after each page's own content, shifted by where the page stands, listed
+  read-only on each page (`[@spread1/notes]` with layers). Shared page edges have no bleed, so
+  `area: bleed` and the BleedBox stop at the spine; the slug is unchanged. A spread in a paginate's text
+  takes its paper and margins and follows the page its position falls on. With a binding a root spread
+  starts on a left page, a blank page `@blankN` inserted where needed; in text it waits for a generated
+  page ending on a right page, one blank page inserted only when the text ends on the wrong side. Pages
+  marks a spread's first page *spread* and the others *beside*.
+- **Sides.** With a binding every page has a side from its place in page order. `area: margins` and
+  `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
+  depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
+  the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
+  warns of nothing. A page a `page`, `left` or `right` break opens takes the paginate's `first:`
+  decorations; composition marks such occurrences and blank ones (`litryn_publishing_occurrences.marks`)
+  through the flow report, speculation and the live session.
+- **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
+  repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
+  when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
+  or `start:` in one Undo step; removal is a Source edit. Page numbers in flowing text settle like page
+  references ([LANGUAGE](LANGUAGE.md#numbering-logical-order-and-the-outline)); in repeated text they are
+  the current page's, recomputed on reordering without rewriting source, as `doc.page_number()` is.
+- **Identity** (LANGUAGE §7) goes into every PDF's Info (`/Title`, `/Author`, `/Subject`, `/Keywords`
+  joined with `, `), with `/DisplayDocTitle` when it has a title; Properties writes each field in one
+  Undo step, keywords typed `river, survey` written as a list.
+- **Print colour.** Text in the built-in `black` overprints its fill; a K100 record, sRGB black and a
+  tint of black do not; text's `overprint:` (Edit Style's **Overprint**) overprints any colour or
+  knocks out even built-in black. A shape's **Use CMYK** writes the four shares as its whole fill and
+  **Overprint** its `overprint:`. `\document(cmyk-profile:)` names a project file (3074, 3076), chosen
+  in **Properties › Paper and output › CMYK profile**; with it transparency blends in CMYK in the PDF,
+  without it in RGB ([OUTPUT](OUTPUT.md#print-colour)). Not implemented: spot inks in Lua, removing
+  the profile in the editor, a `sha256:` pin on it.
+
+**`area:`** (LANGUAGE §5) places a frame, rectangle, ellipse or top-level group by its page's trim
+(`page`), the trim plus bleed (`bleed`) or the trim less margins (`margins`); with `x`, `y`, `width` or
+`height` too it is 3053. In a decoration each page gives the box, by its own paper. It is an unknown
+option on a line or an image, and an artwork use or drawn outline takes none. A group's `area:` box must
+be one for every page an artwork decorates; a nested group, or `area: bleed` with side-dependent bleed,
+is 3053. Layers and the canvas do not move or resize such a leaf.
+
+### Layers
+
+`\document(layers:, default-layer:)` (LANGUAGE §7) declares any number of layers, each name once: a
+nested `layer:`, an undeclared or repeated name, layers without a default, or children out of the
+declared order is problem 3054. A name is found among the layers sorted by name, and a page visits
+only the layers its content paints on, so many layers cost what their content does. Each page paints
+layer by layer, in each its decorations then its own content or its paginate's text (default layer
+unless `\paginate(layer:)` says otherwise); a decoration paints each top-level child of its artwork
+in that child's layer, one row per layer reached (`[mix/notes]`); a use (`\name(layer: …)`) paints
+whole in its layer. Document layers in Layers lists each layer's top-level objects and pages; its
+Hide and Lock act on every page as workspace state.
+
+**Non-printing layers.** `non-printing:` names declared layers, once each (else 3054, also without
+`layers:`); there is no other output switch. It applies to a page's top-level child on such a layer, a decoration painting there and a paginate whose `layer:` is
+one. That content lays out and wraps unchanged and is shown and edited (rows marked "non-printing"), but
+PDF, standalone SVG and facts paint none of it (facts keep its pages and frames, its stories empty),
+tagged PDF tags none of it, a `\ref` or `\link` to it is 2003 (blocking export), and its stories are not
+read or numbered. A story's frames are all printing or all non-printing, else 3065 at the first that
+differs, read as its first frame's. Each layer's **Non-printing** checkbox is one checked edit of
+`non-printing:`, the last cleared removing it; Hide and Isolate never change output.
+
+**The Layers panel** shows the selected page's tree, front at the top; the SDK's `page-tree` command has
+the same actions, each one checked transaction and one Undo step that keeps unrelated bytes and refuses
+a stale revision with a stated reason.
+
+| Action | What it writes |
+| --- | --- |
+| Reveal | Nothing; a derived row reveals its owner |
+| Forward, Backward, To front, To back | Moves the declaration within its siblings, never out of its group |
+| Group | Wraps a contiguous run of siblings in `\group{…}`, geometry and paint order kept |
+| Ungroup | Children replace the group: a neutral one unchanged, a translation distributed exactly; any other effect refuses |
+| Reparent | To the end of a group or the body within one body: bytes kept between neutral groups, coordinates moved by an exact translation, else a group gains a `matrix:` and a leaf refuses |
+| Rename | A frame's id with the `through:` entry naming it; a group, image or shape has none and refuses as derived |
+| Move | One exact delta in the parent's coordinates to each selected object's `x` and `y` (a group's own when it has an effect); one invalid member refuses all |
+| Delete | The selected subtrees and their `through:` entries; story text stays, unplaced if no frame remains |
+
+Also refused: a group with its member, a noncontiguous Group, moving into one's own subtree, a target on
+another page, occurrence or body, and derived rows (a paginate's text, decorations and their text).
+Duplicate copies one shape or image without an id, a frame with a fresh one; groups are not duplicated.
+Id-less rows are listed by kind (`Group`, `Image river.png`, `Rectangle`, …) as `#N`, their workspace
+state dropped when nodes are added, removed or restacked. A comment beside a node is the parent's
+trivia and stays; one inside a moved or deleted declaration goes with it; Ungroup refuses a comment in
+the group's options; a comment in a value to be rewritten refuses. Decoration rows and their canvas
+copies are read-only, without handles.
+
+**Workspace state.** Hide, Isolate and Lock are keyed to identity, change no source, output, capacity or
+composition, take no Undo step and are never saved; a hidden object takes no handle or click and
+retires a selection or caret it held; a lock is protection from accident, not access control. A hidden
+frame's text is found through each page's native line ownership and its own paint through the paints
+the page section lists by frame.
+
+### Source ownership and editing
+
+Source bytes and one reversible journal are authoritative. Text on a generated page edits its
+paginate's text through its native provenance; generated geometry is not editable as a frame, and
+editing the paginate changes every occurrence by a checked source edit. Checked planners change only
+the owning values: a paginate field replaces its value or is inserted after the subject (a newly set
+field goes at the start of the options); an unchanged value is no edit. Page reordering moves a page
+or paginate declaration with its body as a unit. A new object becomes the last child of its page's
+body; a generated page takes none, so the planner refuses. Moving an object to another page moves its
+declaration with any changed values; a new page follows the last declaration with the reference
+page's paper (a generated page's is its paginate's). Comments, BOM and unrelated bytes survive.
+
+**Lengths written.** A length the person typed is written in the unit typed when it is a decimal of
+at most six places in it. A length a planner derives (a move, a copy's offset, a fitted size) is
+written in points when a decimal of at most four places in them, else in millimetres to three
+places, else in inches to nine, and only an exact ratio none of these writes as a quotient
+(`1in / 7`). No value is rounded for presentation.
+
+**Group editing.** A move's delta is in the moved object's parent's coordinates for the Layers Move,
+a canvas drag and the SDK alike, so a drag under a rotated or scaled ancestor maps the pointer
+through that parent; resizing stays in the object's own coordinates. Moving stops at the first
+group with an effect or placed object, so nothing moves twice; derived text and anchored figures move
+with their frame. Reparenting keeps world geometry wherever a translation or `matrix:` can state it
+(within 2^-20 inch per coefficient), not appearance in general: the object joins the new parent's
+clip, mask, opacity and paint position. Opacity is never distributed; a clip or mask left is not
+rebuilt on the object. Reparenting into or under a fitted group refuses (`coordinates`); leaving one,
+a group takes a `matrix:` holding the fit and a leaf refuses, and the children that stay are fitted
+again. Deleting or moving out the last leaf a fitted group fits refuses (`effect`); a remaining leaf
+without area is refused by the document at the group (3063). Layers shows a group's Width, Height,
+Fit and Content align and offers `bounds` among its clips once it has a box; removing the box removes
+`fit`, `content-align` and `clip: bounds`, and removing the fit its `content-align`.
+
+### Relationships
+
+A field whose expression reads a [shared value](#shared-values) is an authored relationship, and no
+planner overwrites it: a canvas drag, a resize, Layers Move, a reparent, the inspector and the SDK
+all refuse with the reason `relationship` (a canvas gesture asks before sending anything). Fields
+not changed are not touched. Two separate ways on:
+
+- **Change for All Readers** replaces the value's expression in its `\let`; every reader
+  follows. Refused, nothing written, if the document would not resolve; a library's value is edited
+  in the library.
+- **Use Fixed Value** replaces that field's expression with its exact current value; Undo
+  restores the relationship. **Use fixed values and apply** does both after a gesture, one Undo step
+  each. In Properties for text and Edit Style a field written as an expression shows its value and
+  offers **Replace with Fixed Value**; a field typed as a value's name or an expression reading one
+  binds it, one of a kind the field does not take being refused.
+
+The inspector's **Shared values** section reads the graph: each value's exact result, how many
+places read it, and which fields of a selected object read which value. Moving a declaration without
+changing its values (restacking, reordering pages, reparenting between neutral groups) keeps its
+relationships as written.
+
+### Source-authoring assistance
+
+A control writes ordinary source through a checked native planner; saved source compiles identically
+with `litryn compile`, and no editor state supplies meaning ([EDITOR_APP](EDITOR_APP.md#gui-controls)).
+
+- **Starters.** *File → New* copies a file from `examples/starters/` (`blank`, `report`, `fixed-page`,
+  `editorial`) and the files its images name into a new document with empty history, through Open; no
+  relation or registry remains. The caret goes to the first editable position of the first placed text.
+- **Copies** write once, one Undo step, leaving no relation. *Master page* copies a designed page's
+  top-level content after the target's own of each layer, ids made unique by `-N`, a frame a story shows
+  joining its `through:`, and the master's `decorations:` when it has one. *Detach a copy* copies the
+  artwork of a page's last decoration into the page before its own content of each layer and rewrites
+  the list; it refuses a decoration painted over, a record by page, an artwork with inputs, a use entry
+  with inputs or a body, an artwork frame of a story, a `\body`, and a declared command's call (Lua may
+  read the page number). *Mask* writes `mask:` on a group, on the group holding a leaf alone, or on a new
+  `\group(mask:)` around the leaf; a leaf writing its own `layer:` refuses.
+- **Decorations and pages of their own.** Every page changes through its decoration's artwork; which
+  artworks through `decorations:`; one page through a `\page` in the text. There is no per-page
+  override. **Insert running head** (`\ref(\heading(level: k), which:, show:)`) and **Insert page count**
+  (`\page-count`) write at the end of an artwork frame's text, one edit each (operation 90); a frame whose
+  text is `\body` or unbraced refuses.
+- **Fit frame to text** and **Extend to fit** act once on the selected frame's thread, composing
+  proposed source in memory through the compile route with the session's fonts, resources and trust,
+  and commit plain source in one Undo step; nothing reruns them and no constraint remains. *Fit* sets
+  only the last frame's `height` (an auto-size frame already fits) to the least, in 0.01in steps by
+  binary search between its inset and its page's foot, at which nothing is overset; the height written
+  was composed. *Extend* adds the fewest `\page` and `\frame` declarations, each page after the last
+  frame's with its paper and bleed where they are not the document's, each frame copying its box
+  (`x:` and `y:` only where not zero) and the `inset:`, `gutter:`, `columns:`, `column-balance:`,
+  `fill:`, `stroke:`, `corner:`, `overprint:`, `column-rule:` and `style:` it writes itself (what its
+  style gives, the copied style gives), its id the first free `frameN`, at most 16 pages
+  (`LITRYN_PUBLISHING_EXTEND_PAGES`) or nothing. Both refuse with a reason and no change when the last
+  frame would receive no text, the text does not fit its page's tallest height, the last frame is on a
+  generated page (Extend), a proposal does not compose, trust is needed, 24 compositions were reached
+  (`LITRYN_FRAME_FIT_PROBES`), or a copied value holds a comment; a plan is bound to the source,
+  resources and trust it measured.
+- **Workspace.** Pages marks generated pages with paginate and occurrence (`guide · 2`, `@guide/2`),
+  changed for every occurrence through **Properties › Pages of paginate**. **Write**, **Design** and
+  **Review** are browser-local workspaces over one document, no mode or composition input; each shows
+  overset and unplaced stories and whether an edit changes a shared style or paginate or one object.
+
+## Visual composition
+
+One ordered visual model serves fixed pages, generated pages, masks and figure artwork. Leaves place
+and paint; arrangement, fitting, transforms, clipping, masks, opacity, blend and effects are
+`\group`'s, so an object with an effect is the single child of a group with it (LANGUAGE §5, the one
+order). Nesting alone never selects an operation.
+
+| Operation | Spelling | Responsibility |
+| --- | --- | --- |
+| Group | `\group{...}` | Own an ordered run of visual children |
+| Arrange | `arrange:`, `columns:`, `rows:`, `gap:`, `content-align:` | Place children in a row, column or grid |
+| Fit | `width:`, `height:`, `fit:`, `content-align:` | Scale the children's bounds into the group's box |
+| Transform | `x:`, `y:`, `rotation:`, `scale:`, `skew:`, `origin:` or `matrix:` | Map local coordinates into the parent's |
+| Clip | `clip:` | Restrict painting by geometry; paints nothing |
+| Boolean geometry | `\union`, `\intersect`, `\subtract` | Combine outlines, drawn or as a value |
+| Mask | `mask:` an artwork or inline `\group{...}` | Multiply by the painted alpha |
+| Opacity, blend, effects | `opacity:`, `blend:`, `shadow:`, `glow:`, `feather:` | Composite the finished group |
+
+A group's object style sets its `opacity`, `blend` and effects ([LANGUAGE](LANGUAGE.md#named-styles));
+its transforms, clip, mask and fit are its own options. Only these operations exist: no luminance
+masks, no blend modes beyond the sixteen, no photo adjustments (a changed photo is a new image beside
+the original, LANGUAGE §10). Every drawn shape and boolean takes a stroke, and a group's negative
+`scale` reflects its children. A group written in text takes every operation it takes on a page.
+
+### Coordinates
+
+- **Page coordinates** have their origin at the trim's top-left, inches down and right. Every child
+  uses its parent's coordinates; a page body and a neutral group use page coordinates.
+- **Transform.** For a group, `parent = T(x, y) · T(origin) · R(rotation) · K(skew) · S(scale) ·
+  T(−origin) · local`. `rotation`, `scale`, `skew` and `origin` take what
+  [LANGUAGE](LANGUAGE.md#group) admits: `rotation` counter-clockwise, a negative `scale` reflecting
+  through the origin, `origin` authored (never following a selection or bounds; a gesture writes the
+  origin it used). `K = (1 −tan(skew); 0 1)` on the y-down page, a positive skew leaning verticals right, or `(x:, y:)` with
+  `K = (1 −tan(x); −tan(y) 1)`; each tangent taken once from the exact sine and cosine in Q31.32. No
+  skew is exactly `R · S`. Layers' **Skew (degrees)** writes one Angle.
+- **Matrix.** `matrix: [a, b, c, d, e, f]` states the whole map, `parent = (a c e; b d f; 0 0 1) ·
+  local`, `a` to `d` Scalars of magnitude up to 10000, `e`, `f` absolute lengths; it stands alone,
+  and one without an inverse refuses. Reparenting writes one where the parents differ by more than a
+  translation.
+- **Arrange** comes first: `row`, `column` or `grid` places each direct child that occupies anything
+  in the next cell of a grid from (0, 0), `columns: n` wide or `rows: n` high (n from 1 to 65535),
+  a column as wide as its widest child and a row as tall as its tallest, `gap:` between; a child
+  stands in its cell by `content-align` (centre by default). It is moved by `T(cell start + (cell −
+  extent) · share − bounds start)` outside its own map, exactly and materialized once, so its own
+  `x` and `y` only say where its bounds start and may be omitted. An arranged child does not move
+  alone: a drag, a Layers move or an edit of its `x` or `y` refuses. A wrong `arrange`, a count on a
+  row or column, both counts, a grid with neither, a count that is no whole number from 1, or `gap`
+  without `arrange` is problem 3185, located; a child without exact bounds is 3063. A group with a
+  box and `fit` fits the arrangement.
+- **Box and fit.** `width` and `height`, both or neither (3062), give the box (0, 0)–(width, height),
+  placed by `x` and `y`; a box alone changes nothing. `fit:` maps the children's bounds (the union of
+  each child's axis-aligned box: a frame's, rectangle's, ellipse's or image's rectangle, a line's
+  ends, a path's or outline's points, a nested group's through its own fit and transform; never ink
+  or a clip) by `T(share of the free space − scale · bounds start) · S(scale)`: `contain` the smaller
+  ratio on both axes, `cover` the larger, `stretch` each its own; `content-align` (nine positions)
+  gives the share 0, ½ or 1. Fitting never clips and never recomposes text: a frame under fit
+  composes in its own rectangle and paints scaled. The scale may be anything Q31.32 holds. `fit`
+  without a box, `content-align` without `fit` or `arrange`, and `clip: bounds` without a box are
+  3062; an empty fitted group, bounds with no area, a decoration or an `area:` leaf under a fit are
+  3063. The fit is exact rational arithmetic materialized once.
+- **Clip geometry and mask artwork** use the group's coordinates after fitting and before its
+  transform, so `clip: bounds` is exactly the box and turns with the group.
+- **Values.** Any coordinate or size may read a [shared value](#shared-values), resolved exactly
+  before layout. Geometry has no containing measure, so Ratio and em refuse there with the missing
+  context named. Every object, a frame too, may start at negative `x` and `y`, off the page, into
+  its bleed or behind a clip; a frame's columns and lines are laid out where it stands.
+- **Numbers.** Lengths stay exact until the native boundary. Each group's matrix is materialized
+  once, ties-even, to Q31.32; sine and cosine come from a fixed integer series, so every host
+  computes the same bits. Output carries each group's own matrix, so no accumulated rounding reaches
+  paint; accumulated matrices (hit testing, handles, bounds) compose by the same integer arithmetic.
+
+### Processing order
+
+For one group, from the inside out:
+
+1. Paint the children in order in local coordinates, arranged and fitted.
+2. Coverage is child alpha times `clip` coverage times `mask` alpha.
+3. Map that layer through the transform; `shadow` and `glow`, from its coverage, go beneath it and
+   `feather` masks it.
+4. Composite into the parent at `opacity` (one factor over the finished children, so overlapping
+   children do not show through each other) with `blend`, source-over by default.
+
+Nesting groups gives any other order. Colours are sRGB-encoded with straight alpha, blended in the
+output's device RGB without gamma correction, CMYK and spot paint included.
+
+**Blend** names one of the sixteen modes PDF and CSS share ([LANGUAGE](LANGUAGE.md#group)); anything
+else is 3095. A blended group composites into what lies beneath it up to the nearest isolated group (a mask, opacity below 100%, a blend or a clip) or the
+page: SVG writes `mix-blend-mode` and isolates a clipped group; PDF makes the group, and the nearest
+clipped group above it, transparency groups with `/BM`, and gives a blending page a DeviceRGB page group
+over white.
+
+**Shadow, glow and feather** are computed once in core in integer arithmetic, so preview, SVG and PDF
+hold the same pixels.
+
+- A blurred shade in RGB, grey or a built-in colour is an image of that colour; one in another ink is
+  that ink through an alpha mask of the same pixels. A blurred shade may take a gradient spanning its
+  pixel box; a hard one a colour only (3129). A blur is zero or at least 2^-32 inch and `feather:`
+  positive, else 3130.
+- Coverage is sampled 4 × 4 per pixel, blurred by three box passes per axis approximating a Gaussian of
+  standard deviation `blur / 2`, and painted at that alpha times `opacity`; a pixel is `blur / 4` on a
+  1/1200 inch grid from 1/300 to 1/36 inch. SVG takes a PNG; PDF a pixel of the paint under a grey soft
+  mask holding the PNG's alpha byte for byte. Feather draws the group through a mask of its blurred
+  coverage with each alpha `a` made `max(0, 2a − 1)`.
+- An effect covers exactly what the group paints: shapes, strokes (by pen, joins with miter limit 4,
+  caps and dashes, offsets exact to 1/65536 inch), arrowheads, edges, images (opaque by their window,
+  transparent by their alpha), a placed SVG's paths and text, frames' glyph outlines and text rules
+  through the maps that set them (each provider coordinate the nearest multiple of 2^-32), objects set
+  in that text, artwork uses, masks and nested effects. A placed PDF page inside is 3131.
+- Paint bounds it: the graph's bounds widened to every point painted, five widths about a stroke, and a
+  1200th of an inch. Its only limit is the raster's arithmetic, 3133: over 65536 pixels a side, a blur
+  past 256 inches, geometry past 2^23 samples, or a stroke dashed into over 2^20 pieces. Pixels take
+  memory alone, one byte each while computed, then an indexed deflated PNG.
+- A group in a page body under groups that at most move it has one raster in its parent's coordinates;
+  any other is drawn once per place in page space through the map to the page, offsets, blurs and
+  pixels page-space whatever its parents, the cache keyed by every map. A group in a mask's body is
+  drawn in the masked scope's coordinates. A place without a map to the page, or text in a mask's body,
+  is 3132; a group written in text is drawn at each place its line sets it, as its artwork twin is.
+- `blur: 0` is a hard effect, vector and exact: the content copied in the paint, moved by the offset, at
+  its opacity (transparent images through masks of themselves, blends dropped, text as glyph outlines,
+  never text again); it makes no pixels.
+- Offsets are in page space. The object does not knock out its shadow; bounds, hit regions and wrap
+  ignore effects. A session keeps each effect's pixels by an exact key of everything making them;
+  without plan reuse they are computed again, and `verify` recomputes kept ones.
+
+**Writers.** In SVG a group with an effect is a `<g>` with `transform`, `clip-path`, `mask` or `opacity`,
+a fit in a second `<g>`, a shadow or glow in an outer `<g>` with the effects' images; an inked effect is
+a `<mask>` over one rectangle of the ink (in PDF a transparency group with no colour space). In PDF a
+transform and clip are graphics state (`q cm W n`); only a mask or opacity below 100% makes a
+transparency group (a Form XObject, `/Group << /S /Transparency /I true >>`, its `/BBox` the media box
+and an inch about it). Nothing else is rasterized. A page holds as many masks as it paints; PDF forms
+nest at most 64 deep, refused at PDF export only.
+
+### Geometry values and clipping
+
+A geometry call written where a value is expected is an outline (LANGUAGE §5): `\rectangle` and
+`\ellipse` with positive `width` and `height` (a rectangle with `corner:`), `\path`, and the three
+booleans. It paints and places nothing, and an unused one is valid. Its options are geometry only:
+`x`, `y` offset it exactly; `fill:`, `stroke:`, `layer:` and `area:` there are problem 3016. `\let`
+names one, and the name written as a command draws it. An outline's name is no built-in command's
+(3048) and shares the declarations' namespace; read where a number belongs it is 3035. A library's
+outline is used by its qualified name wherever a document's is (`\house.lens(…)`, `clip: house.lens`,
+`shape:`, `along:`); renaming or converting it is the library's (the editor refuses: "edit its
+source").
+
+- **Clip.** `clip:` takes `bounds`, a geometry call or a declared outline's name, in the group's
+  coordinates after fitting; a record is 3015, an unknown name refused at it. `clip: outline` is the
+  children's combined area as drawn (shapes', paths' and booleans' outlines, frames', images' and
+  rectangles' boxes, never a stroke) through their maps, arrangement and fit: one child exactly, more
+  their union on the boolean grid. A line adds nothing. A group with no child of any area, a use of
+  an artwork or text inside, a group inside with its own clip, or an outline past the shape limits
+  is 3186.
+- **Booleans** combine at least two operands, each a geometry call or a declared outline written as a
+  command (`\ring(x: 2in)`, offset by its `x`, `y`); `\subtract` is the first minus the others. Fewer
+  than two, anything else in the body, or a declared outline written as a call in a clip is 3015.
+  Operands keep their source; the result is derived on every build. An empty result paints nothing and
+  clips everything. Every outline fills non-zero.
+- **Numerics.** Operands flatten with chords within 1/4096in and snap to a 1/65536in grid within
+  ±4096in; intersections and winding are integer arithmetic, so every host derives the same rings.
+  Per outline at most 4,096 segments per result, depth 8 and 16 operands (3017, also for a point
+  offset past ±4096in); a reference cycle or unknown name refuses the graph, located. **Convert to
+  path** in Layers writes a declared boolean's rings as a `\path` of straight segments (an empty
+  result refuses).
+
+Clipping restricts paint and nothing else: a frame in a clipped group keeps its line breaks, story,
+thread and reading order. Text inside a shape is a shaped frame's (`shape:`), along a curve a path
+frame's (`along:`).
+
+### Masks
+
+`\artwork(a){...}` is a root declaration of an ordered composition that paints nothing by itself;
+`mask: a` on a group uses its alpha, painted in the group's local coordinates (a PNG's alpha gives
+gradations, its colours do not matter). Only alpha masks exist. A masked figure keeps its caption, id
+and alternative text. An artwork reaching itself refuses as a cycle.
+
+### Bounds
+
+Each purpose has one derived bound; none is authored.
+
+- **Layout.** Frames, figures and wraps take part: a frame's region is its authored box in local
+  coordinates whatever transforms or clips it; a figure's is its declared `width` and `height`; a
+  wrap is its object's box or outline ([Objects in text](#objects-in-text)).
+- **Painting.** The transformed, clipped extent of a node, used only for inspection.
+- **Selection and handles.** A leaf's authored box through its accumulated matrix; a group's the union
+  of its leaves' in its parent's coordinates, never an origin.
+- **Hit testing.** A leaf's visible box under its matrix. Native text geometry is frame-local: the
+  pointer maps through the frame's inverse matrix into a query narrowed to that frame (other frames'
+  coinciding local boxes neither answer nor make it ambiguous), and caret and selection draw under
+  its matrix, so any invertible frame takes text where it paints.
+
+`scale` paints the same lines larger; changing a frame's `width` recomposes it. No group action
+rewrites a font size or reflows a frame.
+
+### Reusable compositions
+
+An `\artwork` paints nothing by itself; its name written as a command places it (LANGUAGE §12 "Names in
+use", "Inputs"), and `decorations:` paints it on every page. Uses stay live.
+
+- **Size** is [LANGUAGE \image](LANGUAGE.md#image)'s "Placed pictures size alike". Turning,
+  clipping, masking or fading needs a `\group`. An artwork named like a built-in command, or an
+  unknown name in a page body, is refused at the name.
+- **Repeated text** is an artwork's `\frame(…){…}`, an optional id naming one text of it, its `style:` an
+  object style (one applying none of fill, stroke or corner is 3280), its `text-style:` its text's
+  starting style. Each use on each page composes its own copy inside the artwork's groups, so it may hold
+  `\page-number`; it consumes no story, and an artwork frame without its own text refuses. A use in a
+  text owner's text composes its copy where layout sets it, in that line's frame and scopes; layout
+  composes again with each copy placed, and a copy whose text then moves its use is 3273. A use with text
+  inside another artwork or in repeated text is 3019.
+- **A use's body** is shown where a frame's text writes `\body`, as a scope that changes nothing; without
+  a body nothing shows there, and `\body` inside a use's own body is unknown. There is no override of an
+  artwork's parts.
+- **Inputs.** A required input a use or bare decoration does not give is 3196 (also at `mask:` naming the
+  artwork). Each use draws an instance with its values read where it is written, defaults for the rest,
+  and its paint, wraps, text, outlines and size are those of that instance; equal values draw one
+  instance. A wrong kind or a word its choice lacks is 3049; an unknown input is refused at its name; a
+  value the artwork cannot use is refused as written there, at the value or the input's name. Uses in
+  text or Lua (`doc.place{'cone', tone = 'amber'}`) give inputs alike and are edited in Source. A
+  decoration entry may be a call with inputs and body, and takes no `x` or `y`.
+- **Identity.** A use's text rows are `@page/artwork:k/leaf`, a decoration's `@page/artwork/leaf`:
+  generated, read-only, held whole, exposed apart from editable stories; no geometry or provenance edits
+  an artwork through a copy, and story and frame operations refuse them. In the editor a use is its node.
+- **Editing.** The use inspector shows each input as this use writes it, the default as placeholder; a
+  field replaces the value whole, goes after the last option or in a new list, or, emptied, removes it
+  (and the parentheses with the last); each is one edit and one Undo step, proved first. Long values,
+  uses in a book's other files and decorations' inputs are edited in Source. **Place on Page** writes
+  `\name` at the end of the chosen page, with fields for required inputs.
+
+[reusable-header](../examples/reusable-header.litryn) and [decorations](../examples/decorations.litryn)
+use these forms.
+
+## Tables
+
+A `\table` is text like a list (LANGUAGE "Tables"): its cells are paragraphs of its text, composed,
+shown and edited as the rest, each at its cell's width. A table resolves once against the thread's
+narrowest column (equal columns round a unit apart), or a spanning table against its band's measure,
+and paints from each column's left against that measure, continuing past a region's end.
+
+- **Cells.** A cell's paragraphs take their measure narrowed by the column outside the cell and the
+  cell's insets, their lines moved to the cell's edge. A row's cells stand side by side from its top:
+  composer, placement check and glyph geometry rewind to the row's top for each cell, end the row at its
+  deepest cell or least height, then move centred or bottom-aligned cells down. An upright cell's split
+  paragraph takes the cell's content as its lanes' area.
+- **Rows are keep groups**: a row's paragraphs keep together and break from the next; header rows keep
+  with the first body row, the last body row with the footer rows, a caption with the row beside it. A
+  row that does not fit moves as a kept paragraph, one taller than any column is overset. A cell
+  spanning rows chains them into one group and makes its last row as deep as it reaches.
+- **Repeated rows.** The optimizer opens a body row continuing in another region below the header rows'
+  extent and, once the table breaks, ends body rows above the footer rows' extent, placing the table
+  again from its keep group when needed. Row roles enter no plan key; where a row may stand is decided
+  on every build. `place_plan` re-derives both apart and refuses repeated rows that leave a continuing
+  column no room, or header rows taller than their column, at the table's first row (problem 3089).
+  Each column's part paints as a table, header rows at a continuing part's top and footer rows below an
+  earlier part, as lines of the publication (in PDF untagged pagination artifacts without links); the
+  inspection holds a read-only band over each repetition (`EDIT_REPEATED`), so it takes no caret. While
+  a document repeats rows every page's paint key is computed afresh.
+- **Turned cells** (`rotation`) are composed upright and turned in glyph geometry, never signed for
+  reuse, and edited in place with each caret stop turned with its text
+  ([turned cells](OUTPUT.md#turned-cells)). Half a turn stands each glyph at (start + end − x,
+  top + bottom − y) of the cell's block. A quarter-turned cell's measure is its widest line set unbroken
+  (each from a mandatory break to the next) at the least measure without overflow, plus its first
+  indent, at least one unit, in the paragraph identity (word 17) and never position-free; its paragraphs
+  break only at mandatory breaks, stack in the row from its top, and end its height as an upright cell
+  would. Glyphs stand at (start + v, t + measure − u) turned to (0, −1) or (end − v, t + u) turned to
+  (0, 1). Links, text rules and inline pictures turn with the line by whole quarter turns, exactly. A
+  turned cell's split paragraph is set without lanes (3083). Lines that do not fit across their cell, a
+  list in a turned cell, and a quarter-turned cell holding a footnote's mark, in a spanning table or in
+  text with an object at a column's top or bottom are 3155.
+- Balancing leaves a frame whose balanced lines would hold a table's lines as the flow placed them. The
+  table's, rows' and cells' boxes and rules paint as paragraph boxes do, behind the text.
+
+## Placement and pagination
+
+### Paragraph flow
+
+Every document's text, a paginate's continuation pages included, is placed in frame columns by the
+finite flow, thread order then column order (LANGUAGE §8). The optimizer and the independent placement
+check (`place_plan`, and `place_thread` without a plan) decide each rule separately from the same
+inputs, and warm and cold runs give the same layout.
+
+- **Breaks** inherit nearest first, an explicit `none` included. A break the position satisfies does
+  nothing; otherwise it leaves the column, a frame or page break skipping the rest of that frame or page
+  in thread order. The preceding after-space is consumed, then the break, then the before-space.
+- **Spacing** is dropped at a column, frame or page top except with `break-before: page` and at a
+  paginate's opening; no spacing crosses a column's end; a paragraph whose before-space fits but whose
+  first line does not moves on without it; a list item's is judged at its marker; in the overset suffix
+  spacing accumulates. Spacing values replace the defaults, zero included, and adjacent spacing adds.
+  Leading is a minimum extent split 10:3 about the baseline, ties-even Q31.32; text is never clipped, and
+  a positive leading rounding to zero refuses.
+- **Keeps** inherit independently; `orphans` and `widows` are 2 where no style writes them, 0 or 1 for
+  none. A paragraph wholly in one region is exempt and the last demands no successor. The composer
+  tries the current position. A widow is mended first by a *cut*: the paragraph's line that would
+  start the run before the widow's late enough to leave it its lines starts the widow's region
+  instead, so the run before ends early and the paragraph, not its group, is set again
+  (`work.widow_cuts`); a paragraph's cuts only move earlier. Where the run before could not spare the
+  lines and keep its own rule, and for orphans, keep-with-next and keep-together, the whole violating
+  keep group moves monotonically through finite regions, recomposing at their widths, explicit breaks
+  restricting destinations; a move clears the group's cuts. Orphans and widows stand aside where
+  the region holds fewer lines than the rule asks (a path's one, a small frame's), for the widow
+  after such a region's run, and for a group at its region's top whose next region is no taller;
+  the paragraph records what it does not keep (`unkept`), for composition warnings, and placement's
+  own check of the lines applies the same exemptions. Keep floors and cuts are placement: a
+  position-free plan's key holds neither, its stored placement both, and a local edit's later
+  paragraphs, placed from the cursor it leaves, restore with theirs. Impossible groups stay overset;
+  in a paginate a pass placing no more lines than the one before stops growth, the group set from the
+  end of the pages the text before it uses and the rest left out, problem 3091 at the paragraph holding
+  its first unplaced line. Missing destinations leave the rest overset; nothing restarts the suffix or
+  invents paint.
+- **Hyphens across regions**: a paragraph with `hyphenate-across` whose placed lines end at an
+  automatic hyphen before a later column, frame or page (only before a page turn for `spread`, from
+  `region_starts`) is composed again without that hyphen, a bounded number of times; its plan is never
+  position-free, so it is keyed where it stands (PARAGRAPH_OPTIMIZATION "Ragged lines").
+- **Balanced columns**: after its paragraph loop the optimizer balances the frame holding the last line
+  when it balances, has two or more columns and nothing is overset. Its columns share one measure (the
+  column width rounded once), so balancing re-places the selected lines and never re-breaks them: a
+  trial is the loop's own placement from the cursor entering the keep group that holds the frame's first
+  line, each column cut to the trial extent, all rules applying; it fails when a line ends past the
+  frame or an earlier line moves. A threshold scan finds the least extent (each failure records the
+  least extent above it at which some test would change), starting at the tallest line or the lines'
+  total over the columns. It enters no plan key; the layout key holds each frame's flag. `place_plan`
+  uses the plan's extent and refuses one on anything but the whole last frame, below the columns'
+  extent, or with text overset. The page count is unchanged.
+- **Split paragraphs**: lines take the lane's measure in every column, so breaks do not depend on
+  position; they are placed in lanes at the least band height, each lane taking lines while they fit,
+  the rest split again at the next column's top. `place_plan` checks lanes in order from the band's top
+  and each line's lane, place and measure; each line carries its lane's box and a paragraph box paints
+  across the column. Lanes, gutter and lane measure are in the paragraph identity.
+- **Spanning paragraphs**: regions are bands made as composition proceeds, the default continuation a
+  pure function of (frame, top, class). A paragraph of another class closes the band: a band of columns
+  is balanced over its own regions, a span band ends below its lines, and the list is made again below.
+  Keep groups end at a class change. A spanning paragraph takes its span's measure and the exact search,
+  keeping its before-space below another band. `place_plan` checks bands in thread order, none above the
+  one before in its frame, each paragraph in regions of its class. Span columns, edge and measure are in
+  the identity (words 12 and 13); stories with spans neither shift nor reuse placed lines.
+- **Baseline grid**: an aligned line's baseline moves down to the first grid line at most 2^-16 inch
+  above it, never above its region's top (`litryn_layout_grid_place`, from the region's grid origin),
+  increment and start rounded once. Tables, lines beside a drop cap after its first, a marker's line and
+  the overset suffix are not aligned. `place_plan` reads increment and start from the model and
+  recomputes every aligned line. The grid is in the identity (words 14 to 16); a kept plan shifts only
+  by whole increments, else it replays.
+- **Frame alignment and first baseline.** `vertical-align` moves a frame's placed lines once, after
+  every check, and no consumer moves them again; the column boxes stay. `first-baseline` is composition:
+  a column's first line may stand above its top, which the check accepts only there; hit regions, cells
+  and gap placements stop at the column's top. With `ascent`, the default, a column's first line drops
+  its own extra leading (`first_floors`, per paragraph, in the reuse key; TEXT_COMPOSITION "Line
+  geometry"), so every body column's first baseline stands alike; column balance bounds its search
+  below by the most any band's first lines rise.
+
+The finite-region optimizer selects widths jointly with candidate height and flow state, with a
+complete-path oracle, keeping virtual overset lines and verifying them on replay. One measure throughout
+takes the uniform search and places its path exactly; differing measures take the flow search. The
+placement check keeps lines indivisible, reports an unplaced suffix rather than clipping, translates
+absolute coordinates once, and refuses publication when a column's measure disagrees with a line's
+composed one. Overset is line-based. No guess-and-clip route exists.
+
+### Objects in text
+
+- **Anchored objects** (LANGUAGE "Anchored objects"): an object in its line is one box of its line's
+  text, its bottom on the baseline; at `top` or `bottom` it paints at the top or foot of the column
+  holding its anchor line (the line written after it), keeping with it, both moving on together and
+  leaving the column short; at `outside` or `inside` it is a margin note, taking no extent, painting
+  one gutter from its frame's columns, its top at its anchor line's, stacked below earlier notes. A
+  group written after text of its paragraph is an object of that line with an empty cell, read as a
+  combining mark by the line breaker. One with `span:` stands across its frame's columns. The plan
+  carries every line's place; pagination places objects again from the text's own walk and checks each
+  line against it. What it refuses is [LANGUAGE's](LANGUAGE.md#anchored-objects).
+- **Text wrap** reaches text from every drawn shape, image, group and artwork use in a page's tree, its
+  groups, artworks and decorations, by its box or, for shapes and groups of them, its outline. What a
+  wrap refuses, and what refuses beside one, is [LANGUAGE's](LANGUAGE.md#text-wrap).
+- **Maths** is one object of its line: `\( … \)`'s box is its layout's in its maths face, its line
+  grows to hold it, and inline maths longer than its line breaks after a relation or binary operator,
+  each piece cut from the one layout. An `\equation` is a paragraph of its own, centred on its column
+  (a note's or item's column inside one), its number ending at the column's end. Generated text
+  reading a title sets its maths again. Neither paints beyond its glyphs and rules
+  ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#maths)).
+
+### Figures and placed images
+
+A figure is text with a caption, id and number and no position; an `\image` is a page-tree child with
+exact geometry and no caption. The inspector says which ("Follows text in story X", "Stays on page P
+(page N of F)"); neither converts to the other, since that would invent geometry or discard caption,
+id and references.
+
+A figure's body is its picture: a group whose box is the figure's
+(`\group(width:, height:, fit:, content-align:, clip: bounds, alt:){\image("file")}`, or
+`{\name}` painting an artwork from the box's top-left), or a bare `\image` or artwork use at its
+natural size or scaled in proportion by one length. Its layout size is that `width` and `height`, else
+the picture's natural size (read again when other bytes are supplied under the path; a retained
+story's key holds each file's natural size). A caption before the picture is set above it and after
+below, read in that order in tagged PDF. The figure and caption are one keep group; the object
+paragraph takes no caret (selection reaches it through the Outline or source). The inspector writes a
+figure's width, height and alternative text on its picture, and a first id on the figure, as checked
+edits (an exact positive length; a spread value that could hold comments refuses); an existing id
+changes only through Rename id.
+
+### Page geometry and paper
+
+The publishing graph owns paper and body geometry: it validates a page producer's exact absolute
+lengths and resolves occurrences; `document_config` dispatches only `style`, `composition` and
+`reading-order`. Neither uses fonts, layout, editing, Lua or browser state, and hosts consume the
+graph's values without reparsing. Contextual units, ratios, references, Lua and unknown names refuse
+in page geometry, even when zero or cancelled; invalid explicit geometry never selects a fallback.
+Absolute expressions reuse the [exact evaluator](#values-and-quantities). Below the graph,
+`litryn_page_spec` and `litryn_page_box` hold one page's exact values and native box.
+
+At the native boundary the six values are materialized once (Q31.32 ties-even) and body endpoints and
+capacities derived with checked arithmetic; a degenerate native rectangle refuses even when exact
+values were positive. A frame's column boxes are exact rational edges rounded once, absolute
+boundaries rather than accumulated widths, materialized when the graph is built
+(`litryn_publishing_column_edges_at`); collapsed columns and overflow refuse without partial geometry.
+Display capture owns a source-free descriptor per page and translates copied positions by the body
+origin once; advances, ratios and identities are unchanged. Pages keep fixed paper dimensions; flow
+consumed, blank or overfull status and capacity are separate, and overflow stays visible. Detached
+readers copy the same descriptors (the packet's page table, [OUTPUT](OUTPUT.md#inspection)): blank
+hit cells span the body, gap intervals are bounded by the body edges (a margin is never free body
+space), text overhang is not clipped, and geometry never creates edit permission. A changed page
+specification creates a fresh complete publication; no old stop or CSS transform substitutes for
+rebuilding. Oracles: independent rational/native expectations, equal-body translation and
+changed-body reflow, with asymmetric margins, blanks and gaps, bidi and clusters.
+
+### Block layout
+
+`litryn::block_layout` (`litryn_block_layout_build(allocator, request, report)`) is a private
+immutable service placing completed paragraph lines (greedy or optimized) on one continuous block axis,
+borrowing `request.geometry`, a `litryn_line_geometry_result`; it copies no metrics, glyphs or
+mappings and owns its object and two dense vectors (paragraph and line placements). An optional
+synchronous `spacing` callback, once per paragraph, returns nonnegative `before` and `after`; NULL is
+zero spacing and no call. From `cursor = 0`, each paragraph's `outer_start = cursor`,
+`content_start = outer_start + before`, `content_end = content_start + extent`,
+`outer_end = content_end + after`; each line's start, baseline and end are its local values plus
+`content_start`. There is no margin collapse or trimming: neighbours' gap is `after + before`. Empty
+text paragraphs keep their strut lines; hard breaks and display-only lines stay inside their
+paragraph. Block flow does no horizontal placement. Topology (contiguous in-order ranges, matching
+ordinals, `block_start ≤ baseline ≤ block_end`, continuous local extents, zero-line records of extent
+zero) is validated first: malformed input is `LITRYN_ERROR_INVALID_ARGUMENT`, negative spacing
+`LITRYN_BLOCK_LAYOUT_INVALID_SPACING` with the paragraph ordinal, overflow `LITRYN_ERROR_LIMIT`; every
+failure leaves the report unchanged. Two linear passes; nonempty flows take three allocations.
+`python3 tools/validate.py block_layout` covers placement, spacing, empty and hard-break lines, mixed
+metrics, malformed topology, overflow, callback and allocation failure and locality at 0, 100 and
+1000 unrelated paragraphs.
+
+### Fixed-extent pagination
+
+`litryn::pagination` (`litryn_pagination_build(allocator, request, report)`) partitions a complete
+block layout into pages of `page_block_extent > 0`. It is reached only by `litryn_text_layout` without
+frames, which no document route takes: document text is placed by the [frame flow](#paragraph-flow).
+It has no columns, never balances, refuses a split or spanning paragraph, located, and places no line
+on a grid. Spacing is never trimmed or collapsed, so explicit spacing may produce blank pages. From
+flow start S and root extent E, the nominal end is `N = S + min(extent, E − S)`; if N cuts a line
+`[L, R)` (`L < N < R`) the page ends at L, or, when L = S, at R as one overfull page holding that line
+alone. Lines are translated to page-local coordinates once. Results borrow the layout and chain; each
+page holds its line range, flow interval, `block_extent`, `blank` and `overfull`. Validation
+(complete ordered partition, intervals from zero, checked spacing arithmetic, lines inside content)
+precedes allocation; malformed topology or nonpositive capacity is `LITRYN_ERROR_INVALID_ARGUMENT`,
+overflow `LITRYN_ERROR_LIMIT`. Work is O(paragraphs + lines + pages) with one monotone cursor; page
+storage grows geometrically with checked limits. `python3 tools/validate.py pagination` runs
+synthetic and real-chain tests against an independent boundary oracle. Its pages and lines feed
+[glyph geometry](TEXT_COMPOSITION.md#glyph-geometry) without repagination; keeps, breaks, columns,
+notes and margins are the frame flow's.
+
+## Values and quantities
+
+The value forms, units and arithmetic a user writes are [LANGUAGE](LANGUAGE.md) §12 "Values" and
+"Records and lines"; which kinds each property admits is the [value matrix](VALUE_MATRIX.md). This
+section owns the engine's exact values and the rules of shared values.
+
+**Lua computes Litryn values; Lua does not define them.** Units and their algebra are immutable
+native facts: no unit registry, startup initialization or dependency, and neither modules nor Lua
+can redefine a unit. One value system serves typography, spacing, figure sizes, page geometry and
+isolated Lua; consumers use typed values, not unit parsers of their own.
+
+### Exact values
+
+The private C17 runtime in `src/quantity.c` (`quantity.h`) evaluates a selected pure authored expression
+into an exact Scalar, Length (absolute inches plus an em coefficient), Ratio or Angle (rational degrees,
+counter-clockwise); it resolves no property, symbol, style or Lua and does no layout. Each coefficient
+is a sign, an unsigned 64-bit numerator and a positive unsigned 64-bit denominator in lowest terms (zero
+is nonnegative 0/1); no floating point, locale, epsilon or rounding takes part. `1em` is a Length with
+absolute zero; `%` a Ratio; `pt` the DTP point, 1/72 inch; `pc` 1/6; `cm` 50/127; `mm` 5/127; `deg` an
+Angle. Units are case-sensitive: unknown names (`px`, `dd`, `cc`, `sp`, `q`, `Q`, …) are `UNKNOWN_UNIT`,
+and `ex`, `ch`, `rem`, `lh`, `rlh`, `vw`, `vh`, `vmin`, `vmax` `CONTEXTUAL_UNIT_UNSUPPORTED`, their
+syntax valid.
+
+**Outcomes.** LANGUAGE §12 states the arithmetic. Every pair it does not define is `TYPE_ERROR` (Scalar
++ Ratio, Length ± Ratio, Length × Length, Ratio × Ratio or Ratio / Ratio, Scalar / Length, Angle ±
+Scalar, Angle × Angle, Ratio × Angle); Length / Length is a Scalar only for proportional absolute/em
+pairs, else `CONTEXT_REQUIRED`, checked without overflowing cross-products; Angle / Angle is a Scalar;
+an identically zero divisor is `DIVIDE_BY_ZERO`. Each node's reduced coefficients must fit 64 bits,
+else `OVERFLOW` even if a later node would cancel it; nothing underflows to zero. Operands go left to
+right, and the first non-success stops. Nonnumeric values are `INVALID_VALUE`; only `EVALUATED` supplies
+a value, distinct from operational `litryn_result` errors. Equality checks kind and canonical
+coefficients (`72pt` equals `1in`; 1/2 never equals 50%); ordering across kinds is `TYPE_ERROR`, Lengths
+with different em coefficients `CONTEXT_REQUIRED`. Only an angle's field takes an Angle, and nothing
+else.
+
+**Literals** decode through a fixed 256-bit scratch, counting trailing zeroes, which covers every
+representable result; `litryn_quantity_decimal` exposes that decoder so explicit construction and
+literals agree. The checked boundary also constructs, negates and combines bounded values; invalid
+encodings are operational errors leaving outputs unchanged. Evaluation borrows the authored result and
+validates its SourceId, revision and length; a result keeps its authored identity, handle, origin and
+source entry and copies no text. Traversal is iterative over a caller-allocated frame vector; output is
+untouched on operational failure, and unrelated content does not change work or allocations (witness: up
+to 8191 nodes beside 0, 100 and 1000 unrelated paragraphs).
+
+**Materialization.** `litryn_quantity_resolve_em` resolves em against an absolute basis (zero em, or
+`OVERFLOW` or `CONTEXT_REQUIRED`); the [typography resolver](TEXT_COMPOSITION.md#typography-requests)
+uses it for font size and requires a positive result. Layout materializes lengths once to Q31.32
+inches, nearest/ties-even ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#flow)); the rational form is no
+renderer ABI, and justification capacities are layout policy, not arithmetic. The
+[Lua adapter](SCRIPTING.md#exact-native-quantities) exchanges values as immutable userdata, a Lua number
+meeting a length first becoming its nearest nine-digit decimal (`doc.decimal("0.1", "in")` reads digits
+exactly); nothing here executes Lua.
+
+### Shared values
+
+`\let(name: value)` is a root declaration naming one value read by name or in arithmetic wherever
+the reading field admits its kind. Declaration order does not matter; a value takes any name but a
+word of an option reading its kind (3272); a library's values read as `house.margin` and read only
+that library's. Nothing here measures: a shared value is known before layout and is not a
+constraint.
+
+- **Kinds.** A value is the kind its expression evaluates to, and the reading field's
+  [admission](VALUE_MATRIX.md) applies to the result as if written there (a Length in `opacity:` or a
+  negative `width:` refuses, naming the kind or sign). A value holding `em` or `%` keeps it
+  unresolved; the reading field supplies its basis (`font-size` against the parent size, `opacity`
+  against the finished object's alpha); geometry refuses it, naming the missing context.
+- **Strings, records and lists.** A string or number written as a command in text, `\edition`, is
+  generated read-only text; with options or a body, or naming another kind, it is refused where
+  written. `name.field` reads a record's field where a value belongs (a number, colour, line or
+  string, a library's too, `house.card.width`), evaluated where read and counted as a read of the
+  record; a missing field or a field of a non-record is 3173; a value and a `\use` library sharing a
+  name is 3168; a field reading itself is the cycle 3030. A record whose parts are all a line's is a
+  line. Strings hold any number of bytes. Shared values lists strings, records and lists as written,
+  each editable there.
+- **Colours** (each its ink and the sRGB previewing it, [OUTPUT](OUTPUT.md#print-colour)): sRGB
+  channels whole numbers 0 to 255; CMYK in the document's `cmyk-profile` (device CMYK without) and
+  `(gray: p)`, each share 0% to 100% in whole hundredths, a finer one refused rather than rounded;
+  Lab under D50, L 0 to 100, a and b −128 to 127, in whole hundredths; a spot ink, its name 1 to 127
+  bytes of UTF-8 without NUL (PDF's limit for the name its separation is written as), neither `All` nor `None`, its CMYK fallback required, each name once in
+  the document (another fallback refused where read; across libraries 3195 at the `\use`); the
+  built-in `black` (K100), `white`, `paper` and `registration`, names no `\let` takes.
+  `\tint(colour, amount:)` takes that share of the ink: each channel of grey and CMYK, a spot's or
+  registration's tint (a spot's tint stays that ink), Lab moved that share from white, sRGB that
+  share over white; any exact amount, computed exactly and rounded once (shares and Lab to the
+  nearest hundredth, halves away from zero; sRGB channels to the nearest whole, halves up), so a
+  tint of `(gray: 60%)` at 50% is grey 30%, previewed 179. A tint of built-in black or white is a
+  colour of its own (and does not overprint). A colour where a number belongs is 3060; a colour
+  written wrongly 3059 at the wrong part. A library's styles take every colour; Lua takes sRGB records
+  only.
+- **Gradients**: `\linear-gradient([...], angle:)` (at most a full turn either way, counter-clockwise
+  from pointing right) and `\radial-gradient([...])` over two or more colours evenly spaced or every
+  stop an `(at:, paint:)` record in order; written wrongly, 3061. A gradient spans its shape's box
+  (a linear one side to side along its angle, a radial one centre to corners), holding its end colours
+  beyond. On a line it spans the box the line paints (its ends with their caps: butt half its width to
+  either side, square as far again along it, round half its width all round; an outline's bounds grown
+  by half its width centred, its width outside, none inside), decided for both writers by
+  `litryn_text_svg_stroke_span`; four gradient edges alike are the whole stroke; a table's rules span
+  the table's part on its frame. Text's colour spans its frame, and text lines take one; a
+  text-stroke, a library's text line and Lua's text-stroke take none (refused at the option). Stops
+  share one colour space, as a PDF shading does: sRGB if any stop is (grey, black-only CMYK and
+  registration taken as their previews); else Lab; else tints of one spot ink or of registration;
+  else CMYK (grey as its black) or grey; built-in `black`, `white` and `paper` take the others'
+  space. Any other mix is 3061 at the first stop in another space. PDF writes an axial or radial
+  shading in that space with the stops' exact components (a stroke's through a shading pattern in a
+  form of its own whose `/BBox` is its path's control box widened by the stroke's reach and an inch);
+  SVG a gradient of the previews.
+- **Outlines.** A geometry call is an outline value ([Geometry values](#geometry-values-and-clipping)),
+  its lengths exact and free to read shared values; where a number belongs it is 3035.
+- **Refusals** are located at the bytes that own them, refuse the whole graph and keep source: an
+  unknown name at the name, a cycle at the first declaration reached in it, a kind or arithmetic
+  without result and overflow at the expression, a non-numeric expression at the value. Every value
+  resolves whether or not anything reads it; there is no ceiling on their number.
+- **The dependency graph.** Each name read is recorded with its bytes; the inspector's explanations
+  and the [retention keys](#what-a-shared-value-invalidates) read that one graph.
+
+## Publication
+
+### Authoritative model
+
+Source owns declarations, Content and their order. Immutable graph snapshots derive from the current
+SourceId and revision; they are no second document and are not kept as editable state. Identifiers are
+authored, of any length, never positions or capabilities. The graph admits page producers, stories,
+frames, the page tree, styles, artworks and one resource row per file images name; a paginate's text is
+a story with its id that no frame may read. Lengths are exact context-free values, never coerced from
+text, Lua or a relative unit. One optional root Lua setup is admitted; parsing and graph queries never
+run it, mutate source or confer visual authority.
+
+**Checked commands** name the SourceId, expected revision, object and field and make minimal edits
+against exact origins; the native coordinator reserves and commits the whole edit and history batch,
+and neither pointer feedback nor a derived graph writes source. Comments inside a replaced expression
+refuse; others stay. No record is reserialized, and every planner checks the new source length cannot
+wrap. UI lengths are exact decimal or fractional inches. A submission captures a complete intention
+before the source barrier, refuses superseded source and never retries itself.
+
+- **Frames** (operations 26 to 28): geometry fields with identical receipt replay, exact no-op and shared
+  Undo, all validated before staging, a combined resize committed once. Thread order takes a permutation
+  of all the story's frames (missing, duplicate, foreign or stale ones refuse; an unplaced story accepts
+  the empty no-op) and rewrites only `through:`. Creation inserts one compact record at the end of its
+  page's body, spliced into the thread after `after` (empty for the head); Duplicate copies properties
+  with a fresh id; deletion takes the record and its own comments and reconnects the thread. New ids use
+  the core name rules and the parser's comment scanner, two private dependencies the module check makes
+  explicit.
+- **Story composition** (operation 25) writes one field of the `\block` wrapping a story's text, or
+  wraps it, without Lua consent; it is never a budget fallback.
+- **Styles.** The Styles dock applies or resets a story's text style (operation 31) and applies a
+  named style to the current selection (operation 32) under a scoped source, Unicode and footprint proof;
+  missing declarations, collapsed, generated or stale selections and unproved ranges refuse. A paragraph
+  style goes on one fully selected paragraph as one checked scope round its exact bytes, or replaces only
+  the reference of a scope holding exactly that paragraph (equal names a no-op); partial or several
+  paragraphs, interior comments, generated calls and unproved boundaries refuse, and scope metadata is
+  no authority. **Edit Style** edits a declaration's options apart from its references: Reset removes only
+  that option, comments and spelling stay, a comment inside a changed value refuses, an equal declared
+  value is a no-op and an equal inherited one a local override; family and language are literal UTF-8
+  the owner quotes, sizes points, composition parts exact Ratios (setting a part of an absent range adds
+  the record with it). An unavailable family is a render failure with source intact; a render failure
+  never rolls back acknowledged source.
+
+### Selected-story paint production
+
+`text_layout.frames` composes a story with its authored or default composition in its thread's
+columns, with real candidate metrics in finite-region search and declared spacing as a resolved
+per-paragraph array. Its regions and starts pass to pagination's checked plan path, which verifies width,
+height, monotone flow, spacing and the overset cursor against final line geometry and never guesses a
+width from a finished layout; a variable-width thread needs real per-line measures. Glyph and display
+owners keep composition identity in page and page-tree order; detached capture keeps reading order,
+page boxes, mappings, resources and an explicit overset result. Reuse takes exact paragraph plans (in
+one measure the incoming cursor and frame heights are not in the key,
+[PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)) and replays them against current owners with fresh
+mappings; omitting the store is the cold route. `composer: line` evaluates real next-line candidates with
+all typography on; neither composer is a budget fallback.
+
+**Evaluation.** The native evaluation service selects one story from the exact graph, source and owner;
+root setup and document defaults apply, only that story is traversed, and stories share no mutable Lua
+environment. The presentation owner stages source, frame, inspection, interaction and output together,
+discarding all on failure; a selected-story envelope names its story and overset state and is no
+publication.
+
+**Complete publication.** A private owner evaluates and captures every story, owns the immutable
+children and the combined scene, and keeps one exact source copy; each child must match the original
+source and body, the publication and the common font owner. Lines follow page and paint order, reading
+order stays story order; namespaces map global to child explicitly, overlapping targets stay ambiguous
+and cross-story ranges refuse. Stories share allowances and one allocator charges retained and scratch
+storage; failure releases every partial owner, keeps the previous publication and never commits source
+or history; production needs the trust gate. The scene emits the page set once with one outline
+dictionary, every child line once; no source command or markup enters the SVG.
+
+**Retained story results.** With plan reuse a session keeps each story's evaluated and captured result
+(`litryn_story_store`, a quarter of the publication storage unless set; one that does not fit is
+recomputed), reused only when everything it reads compares equal byte for byte: its declaration, frames
+and geometry, its semantic entries, the whole semantic index once it holds `\ref`, `\contents` or
+`\link`, and store-wide every other root declaration, fonts, resources, library digests, the baseline and
+the registration allowance; repeated text keys on its record and page. A story during which an extension
+ran is never retained. Resolved pages and the story count are keyed apart, so a change there replays no
+story whole but keeps each last result as a source of proven pages and lines. Reuse replays the cold
+accounting, so admission is identical, and the problems standing in its text, so Problems lists them
+where its source now stands; a retained result grants nothing, and acting on a story
+re-evaluates it first, which must paint identically. `litryn.publication_locality` and
+`litryn.editor_flow_plan_reuse` hold warm publications byte-equal to cold.
+
+**Live session.** The session prepares a selected story by stable id at the expected revision through
+the trust gate, generation, candidate and adopt slots and one journal
+([EDITOR_APP](EDITOR_APP.md#publishing-graph)); failed preparation keeps the last good
+owner, and complete preparation never selects a story. Direct story text uses an explicit DIRECT_STORY
+capability from the original graph and evaluated scope; a same-byte Source is not the owner, generated
+and repeated output have no direct target, and planning capabilities supply no caret by themselves.
+Copy and Cut extract plain UTF-8 (paragraph ends and hard breaks as LF, no formatting) from a current
+selection in one story, refusing stale, cross-story or generated ranges; Cut revalidates after the
+clipboard write and submits one checked deletion. Shift-Enter inserts no hard break.
+
+### Scoped publication snapshot
+
+The complete publication serializes HTML snapshot 5 (flat control 3): one exact source, one native
+query packet and one page set, semantic metadata scoped by story id and evaluation identity;
+selected-story snapshots are version 2. The inspector adapter validates bounded story records and
+concatenates only its read-only transcript; overlapping mapping ranges refuse before traversal.
+Namespaces follow scene story order and never substitute for the child's source proof; edit, reveal
+and format requests resolve global ids to that proof, and cross-story ranges refuse. The owner copies
+story ids and source and stages packet, SVG and HTML under its allowance; a failure keeps the previous
+output. Post-edit relocation maps only admitted stops into the current scene; unplaced or ambiguous
+endpoints get no caret, and a multi-story publication never guesses which story to edit. Once the
+publication's editing index is built from every story's cells, each story's index releases its query
+structures and keeps its descriptors (`litryn_native_edit_release_queries`): ranges are proved once on
+the publication's index. A publication of one freshly captured story in its own order borrows the
+story's inspection and editing index (`litryn_native_scene_borrowed`) instead of building equal
+copies; a retained story, several stories or any reordering builds its own.
+
+### Canvas, capacity and order
+
+- **Object controls** are a temporary SVG overlay over native page coordinates with no text geometry
+  or source authority: drag inside a frame to move, its lower-right handle to resize; displacements
+  snap to 1/64 inch from the original exact value; arrows move, Alt+arrows resize, Shift makes the
+  step 1/8 inch; numeric fields keep any exact fraction; Escape cancels. A gesture captures document,
+  revision, publication and graph, has one pointer, and submits one checked transaction on release;
+  nothing changes during motion. Source, graph or document replacement retires the controls and any
+  pending gesture; a read never does (a press's own, the selection's typography read once typing
+  rests): the gesture goes on, and its transaction waits the read out; Enter or a double click into
+  a frame's text goes on too, and waits for a publication on its way to the page. While the canvas
+  has no current graph, handles from the last one stand inert; a press waits, shown busy, and takes
+  the object of the same key when a current graph arrives (an `#N` object only in a graph of the
+  same tree shape), taking the keyboard too unless the person moved it outside the page meanwhile;
+  a Crop handle's press is taken by the same image's part and a drawing tool's by the same page,
+  each also committing a crop or drawing dragged and released while it waited. One the graph cannot
+  take (gone, another tool, none within ten seconds) is said on the canvas line, never dropped
+  silently. Images, rectangles and lines move through their own transactions (an image keeps
+  resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
+  Inch rulers and grid lines (at most 33 ticks per axis, power-of-two intervals no finer than 1/4
+  inch) capture no input and never enter source, recovery or output; there is no magnetic
+  alignment, custom guide or pointer threading.
+- **Story capacity.** The status bar reports each story's overset in the adopted publication:
+  text beyond its frames, never discarded bytes or an overfull line. Capacity comes from the
+  immutable snapshot; a stale or failed composition is shown unavailable, never assumed to fit.
+- **Page order.** Moving a page earlier or later captures a complete permutation, checked natively at
+  the expected revision; exact record bytes move with their internal comments, intervening commas,
+  whitespace and gap comments stay, and frame references and threads keep their objects. The
+  identity order is a no-op; Undo restores the source.
+- **Native graphics.** Drawn shapes are planned like frames: exact geometry, page, a line's stroke
+  width and a fill's channels; a shape's kind is fixed and it is `#N`. The editor's wire carries a
+  line's run (end minus start), which the graph keeps exact; endpoint addition precedes ties-even
+  materialization, and a collapsed shape refuses, as does output collapsing one
+  ([OUTPUT](OUTPUT.md#drawn-graphics)). Coordinates are page-local with no body-margin translation.
+  Equal values are a no-op; a value with an interior comment refuses.
+
+### Proportionate updates
+
+A publication after an edit takes, by exact proof, what the edit left equal from the last one and
+builds the rest; every stage keeps its cold result as the oracle. `LITRYN_PUBLICATION_REUSE` is `on`
+by default, `off` matching nothing, or `verify`, which also computes every taken result cold
+(serialization, captures, composition of any story whose pages were taken) and refuses any
+difference; `LITRYN_NATIVE_PLAN_REUSE=off` has no plan store and shapes and composes cold;
+`LITRYN_PARAGRAPH_EDITS=full` takes the full build for every edit. Each shortcut has a negative
+control in which a wrong base or difference refuses under verify. A failed proof, refusal or
+allocation discards what it built, and the full build runs from the same inputs, unobservably.
+`litryn.editor_reuse_oracle`, `tests/editor_paragraph_edits.mjs` and
+`tests/editor_publication_reuse.mjs` drive edits under verify against the control and cold routes.
+In `litryn.publication_locality` each allocation of a paragraph's edit in a paginate's story fails
+in turn: nothing leaks, the next publication equals cold, and the next edit in that paragraph takes
+the paragraph-local edit again.
+
+- **Units.** Paint and packet units are per page, numbered relative to their page, run and line, so
+  an unchanged page encodes to the same bytes after an edit before it, and a moved line keeps its
+  unit and paint records ([OUTPUT](OUTPUT.md#publication-packet-version-18)).
+- **Authored update.** A change inside one story body's children lowers only those children into
+  the body's persistent sequence, path-copying it and rebuilding its ancestors; untouched paragraphs
+  keep their pages, origins and locators. A change to the story's name, arguments or delimiters, an
+  empty story or a root issue lowers the root declaration whole. `litryn.authored_update` compares
+  every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
+- **Realization by paragraph.** Itemization records live in per-paragraph reference-counted chunks
+  relative to their paragraph (`litryn_text_chunk_set`), held by the story store and charged as
+  building them would be. A paragraph whose Text locators, entry state and settings equal a held
+  chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
+  never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
+- **Shaping** is one retained result per story, patched in place: the longest equal runs of
+  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
+  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+  its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
+  hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
+  was made from, so one left by a failed layout is never kept from.
+- **Plans and composition.** Each stored paragraph has a stable identity, numbered in its store's own
+  range. Paragraphs the shaping kept take their key and candidates from the stored entry, and when
+  the key and placement equal the entry's the plan is restored without hashing. The store's retained
+  composition is patched in place when nothing else holds it: front paragraphs stay, back ones move,
+  the rest are built and spliced, and a paragraph with the same identity and lines takes its records
+  as a piece of the composition that built them; a mismatch refuses rather than falls back.
+  Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
+  reference in the same way. Glyph geometry checks only partitions story-wide and each line's records
+  when it emits the line.
+- **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
+  took from and each kept region's base differences; a consumer skips a content check for a unit only
+  when its own previous output was built from that stamp and the unit lies in one kept region. A
+  refused render stamps nothing.
+- **Pages.** Each page has an exact signature (each line's paragraph identity, line number,
+  page-relative placement and boxes, the page box, colour and decoration runs) and a semantic
+  signature (`litryn_page_semantics`: items, mappings, targets, authorities and origins over its bytes,
+  relative to the page). A page matching the story's last display is not built: its records are taken,
+  rebased, each glyph checked against the new shaping; with a matching semantic signature its
+  inspection regions, cells and stop sources are taken too, and word edges are classified again only
+  in segments holding a new cell.
+- **Lines.** Each line has a position-free signature. On a page that matches nothing, a line equal to
+  a last line, or built with exactly the records taking one would give, takes that line's display
+  records moved; its cells and regions are taken, moved by one difference per kind, when the line is
+  proved to read the same chunks at the same places with equal cluster count and logical length, its
+  block start, baseline and end moved by one amount. Gap placements, empty paragraphs and other cell
+  kinds are built.
+- **Page records** live in immutable reference-counted chunks read through a page directory of bases,
+  numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
+  consumers walk pages by cursor and hold no pointer into another generation. A matched page
+  references the last capture's chunk; staging takes references before commitment and a failed build
+  releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
+  boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
+  pieces of older pages. With several stories a page is identical when every story's records there
+  came from the same page of the last publication and its lines are the same stories' in the same
+  paint order.
+- **Page count changes** keep every story's last result as a source, take retained units for every
+  page the retention holds, and try the implied counts first ([Continuation](#continuation)).
+- **Serialization.** A page whose records are the retained page's takes its packed unit and paint
+  unread; equal snapshot chunks keep their written units (`litryn_section_unit`). The worker builds no
+  index it never queries.
+
+#### The paragraph-local edit
+
+The common keystroke, a character typed or deleted inside one paragraph, or a paragraph split or
+two joined, is taken without visiting other paragraphs' records when the paragraphs it replaced,
+[p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
+inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1) and their lines
+keep their count and places. Two exact proofs; when either fails the full build runs unchanged:
+
+1. *Structural*: every paragraph outside the range has the last build's records, at its index
+   before the range and moved by n − m after it, and the range before and after holds nothing
+   another paragraph or page reads or that reads it (no generated mapping, marker, heading, note
+   mark, label, link, object, maths, drop cap, tab, lane, span or first-line style), in a story with
+   no links, maths, spans, labels, headings, figures, tables or paragraph boxes. The evaluated views
+   differ in exactly the range's chunks, later chunks moved by its differences
+   (`litryn_snapshot_chunks_range`); when m ≠ n every context and occurrence outside the range is
+   the last one, moved past it by its growth, with each index it holds mapped alike
+   (`litryn_snapshot_range_match`).
+2. *Placement*: the range has as many lines as before, each with the same page, frame, column and
+   block extents, and passes on exactly the last build's flow state (block position, pending
+   spacing, keep and widow state, `after_break`), so every later line stands where it stood and
+   page count, references and running heads are unchanged. A space typed beside a space changes no
+   line; a split or join keeps the lines only in text with no space between paragraphs, where the
+   two parts' lines are the one paragraph's.
+
+Every record past the range then equals the last build's moved by one difference per kind, and the
+composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
+restored at their index moved when the range leaves the same cursor), geometry and display,
+inspection targets, page semantics, the face selection's fallback marks and the sections take that
+statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
+the last ones; a split or join realizes the story and collects its lists again. The snapshot's `paragraphEdits` counts each story's outcome
+(`litryn_paragraph_edit_outcome`: none, taken, or the first failed part), the composer's
+(`litryn_paragraph_splice`) and each stage that took it (`litryn_paragraph_stage`). A Text's kept
+admission answer is no authority: a text edit re-runs the scoped query when planned, and verify
+queries every Text.
+
+The compile builds one graph (`litryn_publication_compile_request.counted`). When the last ready
+composition continued a flow, grew a frame or placed text written in text, stood no object with a
+wrap and evaluated no calls, the session selects faces on the graph at the occurrences the
+speculation tries first (`litryn_publication_compile_expected`), since declared faces do not depend
+on occurrence counts, and the compile composes with it as the speculation's first attempt. What the
+route reads of the minimum graph (whether a story has calls, whether a flow continues, the uses of
+artworks holding text, the pages written in paginate text) the counted graph gives as well. When a
+story has calls, or neither the speculation nor its estimate is kept, the minimum graph is built.
+`paragraphEdits` counts the route (graph); under verify the minimum graph is built as well and must
+declare the same faces and read the same. A graph computes a frame's column boxes once per
+geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
+facing pages cost two computations.
+
+#### Not built
+
+What is not built is [ROADMAP](ROADMAP.md#proportionate-publication)'s.
+
+### What a shared value invalidates
+
+A story's retained result is keyed by what it reads, so a [shared value](#shared-values) is not an
+input of every story:
+
+| The value is read by | What recomputes |
+| --- | --- |
+| A frame's geometry, or a paginate's page geometry | That thread's story, or that paginate's text: its key holds the resolved lengths |
+| A story's own Content | That story: its key holds the values named in its declaration |
+| A drawn shape, image or group in a page tree | No story: painting recomposes no text |
+| Nothing | Nothing, also when the declaration is edited or removed |
+| A `\style` or `\artwork`, or a `\let` outline (by its whole bytes) | Every story |
+| A page's or paginate's paper size | Every story, as any change to resolved pages does |
+
+Keys hold the resolved value, never its spelling (`36pt` for `0.5in` keeps everything). A Symbol
+sharing a value's name counts as reading it, which can only recompute more; style-level dependence is
+deliberately coarse. An image's bytes are in no key: images and figures are painted from the current
+inventory by path when the scene is assembled, and a figure's layout is its declared box, so changing
+a file repaints what uses it and recomposes no story. A library's bytes and the set of faces are
+inputs of every story (a face's identity is its position in the set). `litryn.publication_locality`
+holds each row against the cold route.
+
+### Update transport
+
+Operation 19 prepares the current trusted revision without a mutation and returns
+`native-sections-v2` (`LITRYNU3`); operation 6 returns complete standalone HTML, a document's first
+publication. The browser application manifest (version 13) pins the worker and reader assets and names
+that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
+
+- **Sections** (`litryn_evaluated_native_html`): a 48-byte header (magic, then big-endian u64 lengths
+  of body, snapshot, packet, complete equivalent HTML and directory), the three sections, the page
+  table and the directory, contiguous. The packet is
+  [packet v18](OUTPUT.md#publication-packet-version-18)'s bytes. The directory partitions the
+  sections and the page table into units of a kind and length: 0 never reused, 1 paint (the outline
+  definitions, each placed file's picture definition, each page's paint), 2 a packet unit (table,
+  components, each page head, each line), 3 a snapshot unit, 4 the page table, the last unit and the
+  only one of its kind; each unit's bytes depend on it alone. The snapshot (version 5) is
+  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
+  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
+  value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
+  changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.
+  The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
+  `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
+  never names the publication, so a
+  kept page keeps its tag. The producer charges the omitted shell and base64 to the caller's aggregate
+  allowance, with no allowance per section; failure leaves output unchanged.
+- **Page table** (`cli/evaluated_html.c`): a big-endian u64 page count and base generation,
+  then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
+  marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
+  fields (a folio's page count) are pending while its story text is exact; any other bit, or bit 1
+  alone, refuses. The host checks the count against the length; the worker's reply refers to an
+  unchanged table as to a plain unit. A page is pending when the publication left it so
+  ([Pending pages](#pending-pages)).
+- **Pending pages on the page.** The installer reads the states (`section_head.ts`) over a body
+  holding every page; a table of another page count refuses. A pending page keeps the shown
+  publication's section, svg and paint as they stand, marked (`data-pending`), or, when the shown
+  publication was loaded whole into its frame, lacks the page or drew it under other outlines,
+  shows what this publication carries, marked alike. The geometry answers a point on a pending page `pending` without a native query,
+  refuses a range with a stop on it, offers no stop on it and draws no hit region, mark or match
+  there: caret, selection and hover stand on exact pages only. A press on a pending page waits in
+  that page's own coordinates, the pointer shown busy, and the first publication in which the page
+  is exact takes it as it is adopted; a newer press replaces it, and a key pressed meanwhile acts at
+  the caret shown, the editor saying the press was not taken. `tests/native_packet.mjs` runs the
+  geometry over a pending page; `editor_publication_reuse_browser` installs a synthetic page table
+  with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
+  take the waiting press; `editor_sections_native.mjs` completes a stopped publication through
+  operation 101.
+- **The complete page** is written by reference, a buffer and pieces at logical offsets
+  (`litryn_native_publication_pieces`), the packet's base64 encoded only as the response is written;
+  `litryn_native_publication_one_buffer` is the one-buffer control (`test_editor_response`). The host
+  keeps the shell, validates every length and reconstructs a complete artifact only on a full GET.
+- **Retained pages.** The worker keeps the last publication's units (each page's paint, paint key,
+  packet head and lines, the outline definitions with a key of faces and glyphs in first-use order) as
+  exactly sized reference-counted units with no fixed bound, never two generations of a page; running
+  out only reuses less. A unit is reused when a canonical key of every input of its bytes, or its
+  relative bytes, equal the retained ones; the publication states which units it copied
+  (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
+  when the host holds that generation, else literal units straight from the publication's buffers.
+  Under `verify` it compares every reference with the whole last sections and stops on a difference.
+- **Reference runs.** A `LITRYNR1` directory has 16-byte entries: a literal unit's kind and length, or
+  a run (1 + the index of its first unit in the host's last sections, kind 0xFFFF, a count of at least
+  one) of units consecutive there; equal empty and plain units join runs. The host refuses a zero
+  reference or count, a run past the last sections (checked before arithmetic) and a nonzero reference
+  under another kind (`tests/editor_sections.mjs`), and keeps sections as columns of kind, start and
+  digest (`apps/editor/host/sections.mjs`).
+- **Transport.** An update GET ends in `update.bin`; the response names destination document, revision
+  and publication, exact length and an artifact digest (SHA-256 of header, directory and each unit's
+  SHA-256, so a retained unit is hashed once). The browser names in `X-Litryn-Base` the newest
+  publication it holds verified; when the host delivered it (the last four), it may answer
+  `application/vnd.litryn.sections-delta-v1` (`LITRYND1`), copying base ranges whose unit digests
+  match and carrying the rest. The browser accepts rebuilt sections only when their digest matches;
+  anything else receives complete sections. `LITRYN_PUBLICATION_SEGMENTS=off` sends every packet unit
+  literally. A typed command's exchange carries its update as its last part
+  ([rendering ahead](EDITOR_APP.md#rendering-ahead)); the host has one current artifact and at most two
+  transfers, on loopback, uncompressed.
+- **Installation.** Only body and snapshot become strings; the packet stays a byte view (`bytes-v1`)
+  until import. The page holds a publication's units as columns, as the host does
+  (`section_units.ts`): each unit's start, kind, digest, key and decoded form. A unit a delta copied
+  whole from a unit of the verified base, at the same distance into the copy and with the same kind
+  and length, is that unit: its digests are copied by run, and its key and decoded unit are the
+  base's own objects, so verification and decoding hash, decode and allocate only for units that
+  arrived (a packet unit, a view of the sections, only while the delta moved none of the base's
+  views). When most of the sections arrived (complete sections, or a megabyte or more), a unit that
+  arrived equal to a base unit takes its text by key. `tests/editor_sections.mjs` requires every
+  delta's units to equal a cold verification and decoding of the complete sections. A page whose
+  paint and outline units are the installed ones is taken unread (`litrynPaintUnits`), keeping its
+  section tag and the attributes it was last given. Each publication is a new reader
+  generation loading changed pages ([OUTPUT](OUTPUT.md#changed-page-loads)). Adoption keeps the
+  synchronous contract: nothing changes source or activates old interaction.
+  `LITRYN_PUBLICATION_UPDATE=full` requests full HTML, the same-build control; values other than
+  `sections` and `full` refuse startup.
+- **Source deltas.** A reply carrying source names it (`sourceName`); the transport sends the newest
+  it holds as `X-Litryn-Source`, and when the host remembers it (the last four,
+  `apps/editor/host/source_delta.mjs`) the reply carries `sourceDelta`: base, a byte range and its
+  bytes, a UTF-16 range and its projection, and both lengths. The transport rebuilds both and refuses a delta against a
+  base it did not send; replays, the state route and the service worker get whole source. Arbitrary
+  bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
+  `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.
+
+### Pending pages
+
+A publication may be made exact up to a page (`litryn_native_publication_request.exact_pages`,
+from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page exact) and leave
+every later page *pending*. Composition and placement stay whole: the page count and every keep,
+widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
+the last line of the last exact page: display records, outlines, gaps, inspection regions, editing
+cells, page semantics and paint. A pending page holds no records and blank page and line
+signatures, so no later capture takes anything from it; its packet head has no lines; its paint is
+the paint, frames and key it was last painted with, referred to, with the outlines that paint used
+kept defined first; the page table marks it pending. A pending page
+never paints less than it last did: the publication keeps the pictures the last one defined (each
+file held), and while a page is pending defines each one no current graphic places, since that
+page's kept paint may place it; a picture's definition is decided by its digest, so the wire refers
+to the one already sent. A page past the stop that the capture takes whole from an exact page of
+the story's last capture (its geometry and records referenced, not built) is exact too, at no cost:
+an edit that leaves the later pages as they stood, such as a character typed inside a line, leaves
+none pending and needs no completion. When the pages an edit changed end before the last page and
+every page after them is taken whole, as when a typed character's paragraph runs on to the next page,
+every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
+none for a completion to build again. A kept story
+result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
+story's last whole one beside it, and a capture asked for more pages than the stopped one holds
+(a completion, or a stop raised for another text) takes its pages and lines from that whole one,
+since the stopped one has no records past its stop. Output (PDF, a standalone
+page, facts) is of whole stories and refuses a stopped one.
+
+Pending pages are completed by operation 101 `complete`: a sections publication of the current
+revision exact through the pages it states (at least the viewport's, the edit's and the caret's), or
+through every page when it states 0, each one a new publication identity. Once the session has been
+quiet for 250 ms (no input, request, render or query waiting, no press, drag or crop under way on
+the canvas, which a new publication would end, and no field of the publishing controls in use, whose
+fieldset work in flight disables, taking its focus), the page asks for the next batch (while pages
+are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
+activity starts the wait again),
+which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
+requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
+it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
+and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
+its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
+on a pending page stays where it was taken. Output and Find, which read every page, complete every
+page first and wait until the page shows them with the session idle (`completePages`, the commands'
+`whole` wait), on the session's transitions and the installation's end, never by looking again;
+Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
+for the completion they asked for; a publication on its way to the page, or a read, never disables
+them. No read takes a page control or tool away while its graph is the current source's, and a
+control's change asked while the graph of its source is read waits for that read, never refused for
+it. Show on Page waits for the publication its place was found in to reach the page. Show on Page
+and going to a place on the page wait only for the revision; when the place is on a page still
+pending, they complete every page and ask again. Saving reads no page and does not wait.
+
+The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
+which the worker gives every sections publication as `exact_pages`), the page of the edit's end and
+the pages of the caret's ends. The last two are byte offsets of the session's Source
+(`litryn_native_publication_request.exact_sources`): a story's display finds the furthest line
+holding each one's logical position through its mappings of that Source (an offset in markup takes
+the text before it; one outside the story's own origins adds none) and stops no earlier than that
+line's page. They are looked for only while some page would be pending, or when a later text's stop
+reads them. A story so stopped later raises the stop of every story captured after it; when an
+earlier one was stopped short of it, the compile composes again with the raised stop, the stories
+that hold it kept (`litryn_native_publication_stops`).
+
+A line past the stop may be read before an exact one: a note set at an exact page's foot is read
+after its paragraph, which runs on to a pending page. The exact lines then keep their reading order
+by rank: each exact line's order (`litryn_line_box.order`) is its rank among the exact lines'
+orders, so they run over the exact lines alone, as every reader of a stopped display requires, and
+the stop stands.
+
+A capture asked to stop is made whole instead where an exact page would read past the stop, each
+case counted by cause (`litryn_native_report.stops_refused`, summed over the publication's stories):
+a table's footer rows repeated on an exact page that stand on a pending one (the capture is made
+again whole). A page with no last paint to keep is never pending: a capture whose text runs past
+the pages the session last painted with the same font resources
+(`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
+a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
+left pending, the compositions made again for a raised stop, and the two causes' counts.
+
+Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
+records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;
+page semantics, regions, cells), and the cold serialization copies each pending page's last paint where the warm one
+refers to it. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
+against an always-whole session, pending pages against their last paint, and the publication made
+whole again against a cold open; `pending_pages_keep_their_pictures` checks that every picture a
+pending page's paint places is defined after the only other use is deleted;
+`exact_pages_follow_the_edit` holds the stop to the edit's page past the viewport and to a second
+text's edit, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
+pages pending past a typed character while they are, and completes them from the last whole capture
+equal to a cold open, and `stops_refused_by_cause` counts each cause and holds the stop of a note read after
+its paragraph.
+
+## Images and project bytes
+
+### Images: file, natural size, fitting and cropping
+
+An image's [file](LANGUAGE.md#image-files) supplies its bytes and natural size; placement, a clip or a
+mask never changes its identity or bytes. The natural size is the file's pixels at their stored
+resolution, else 72 ppi (also when only an aspect is stated): a PNG's `pHYs` per metre × 0.0254; a
+JPEG's JFIF density per inch or per centimetre × 2.54, else its first Exif APP1's IFD0 `XResolution`,
+`YResolution` and `ResolutionUnit` (2 inch by default, 3 centimetre), else its first XMP APP1's
+`tiff:` properties; a TIFF's IFD0 by EXIF's rules. EXIF orientations 5 to 8 swap axes, pixels and
+resolution, and the picture paints turned, so an upright phone photo is placed upright. A PDF page's
+size is its box (`pdf-box:`, crop by default) intersected with the media box, after `/Rotate`, in
+points, exactly; an SVG's its `width` and `height` (CSS pixels of 1/96 inch when unit-less) or
+`viewBox`. Bounded header readers in core read these when the graph locates the file, never from
+source claims; a header that does not read is 3064.
+
+An image is sized as [LANGUAGE \image](LANGUAGE.md#image)'s "Placed pictures size alike" says,
+exactly, and a box, fit and crop are its group's (`width`, `height`, `fit`, `content-align`,
+`clip: bounds`): a 1000 × 500 image in a 300 × 300 group is 300 × 150 under
+`contain`, 600 × 300 under `cover`, 300 × 300 under `stretch`; a crop is the image's placement behind
+its group's clipped box. The editor writes exactly these: **Crop** edits the image's group when the
+image is its only child, its transform at most a translation, with no mask and no clip but `bounds`
+(the window's corner the group's `x`, `y`, its size the box, `clip: bounds` written, `fit` and
+`content-align` removed), else wraps the image in a new clipped group in one edit; **Fit** (contain,
+cover, stretch, a content-align) writes the fit of the image's only-child group with a box, else makes
+the image's rectangle a box and moves the image to (0, 0); None removes fit and content-align; **Fit
+once** writes the fit as the image's own `x`, `y` and `width` and removes the group's fit. Dragging an
+image its group fits moves that group; resizing there refuses. Refusals name `no-fit`, `relationship`
+or `coordinates` (a crop under a fitted group) besides Layers' own. An image has no adjustment field;
+capturing an adjusted copy in the editor is not implemented.
+
+### Immutable image paint
+
+The graph admits `\image` with its file, identified by the SHA-256 of its exact PNG, JPEG, TIFF, PDF
+or SVG bytes; bytes that are not what the name's extension says do not read. Bounded readers in core
+read each format when the graph locates the file, so the graph and the decoder refuse alike, at the
+image naming the file:
+
+- **PNG** (`litryn_png_profile_read`, every chunk header to IEND, no CRC or decompression): an animated
+  PNG 3219, `cICP` 3220; a malformed or repeated `gAMA`, `cHRM`, `iCCP` or `eXIf`, one after the data,
+  a misplaced or misshapen `PLTE` or `tRNS`, a depth its colour type lacks or an unknown critical chunk
+  3064; bytes ending before IEND 3215, after it 3216; CRCs and compressed data, checked by the
+  decoder, 3216. libpng makes every form straight 8-bit RGBA and is handed only IHDR, PLTE, tRNS, IDAT
+  and IEND.
+- **JPEG** (`src/jpeg.c`): baseline, extended sequential and progressive Huffman at 8 bits, 1, 3 or 4
+  components, integral sampling 1 to 4, restarts; grey, YCbCr and RGB decode exactly as
+  libjpeg-turbo's ISLOW path (`tests/jpeg`), CMYK and YCCK with Adobe's inversion when an Adobe marker
+  is present. Other codings, two components, fractional sampling, a DNL height and four components
+  without an Adobe marker are 3092; truncated data 3215, other corrupt data 3216. The image is its
+  bytes through EOI.
+- **TIFF** (`src/tiff.c`): IFD0 and every strip and tile checked against its compression without
+  allocating (cut 3215; a form or compression not read 3221 to 3223; damaged data 3216), decoded a band
+  at a time; its preview is one 8-bit PNG per digest written by core's compressor.
+- **Colour** is decided once (`litryn_image_colour_read`) for graph and output, matching what Chrome
+  and Firefox show: *device* for untagged samples, `sRGB`, a profile that is sRGB by its colorimetry
+  (never its name), a `gAMA` alone within 5% of 1/2.2, or `cHRM` without `gAMA`; *ICC* for any other
+  usable profile (`iCCP` overriding the chunks beside it); *calibrated* (`/CalGray`, `/CalRGB`) for a
+  PNG's `gAMA` otherwise. A profile is usable (`litryn_icc_judge`) when complete and in bounds,
+  version 2 or 4, of an admitted class and connection space and matching the samples' components, an
+  `iCCP` inflating to exactly its stated size; otherwise 3093. A zero `gAMA` or a `cHRM` making no
+  colours is 3218. Orientation is EXIF tag 274, 1 when unreadable.
+- **Placed PDF pages** (`src/pdf.c`, its inflater held to the pinned zlib by
+  `litryn_pdf_inflate_tests`) are read, never rendered or repaired: cross-reference tables and streams,
+  updates, object streams, Flate with PNG predictors, the page tree with inherited resources, boxes and
+  rotation. Refused: unreadable structure 3097; encryption 3098; another filter or predictor where it
+  decodes 3099; annotations 3100; optional content 3101; a reached font neither Type 3 nor Type 0
+  naming no embedded file 3102; a page past the document's 3103; a stream inflating past 1032 times its
+  bytes, 32 levels of nesting, 64 sections or 64 page-tree levels 3104; a version after 1.7, a user
+  unit other than 1, a rotation not a multiple of 90, an external stream, a box number with more than
+  nine decimals or resources reaching the page tree 3105; a bad `pdf-page:` or `pdf-box:`, or either on
+  another format, 3106.
+
+**Pixels are decoded only where read.** Admission decodes a PNG or JPEG whole to check every byte and
+keeps no picture: a PNG streams through one row buffer and traces a transparent one's outline per row
+for `wrap: outline`; a JPEG is checked without samples. PDF output decodes what it cannot pass
+through; an effect over a transparent PNG keeps its pixels by digest; SVG and the preview embed bytes
+and decode nothing. A row stream equals the whole decode (`litryn.raster_png`).
+
+**Output.** PDF writes each file once, one XObject and profile per digest, every use naming it. A PNG
+whose rows can be shown as stored (not interlaced, no alpha, no `tRNS`) is its own zlib stream with
+predictor parameters, a palette as `/Indexed` filled with black to its depth; any other PNG, a TIFF and
+every effect raster are written from their samples with a soft mask only where some alpha is not
+opaque, rows filtered by PNG's minimum-sum rule and deflated by core
+([OUTPUT](OUTPUT.md#pdf-output-size)), grey as DeviceGray (`native_png_pdf_samples`,
+`litryn.image_fuzz`). A JPEG is embedded through EOI as `/DCTDecode` in its device space or profile
+(`/Decode [1 0 1 0 1 0 1 0]` for Adobe-inverted samples). An orientation is an exact matrix in both
+writers, SVG raster images carrying `image-orientation:none`. A placed PDF page is a form XObject (its
+box, rotation as `/Matrix`, resources and content with filters untouched, drawn from a fresh graphics
+state), every reached object copied and renumbered, no page dictionary, annotation or structure
+copied; SVG and the preview draw its box crossed, with the file's name, the page and "placed PDF pages
+paint in PDF output only". The preview holds each PNG or JPEG once as a `<symbol>` named by its digest
+(`litryn-image-` and the hex digest) in `#litryn-pictures`, each placement a clipped `<svg data-image>`
+using it, so an unchanged file is never sent again; every other output embeds each placement.
+
+**Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
+each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
+the optional image provider. Image paint has no text-edit authority. The image planner stages exact
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
+changing only unequal values. The live session stages a file with its mutation, checking identity and
+placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
+allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay
+until document replacement so Undo can restore references. The bytes become a project file at
+`images/` plus the digest's first 16 hexadecimal digits and the format's extension. Receipts include
+every byte; identical replay reacquires nothing, a changed payload refuses, and acquisition never grants
+trust. The editor's image tool and a supply refuse a file naming its problem (`refusal_problem`); a
+missing file is supplied by path under **File → Dependencies**, with no revision or history step.
+
+**Open with files.** Project Open, examples, starters, the SDK's `openProject` and recovery open the
+exact source with every file at its path in one transaction (operation 86), each file through the same
+bank and decoder, replacing the document only when every file is admitted. An image whose header
+does not read (3064), a path no declaration admits or named twice, files past the session's storage
+or decode memory (3217) refuse the Open, naming the file. An image whose header reads but whose
+decoder refuses it, and a font that is no usable font (3028, 3250 for colour or bitmap glyphs), are
+held with their problem (`litryn_library_bank_hold_asset`): each image naming the file is left out,
+and each face naming it yields to the next family of its text's list, else to Tinos (LANGUAGE
+"Problems and their stand-ins"). No lookup runs Lua or adds history, and a
+new editor inherits no consent or publication. Each response carries `files_generation`, changed when a
+file is supplied, replaced or acquired; recovery copies every file the session holds (those only Undo
+or Redo name included), project save the files the source uses.
+
+### Source-first project bytes
+
+The file owner defines project version 5: `project.json`, exact `source.litryn`, `profile.json`, and
+hash-named `fonts/<sha256>.ttf` (at most four, the profile's faces), `licenses/<sha256>.txt`,
+`libraries/<sha256>.litryn`, `assets/<sha256>.<ext>` (png, jpg, jpeg, tif, tiff, pdf, svg, ttf, otf,
+ttc, otc, icc, icm) and `catalogue/<sha256>.ttf|otf`. A library's or file's manifest row adds `source`,
+the exact path its `\use`, image or font names, so a project carries the document's closure. The
+manifest lists exact sizes and SHA-256 identities. The optional `.litryn-project` transport is
+canonical UTF-8 JSON of the same entries in base64, with no compression, scripts, cached paint,
+workspace state or trust.
+
+- **Release faces.** A project also carries each face of every [catalogue](LANGUAGE.md#font-catalogue)
+  family the document names and every release fallback family its text needs, and the maths face when
+  it holds maths (`release` in the Dependencies listing, operation 75): each `catalogue` row adds
+  `source` (the face's path under the release), `family` and `version`, and `licenses` holds each
+  carried family's licence once. Saving reads those files as the host serves them, checked by digest;
+  one that cannot be read refuses the save, naming the family. On Open, a carried face of this
+  release's path and bytes is used without a fetch; one of another release is named in the Open
+  message and this release's face used. `litryn compile` reads a carried face of this release in place
+  of `--font-catalogue`'s or `--font-bundle`'s, and the carried maths face when no `--math-font` names
+  one; another release's is a warning naming family and version.
+- **Admission.** Paths, counts and sizes are checked before copying or decoding, then every byte
+  identity. Duplicate or case-colliding paths, unknown fields or field order, noncanonical base64 or
+  JSON and unlisted entries refuse; libraries, files, sizes, the profile, the manifest and the transport
+  have no ceiling. Another version refuses, its source still extractable; missing declared dependencies
+  stay explicit. A matching profile and every declared entry are required for complete admission. The
+  byte owner touches no filesystem and evaluates nothing; `cli/project_reader` is its C peer for
+  `litryn compile`, reading `profile.json` only to tell faces apart. A reopened project imports no
+  trust, workspace, history, readers or publications. Capture refuses after an export completion has
+  released pending source work, and a late completion never marks a replacement saved.
+- **Profile.** `profile.json` declares layout contract `native-live-v1`, the engine's input identity,
+  defaults and overrides, font hashes and instances, hyphenation data, portable Lua admission and
+  explicit trust. CMake records a sorted SHA-256 fingerprint of first-party sources, provider sources,
+  manifests and generated data; compatibility requires exact fingerprint and profile bytes, and nothing
+  migrates automatically. A matching identity is not proof of geometry equality. The profile's faces
+  are the pinned Tinos family for a document declaring no [`\font`](LANGUAGE.md#fonts); a document
+  declaring any carries its faces under `assets` and uses them alone. Open uses the host's immutable
+  font owners, never system fallback.
+- **Directories.** `tools/project.mjs` reads and writes unpacked projects through held directory
+  handles with no-follow admission, bounded sizes and exact manifest checks; `.git` is ignored,
+  symlinks, special files and nested or unlisted paths refuse, outputs are flushed before exclusive
+  publication, existing destinations are never overwritten, and unpack publishes its manifest last (a
+  failure may leave the new incomplete directory, never removed recursively). The adapter is
+  Linux-qualified; the byte format is portable. Browser recovery keeps exact source, profile and image
+  bytes within its allowance; incomplete records are source-only.
+
+### Canonical layout facts
+
+The private scene query emits `LTF1LE` version 1 from the current scene and its original source and
+graph, checking every story against its owner proof first; it neither evaluates nor recomposes and
+grants no authority. Fields are little-endian u64 words (Q31.32 in their u64 form), length-prefixed
+UTF-8 identifiers and exact resource bytes: counts of pages, stories, frames, graphic and image
+records, painted lines and fonts; each font's bytes and face, UPEM and glyph-count identity once; page
+and frame ids, exact lengths and threads before story text and its line, cluster and glyph records; a
+separate line order for paint; shapes and images with ids, interleaving, colours, digests and exact clip
+and placement. Namespace tokens, source offsets, permission mappings, timings and allocator statistics
+are excluded; unused declarations are not painted geometry. The caller bounds output and owns the
+allocation; failure leaves the previous output. The session query needs trust, the current revision
+and the adopted complete publication, refuses staged, stale or selected-story snapshots, and does not
+prepare, adopt or touch history; it is not part of typing or checkpointing. The
+[publishing SDK](PUBLISHING_SDK.md) exposes it. The resolved four-page project's facts and proofs agree
+across Linux GCC and Clang, LuaJIT and PUC Lua, C/UTC and Danish/Pacific-Auckland environments without
+ambient fonts, and browser Wasm in Chrome and Firefox; other operating systems are unqualified.
+
+## Limits
+
+The editor journeys in [STATUS](STATUS.md#validation) own what is verified. Physical key-to-photon,
+continuous pointer-drag smoothness and all-device tail latency are not established. System HarfBuzz
+is accepted only at exactly the pinned 14.5.0, and no validated machine installs it; vendored 14.5.0
+is the supported route. Desktop IME, manual OS Save As, browser zoom, hosted Actions and other operating systems are unrun.
+Enlarged translucent-image resampling, commercial print and tagged output keep the limits
+[OUTPUT](OUTPUT.md#pdf) states.
+
+- **Composition capacity.** No paragraph search allowance refuses composition; memory bounds a
+  document ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md)), with no silent composer downgrade or larger
+  retry. Paragraphs of one measure inspect only predecessors that can still fit (with
+  `hyphenate:true` too); optical margins keep each start within a window of lines
+  ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#window-of-lines)). In a story of unequal measures,
+  expansion or tracking inspect every predecessor and destination pair, so a long paragraph there takes
+  time growing with the square of its candidates, and threading across frames of differing measure
+  keeps one search state per reachable placement until the last measure change; choosing the line
+  composer is the explicit, undoable repair. Beside a text wrap, a paragraph that provably cannot meet
+  the wrap or a measure change merges those states, so a wrap on any page costs about what the story
+  costs without it. List items and indented paragraphs use their composer at their own measure; a
+  marker is one line.
+- **Page tree.** 15 levels of group with a leaf as the 16th; a drawn outline's 4,096 segments within
+  ±4096in; a boolean's 16 operands at depth 8; PDF forms 64 deep at PDF export; the effect raster's
+  arithmetic (3133).
+- **Not implemented**, each refused where written: a boxed block in a boxed block or a quarter-turned
+  cell; the anchored-object and wrap combinations under [Objects in text](#objects-in-text); a list in
+  a turned cell and the turned-cell cases of [Tables](#tables); a story read partly on non-printing
+  layers.
+
+## Dependency categories
+
+What a publication depends on, by the kind of change that invalidates it, and what is retained across
+it:
+
+| Category | Changed by | Retained |
+| --- | --- | --- |
+| Content and semantics | Story bytes, setup Lua, the command manifest, libraries, the semantic index read by `\ref`, `\contents` and heading numbers | Authored lowering by story-body paragraph; each story's evaluated and captured result while its inputs are equal; itemization chunks per paragraph |
+| Text metrics | Style chain, resolved composition, fonts | The story's shaping and line analyses, patched; paragraph plans, composition, justification, expansion and protrusion per paragraph; a font change ends every plan store |
+| Region and flow geometry | Frame chain, column boxes, the page box list | The last ready flow counts; resolved pages and story count keyed apart from story results |
+| Paint and effects | Fill, stroke, opacity, clip, mask, transform | Per-page paint and packet units when keys match; effect pixels by exact key |
+| Resources and fonts | Image and figure files, font identity | The decoded resource bank; image bytes in no story key |
+| Page-dependent generated fields | `\page-number` in furniture, instance pages | Nothing separately: decorations' copies are composed per page |
+
+A page is exact only when nothing on it reads a later page; `\page-count`, a reference to a later page,
+endnotes, a balanced last frame, a moved note reference or a story placed by the page count read the
+suffix. Publishing pages before the suffix is a deferred design ([ROADMAP](ROADMAP.md#proportionate-publication)).
