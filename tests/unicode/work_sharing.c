@@ -1,138 +1,13 @@
-/* Opt-in production/full-pair regression of the deletion stream (editor_delete.c) on the
- * authored frontend: each input is lexed, parsed and lowered, and its first Paragraph's
- * formatted text gives the stream its Text and domain, as the session's planners acquire them.
+/* Opt-in production/full-pair regression. Reuse frontend/action fixtures, not another host.
  * All materialization below belongs to the independent cold oracle. */
-#include "work_sharing.h"
+int litryn_test_action_main(int argc, char **argv);
+#define main litryn_test_action_main
+#include "../test_editor_action.c"
+#undef main
 #include "authored_internal.h"
-#include "authored_update.h"
-#include "test.h"
 #include "utf8proc.h"
-
-#include "litryn/lexer.h"
-#include "litryn/source.h"
-#include "litryn/syntax.h"
-
-#include <stdlib.h>
-#include <string.h>
+#include "work_sharing.h"
 #include <time.h>
-
-#define SOURCE_ID UINT64_C(11104)
-#define COUNT(values) (sizeof(values) / sizeof((values)[0]))
-
-typedef struct stream_fixture
-{
-    litryn_source *source;
-    litryn_token_stream *tokens;
-    litryn_syntax_tree *syntax;
-    litryn_authored_result *authored;
-    litryn_authored_sidecar *sidecar;
-} stream_fixture;
-
-static void fixture_destroy(stream_fixture *fixture)
-{
-    litryn_authored_sidecar_destroy(fixture->sidecar);
-    litryn_authored_result_destroy(fixture->authored);
-    litryn_syntax_tree_destroy(fixture->syntax);
-    litryn_token_stream_destroy(fixture->tokens);
-    litryn_source_destroy(fixture->source);
-    *fixture = (stream_fixture){0};
-}
-
-static bool fixture_lower(stream_fixture *fixture, litryn_u64 revision)
-{
-    const litryn_allocator allocator = litryn_allocator_system();
-    if (litryn_token_stream_lex(fixture->tokens, fixture->source, revision) != LITRYN_OK ||
-        litryn_syntax_tree_parse(fixture->syntax, fixture->source, fixture->tokens, revision) !=
-            LITRYN_OK ||
-        litryn_authored_update_initialize(allocator, fixture->source, fixture->syntax,
-                                          (litryn_source_id){SOURCE_ID}, &fixture->authored,
-                                          &fixture->sidecar, NULL) != LITRYN_OK)
-    {
-        return false;
-    }
-    return true;
-}
-
-static bool fixture_build(stream_fixture *fixture, const void *bytes, size_t length)
-{
-    const litryn_allocator allocator = litryn_allocator_system();
-    *fixture = (stream_fixture){0};
-    if (litryn_source_create(allocator, bytes, length, &fixture->source) != LITRYN_OK ||
-        litryn_token_stream_create(allocator, &fixture->tokens) != LITRYN_OK ||
-        litryn_syntax_tree_create(allocator, &fixture->syntax) != LITRYN_OK)
-    {
-        return false;
-    }
-    return fixture_lower(fixture, 1);
-}
-
-/* The source-first Paragraph of the lowered document, if it has one. */
-static bool first_paragraph(const stream_fixture *f, litryn_authored_handle *out)
-{
-    bool found = false;
-    size_t first = SIZE_MAX;
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
-    {
-        const litryn_authored_handle node = {(litryn_u32)i};
-        litryn_authored_node_info info;
-        if (litryn_authored_result_node(f->authored, node, &info) != LITRYN_OK ||
-            info.kind != LITRYN_AUTHORED_PARAGRAPH)
-        {
-            continue;
-        }
-        for (size_t o = 0; o < info.origin_count; ++o)
-        {
-            litryn_authored_origin origin;
-            if (litryn_authored_result_origin(f->authored, node, o, &origin) == LITRYN_OK &&
-                origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE && origin.source_entry == 0 &&
-                origin.start < first)
-            {
-                first = origin.start;
-                *out = node;
-                found = true;
-            }
-        }
-    }
-    return found;
-}
-
-/* The formatted text of `request`'s Paragraph in the root Content (its projection owned by the
- * caller), as the session's planners acquire it. */
-static litryn_result root_paragraph_text(const litryn_authored_paragraph_text_request *request,
-                                         litryn_authored_formatted_text *context,
-                                         litryn_authored_edit_capability *capability,
-                                         litryn_authored_edit_measurement *work)
-{
-    litryn_authored_handle content;
-    const litryn_result status = litryn_authored_result_root_content(request->result, &content);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    const litryn_authored_content_scope scope = {
-        .content = content, .records = SIZE_MAX, .bytes = SIZE_MAX};
-    return litryn_authored_formatted_text_query(litryn_allocator_system(), request, &scope, context,
-                                                capability, work);
-}
-
-/* The first Paragraph's formatted text (its projection owned by the caller), as the session's
- * planners acquire it. */
-static litryn_result paragraph_text(const stream_fixture *f, litryn_authored_handle paragraph,
-                                    litryn_authored_formatted_text *context,
-                                    litryn_authored_edit_capability *capability)
-{
-    const litryn_authored_paragraph_text_request request = {
-        .source = f->source,
-        .syntax = f->syntax,
-        .result = f->authored,
-        .source_id = {SOURCE_ID},
-        .expected_revision = litryn_source_revision(f->source),
-        .expected_length = litryn_source_length(f->source),
-        .paragraph = paragraph,
-        .text = litryn_authored_handle_null()};
-    litryn_authored_edit_measurement work;
-    return root_paragraph_text(&request, context, capability, &work);
-}
 
 /* Oracle assertion failures terminate normally; successful paths release every fixture. */
 static _Noreturn void assertion_failed(const char *expression, int line)
@@ -172,7 +47,7 @@ litryn_result __wrap_litryn_allocate(litryn_allocator a, size_t n, size_t alignm
 
 typedef struct scan_input
 {
-    stream_fixture f;
+    action_fixture f;
     litryn_authored_handle text;
     litryn_authored_delete_domain domain;
 } scan_input;
@@ -191,18 +66,20 @@ typedef litryn_result (*scan_fn)(const litryn_source *, litryn_u64, const litryn
 
 static bool input_finish(scan_input *in)
 {
-    stream_fixture *f = &in->f;
+    action_fixture *f = &in->f;
     const litryn_u64 rev = litryn_source_revision(f->source);
     const size_t length = litryn_source_length(f->source);
-    litryn_authored_handle paragraph;
-    CHECK(first_paragraph(f, &paragraph));
-    litryn_authored_formatted_text context;
-    litryn_authored_edit_capability text_capability;
-    CHECK(paragraph_text(f, paragraph, &context, &text_capability) == LITRYN_OK);
-    CHECK(text_capability == LITRYN_AUTHORED_EDIT_CAPABLE);
-    const size_t caret = context.visible_start;
-    in->text = context.visible_start_text;
-    litryn_authored_profile_projection_destroy(context.projection);
+    litryn_editor_view_block block;
+    CHECK(litryn_editor_view_block_at(f->view, 0, &block) == LITRYN_OK);
+    size_t caret = block.empty_insertion.start;
+    in->text = litryn_authored_handle_null();
+    if (block.run_count != 0)
+    {
+        litryn_editor_view_run run;
+        CHECK(litryn_editor_view_run_at(f->view, block.first_run, &run) == LITRYN_OK);
+        in->text = run.text;
+        caret = run.fragment.origin.start + run.suppressed_prefix;
+    }
     const litryn_authored_paragraph_text_request request = {
         .source = f->source,
         .syntax = f->syntax,
@@ -210,7 +87,7 @@ static bool input_finish(scan_input *in)
         .source_id = {SOURCE_ID},
         .expected_revision = rev,
         .expected_length = length,
-        .paragraph = paragraph,
+        .paragraph = block.owner,
         .text = in->text,
         .selection = {caret, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                       LITRYN_AUTHORED_EDIT_BEFORE_NEXT}};
@@ -230,7 +107,8 @@ static bool input_build(scan_input *in, const void *bytes, size_t length, size_t
     CHECK(fixture_build(&in->f, bytes, length));
     if (split != 0)
     {
-        stream_fixture *f = &in->f;
+        action_fixture *f = &in->f;
+        litryn_editor_view_destroy(f->view);
         litryn_authored_sidecar_destroy(f->sidecar);
         litryn_authored_result_destroy(f->authored);
         const litryn_source_edit a = {split, 1, "!", 1};
@@ -238,7 +116,12 @@ static bool input_build(scan_input *in, const void *bytes, size_t length, size_t
                                       length - split};
         CHECK(litryn_source_apply(f->source, 1, &a, 1) == LITRYN_OK);
         CHECK(litryn_source_apply(f->source, 2, &b, 1) == LITRYN_OK);
-        CHECK(fixture_lower(f, 3));
+        CHECK(litryn_token_stream_lex(f->tokens, f->source, 3) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_parse(f->syntax, f->source, f->tokens, 3) == LITRYN_OK);
+        CHECK(litryn_authored_update_initialize(litryn_allocator_system(), f->source, f->syntax,
+                                                (litryn_source_id){SOURCE_ID}, &f->authored,
+                                                &f->sidecar, NULL) == LITRYN_OK);
+        CHECK(fixture_make_view(f));
     }
     return input_finish(in);
 }
@@ -622,21 +505,11 @@ static bool correctness(void)
     const char *generic[] = {"\\paragraph{}", "\\paragraph{a b}", "\\paragraph{a}"};
     for (size_t i = 0; i < COUNT(generic); ++i)
     {
-        /* A generic command's body is no Paragraph the stream reads. */
-        stream_fixture f;
+        action_fixture f;
         CHECK(fixture_build(&f, generic[i], strlen(generic[i])));
-        litryn_authored_handle paragraph;
-        if (first_paragraph(&f, &paragraph))
-        {
-            litryn_authored_formatted_text context = {0};
-            litryn_authored_edit_capability capability;
-            CHECK(paragraph_text(&f, paragraph, &context, &capability) == LITRYN_OK);
-            if (capability == LITRYN_AUTHORED_EDIT_CAPABLE)
-            {
-                litryn_authored_profile_projection_destroy(context.projection);
-            }
-            CHECK(capability != LITRYN_AUTHORED_EDIT_CAPABLE);
-        }
+        litryn_editor_view_block block;
+        CHECK(litryn_editor_view_block_at(f.view, 0, &block) == LITRYN_OK);
+        CHECK(block.run_count == 0 && block.kind == LITRYN_EDITOR_VIEW_BLOCK_UNSUPPORTED);
         fixture_destroy(&f);
     }
     const unsigned char nul[] = {'a', 0, 1, 0x7f, 'z'};
@@ -835,20 +708,21 @@ static bool projected_input(scan_input *in, const char *bytes,
 {
     *in = (scan_input){0};
     CHECK(fixture_build(&in->f, bytes, strlen(bytes)));
-    litryn_authored_handle paragraph;
-    CHECK(first_paragraph(&in->f, &paragraph));
+    litryn_editor_view_block block;
+    CHECK(litryn_editor_view_block_at(in->f.view, 0, &block) == LITRYN_OK);
     const litryn_authored_paragraph_text_request request = {.source = in->f.source,
                                                             .syntax = in->f.syntax,
                                                             .result = in->f.authored,
                                                             .source_id = {SOURCE_ID},
                                                             .expected_revision = 1,
                                                             .expected_length = strlen(bytes),
-                                                            .paragraph = paragraph,
+                                                            .paragraph = block.owner,
                                                             .text = litryn_authored_handle_null()};
     litryn_authored_formatted_text context;
     litryn_authored_edit_capability capability;
     litryn_authored_edit_measurement work;
-    CHECK(root_paragraph_text(&request, &context, &capability, &work) == LITRYN_OK);
+    CHECK(litryn_authored_formatted_text_query(litryn_allocator_system(), &request, &context,
+                                               &capability, &work) == LITRYN_OK);
     CHECK(capability == LITRYN_AUTHORED_EDIT_CAPABLE);
     CHECK(work.profile_allocation_calls > 0);
     *owned = context.projection;
@@ -1148,16 +1022,18 @@ static bool shared_paths(void)
             navigation_check(&in, 7, false, true, LITRYN_EDITOR_BOUNDARY_UNSUPPORTED, 0, 5, 4);
             range_check(&in, 9, 10, LITRYN_EDITOR_DELETE_SELECTED, 5, 4, 3, true);
             range_check(&in, 7, 10, LITRYN_EDITOR_DELETE_NOT_GRAPHEME_BOUNDARY, 5, 4, 0, false);
-            /* Delete before the base of a grapheme whose mark opens a wrapper selects the whole
-             * grapheme, into the wrapper, as the session deletes it
-             * (test_editor_session_inline.c grapheme_across_wrapper). */
-            litryn_editor_delete_selection forward;
-            litryn_editor_delete_measurement forward_work;
-            CHECK(invoke(litryn_editor_delete_select, &in, 0, false, &forward, &forward_work) ==
-                  LITRYN_OK);
-            CHECK(compare_at(&in, 0, false, NULL));
-            CHECK(forward.outcome == LITRYN_EDITOR_DELETE_SELECTED && forward.start == 0 &&
-                  forward.end == 9);
+            litryn_editor_action_request request = insert_request(
+                &in.f, (litryn_editor_visual_target){LITRYN_EDITOR_VISUAL_RUN, 0, 0}, NULL, 0);
+            request.kind = LITRYN_EDITOR_ACTION_DELETE_FORWARD;
+            litryn_authored_text_edit_plan *plan = NULL;
+            litryn_editor_action_resolution resolution;
+            litryn_authored_edit_disposition disposition;
+            litryn_editor_action_capability capability;
+            litryn_authored_edit_capability edit_capability;
+            CHECK(litryn_editor_action_plan_create(litryn_allocator_system(), &request, &plan,
+                                                   &disposition, &capability, &edit_capability,
+                                                   &resolution, NULL) == LITRYN_OK);
+            CHECK(plan == NULL && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED);
             CHECK(litryn_source_revision(in.f.source) == 1);
         }
         else if (c == 1)

@@ -3,7 +3,7 @@
 #include "math_parse.h"
 #include <stdint.h>
 
-/* Maths layout (LANGUAGE §12 "Maths"): an atom tree set by TeX's rules (The TeXbook,
+/* Maths layout (LANGUAGE_12 §12 "Maths"): an atom tree set by TeX's rules (The TeXbook,
  * Appendix G) with the OpenType MATH table's constants, as LuaTeX and XeTeX set OpenType maths.
  * Core and provider-free: a face is read only through litryn_math_face, which the HarfBuzz
  * provider implements (font_opentype.c). */
@@ -15,7 +15,7 @@
  * (units_per_em * LITRYN_MATH_GRID). */
 #define LITRYN_MATH_GRID INT64_C(6400)
 
-/* The family of the release's maths face (LANGUAGE §7, dependencies/fonts/stix-two-math), which a
+/* The family of the release's maths face (LANGUAGE_12 §7, tests/fonts/stix-two-math), which a
  * host adds to a document's faces when the document holds maths and which no document names. */
 #define LITRYN_MATH_RELEASE_FAMILY "STIX Two Math"
 

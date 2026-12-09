@@ -1,7 +1,8 @@
--- Blank source-native publication.
-\document(align: justify)
+-- Blank source-native publication. Explicit trust is required to compose.
+\style(basic,align:justify)
+\document(style:basic)
 
-\page(page, width: 8in, height: 10in){
-  \frame(frame, x: 1in, y: 1in, width: 6in, height: 8in)
+\page(page,width:8in,height:10in){
+  \frame(frame,x:1in,y:1in,width:6in,height:8in)
 }
-\story(story, through: [frame]){\block(composer: paragraph){\blankline}}
+\story(story,through:[frame]){\block(composer:paragraph){\blankline}}

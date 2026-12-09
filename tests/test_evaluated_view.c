@@ -6,7 +6,7 @@
 
 static litryn_evaluated_limits limits(void)
 {
-    return (litryn_evaluated_limits){1000000, 100000, 1000000, 1000, 16000000};
+    return (litryn_evaluated_limits){1000000, 100000, 1000000, 1000, 16000000, 100000, 100};
 }
 
 static litryn_authored_origin whole(const fixture *f, litryn_authored_handle h)
@@ -166,7 +166,21 @@ static bool projection(unsigned mode)
     CHECK(v.fields[3].string.length == 3 &&
           memcmp(v.bytes + v.fields[3].string.offset, nul, 3) == 0);
     CHECK(v.fields[4].input.presence == LITRYN_COMMAND_DEFAULTED);
-    CHECK(v.components[1].call == 1);
+    litryn_evaluated_target targets[10] = {{.publication = 999, .component = 999}};
+    size_t targets_count = 99;
+    CHECK(litryn_evaluated_hit(result.view, 123, 0, 0, 6, targets, 10, &targets_count) ==
+              LITRYN_OK &&
+          targets_count == 0);
+    CHECK(litryn_evaluated_hit(result.view, 123, 0, 7, 4, targets, 10, &targets_count) ==
+              LITRYN_OK &&
+          targets_count == 1 && targets[0].component == 0);
+    CHECK(litryn_evaluated_hit(result.view, 123, 1, 0, 2, targets, 10, &targets_count) ==
+              LITRYN_OK &&
+          targets_count == 1 && targets[0].component == 0);
+    litryn_evaluated_component selected = {.call = 99};
+    CHECK(litryn_evaluated_select(result.view, (litryn_evaluated_target){123, 1}, &selected) ==
+              LITRYN_OK &&
+          selected.call == 1);
     litryn_evaluated_report invalid = {.view = result.view};
     const litryn_authored_origin original = commands[0].whole;
     commands[0].whole.length -= 1;
@@ -188,6 +202,9 @@ static bool projection(unsigned mode)
     litryn_evaluated_report other;
     CHECK(litryn_evaluated_create(litryn_allocator_system(), &request, &other) == LITRYN_OK &&
           other.outcome == LITRYN_EVALUATED_PROJECTED);
+    CHECK(litryn_evaluated_select(other.view, targets[0], &selected) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          selected.call == 1);
     litryn_evaluated_destroy(other.view);
     for (size_t fail = 1; fail <= attempts; ++fail)
     {
@@ -231,15 +248,6 @@ static bool projection(unsigned mode)
                   (offset == 0 ? LITRYN_EVALUATED_LIMIT : LITRYN_EVALUATED_PROJECTED));
             litryn_evaluated_destroy(trial.view);
         }
-    /* The view holds the typography's contexts rather than a copy of them (DEVELOPMENT "No
-     * artificial limits"): the same records, read after the realization that made them is gone. */
-    litryn_text_itemization_view made;
-    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized.result), &made) ==
-          LITRYN_OK);
-    size_t made_count = 0;
-    const litryn_typography_context *made_contexts =
-        litryn_typography_store_contexts(litryn_typography_store_of(made.typography), &made_count);
-    CHECK(made_count && v.contexts == made_contexts && v.context_count == made_count);
     litryn_content_realization_destroy(realized.result);
     litryn_content_assembly_destroy(assembly);
     for (size_t i = 0; i < count; ++i)
@@ -251,15 +259,6 @@ static bool projection(unsigned mode)
     destroy(&f);
     CHECK(litryn_evaluated_get(result.view, &v) == LITRYN_OK && v.component_count == 2 &&
           memcmp(v.text, "Before Note: A.B. after.", v.text_length) == 0);
-    CHECK(v.contexts == made_contexts && v.context_count == made_count);
-    for (size_t i = 0; i < v.context_count; ++i)
-    {
-        const litryn_typography_values *held = v.contexts[i].values;
-        CHECK(held->font_family.offset + held->font_family.length <= v.context_text_length &&
-              held->language.offset + held->language.length <= v.context_text_length);
-        CHECK(held->font_family.length == 15 &&
-              !memcmp(v.context_text + held->font_family.offset, "Requested Serif", 15));
-    }
     printf("preview work mode=%u bytes=%zu records=%zu visits=%zu peak=%zu allocations=%zu\n", mode,
            bytes_used, records, visits, peak, attempts);
     litryn_evaluated_destroy(result.view);
@@ -299,6 +298,13 @@ static bool generated(void)
     litryn_evaluated_report report;
     CHECK(litryn_evaluated_create(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
           report.outcome == LITRYN_EVALUATED_PROJECTED);
+    size_t count = 999;
+    litryn_evaluated_target target = {999, 999};
+    CHECK(litryn_evaluated_hit(report.view, 456, 0, 1, 1, &target, 1, &count) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          count == 999 && target.publication == 999);
+    CHECK(litryn_evaluated_hit(report.view, 456, 0, 0, 4, &target, 1, &count) == LITRYN_OK &&
+          count == 0);
     request.limits.depth = 40;
     litryn_evaluated_report limited;
     CHECK(litryn_evaluated_create(litryn_allocator_system(), &request, &limited) == LITRYN_OK &&

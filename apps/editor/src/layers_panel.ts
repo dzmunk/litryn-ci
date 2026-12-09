@@ -4,14 +4,12 @@ import { paintOf } from './paint_values';
 import {
     inchesOf,
     objectKey,
-    ordinalKey,
-    ordinalShape,
     rational,
     times,
     toLocal,
     treeShape,
     worldOf,
-} from './edits/geometry';
+} from './composition_geometry';
 import type {
     PublishingChange,
     PublishingState,
@@ -21,10 +19,6 @@ import type {
     TreeField,
     TreeValue,
 } from './protocol';
-import { declaredArtwork } from './protocol';
-import { placeForm } from './layers_place';
-import type { Events, ObjectAction } from './state/events';
-import { say, shown } from './messages/say';
 
 type Layer = PublishingState['layers'][number];
 type Box = { page: number; left: number; top: number; right: number; bottom: number };
@@ -46,7 +40,6 @@ export function createLayersPanel(ports: {
     exact: (q: { numerator: string; denominator: string; negative?: boolean }) => string;
     // The source bytes [start, start + length) of the revision the graph describes.
     source: (start: number, length: number) => string;
-    events: Events;
 }) {
     const list = $('layers-list'),
         status = $('layers-status'),
@@ -67,8 +60,6 @@ export function createLayersPanel(ports: {
         change: PublishingChange | null;
         kind: 'restack' | 'into' | 'clip' | 'mask' | 'none';
         label: string;
-        // A restack's side: in front of the row (above it) or behind it.
-        above?: boolean;
     };
     type Dragged =
         | { kind: 'row'; layer: Layer; key: string }
@@ -119,18 +110,17 @@ export function createLayersPanel(ports: {
     }
     /* `#N` keys hold only while the tree keeps its shape: after a change N may be another node. */
     let shape = '';
-    let ordinals = '';
-    function dropUnnamed(unnamed: (key: string) => boolean) {
+    function dropUnnamed() {
         // A hide or isolate that goes still has to be cleared from the page once.
         paintDirty ||=
-            [...hidden].some(unnamed) ||
-            [...(isolated?.keys ?? [])].some(unnamed) ||
-            (!!isolated && unnamed(isolated.page));
+            [...hidden].some((key) => key.startsWith('#')) ||
+            [...(isolated?.keys ?? [])].some((key) => key.startsWith('#'));
         for (const set of [chosen, hidden, locked])
-            for (const key of [...set]) if (unnamed(key)) set.delete(key);
+            for (const key of [...set]) if (key.startsWith('#')) set.delete(key);
         if (isolated) {
-            for (const key of [...isolated.keys]) if (unnamed(key)) isolated.keys.delete(key);
-            if (!isolated.keys.size || unnamed(isolated.page)) isolated = null;
+            for (const key of [...isolated.keys])
+                if (key.startsWith('#')) isolated.keys.delete(key);
+            if (!isolated.keys.size) isolated = null;
         }
     }
     /* An artwork painted as one of its page's decorations, not written as a use. */
@@ -175,7 +165,7 @@ export function createLayersPanel(ports: {
         return node.id ? `${node.id} (${node.kind})${on}` : `${nodeName(graph, layer.node!)}${on}`;
     }
     /* A row is an edit subject only when it stands for an authored tree node: a decoration is the
-     * page's or flow's `decorations:` entry, edited in Page → Decorations… or Source. */
+     * page's or flow's `decorations:` entry, edited in Publication → Decorations or Source. */
     const editable = (layer: Layer) => layer.node !== null && !decoration(ports.graph(), layer);
     function pageIndex(graph: PublishingState) {
         return graph.pages.findIndex((page) => page.id === ports.page());
@@ -183,20 +173,19 @@ export function createLayersPanel(ports: {
     function rowsOf(graph: PublishingState, page: number) {
         return graph.layers.filter((layer) => layer.page === page);
     }
-    /* The placed use a repeated text's row stands under, or null for the text of a use written
-     * in text (LANGUAGE §3), which stands beside its line's frame, in that line. */
-    function useOf(graph: PublishingState, layer: Layer): number | null {
-        const rows = rowsOf(graph, layer.page);
-        for (let k = rows.indexOf(layer); k-- > 0; )
-            if (rows[k].depth < layer.depth)
-                return rows[k].kind === 'instance' ? rows[k].node : null;
-        return null;
-    }
-    /* The document layer a row paints on (LANGUAGE §7): an artwork's part names its own, any
+    /* The document layer a row paints on (LANGUAGE_12 §7): an artwork's part names its own, any
      * other row its top-level node's; a repeated text its use's. Body text is its own row. */
     function rowLayer(graph: PublishingState, layer: Layer): string {
         if (layer.part !== null) return graph.documentLayers[layer.part]?.name ?? '';
-        let at = layer.kind === 'item' ? useOf(graph, layer) : layer.node;
+        let at = layer.node;
+        if (at === null && layer.kind === 'item') {
+            const rows = rowsOf(graph, layer.page);
+            for (let k = rows.indexOf(layer); k-- > 0; )
+                if (rows[k].kind === 'instance' && rows[k].depth < layer.depth) {
+                    at = rows[k].node;
+                    break;
+                }
+        }
         while (at !== null && graph.nodes[at].parent !== null) at = graph.nodes[at].parent;
         return at === null ? '' : (graph.nodes[at].layer ?? '');
     }
@@ -229,15 +218,8 @@ export function createLayersPanel(ports: {
     function prune(graph: PublishingState) {
         const now = treeShape(graph);
         if (now !== shape) {
-            dropUnnamed((key) => key.startsWith('#'));
+            dropUnnamed();
             shape = now;
-        }
-        // An id-less frame's, page's or paginate's `@frameN`, `@pageN`, `@paginateN`, once an
-        // id-less one is written before it.
-        const numbered = ordinalShape(graph);
-        if (numbered !== ordinals) {
-            dropUnnamed(ordinalKey);
-            ordinals = numbered;
         }
         const known = new Set<string>();
         for (const layer of graph.layers) for (const key of chain(graph, layer)) known.add(key);
@@ -258,9 +240,9 @@ export function createLayersPanel(ports: {
         const lengths =
             layer.kind === 'frame' || layer.kind === 'region'
                 ? graph.frames[layer.object!].lengths
-                : layer.kind === 'item' && useOf(graph, layer) !== null
+                : layer.kind === 'item'
                   ? graph.instances[layer.object!].lengths
-                  : null; // A use in text's text: its box is the artwork's, placed by its line.
+                  : null;
         if (!lengths) return null;
         const [x, y, w, h] = lengths.map(decimal);
         return { page: layer.page, left: x, top: y, right: x + w, bottom: y + h };
@@ -422,10 +404,7 @@ export function createLayersPanel(ports: {
             );
         });
     }
-    /* What the last action said, for the Object menu's verbs. */
-    let said = '';
     function report(text: string) {
-        said = text;
         if (status.textContent !== text) status.textContent = text;
     }
     async function act(
@@ -437,19 +416,17 @@ export function createLayersPanel(ports: {
         if (!graph) return false;
         const page = pageIndex(graph);
         if (anyLockedMember(graph, page)) {
-            report(say('layers.locked'));
+            report('A selected layer is locked in this workspace; nothing changed.');
             return false;
         }
         if (!ids.length) {
-            report(say('layers.select-own'));
+            report('Select a source-owned layer first.');
             return false;
         }
         report('');
         const changed = await ports.change({ kind: 'page-tree', action, ids, ...extra });
-        // A restack can keep the tree's shape and still renumber it: `#N` and `@frameN` follow
-        // nothing.
-        if (changed && !['set', 'translate', 'rename'].includes(action))
-            dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
+        // A restack can keep the tree's shape and still renumber it: `#N` follows nothing.
+        if (changed && !['set', 'translate', 'rename'].includes(action)) dropUnnamed();
         return changed;
     }
     function siblings(graph: PublishingState, node: number) {
@@ -470,7 +447,7 @@ export function createLayersPanel(ports: {
         if (!graph) return;
         const node = single(graph, pageIndex(graph));
         if (node === null) {
-            report(say('layers.select-one'));
+            report('Select one source-owned layer.');
             return;
         }
         const row = graph.nodes[node];
@@ -495,8 +472,6 @@ export function createLayersPanel(ports: {
     function badge(text: string, kind: string, title: string) {
         const span = document.createElement('span');
         span.className = `layer-badge layer-badge-${kind}`;
-        span.dataset.test = 'layers.badge';
-        span.dataset.badge = kind;
         span.textContent = text;
         span.title = title;
         return span;
@@ -517,7 +492,7 @@ export function createLayersPanel(ports: {
         if (effects?.glow) out.push(badge('glow', 'effect', 'This group glows around its edges.'));
         if (effects?.feather)
             out.push(badge('feather', 'effect', 'This group fades softly at its edges.'));
-        /* Its document layer is listed in non-printing: (LANGUAGE §12), its own or the row's
+        /* Its document layer is listed in non-printing: (LANGUAGE_12 §12), its own or the row's
          * whose child it is. */
         if (node?.nonPrinting)
             out.push(
@@ -536,7 +511,6 @@ export function createLayersPanel(ports: {
     function grip(graph: PublishingState, layer: Layer, key: string) {
         const handle = document.createElement('span');
         handle.className = 'layer-grip';
-        handle.dataset.test = 'layers.grip';
         handle.textContent = '⋮⋮';
         if (!editable(layer)) {
             handle.classList.add('layer-grip-off');
@@ -591,7 +565,7 @@ export function createLayersPanel(ports: {
             (row) => layerKey(graph, row) === element.dataset.layer,
         );
         const none = (label: string): Drop => ({ change: null, kind: 'none', label });
-        if (!target || !dragged) return none(say('layers.drop-none'));
+        if (!target || !dragged) return none('No drop here.');
         const source = dragged.source;
         const node = target.node === null ? null : graph.nodes[target.node];
         const name =
@@ -600,7 +574,10 @@ export function createLayersPanel(ports: {
             // An image clips through the group holding it alone.
             if (target.kind === 'image' && source.kind === 'shape' && target.object !== null) {
                 const parent = graph.images[target.object].parent;
-                if (parent === null) return none(say('layers.drop-clip-image'));
+                if (parent === null)
+                    return none(
+                        'A clip goes on a group: group this image, then drop the shape on the group.',
+                    );
                 return {
                     change: {
                         kind: 'page-tree',
@@ -610,19 +587,12 @@ export function createLayersPanel(ports: {
                         value: source.id,
                     },
                     kind: 'clip',
-                    label: say('layers.drop-clip', {
-                        target: nodePhrase(graph, parent),
-                        shape: source.id,
-                    }),
+                    label: `Clip ${nodePhrase(graph, parent)} with ${source.id}`,
                 };
             }
             if (!node || node.kind !== 'group')
                 return none(
-                    say(
-                        source.kind === 'shape'
-                            ? 'layers.drop-clip-group'
-                            : 'layers.drop-mask-group',
-                    ),
+                    source.kind === 'shape' ? 'A clip goes on a group.' : 'A mask goes on a group.',
                 );
             return {
                 change: {
@@ -633,26 +603,24 @@ export function createLayersPanel(ports: {
                     value: source.id,
                 },
                 kind: source.kind === 'shape' ? 'clip' : 'mask',
-                label:
-                    source.kind === 'shape'
-                        ? say('layers.drop-clip', { target: name, shape: source.id })
-                        : say('layers.drop-mask', { target: name, artwork: source.id }),
+                label: `${source.kind === 'shape' ? 'Clip' : 'Mask'} ${name} with ${source.id}`,
             };
         }
         const moving = source.layer.node!;
-        if (target.node === null) return none(say('layers.drop-derived', { layer: name }));
+        if (target.node === null) return none(`${name} is derived; it takes no drop.`);
         if (target.node >= moving && target.node < graph.nodes[moving].end)
-            return none(say('layers.drop-onto-itself'));
+            return none('A layer cannot move onto itself or into its own group.');
         const box = element.getBoundingClientRect();
         const third = box.height / 3;
         const movingId = nodeKey(graph, moving);
         const targetKey = nodeKey(graph, target.node);
         if (y > box.top + third && y < box.bottom - third) {
-            if (node!.kind !== 'group') return none(say('layers.drop-on-line', { layer: name }));
+            if (node!.kind !== 'group')
+                return none(`Over ${name}: drop on the line above or below it to restack.`);
             return {
                 change: { kind: 'page-tree', action: 'move', ids: [movingId], target: targetKey },
                 kind: 'into',
-                label: say('layers.drop-into', { group: name }),
+                label: `Move into ${name}, at its front`,
             };
         }
         /* Front is at the top: above a row paints after it, below paints before it. */
@@ -662,6 +630,7 @@ export function createLayersPanel(ports: {
         const next = above ? list[list.indexOf(target.node) + 1] : target.node;
         const parentName = parent === null ? 'this body' : nodePhrase(graph, parent);
         const same = graph.nodes[moving].parent === parent;
+        const position = `${above ? 'in front of' : 'behind'} ${name}`;
         return {
             change: {
                 kind: 'page-tree',
@@ -671,22 +640,14 @@ export function createLayersPanel(ports: {
                 before: next === undefined ? '' : nodeKey(graph, next),
             },
             kind: 'restack',
-            label: same
-                ? say(above ? 'layers.drop-restack-front' : 'layers.drop-restack-behind', {
-                      layer: name,
-                  })
-                : say(above ? 'layers.drop-move-front' : 'layers.drop-move-behind', {
-                      parent: parentName,
-                      layer: name,
-                  }),
-            above,
+            label: same ? `Restack ${position}` : `Move into ${parentName}, ${position}`,
         };
     }
     function indicate(element: HTMLElement | null) {
         const line = $('layers-drop');
         if (!drop || !element) {
             line.hidden = true;
-            text('layers-drop-label', dragged?.moved ? say('layers.drop-none') : '');
+            text('layers-drop-label', dragged?.moved ? 'No drop here.' : '');
             return;
         }
         const panel = $('layers').getBoundingClientRect(),
@@ -694,7 +655,7 @@ export function createLayersPanel(ports: {
         line.hidden = drop.kind === 'none';
         line.dataset.drop = drop.kind;
         if (drop.kind === 'restack') {
-            const above = !!drop.above;
+            const above = drop.label.includes('in front of');
             line.style.top = `${(above ? box.top : box.bottom) - panel.top}px`;
             line.style.height = '0';
         } else {
@@ -720,12 +681,12 @@ export function createLayersPanel(ports: {
         text('layers-drop-label', '');
         if (!commit || !moved || !finished) return;
         if (!finished.change) {
-            report(finished.label);
+            report(`${finished.label} Nothing changed.`);
             return;
         }
         const graph = ports.graph();
         if (graph && anyLockedMember(graph, pageIndex(graph))) {
-            report(say('layers.locked'));
+            report('A selected layer is locked in this workspace; nothing changed.');
             return;
         }
         report('');
@@ -736,17 +697,18 @@ export function createLayersPanel(ports: {
         const key = layerKey(graph, layer);
         li.setAttribute('role', 'treeitem');
         li.dataset.layer = key;
-        li.dataset.test = 'layers.row';
         li.dataset.kind = layer.kind;
         li.style.paddingInlineStart = `${layer.depth * 12}px`;
         const shared = graph.owners[layer.owner].kind === 'flow' && layer.node !== null;
         const pick = document.createElement('button');
         pick.className = 'layer-name';
-        pick.dataset.test = 'layers.select';
         pick.textContent = layerLabel(graph, layer);
         pick.setAttribute('aria-pressed', String(chosen.has(key)));
-        if (shared) pick.title = say('layers.row-shared');
-        else if (layer.node === null) pick.title = say('layers.row-derived');
+        if (shared)
+            pick.title =
+                'Declared for every page of its paginate: a change applies to all of them.';
+        else if (layer.node === null)
+            pick.title = 'Derived: reveal its paginate or artwork to edit it.';
         pick.addEventListener('click', (event) => {
             if (!(event.ctrlKey || event.metaKey || event.shiftKey)) chosen.clear();
             if (chosen.has(key)) chosen.delete(key);
@@ -767,7 +729,6 @@ export function createLayersPanel(ports: {
         });
         const eye = document.createElement('button');
         eye.className = 'layer-eye';
-        eye.dataset.test = 'layers.visibility';
         eye.textContent = hidden.has(key) ? 'Show' : 'Hide';
         eye.setAttribute('aria-pressed', String(hidden.has(key)));
         eye.setAttribute('aria-label', `${hidden.has(key) ? 'Show' : 'Hide'} ${pick.textContent}`);
@@ -779,7 +740,6 @@ export function createLayersPanel(ports: {
         });
         const lock = document.createElement('button');
         lock.className = 'layer-lock';
-        lock.dataset.test = 'layers.lock';
         lock.textContent = locked.has(key) ? 'Unlock' : 'Lock';
         lock.setAttribute('aria-pressed', String(locked.has(key)));
         lock.setAttribute(
@@ -855,7 +815,9 @@ export function createLayersPanel(ports: {
             // change. Rename writes none.
             const unnamed = node !== null && !graph.nodes[node].id;
             $<HTMLButtonElement>('layers-rename').disabled = name.disabled = unnamed;
-            $('layers-rename').title = unnamed ? say('layers.rename-unnamed') : '';
+            $('layers-rename').title = unnamed
+                ? 'This object has no id, so it has no name to change.'
+                : '';
             target.replaceChildren();
             const owner = node === null ? null : graph.nodes[node].owner;
             const add = (value: string, label: string) => {
@@ -896,7 +858,7 @@ export function createLayersPanel(ports: {
         if (!at) return;
         const rows = selectionLayers(at.graph, at.page);
         const layer = rows[0];
-        if (!layer) return report(say('layers.reveal-needs-layer'));
+        if (!layer) return report('Select a layer to reveal its source.');
         // A derived row reveals the declaration that owns it: its flow or page.
         const span =
             layer.node === null
@@ -904,46 +866,41 @@ export function createLayersPanel(ports: {
                 : at.graph.nodes[layer.node].reveal;
         ports.reveal(span.start, span.length);
     });
-    // The arrange, group and isolate verbs: this panel's buttons and the Object menu.
-    const subjectsHere =
-        (act: (at: { graph: PublishingState; page: number }) => void | Promise<unknown>) => () => {
-            const at = page();
-            return at ? act(at) : undefined;
-        };
-    const verbs: Record<ObjectAction, () => void | Promise<unknown>> = {
-        forward: () => step(true),
-        backward: () => step(false),
-        front: subjectsHere((at) => act('front', subjects(at.graph, at.page).slice(0, 1))),
-        back: subjectsHere((at) => act('back', subjects(at.graph, at.page).slice(0, 1))),
-        group: subjectsHere((at) => act('group', subjects(at.graph, at.page))),
-        ungroup: subjectsHere((at) => act('ungroup', subjects(at.graph, at.page).slice(0, 1))),
-        isolate: subjectsHere((at) => {
-            paintDirty = true;
-            if (isolated) isolated = null;
-            else if (chosen.size)
-                isolated = { page: at.graph.pages[at.page].id, keys: new Set(chosen) };
-            else report(say('layers.isolate-needs-layer'));
-            render(true);
-        }),
-    };
-    for (const [id, verb] of [
-        ['layers-forward', 'forward'],
-        ['layers-backward', 'backward'],
+    onClick('layers-forward', () => step(true));
+    onClick('layers-backward', () => step(false));
+    for (const [id, action] of [
         ['layers-front', 'front'],
         ['layers-back', 'back'],
-        ['layers-group', 'group'],
-        ['layers-ungroup', 'ungroup'],
-        ['layers-isolate', 'isolate'],
     ] as const)
-        onClick(id, verbs[verb]);
-    ports.events.on('object-action', ({ action, done }) => {
-        said = '';
-        void Promise.resolve(verbs[action]()).then(() => done(said));
+        onClick(id, () => {
+            const at = page();
+            if (!at) return;
+            return act(action, subjects(at.graph, at.page).slice(0, 1));
+        });
+    onClick('layers-group', () => {
+        const at = page();
+        if (!at) return;
+        return act('group', subjects(at.graph, at.page));
+    });
+    onClick('layers-ungroup', () => {
+        const at = page();
+        if (!at) return;
+        return act('ungroup', subjects(at.graph, at.page).slice(0, 1));
     });
     onClick('layers-delete', async () => {
         const at = page();
         if (!at) return;
         if (await act('delete', subjects(at.graph, at.page))) chosen.clear();
+    });
+    onClick('layers-isolate', () => {
+        const at = page();
+        if (!at) return;
+        paintDirty = true;
+        if (isolated) isolated = null;
+        else if (chosen.size)
+            isolated = { page: at.graph.pages[at.page].id, keys: new Set(chosen) };
+        else report('Select the layers to isolate.');
+        render(true);
     });
     $('layers-rename-form').addEventListener('submit', (event) => {
         event.preventDefault();
@@ -972,7 +929,7 @@ export function createLayersPanel(ports: {
                 dy = ports.length($<HTMLInputElement>('layers-dy').value);
             void act('translate', subjects(at.graph, at.page), { dx, dy });
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     });
     $('layers-reparent-form').addEventListener('submit', (event) => {
@@ -984,28 +941,33 @@ export function createLayersPanel(ports: {
     /* Declared outlines and artwork, the things a clip or mask names. Dragging one onto a group
      * says which it writes; Convert to path replaces a boolean outline's operands with its plain
      * rings, a `\path` of its own. */
-    /* The document's layers, top first as rows are, each tagged when it does not print (Properties
-     * › Layers sets that). Showing and locking a layer stay workspace state. */
+    /* The document's layers, top first as rows are, each with whether it prints: one checked
+     * edit of \document(non-printing: [...]) per change, Undo restoring the bytes. Showing and
+     * locking a layer stay workspace state; printing is the document's. */
     function documentLayers(graph: PublishingState) {
         const section = $('document-layers-section');
         const layers = graph.documentLayers ?? [];
         section.hidden = !layers.length;
+        const mask = layers.reduce((bits, layer, k) => bits | (layer.nonPrinting ? 1 << k : 0), 0);
         $('document-layers').replaceChildren(
             ...layers
-                .map((layer) => {
+                .map((layer, k) => {
                     const li = document.createElement('li');
                     li.dataset.documentLayer = layer.name;
-                    li.dataset.test = 'document-layers.row';
-                    const label = document.createElement('span');
-                    label.textContent = layer.name;
-                    if (layer.nonPrinting) {
-                        const tag = document.createElement('small');
-                        tag.className = 'document-layer-output';
-                        tag.textContent = ' non-printing';
-                        tag.title =
-                            'Its content lays out and shows here, and is left out of every export and every tag. Properties › Layers sets it.';
-                        label.append(tag);
-                    }
+                    const label = document.createElement('label');
+                    const box = document.createElement('input');
+                    box.type = 'checkbox';
+                    box.checked = layer.nonPrinting;
+                    box.title =
+                        'Non-printing: its content lays out and shows here, and is left out of every export and every tag.';
+                    box.addEventListener('change', () => {
+                        report('');
+                        void ports.change({
+                            kind: 'non-printing',
+                            value: box.checked ? mask | (1 << k) : mask & ~(1 << k),
+                        });
+                    });
+                    label.append(box, ` ${layer.name} non-printing`);
                     // Its content across pages: what Hide and Lock below take, on every page.
                     const pages = new Set<number>();
                     let count = 0;
@@ -1024,17 +986,10 @@ export function createLayersPanel(ports: {
                     across.textContent = count
                         ? ` ${count} on page${pages.size === 1 ? '' : 's'} ${[...pages].join(', ')}`
                         : ' empty';
-                    const toggle = (
-                        set: Set<string>,
-                        on: string,
-                        off: string,
-                        cls: string,
-                        test: string,
-                    ) => {
+                    const toggle = (set: Set<string>, on: string, off: string, cls: string) => {
                         const button = document.createElement('button');
                         button.type = 'button';
                         button.className = cls;
-                        button.dataset.test = test;
                         button.textContent = set.has(layer.name) ? off : on;
                         button.setAttribute('aria-pressed', String(set.has(layer.name)));
                         button.setAttribute(
@@ -1053,8 +1008,8 @@ export function createLayersPanel(ports: {
                     li.append(
                         label,
                         across,
-                        toggle(hiddenLayers, 'Hide', 'Show', 'layer-eye', 'layers.visibility'),
-                        toggle(lockedLayers, 'Lock', 'Unlock', 'layer-lock', 'layers.lock'),
+                        toggle(hiddenLayers, 'Hide', 'Show', 'layer-eye'),
+                        toggle(lockedLayers, 'Lock', 'Unlock', 'layer-lock'),
                     );
                     return li;
                 })
@@ -1066,11 +1021,9 @@ export function createLayersPanel(ports: {
         const chip = (kind: 'shape' | 'artwork', id: string) => {
             const li = document.createElement('li');
             li.dataset.source = id;
-            li.dataset.test = 'layers.source';
             li.dataset.kind = kind;
             const handle = document.createElement('span');
             handle.className = 'layer-chip';
-            handle.dataset.test = 'layers.source-grip';
             handle.textContent = `${kind === 'shape' ? '◇' : '▣'} ${id}`;
             handle.title =
                 kind === 'shape'
@@ -1084,7 +1037,6 @@ export function createLayersPanel(ports: {
                 const convert = document.createElement('button');
                 convert.textContent = 'Convert to path';
                 convert.dataset.convert = id;
-                convert.dataset.test = 'layers.source-convert';
                 convert.addEventListener('click', () => {
                     report('');
                     void ports.change({ kind: 'page-tree', action: 'materialize', ids: [id] });
@@ -1099,7 +1051,6 @@ export function createLayersPanel(ports: {
                 const apply = document.createElement('button');
                 apply.textContent = 'Rename';
                 apply.dataset.rename = id;
-                apply.dataset.test = 'layers.source-rename';
                 rename.append(field, apply);
                 rename.addEventListener('submit', (event) => {
                     event.preventDefault();
@@ -1114,13 +1065,13 @@ export function createLayersPanel(ports: {
                     });
                 });
                 li.append(convert, rename);
-            } else li.append(placeForm(graph, id, ports, report));
+            }
             return li;
         };
         list.replaceChildren(
             ...graph.shapes.map((shape) => chip('shape', shape.id)),
             ...graph.owners
-                .filter((owner) => owner.kind === 'artwork' && declaredArtwork(owner.id))
+                .filter((owner) => owner.kind === 'artwork' && owner.id)
                 .map((owner) => chip('artwork', owner.id)),
         );
         $('layers-sources-section').hidden = !list.children.length;
@@ -1133,8 +1084,9 @@ export function createLayersPanel(ports: {
         ports.exact(inchesOf(times(rational(q), { n: 127n, d: 5n })));
     /* A visual object's composition fields, the same on a group and a leaf. Each writes one checked
      * field, one Undo step; an empty value removes that field. */
-    /* A group's, a use's or an image's text wrap, on a page: around what its
-     * children, its artwork or its picture show; its gap and side go with it. A decoration's is its `decorations:` entry's, on every page it decorates. */
+    /* A group's, a use's or an image's text wrap (W2c, W2d), on a page: around what its
+     * children, its artwork or its picture show; its gap and side go with it. A decoration's
+     * (W2e) is its `decorations:` entry's, on every page it decorates. */
     function wrapInspector(graph: PublishingState, node: number | null) {
         const form = $('layers-wrap-form');
         const row = node === null ? null : graph.nodes[node];
@@ -1162,14 +1114,14 @@ export function createLayersPanel(ports: {
         gap.disabled = unwrapped;
         $<HTMLSelectElement>('layers-wrap-side').disabled =
             unwrapped || (values.wrap !== 'bounds' && values.wrap !== 'outline');
-        // Around its outline: a group's shapes', an image's picture (a PNG's by its alpha),
+        // Around its outline (W3): a group's shapes', an image's picture (a PNG's by its alpha),
         // not yet a use's.
         for (const option of $<HTMLSelectElement>('layers-wrap').querySelectorAll('option'))
             if (option.value === 'outline')
                 option.disabled = row?.kind !== 'group' && row?.kind !== 'image';
     }
     /* A use changes through its artwork, for every use; its text through its body, in Source.
-     * Its inputs are its own (LANGUAGE §3): one field each, written into this use's call. */
+     * Its inputs are its own (LANGUAGE_12 §3): one field each, written into this use's call. */
     function instanceInspector(graph: PublishingState, node: number | null) {
         const row = node === null ? null : graph.nodes[node];
         const section = $('layers-instance');
@@ -1182,28 +1134,9 @@ export function createLayersPanel(ports: {
             : [];
         text(
             'layers-instance-scope',
-            say(
-                !placed.use
-                    ? 'layers.decoration-scope'
-                    : inputs.length
-                      ? 'layers.use-scope-inputs'
-                      : 'layers.use-scope',
-                { artwork: owner.id },
-            ),
+            `Use of artwork ${owner.id}. Edit the artwork in Source to change every use; this use's own text is its body${inputs.length ? ', and its inputs are below' : ''}.${placed.use ? '' : ' A decoration gives its inputs in its decorations entry, in Source.'}`,
         );
         $('layers-instance-help').hidden = !inputs.length;
-        /* Its size (LANGUAGE §5 "Placed pictures size alike"): the box its artwork is scaled to, in points;
-         * a length typed in either field is written as in Source, replacing the other. */
-        const sizes = $<HTMLFormElement>('layers-instance-size');
-        sizes.hidden = !placed.use;
-        sizes.dataset.use = nodeKey(graph, node!);
-        const box = placed.values?.box ?? null;
-        for (const [k, side] of (['width', 'height'] as const).entries()) {
-            const field = sizes.querySelector<HTMLInputElement>(`input[data-size="${side}"]`)!;
-            const points = box ? (Number(box[k].numerator) / Number(box[k].denominator)) * 72 : 0;
-            writeField(field, `${sizes.dataset.use}/${side}`, box ? `${+points.toFixed(3)}pt` : '');
-            field.placeholder = say('layers.natural-size');
-        }
         const form = $<HTMLFormElement>('layers-instance-inputs');
         const key = nodeKey(graph, node!);
         const shape = `${key}:${inputs.map((k) => `${graph.inputs[k].id}/${graph.inputs[k].kind}`).join(',')}`;
@@ -1249,7 +1182,7 @@ export function createLayersPanel(ports: {
             writeField(field, `${key}/${input.id}`, given?.text ?? '');
             field.disabled = away;
             field.placeholder = away
-                ? say('publishing.edit-in-source')
+                ? 'Edit in Source'
                 : input.required
                   ? `required ${input.text}`
                   : input.text || 'its default';
@@ -1266,21 +1199,10 @@ export function createLayersPanel(ports: {
         void ports
             .change({ kind: 'use-input', use, input, expression: field.value.trim() })
             .then((changed) => {
-                if (!changed) report(say('layers.input-refused', { input }));
-            });
-    });
-    $('layers-instance-size').addEventListener('submit', (event) => event.preventDefault());
-    $('layers-instance-size').addEventListener('change', (event) => {
-        const field = event.target as HTMLInputElement;
-        const use = $('layers-instance-size').dataset.use;
-        const side = field.dataset.size;
-        if (!use || !side) return;
-        clearDrafts([field]);
-        report('');
-        void ports
-            .change({ kind: 'use-input', use, input: side, expression: field.value.trim() })
-            .then((changed) => {
-                if (!changed) report(say('layers.size-refused'));
+                if (!changed)
+                    report(
+                        `${input} refused: a value of its kind written as in Source, and a required input keeps one. Source is unchanged.`,
+                    );
             });
     });
     function groupInspector(graph: PublishingState, node: number | null) {
@@ -1288,7 +1210,7 @@ export function createLayersPanel(ports: {
         const row = node === null ? null : graph.nodes[node];
         const values = row?.values;
         /* A leaf places and paints: transform, clip, mask and opacity are a group's
-         * (LANGUAGE §5), so a leaf has none to show. */
+         * (LANGUAGE_12 §5), so a leaf has none to show. */
         form.hidden = !values || row?.kind !== 'group';
         if (!row || !values) return;
         $('layers-group-title').textContent = 'Group';
@@ -1305,7 +1227,7 @@ export function createLayersPanel(ports: {
             'origin-y',
         ])
             groupInput(id).disabled = row.effects.matrix;
-        /* A leaf places and paints: transform, mask and opacity are a group's (LANGUAGE §5). */
+        /* A leaf places and paints: transform, mask and opacity are a group's (LANGUAGE_12 §5). */
         for (const id of [
             'x',
             'y',
@@ -1342,12 +1264,12 @@ export function createLayersPanel(ports: {
         pair('x', 'y', values.position);
         pair('origin-x', 'origin-y', values.origin);
         pair('scale-x', 'scale-y', values.scale, percentText);
-        /* A group's box, and how its children fit it (LANGUAGE §5). */
+        /* A group's box, and how its children fit it (LANGUAGE_12 §5). */
         pair('width', 'height', values.box);
         writeField($<HTMLSelectElement>('layers-group-fit'), owner, values.fit ?? '');
         writeField($<HTMLSelectElement>('layers-group-content-align'), owner, values.contentAlign);
         writeField($<HTMLSelectElement>('layers-group-blend'), owner, values.blend ?? '');
-        /* How it arranges its children (LANGUAGE §5): a grid's count is its columns or its
+        /* How it arranges its children (LANGUAGE_12 §5): a grid's count is its columns or its
          * rows, and the gap belongs to an arrangement. */
         writeField(
             $<HTMLSelectElement>('layers-group-arrange'),
@@ -1363,7 +1285,7 @@ export function createLayersPanel(ports: {
         /* Skew is written here and read in Source: the field starts empty (`as written`). */
         put('skew', '');
         put('opacity', values.opacity ? percentText(values.opacity) : '');
-        /* Its shadow and glow, each part as merged over the defaults (LANGUAGE §5). */
+        /* Its shadow and glow, each part as merged over the defaults (LANGUAGE_12 §5). */
         for (const which of ['shadow', 'glow'] as const) {
             const shade = values[which];
             writeChecked($<HTMLInputElement>(`layers-group-${which}-on`), owner, !!shade);
@@ -1409,7 +1331,7 @@ export function createLayersPanel(ports: {
             element.value = chosen;
         };
         /* `bounds` clips a group to its own box, which it needs; `outline` to its children's
-         * combined outline (LANGUAGE §5). */
+         * combined outline (LANGUAGE_12 §5). */
         select(
             'clip',
             [
@@ -1425,7 +1347,7 @@ export function createLayersPanel(ports: {
         select(
             'mask',
             graph.owners
-                .filter((owner) => owner.kind === 'artwork' && declaredArtwork(owner.id))
+                .filter((owner) => owner.kind === 'artwork' && owner.id)
                 .map((owner) => owner.id),
             values.maskId,
             row.effects.mask && !values.maskId ? 'An inline mask, from source' : 'None',
@@ -1456,9 +1378,9 @@ export function createLayersPanel(ports: {
                 else if (field === 'scale') {
                     const both = signedRatio(x || y, true);
                     groupSet(field, [both, both]);
-                } else report(say('layers.both-x-y'));
+                } else report('Give both x and y, or neither.');
             } catch (error) {
-                report(shown(error));
+                report(String(error));
             }
         };
         groupInput(a).addEventListener('change', changed);
@@ -1472,9 +1394,9 @@ export function createLayersPanel(ports: {
             if (!width && !height) groupSet('box', null);
             else if (width && height)
                 groupSet('box', [signedRatio(width, false), signedRatio(height, false)]);
-            else report(say('layers.both-width-height'));
+            else report('Give both width and height, or neither.');
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     };
     /* The group's fields commit on change: that ends a field's draft (form_draft.ts). */
@@ -1486,7 +1408,7 @@ export function createLayersPanel(ports: {
     groupInput('width').addEventListener('change', boxChanged);
     groupInput('height').addEventListener('change', boxChanged);
     /* A shadow's or a glow's part, merged into its option in one source edit; empty takes the
-     * part back to its default, the box adds or removes the effect (LANGUAGE §5). */
+     * part back to its default, the box adds or removes the effect (LANGUAGE_12 §5). */
     function shadeSet(field: 'shadow' | 'glow', part: ShadePart, value: TreeValue) {
         const key = $('layers-group-form').dataset.group;
         if (!key) return;
@@ -1505,7 +1427,7 @@ export function createLayersPanel(ports: {
             shadeSet(which, 'paint', { rgb });
         });
         /* A swatch writes `paint: name`, a colour of any space or a gradient spanning the
-         * effect's pixels (LANGUAGE §5), one source edit. */
+         * effect's pixels (LANGUAGE_12 §5), one source edit. */
         $<HTMLSelectElement>(`layers-group-${which}-swatch`).addEventListener('change', (event) => {
             const name = (event.target as HTMLSelectElement).value;
             if (name) shadeSet(which, 'paint', name);
@@ -1523,17 +1445,17 @@ export function createLayersPanel(ports: {
                         !value ? null : percent ? signedRatio(value, true) : millimetres(value),
                     );
                 } catch (error) {
-                    report(shown(error));
+                    report(String(error));
                 }
             });
     }
-    /* A feather (LANGUAGE §5): a length in millimetres; empty removes it. */
+    /* A feather (LANGUAGE_12 §5): a length in millimetres; empty removes it. */
     groupInput('feather').addEventListener('change', () => {
         const value = groupInput('feather').value.trim();
         try {
             groupSet('feather', value ? millimetres(value) : null);
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     });
     const offsetChanged = () => {
@@ -1542,9 +1464,9 @@ export function createLayersPanel(ports: {
         try {
             if (!x && !y) shadeSet('shadow', 'offset', null);
             else if (x && y) shadeSet('shadow', 'offset', [millimetres(x), millimetres(y)]);
-            else report(say('layers.both-x-y'));
+            else report('Give both x and y, or neither.');
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     };
     groupInput('shadow-x').addEventListener('change', offsetChanged);
@@ -1558,7 +1480,7 @@ export function createLayersPanel(ports: {
         groupInput(field).addEventListener('change', () => {
             const value = groupInput(field).value.trim();
             if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65535) {
-                report(say('layers.grid-count'));
+                report('A grid takes a whole number of columns or rows, from 1.');
                 return;
             }
             groupSet(field, { numerator: value, denominator: '1', negative: false });
@@ -1569,10 +1491,10 @@ export function createLayersPanel(ports: {
         try {
             groupSet('gap', value && Number(value) !== 0 ? millimetres(value) : null);
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     });
-    /* A group's text wrap: none removes it with its gap and side; largest is the side's
+    /* A group's text wrap (W2c): none removes it with its gap and side; largest is the side's
      * default; the gap in points, empty or zero removing it. */
     const wrapForm = $('layers-wrap-form');
     const wrapSet = (field: TreeField, value: TreeValue) => {
@@ -1599,7 +1521,7 @@ export function createLayersPanel(ports: {
                     : null,
             );
         } catch (error) {
-            report(shown(error));
+            report(String(error));
         }
     });
     wrapForm.addEventListener(
@@ -1618,7 +1540,7 @@ export function createLayersPanel(ports: {
             try {
                 groupSet(field, value ? signedRatio(value, percent) : null);
             } catch (error) {
-                report(shown(error));
+                report(String(error));
             }
         });
     for (const field of ['clip', 'mask'] as const)

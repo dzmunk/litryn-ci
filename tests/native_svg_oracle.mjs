@@ -88,7 +88,7 @@ export function renderedSvg(html) {
     assert(svgs.length, 'Native SVG present');
     return svgs;
 }
-// The editor's glyph run (OUTPUT, Glyph runs): per line a header (line, x, y, cluster,
+// The editor's glyph run (TEXT_DISPLAY, Glyph runs): per line a header (line, x, y, cluster,
 // logical start) and its records, each fifteen decimal fields relative to the header where they
 // are line, x, y, cluster and logical start, an empty field repeating the previous record's in the
 // line and trailing empty ones omitted; a record may go on with a turned glyph's axis and shear, a

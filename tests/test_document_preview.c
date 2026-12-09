@@ -6,7 +6,7 @@
 
 static litryn_evaluated_limits preview_limits(void)
 {
-    return (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000};
+    return (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000};
 }
 
 static bool check_preview(const char *text, unsigned mode, const char *const *expected,
@@ -21,13 +21,12 @@ static bool check_preview(const char *text, unsigned mode, const char *const *ex
     CHECK(text_document(&f, text, &graph, &document));
     CHECK(document_text(document.result, expected, paragraphs));
     litryn_evaluated_report report;
-    CHECK(litryn_document_preview(litryn_allocator_system(), document.result, NULL, UINT64_MAX,
+    CHECK(litryn_document_preview(litryn_allocator_system(), document.result, UINT64_MAX,
                                   preview_limits(), &report) == LITRYN_OK &&
           report.outcome == LITRYN_EVALUATED_PROJECTED);
     const litryn_document_work work = document.work;
     litryn_document_destroy(document.result);
-    litryn_document_report_release(&document);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     litryn_evaluated_snapshot v;
     CHECK(litryn_evaluated_get(report.view, &v) == LITRYN_OK && v.paragraph_count == paragraphs &&
@@ -49,7 +48,23 @@ static bool check_preview(const char *text, unsigned mode, const char *const *ex
         CHECK(v.fields[v.calls[1].first_field + 1].input.presence == LITRYN_COMMAND_SUPPLIED);
     }
     for (size_t i = 0; i < components; ++i)
-        CHECK(v.components[i].call < calls);
+    {
+        litryn_evaluated_component c;
+        CHECK(litryn_evaluated_select(report.view, (litryn_evaluated_target){UINT64_MAX, i}, &c) ==
+                  LITRYN_OK &&
+              c.call < calls);
+    }
+    if (paragraphs == 1 && strcmp(expected[0], "a b") == 0)
+    {
+        litryn_evaluated_target targets[2] = {{.publication = 999, .component = 999}};
+        size_t count = 999;
+        CHECK(litryn_evaluated_hit(report.view, UINT64_MAX, 0, 1, 1, targets, 1, &count) ==
+                  LITRYN_ERROR_LIMIT &&
+              count == 999 && targets[0].publication == 999);
+        CHECK(litryn_evaluated_hit(report.view, UINT64_MAX, 0, 1, 1, targets, 2, &count) ==
+                  LITRYN_OK &&
+              count == 2 && targets[0].component != targets[1].component);
+    }
     CHECK(document.work.callbacks == work.callbacks && document.work.replays == work.replays);
     printf("preview integration mode=%u calls=%zu components=%zu callbacks=%zu "
            "projection=%zu/%zu/%zu\n",
@@ -149,7 +164,7 @@ static bool failures(void)
     CHECK(realization_text(litryn_document_realization(document.result), "prefixBody", NULL));
     test_allocator_state state = {0};
     litryn_evaluated_report good;
-    CHECK(litryn_document_preview(test_allocator_make(&state), document.result, NULL, 123,
+    CHECK(litryn_document_preview(test_allocator_make(&state), document.result, 123,
                                   preview_limits(), &good) == LITRYN_OK &&
           good.outcome == LITRYN_EVALUATED_PROJECTED);
     const size_t attempts = state.attempts;
@@ -157,12 +172,12 @@ static bool failures(void)
     {
         test_allocator_state bad = {.fail_on_attempt = fail};
         litryn_evaluated_report trial = {.view = good.view, .work = {.bytes = 12345}};
-        CHECK(litryn_document_preview(test_allocator_make(&bad), document.result, NULL, 124,
+        CHECK(litryn_document_preview(test_allocator_make(&bad), document.result, 124,
                                       preview_limits(), &trial) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(trial.view == good.view && trial.work.bytes == 12345 && bad.live_count == 0 &&
               !bad.metadata_error);
         bad.fail_on_attempt = 0;
-        CHECK(litryn_document_preview(test_allocator_make(&bad), document.result, NULL, 124,
+        CHECK(litryn_document_preview(test_allocator_make(&bad), document.result, 124,
                                       preview_limits(), &trial) == LITRYN_OK &&
               trial.outcome == LITRYN_EVALUATED_PROJECTED);
         litryn_evaluated_snapshot v;
@@ -174,7 +189,6 @@ static bool failures(void)
     litryn_evaluated_destroy(good.view);
     CHECK(state.live_count == 0 && !state.metadata_error);
     litryn_document_destroy(document.result);
-    litryn_document_report_release(&document);
     destroy(&f);
     puts("PASS document preview allocation failures and semantic retries");
     return true;
@@ -253,7 +267,7 @@ static bool work_axes(void)
             litryn_document_report document;
             CHECK(document_success(&f, &document));
             litryn_evaluated_report preview;
-            CHECK(litryn_document_preview(litryn_allocator_system(), document.result, NULL, 100 + n,
+            CHECK(litryn_document_preview(litryn_allocator_system(), document.result, 100 + n,
                                           preview_limits(), &preview) == LITRYN_OK &&
                   preview.outcome == LITRYN_EVALUATED_PROJECTED);
             litryn_evaluated_snapshot v;
@@ -280,7 +294,6 @@ static bool work_axes(void)
             previous_callbacks = document.work.callbacks;
             litryn_evaluated_destroy(preview.view);
             litryn_document_destroy(document.result);
-            litryn_document_report_release(&document);
             destroy(&f);
         }
     }
@@ -319,15 +332,15 @@ static bool forwarding(void)
         const char *expected[] = {cases[i].text};
         CHECK(document_text(d.result, expected, 1));
         litryn_evaluated_report p;
-        CHECK(litryn_document_preview(litryn_allocator_system(), d.result, NULL, 100,
-                                      preview_limits(), &p) == LITRYN_OK &&
+        CHECK(litryn_document_preview(litryn_allocator_system(), d.result, 100, preview_limits(),
+                                      &p) == LITRYN_OK &&
               p.view != NULL);
         litryn_forward_targets targets = {0};
-        CHECK(litryn_visual_targets_create(litryn_allocator_system(), p.view, f.source, f.syntax,
-                                           f.authored,
-                                           (litryn_forward_limits){1000, 10000, 100000, 16000000,
-                                                                   10000, 1000000, 10000, 10000},
-                                           (litryn_visual_admission){0}, &targets) == LITRYN_OK);
+        CHECK(litryn_forward_targets_create(litryn_allocator_system(), p.view, f.source, f.syntax,
+                                            f.authored,
+                                            (litryn_forward_limits){1000, 10000, 100000, 16000000,
+                                                                    10000, 1000000, 10000, 10000},
+                                            &targets) == LITRYN_OK);
         CHECK(targets.targets.length == cases[i].editable);
         if (i == 1)
         {
@@ -335,9 +348,8 @@ static bool forwarding(void)
                 1, targets.mappings.length, targets.visits, 16000000, 10000, 1000000, 10000, 10000};
             test_allocator_state memory = {0};
             litryn_forward_targets copy = {0};
-            CHECK(litryn_visual_targets_create(test_allocator_make(&memory), p.view, f.source,
-                                               f.syntax, f.authored, limits,
-                                               (litryn_visual_admission){0}, &copy) == LITRYN_OK &&
+            CHECK(litryn_forward_targets_create(test_allocator_make(&memory), p.view, f.source,
+                                                f.syntax, f.authored, limits, &copy) == LITRYN_OK &&
                   copy.targets.length == 1);
             size_t attempts = memory.attempts;
             litryn_forward_targets_destroy(&copy);
@@ -345,29 +357,27 @@ static bool forwarding(void)
             {
                 memory.fail_on_attempt = memory.attempts + fail;
                 copy = targets;
-                CHECK(litryn_visual_targets_create(test_allocator_make(&memory), p.view, f.source,
-                                                   f.syntax, f.authored, limits,
-                                                   (litryn_visual_admission){0},
-                                                   &copy) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                CHECK(litryn_forward_targets_create(test_allocator_make(&memory), p.view, f.source,
+                                                    f.syntax, f.authored, limits,
+                                                    &copy) == LITRYN_ERROR_OUT_OF_MEMORY &&
                       copy.targets.data == targets.targets.data && !memory.live_count);
                 memory.fail_on_attempt = 0;
             }
             copy = targets;
             --limits.visits;
-            CHECK(litryn_visual_targets_create(
-                      litryn_allocator_system(), p.view, f.source, f.syntax, f.authored, limits,
-                      (litryn_visual_admission){0}, &copy) == LITRYN_ERROR_LIMIT &&
+            CHECK(litryn_forward_targets_create(litryn_allocator_system(), p.view, f.source,
+                                                f.syntax, f.authored, limits,
+                                                &copy) == LITRYN_ERROR_LIMIT &&
                   copy.targets.data == targets.targets.data);
             limits.visits += 2;
-            CHECK(litryn_visual_targets_create(litryn_allocator_system(), p.view, f.source,
-                                               f.syntax, f.authored, limits,
-                                               (litryn_visual_admission){0}, &copy) == LITRYN_OK);
+            CHECK(litryn_forward_targets_create(litryn_allocator_system(), p.view, f.source,
+                                                f.syntax, f.authored, limits, &copy) == LITRYN_OK);
             litryn_forward_targets_destroy(&copy);
             limits.storage_bytes = 1;
             copy = targets;
-            CHECK(litryn_visual_targets_create(
-                      litryn_allocator_system(), p.view, f.source, f.syntax, f.authored, limits,
-                      (litryn_visual_admission){0}, &copy) == LITRYN_ERROR_LIMIT &&
+            CHECK(litryn_forward_targets_create(litryn_allocator_system(), p.view, f.source,
+                                                f.syntax, f.authored, limits,
+                                                &copy) == LITRYN_ERROR_LIMIT &&
                   copy.targets.data == targets.targets.data);
             CHECK(!memory.metadata_error);
             printf("forward target capture visits=%zu planner records=%zu bytes=%zu allocation "
@@ -376,7 +386,6 @@ static bool forwarding(void)
         }
         litryn_forward_targets_destroy(&targets);
         litryn_document_destroy(d.result);
-        litryn_document_report_release(&d);
         destroy(&f);
         litryn_evaluated_snapshot v;
         CHECK(litryn_evaluated_get(p.view, &v) == LITRYN_OK);
@@ -415,7 +424,6 @@ static bool forwarding(void)
         litryn_document_report d;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &r, &d) == LITRYN_OK &&
               d.outcome != LITRYN_DOCUMENT_EVALUATED && d.result == NULL);
-        litryn_document_report_release(&d);
         destroy(&f);
     }
     return true;

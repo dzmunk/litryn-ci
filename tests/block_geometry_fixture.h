@@ -50,8 +50,7 @@ static litryn_result optical(void *user, const litryn_margin_protrusion_policy_r
                              litryn_margin_protrusion_limit *out)
 {
     (void)user;
-    *out = (litryn_margin_protrusion_limit){.enabled = true,
-                                            .amount = q->geometry.expanded_advance / 8};
+    *out = (litryn_margin_protrusion_limit){true, q->geometry.expanded_advance / 8};
     return LITRYN_OK;
 }
 

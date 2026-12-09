@@ -14,92 +14,9 @@
         } \
     } while (0)
 
-/* The sentence corpus (SentenceBreakTest.txt): every boundary and non-boundary, the word bits
- * left as they were, and the work within its reservation. */
-static int sentence_corpus(const char *path, size_t *vectors, size_t *positions)
-{
-    FILE *file = fopen(path, "rb");
-    CHECK(file);
-    char line[8192];
-    size_t number = 0;
-    while (fgets(line, sizeof(line), file))
-    {
-        ++number;
-        if (line[0] == '#' || line[0] == '\n')
-        {
-            continue;
-        }
-        unsigned char text[2048];
-        unsigned char expected[2049] = {0};
-        unsigned char edges[2049];
-        size_t length = 0;
-        char *p = line;
-        while (*p && *p != '#')
-        {
-            if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
-            {
-                ++p;
-                continue;
-            }
-            if ((unsigned char)p[0] == 0xc3u)
-            {
-                expected[length] = (unsigned char)p[1] == 0xb7u;
-                ++*positions;
-                p += 2;
-                continue;
-            }
-            char *end;
-            unsigned long scalar = strtoul(p, &end, 16);
-            CHECK(end != p && length + 4 <= sizeof(text));
-            length += litryn_utf8_encode_scalar((litryn_u32)scalar, text + length);
-            p = end;
-        }
-        for (size_t i = 0; i <= length; ++i)
-            edges[i] = (unsigned char)(i % 2 ? 0xf7u : 0x08u);
-        litryn_unicode_word_work work;
-        CHECK(litryn_unicode_sentence_classify(text, length, edges, sizeof(edges), sizeof(text),
-                                               1000000, &work) == LITRYN_OK);
-        for (size_t i = 0; i <= length; ++i)
-        {
-            const bool boundary = (edges[i] & LITRYN_SENTENCE_BOUNDARY) != 0;
-            if (boundary != !!expected[i] || (edges[i] & 0xf7u) != (i % 2 ? 0xf7u : 0))
-            {
-                fprintf(stderr, "sentence corpus line %zu byte %zu expected %u got %u\n%s", number,
-                        i, expected[i], edges[i], line);
-                (void)fclose(file);
-                return 1;
-            }
-        }
-        CHECK(work.visits <= 96 * (length + 1));
-        ++*vectors;
-    }
-    CHECK(fclose(file) == 0);
-    /* A long tail after a full stop is scanned once, not once a space: two passes over its bytes,
-     * each a table search a scalar. */
-    static unsigned char tail[20003];
-    static unsigned char marks[20004];
-    tail[0] = 'a';
-    tail[1] = '.';
-    memset(tail + 2, ' ', 20000);
-    tail[20002] = 'X';
-    litryn_unicode_word_work work;
-    CHECK(litryn_unicode_sentence_classify(tail, sizeof(tail), marks, sizeof(marks), sizeof(tail),
-                                           96 * (sizeof(tail) + 1), &work) == LITRYN_OK);
-    CHECK(work.visits <= 48 * sizeof(tail) && !(marks[2] & LITRYN_SENTENCE_BOUNDARY) &&
-          (marks[20002] & LITRYN_SENTENCE_BOUNDARY) && (marks[0] & LITRYN_SENTENCE_BOUNDARY));
-    /* Refusals leave the edges as they were. */
-    unsigned char untouched[4] = {0xa5, 0xa5, 0xa5, 0xa5};
-    CHECK(litryn_unicode_sentence_classify((const unsigned char *)"\xc0\xaf", 2, untouched, 4, 8,
-                                           1000, &work) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_unicode_sentence_classify((const unsigned char *)"ab", 2, untouched, 4, 8, 100,
-                                           &work) == LITRYN_ERROR_LIMIT);
-    CHECK(untouched[0] == 0xa5 && untouched[3] == 0xa5);
-    return 0;
-}
-
 int main(int argc, char **argv)
 {
-    CHECK(argc == 3);
+    CHECK(argc == 2);
     FILE *file = fopen(argv[1], "rb");
     CHECK(file);
     char line[8192];
@@ -262,13 +179,8 @@ int main(int argc, char **argv)
                 }
                 ++joined;
             }
-    size_t sentences = 0;
-    size_t sentence_positions = 0;
-    if (sentence_corpus(argv[2], &sentences, &sentence_positions))
-        return 1;
     printf("Unicode 18 word conformance: %zu vectors, %zu positions; strict UTF-8 atomic refusal; "
-           "%zu joined texts classify alike by line-feed segment; sentence conformance: %zu "
-           "vectors, %zu positions, linear tails\n",
-           vectors, positions, joined, sentences, sentence_positions);
+           "%zu joined texts classify alike by line-feed segment\n",
+           vectors, positions, joined);
     return 0;
 }

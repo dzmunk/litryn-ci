@@ -19,12 +19,4 @@ litryn_result litryn_authored_decode_string(const litryn_source *source, litryn_
                                             litryn_authored_handle value,
                                             litryn_flow_budget *budget, litryn_vector *bytes,
                                             size_t *source_bytes, bool *valid);
-
-/* The source bytes a String's decoded bytes [start, start + length) come from, so a problem
- * inside a value is located at its own bytes: from the fragment holding the first to the one
- * holding the last (an escape's whole spelling); the String's whole origin when they reach past
- * its decoded end or it is no plain String. */
-litryn_result litryn_authored_string_span(const litryn_authored_result *authored,
-                                          litryn_authored_handle value, size_t start, size_t length,
-                                          litryn_authored_origin *out);
 #endif

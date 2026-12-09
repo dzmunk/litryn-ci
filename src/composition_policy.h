@@ -24,7 +24,7 @@ litryn_result litryn_prose_hyphen_intrinsic(void *, const litryn_discretionary_i
 litryn_result litryn_prose_expansion(void *, const litryn_font_expansion_policy_request *,
                                      litryn_font_expansion_limit *);
 
-/* Letter spacing's basis (LANGUAGE §6): each face's own U+0020 advance, unexpanded, in its
+/* Letter spacing's basis (LANGUAGE_12 §6): each face's own U+0020 advance, unexpanded, in its
  * design units; zero for a face without one. Faces in ascending value order. */
 typedef struct litryn_prose_face_space
 {
@@ -45,37 +45,12 @@ typedef struct litryn_prose_letter_spacing
  * is a litryn_prose_letter_spacing; a face it does not list has no capacity. */
 litryn_result litryn_prose_tracking(void *, const litryn_tracking_policy_request *,
                                     litryn_tracking_capacity *);
-/* A run's desired spacing (LANGUAGE §6, litryn_desired_fn): the spec's desired word spacing, and
+/* A run's desired spacing (LANGUAGE_12 §6, litryn_desired_fn): the spec's desired word spacing, and
  * its desired letter spacing as a share of the face's space at the run's size, round(round(space ×
  * size / upem) × share), for Latin left-to-right text of a face it lists that is no tab or drop
  * cap. User is a litryn_prose_letter_spacing. */
 litryn_result litryn_prose_desired(void *, const litryn_desired_request *,
                                    litryn_desired_spacing *);
-
-/* One face's own optical margin data (litryn_typesetting_face_margins_fn), borrowed. */
-typedef struct litryn_prose_face_margins
-{
-    litryn_typesetting_face face;
-    const litryn_typesetting_margin_glyph *glyphs;
-    size_t count;
-} litryn_prose_face_margins;
-
-/* What a protruded paragraph's edges hang by (TEXT_COMPOSITION "Optical margin alignment"): each
- * edge by its paragraph's `protrusion-amounts` table for the one scalar its cluster displays where
- * the table sets that side, else by its face's own margin data for its outermost glyph on that
- * side where the face lists it, otherwise by microtype's default amounts. `faces` lists only faces
- * with margin data, in ascending value order; `amounts` is the settled table, none when empty;
- * NULL spec is the defaults': not justified, each line at its start. */
-typedef struct litryn_prose_margins
-{
-    const litryn_composition_spec *spec;
-    const litryn_prose_face_margins *faces;
-    size_t face_count;
-    const litryn_protrusion_amount *amounts;
-    size_t amount_count;
-} litryn_prose_margins;
-
-/* User is a litryn_prose_margins, or NULL for microtype's amounts alone. */
 litryn_result litryn_prose_fitting(void *, const litryn_optical_fitting_request *,
                                    litryn_optical_fitting_allowance *);
 litryn_result litryn_prose_protrusion(void *, const litryn_margin_protrusion_policy_request *,

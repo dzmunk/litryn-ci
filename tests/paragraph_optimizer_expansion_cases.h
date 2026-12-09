@@ -54,7 +54,7 @@ static uint64_t expansion_fingerprint(const litryn_paragraph_optimizer_view *v)
         if (litryn_line_compose_get(v->composition, &cv) != LITRYN_OK)
             return 0;
         for (size_t i = 0; i < cv.run_count; ++i)
-            HASH(litryn_line_compose_run_at(&cv, i).record->shaping_direction);
+            HASH(cv.runs[i].shaping_direction);
     }
     for (size_t i = 0; i < v->expansion_line_count; ++i)
     {
@@ -374,11 +374,9 @@ static bool expansion_choice(void)
     CHECK(prepare(&s, "aaa bbbb cc ddd e", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &lp, &h));
-    spacing p = {.stretch = 5, .shrink = 5};
+    spacing p = {.stretch = 5, .shrink = 2};
     expansion_policy e = {.stretch = 200000, .shrink = 100000};
-    /* Glyph scaling's capacity counts in the fit: the same lines cost less with it, and its
-     * demerits charge the scaling each line takes first (every line within tolerance). */
-    for (int64_t measure = 100; measure <= 100; ++measure)
+    for (int64_t measure = 75; measure <= 75; ++measure)
     {
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, measure);
         printf("choice measure=%lld", (long long)measure);
@@ -391,9 +389,8 @@ static bool expansion_choice(void)
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &r, &v));
             CHECK(exhaustive(&s, &q, &v));
-            CHECK(v.line_count == 2 && v.paragraphs[0].pass == 1 &&
-                  !v.paragraphs[0].beyond_tolerance && v.lines[0].selected.consumed_boundary == 12);
-            CHECK(v.paragraphs[0].demerits == (mode == 0 ? 12200 : mode == 1 ? 500 : 75000500));
+            CHECK(v.line_count == (mode == 1 ? 3 : 2));
+            CHECK(v.paragraphs[0].demerits == (mode == 0 ? 2513209 : mode == 1 ? 6668 : 5042509));
             litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
                                                       .spacing_intrinsic_user = &p,
                                                       .expansion_intrinsic = expand_intrinsic,
@@ -416,18 +413,15 @@ static bool expansion_arithmetic(void)
     {
         int64_t required, space, expansion, used, residual;
         unsigned bad, fitness, expansion_bad;
-    } cases[] = {/* Glyph scaling takes the adjustment first, and the fit counts every capacity. */
-                 {10, 20, 100, 10, 0, 0, 1, 0},
+    } cases[] = {{10, 20, 100, 0, 0, 12, 1, 0},
                  {10, 5, 5, 5, 0, 100, 2, 100},
                  {10, 3, 2, 2, 5, 800, 3, 100},
                  {10, 0, 10, 10, 0, 100, 2, 100},
                  {10, 5, 0, 0, 5, 800, 3, 0},
-                 /* Saturated with no capacity: 10000 and 90000 per target its demand leaves,
-                  * 10 of 50. */
-                 {10, 0, 0, 0, 10, 28000, 3, 0},
-                 {10, INT64_MAX, INT64_MAX, 10, 0, 0, 1, 0},
+                 {10, 0, 0, 0, 10, 10000, 3, 0},
+                 {10, INT64_MAX, INT64_MAX, 0, 0, 0, 1, 0},
                  /* Combined fit capacity exceeds INT64_MAX but fits u64. */
-                 {10, 1, INT64_MAX, 10, 0, 0, 1, 0}};
+                 {10, 1, INT64_MAX, 9, 0, 0, 1, 0}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         for (unsigned shrink = 0; shrink < 2; ++shrink)
@@ -463,8 +457,7 @@ static bool expansion_arithmetic(void)
                       LITRYN_ERROR_LIMIT);
             }
         }
-    puts("expansion arithmetic: scaling first, stretch/shrink, exhaustion, zero, near-limit, "
-         "demerit "
+    puts("expansion arithmetic: sequential stretch/shrink, exhaustion, zero, near-limit, demerit "
          "overflow");
     return true;
 }
@@ -563,7 +556,15 @@ static bool expansion_failures(void)
     }
     o.expansion_intrinsic = expand_intrinsic;
     o.expansion_intrinsic_user = &e;
+    /* One ppm difference rounds to the same aggregate at this scale. Individual
+     * selected limit verification must still detect the dishonest certificate. */
+    e.lie = true;
+    test_allocator_state a = {0};
     litryn_paragraph_optimizer_report r = sentinel;
+    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q, &o, &r) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!memcmp(&r, &sentinel, sizeof(r)) && !a.live_count);
+    e.lie = false;
     CHECK(before == lower_snapshot(&s, h));
     CHECK(expansion_compare(&s, &q, &o, false, NULL));
     litryn_hyphenation_destroy(h);
@@ -576,17 +577,6 @@ static bool expansion_failures(void)
     q = request(&s, h, &b, &p, 75);
     q.expansion_policy = expand_policy;
     q.expansion_user = &e;
-    /* Unpatched lines read their runs' certificates (a run joined by a patch asks the policy,
-     * PARAGRAPH_OPTIMIZATION "Measurement groups"). One ppm difference rounds to the same
-     * aggregate at this scale; individual selected limit verification must still detect the
-     * dishonest certificate. */
-    e.lie = true;
-    test_allocator_state a = {0};
-    r = sentinel;
-    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q, &o, &r) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(!memcmp(&r, &sentinel, sizeof(r)) && !a.live_count);
-    e.lie = false;
     e.invalid = true;
     CHECK(expansion_compare(&s, &q, &o, false, NULL));
     CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
@@ -714,7 +704,7 @@ static bool expansion_real(void)
         s.typography = tr.result;
         CHECK(finish(&s, &b, LITRYN_TYPESETTING_AUTO));
         litryn_hyphenation_liang_context lc = {.allocator = litryn_allocator_system(),
-                                               .registry = test_hyphenation()};
+                                               .registry = litryn_hyphenation_liang_builtin()};
         litryn_hyphenation_request hq = {.linebreak = s.breaks.result,
                                          .provider = litryn_hyphenation_liang_provide,
                                          .provider_user = &lc};

@@ -1,7 +1,0 @@
-# The dock's Styles list: why an item of a style's menu is unavailable.
-
-dock.choose-style Choose a style first.
-dock.style-unnamed This style applies by itself to what its for: names, so it is not given.
-dock.paragraph-no-style To give a paragraph no style of its own, delete the style's name from it in Source.
-dock.selection-no-style Selected text has no style to take away: choose a style to give it one.
-dock.no-style-options No style has nothing to edit.

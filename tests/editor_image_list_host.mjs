@@ -14,21 +14,20 @@ import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
 import { decodeProject } from '../apps/editor/host/project.mjs';
-import { portableAssets } from './portable_assets.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'];
 const worker = new EditorWorker(executable, [
+    '--evaluate',
     'Tinos',
-    ...faces.map((f) => path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`)),
+    ...faces.map((f) => path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`)),
 ]);
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
 const harbour = await fs.readFile('examples/resources/harbour.jpg');
 // Cut inside its entropy data: the header reads, the decoder finds the data ends early (3215).
 const cut = harbour.subarray(0, Math.floor(harbour.length * 0.6));
-const directory = temporaryDirectory('litryn-image-list-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-image-list-'));
 const source = [
     '\\page(p, width: 6in, height: 6in){',
     '  \\image("images/cut.jpg", x: 0.5in, y: 0.5in, width: 3in)',
@@ -47,7 +46,7 @@ try {
             path.join(directory, 'cut.litryn'),
             '--check',
             '--font-dir',
-            path.resolve('dependencies/fonts/tinos'),
+            path.resolve('tests/fonts/tinos'),
         ],
         { encoding: 'utf8' },
     );
@@ -55,18 +54,38 @@ try {
     assert.match(compiled.stderr, /cut\.litryn:2:/, compiled.stderr);
     assert.match(compiled.stderr, /ends before its picture does/, compiled.stderr);
 
-    const portable = await portableAssets();
+    const projectFonts = await Promise.all(
+        faces.map(async (face) => {
+            const name = `Tinos-${face}.ttf`,
+                bytes = await fs.readFile(`tests/fonts/tinos/${name}`);
+            return { name, sha256: sha(bytes), bytes: bytes.toString('base64') };
+        }),
+    );
+    const license = await fs.readFile('tests/fonts/tinos/OFL.txt');
     const host = await createEditorHost({
         worker,
         starter: await fs.readFile('examples/authoring-blank.litryn'),
         manifest: {
-            ...portable.manifest,
             workerProtocol: VERSION,
             nativeBuild: JSON.parse(await fs.readFile(executable + '.build.json', 'utf8'))
                 .configuration,
+            policies: {
+                hyphenation: await Promise.all(
+                    ['en-us', 'da'].map(async (language) => ({
+                        language,
+                        generatedSha256: sha(
+                            await fs.readFile(`dependencies/hyphenation/${language}/generated.inc`),
+                        ),
+                    })),
+                ),
+            },
         },
-        fontIdentities: portable.fontIdentities,
-        projectAssets: portable.projectAssets,
+        fontIdentities: projectFonts.map(({ name, sha256 }) => ({ name, sha256 })),
+        projectAssets: {
+            version: 1,
+            fonts: projectFonts,
+            license: { sha256: sha(license), bytes: license.toString('base64') },
+        },
     });
     const writer = 'imagelist-writer-aaaaaaaaaaa',
         page = 'imagelist-page-aaaaaaaaaaaaa';
@@ -92,10 +111,9 @@ try {
         current = await post('render', { sections: true });
     };
 
-    // Opened with the cut file: a problem at its \image, 3215, located where compile says; the
-    // image is left out and the rest publishes (LANGUAGE "Problems and their stand-ins").
+    // Opened with the cut file: refused at its \image, 3215, located where compile says.
     await open(source, [{ path: 'images/cut.jpg', bytes: base64(cut) }]);
-    assert.equal(current.renderStatus, 0, 'the refused image stands in: the rest publishes');
+    assert.notEqual(current.renderStatus, 0, 'the refused image refuses the publication');
     const refusal = current.problems.find((p) => p.code === 3215);
     assert(refusal, JSON.stringify(current.problems));
     const line = source.slice(0, refusal.from).split('\n').length;
@@ -107,7 +125,7 @@ try {
     assert.equal(held.image.problem, 3215);
     assert.deepEqual(held.image.pixels.length, 2);
     assert(held.image.pixels[0] > 0 && held.image.ppi[0] > 0, 'the header still gives its facts');
-    assert.equal(held.image.uses, 0, 'the publication places it nowhere: it is left out');
+    assert.equal(held.image.uses, undefined, 'no current publication to count uses in');
 
     // Good bytes at the path clear it; the facts and uses follow, and a placement under 150 ppi
     // warns at the \image.
@@ -268,7 +286,7 @@ try {
         assets: [{ path: 'images/cut.jpg', bytes: base64(Buffer.alloc(64)) }],
     });
     assert.notEqual(refused.status, 0);
-    assert.equal(refused.refusalProblem, 3064);
+    assert.equal(refused.imageRefusal, 3064);
     assert.equal(host.snapshot().document, before);
     await host.close?.();
     console.log('PASS image list host: held refusals, facts, uses and effective resolution');

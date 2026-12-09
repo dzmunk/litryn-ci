@@ -29,9 +29,7 @@ typedef struct litryn_editor_delete_selection
     bool retained_prefix;
 } litryn_editor_delete_selection;
 
-/* Test hook: the collapsed selector, discover then survivors, through which the work-sharing
- * harness (tests/unicode/work_sharing.c) compares this file's production, reference and observed
- * copies. Caller supplies validated current sole-Text domain and exact scalar caret.
+/* Caller supplies validated current sole-Text domain and exact scalar caret.
  * Two forward source-span passes, no allocation/materialization/retained state.
  * Operational errors preserve outputs. Invalid literal suffix rejects the Text. */
 litryn_result litryn_editor_delete_select(const litryn_source *source, litryn_u64 revision,

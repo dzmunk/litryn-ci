@@ -19,18 +19,7 @@ font or reference; asymmetric marks (a red corner, a lone circle) show any turn 
   RDF metadata, a layer as a group and an element of SVG's namespace under a prefix.
 - `figma.svg`: shaped like a Figma export: `fill="none"` at the root, a rounded clip defined after
   its use, an even-odd path.
-- `text.svg`: a label of text runs its document sets: a family list and size inherited from a
-  group, an anchor, a reference, white space to collapse, a translucent `text` of two `tspan`s
-  with their own places, size, weight and anchor. Not yet compared with a browser's rendering:
-  no document sets its runs yet.
-- `positioned.svg`: a positioned text: lists of `x`, `dy` and `rotate` (the last
-  repeating), a `dx` on a centred chunk's first character, and a `tspan` with its own `dy` going on
-  from the run before, white space collapsed across the runs.
-- `text-path.svg`: texts on paths: a `textPath` naming a curve through its own
-  transform, centred at half its length with a `tspan` raised by `dy` inside it; a circle's
-  equivalent path read on its right side with its glyphs bent (`method="stretch"`) and a run going
-  on after it; an inline `path`.
 
 Each was compared once with Chrome's own rendering of the file against the PDF of a document
-placing it at its natural size, rendered by poppler. Refused and malformed
+placing it at its natural size, rendered by poppler (STATUS "Placement"). Refused and malformed
 inputs are written by the test itself.

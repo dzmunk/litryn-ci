@@ -34,12 +34,7 @@ litryn_result litryn_affine_apply(const litryn_affine *, int64_t x, int64_t y, i
 litryn_result litryn_affine_sincos(litryn_u64 numerator, litryn_u64 denominator, bool negative,
                                    int64_t *sine, int64_t *cosine);
 
-/* The tangent of an exact rational angle in degrees, below 90 in magnitude: its sine over its
- * cosine (litryn_affine_sincos), Q31.32, ties-even. No floating point. */
-litryn_result litryn_affine_tangent(litryn_u64 numerator, litryn_u64 denominator, bool negative,
-                                    int64_t *out);
-
-/* The group transform of PUBLISHING: T(translate) * T(origin) * R(rotate) * K(skew) * S(scale) *
+/* The group transform of AUTHORING: T(translate) * T(origin) * R(rotate) * K(skew) * S(scale) *
  * T(-origin), K = [[1, skew[0]], [skew[1], 1]] (x' = x + skew[0] y, y' = skew[1] x + y).
  * Lengths are materialized Q31.32. Scales are nonzero Q31.32; a negative one reflects. */
 typedef struct litryn_affine_parts

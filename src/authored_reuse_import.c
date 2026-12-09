@@ -196,7 +196,6 @@ static bool proof_kind_supported(litryn_authored_kind kind)
         case LITRYN_AUTHORED_EMPHASIS:
         case LITRYN_AUTHORED_STRONG:
         case LITRYN_AUTHORED_STRIKE:
-        case LITRYN_AUTHORED_UNDERLINE:
         case LITRYN_AUTHORED_SUPERSCRIPT:
         case LITRYN_AUTHORED_SUBSCRIPT:
         case LITRYN_AUTHORED_MATH:
@@ -1143,6 +1142,11 @@ litryn_result litryn_reuse_import_rebuild(
 litryn_result litryn_reuse_import_page_id(reuse_domain *domain, litryn_u32 *out)
 {
     return allocate_page_id(domain, out);
+}
+
+litryn_result litryn_reuse_import_group_id(reuse_domain *domain, litryn_u32 *out)
+{
+    return allocate_group_id(domain, out);
 }
 
 litryn_result litryn_reuse_import_children(

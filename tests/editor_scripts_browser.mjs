@@ -1,7 +1,7 @@
-// Prose scripts in the running editor, through visible UI and real input only (LANGUAGE §12).
+// Prose scripts in the running editor, through visible UI and real input only (LANGUAGE_12 §12).
 // A story typed in Source has an H2O and an m2. The 2 of H2O selected in Source, Ctrl/Cmd+, makes
 // it a subscript; the last 2 selected, Edit → Superscript makes it a superscript, each in one
-// Undo step. Edit → Subscript on that superscript's text nests a subscript in it; Undo. A 4
+// Undo step. Edit → Subscript on that superscript's text is refused, the source unchanged. A 4
 // typed on the page just after the subscript's 2 joins the subscript. Edit → Superscript on the
 // superscript's text removes it, and Undo brings it back. Every step checks the exact source
 // bytes. A word selected on the page takes Edit → Superscript too. Then a Lua command call shows
@@ -11,14 +11,8 @@
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import {
-    withEditorBrowser,
-    check,
-    openSourcePane,
-    awaitPublication,
-} from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
@@ -28,7 +22,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 let stage = 'startup';
@@ -37,14 +31,18 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
         };
         const current = async () => {
             await b.wait(() => app.snapshot().preview === 'current');
-            await awaitPublication(b);
+            await b.wait(() =>
+                b.evaluate(
+                    'document.querySelector("iframe").contentWindow.litrynPreview?.isActive()',
+                ),
+            );
         };
         const until = async (expected) => {
             try {
@@ -65,17 +63,13 @@ try {
             for (let i = 0; i < length; i++) await b.key('ArrowRight', ['Shift']);
         };
         const menu = async (command) => {
-            await click(hook('menu.edit'));
-            await click(
-                { superscript: hook('menu.superscript'), subscript: hook('menu.subscript') }[
-                    command
-                ],
-            );
+            await click('details.app-menu:nth-of-type(2) summary');
+            await click(`[data-menu-command=${command}]`);
         };
         // A native caret edge on the page: the display position's cluster, before or after it.
         const edge = async (position, after) =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
             );
         const inStory = (text) => storySource('', text);
 
@@ -102,15 +96,17 @@ try {
         check(app.snapshot().cursor === cursor + 1, 'one history step');
         console.log(`PASS ${stage}`);
 
-        stage = 'Edit → Subscript inside the superscript nests one; Undo';
-        cursor = app.snapshot().cursor;
+        stage = 'Edit → Subscript inside the superscript is refused';
+        const revision = app.snapshot().revision;
         await selectInSource('Water is H_{2}O and m^{'.length, 1);
         await menu('subscript');
-        await until(inStory('Water is H_{2}O and m^{_{2}}.'));
-        check(app.snapshot().cursor === cursor + 1, 'one history step');
-        check(!app.snapshot().problems.length, JSON.stringify(app.snapshot().problems));
-        await click(hook('edit.undo'));
-        await until(inStory('Water is H_{2}O and m^{2}.'));
+        await b.wait(() =>
+            b.evaluate(
+                'document.querySelector("#notice").textContent.includes("cannot be made a subscript")',
+            ),
+        );
+        check(app.snapshot().revision === revision, 'source unchanged');
+        check(app.snapshot().projection === inStory('Water is H_{2}O and m^{2}.'), 'same bytes');
         console.log(`PASS ${stage}`);
 
         stage = 'a 4 typed on the page after the subscript 2 joins the subscript';
@@ -125,29 +121,29 @@ try {
         await selectInSource('Water is H_{24}O and m^{'.length, 1);
         await menu('superscript');
         await until(inStory('Water is H_{24}O and m2.'));
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(inStory('Water is H_{24}O and m^{2}.'));
         stage = 'a word selected on the page, Edit → Superscript';
         // Display text "Water is H24O and m2.": Water is 0 to 5.
         await b.drag(await edge(0, false), await edge(5, true));
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
+                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
             ),
         );
         await menu('superscript');
         await until(inStory('^{Water} is H_{24}O and m^{2}.'));
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(inStory('Water is H_{24}O and m^{2}.'));
         console.log(`PASS ${stage}`);
 
-        // Trust follows the Lua bytes (LANGUAGE §9): before trust each Lua call is a block
+        // Trust follows the Lua bytes (LANGUAGE_12 §9a): before trust each Lua call is a block
         // marked Needs trust holding its source and Export is disabled; a Lua edit asks again,
         // and Undo returns the trusted bytes and their page.
         stage = 'a Lua command call renders as a Needs trust block before trust';
         const painted = (text) =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().paragraphs?.some((p)=>p.includes(${JSON.stringify(text)}))`,
+                `!!document.querySelector("#native-frame").contentWindow.litrynPreview?.observe().paragraphs?.some((p)=>p.includes(${JSON.stringify(text)}))`,
             );
         const lua = (word) =>
             `\\command(stamp){ return doc.text('${word}') }\n` + inStory('Before \\stamp{} after.');
@@ -161,14 +157,14 @@ try {
         check(!(await painted('Stamped')), 'nothing ran');
         check(
             await b.evaluate(
-                `!document.querySelector(${jsHook('preview.stale')}).hidden && !document.querySelector(${jsHook('scripts.trust')}).hidden && document.querySelector(${jsHook('preview.retry')}).hidden && document.querySelector(${jsHook('export.controls')}).disabled`,
+                '!document.querySelector("#stale-banner").hidden && !document.querySelector("[data-command=trust]").hidden && document.querySelector("[data-command=render]").hidden && document.querySelector("#publishing-proof-controls").disabled',
             ),
             'Trust offered beside the page, no retry, export disabled',
         );
         console.log(`PASS ${stage}`);
 
         stage = 'Trust and run this document runs the call';
-        await click(hook('scripts.trust'));
+        await click('[data-command=trust]');
         await b.wait(() => app.snapshot().authorized);
         await current();
         await b.wait(() => painted('Stamped'));
@@ -187,10 +183,10 @@ try {
         await b.wait(() => painted('Needs trust'));
         check(!(await painted('Stamper')), 'the edited Lua has not run');
         check(
-            await b.evaluate(`!document.querySelector(${jsHook('scripts.trust')}).hidden`),
+            await b.evaluate('!document.querySelector("[data-command=trust]").hidden'),
             'Trust offered again',
         );
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(lua('Stamped'));
         await b.wait(() => app.snapshot().authorized);
         await b.wait(() => painted('Stamped'));
@@ -202,7 +198,7 @@ try {
         );
         console.log(
             'PASS prose scripts: subscript and superscript made and removed from the keyboard and ' +
-                'the Edit menu, nested inside the other kind, typed into on the page',
+                'the Edit menu, refused inside the other kind, typed into on the page',
         );
     });
 } catch (error) {

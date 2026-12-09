@@ -106,9 +106,7 @@ litryn_result litryn_command_value_evaluate(litryn_allocator allocator,
     }
     litryn_command_manifest_entry entry;
     TRY(litryn_command_manifest_entry_at(r->manifest, report.declaration, &entry));
-    const bool visual =
-        r->visual && entry.has_body && entry.returns == LITRYN_COMMAND_RETURNS_VISUAL;
-    const bool lua = visual || (entry.has_body && entry.returns == LITRYN_COMMAND_RETURNS_VALUE);
+    const bool lua = entry.has_body && entry.returns == LITRYN_COMMAND_RETURNS_VALUE;
     if (!lua && (entry.has_body || !litryn_authored_handle_is_valid(entry.value)))
     {
         report.outcome = LITRYN_COMMAND_VALUE_KIND;
@@ -163,7 +161,6 @@ litryn_result litryn_command_value_evaluate(litryn_allocator allocator,
         report.bound = bound.result;
         report.result = entry.result;
         report.result_integer = entry.result_integer;
-        report.visual = visual;
         *out = report;
         return LITRYN_OK;
     }

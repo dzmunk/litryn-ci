@@ -25,7 +25,7 @@ static inline ptrdiff_t litryn_lua51_number_integer(double value)
 }
 
 /* Number text is "%.14g", as LuaJIT writes it, except that LuaJIT writes every NaN as "nan"
- * while C libraries write its sign: one spelling on both engines (SCRIPTING "Admitted subset").
+ * while C libraries write its sign: one spelling on both engines (LUA_RUNTIME "Admitted subset").
  */
 static inline void litryn_lua51_number2str(char *text, double value)
 {

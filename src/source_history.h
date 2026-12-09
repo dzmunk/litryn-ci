@@ -33,7 +33,7 @@ litryn_result litryn_source_history_prepare(litryn_source_history *, const litry
                                             size_t count, unsigned command,
                                             litryn_source_history_entry **);
 /* prepare with an attachment the entry owns once accepted: opaque data the caller replays with
- * this step (a book transaction's other files, LANGUAGE §7). `attachment_bytes` counts in the
+ * this step (a book transaction's other files, LANGUAGE_12 §7). `attachment_bytes` counts in the
  * history's byte budget; `release` frees it whenever the entry goes (discarded, evicted, dropped
  * with the redo tail, destroyed). Byte-identical edits with an attachment are INVALID_ARGUMENT.
  * On any failure the caller keeps the attachment. */
@@ -41,32 +41,6 @@ litryn_result litryn_source_history_prepare_attached(
     litryn_source_history *, const litryn_source *, litryn_u64 revision, const litryn_source_edit *,
     size_t count, unsigned command, void *attachment, size_t attachment_bytes,
     void (*release)(void *), litryn_source_history_entry **);
-/* One typed edit as Undo steps (EDITOR_APP "Typing and Undo"; the caller decides where its steps
- * fall): its insertion cut at `cuts` (byte offsets inside it, ascending, each strictly between 0
- * and its length) into steps of their own, the first carrying its deletion. With `join` the first
- * step joins the newest step instead of opening one: that step must be the current one (no redo
- * tail), one edit with no attachment, whose insertion `edit` starts in or at the end of (typing
- * goes on inside the formatting a step wrote around its text), and `edit` deletes nothing.
- * Every step is built before commit, so accept still allocates nothing; INVALID_ARGUMENT (a join
- * or a cut that does not fit) and LIMIT (past the steps or bytes) change nothing. NULL entry
- * means a byte-identical no-op, as prepare. */
-litryn_result litryn_source_history_prepare_typed(litryn_source_history *, const litryn_source *,
-                                                  litryn_u64 revision,
-                                                  const litryn_source_edit *edit, unsigned command,
-                                                  bool join, const size_t *cuts, size_t cut_count,
-                                                  litryn_source_history_entry **);
-/* A typed deletion joined to the newest step (EDITOR_APP "Typing and Undo"): Backspace or Delete
- * held, its deletions one Undo step. `edit` deletes and inserts nothing, and the newest step
- * must be the current one (no redo tail), one edit with no attachment that only deleted, and
- * `edit` must adjoin it: ending where it started (Backspace) or starting there (Delete). The
- * joined step deletes both spans at once. INVALID_ARGUMENT (no such step) and LIMIT (past the
- * bytes) change nothing; the caller then prepares the deletion as a step of its own. */
-litryn_result litryn_source_history_prepare_deleted(litryn_source_history *, const litryn_source *,
-                                                    litryn_u64 revision,
-                                                    const litryn_source_edit *edit,
-                                                    unsigned command,
-                                                    litryn_source_history_entry **);
-/* Frees a prepared entry (and the further steps a typed one holds). */
 void litryn_source_history_discard(litryn_source_history_entry *);
 /* A detached entry: another Source's edits validated and copied with their inverse as prepare
  * does, for an attachment to hold; NULL for byte-identical edits. Freed by discard. */
