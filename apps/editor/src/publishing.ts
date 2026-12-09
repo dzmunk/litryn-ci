@@ -9,7 +9,7 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './paint_values';
+import { colorOf, paintOf } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -20,7 +20,7 @@ import {
     writeRebuilt,
 } from './form_draft';
 import type { EditorPorts } from './editor_ports';
-import { problemName } from './core/problem_names';
+import { loadProblemTexts, problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
 import { objectSubject } from './core/selection';
 import type {
@@ -253,8 +253,6 @@ export function createPublishing(
         choice = $<HTMLSelectElement>('publishing-story'),
         submit = $<HTMLButtonElement>('publishing-select'),
         composer = $<HTMLSelectElement>('publishing-composer'),
-        frameChoice = $<HTMLSelectElement>('publishing-frame'),
-        pageChoice = $<HTMLSelectElement>('publishing-page'),
         pageOrder = $<HTMLSelectElement>('publishing-page-order'),
         decorationOwner = $<HTMLSelectElement>('publishing-decorations-owner'),
         decorationArtwork = $<HTMLSelectElement>('publishing-decorations-artwork'),
@@ -265,8 +263,7 @@ export function createPublishing(
         imageAlign = $<HTMLSelectElement>('publishing-image-content-align'),
         graphicChoice = $<HTMLSelectElement>('publishing-graphic'),
         graphicPage = $<HTMLSelectElement>('publishing-graphic-page'),
-        graphicShape = $<HTMLSelectElement>('publishing-graphic-shape'),
-        afterChoice = $<HTMLSelectElement>('publishing-after');
+        graphicShape = $<HTMLSelectElement>('publishing-graphic-shape');
     let documentId: string | null = null,
         key = '',
         readPublication = '',
@@ -513,13 +510,6 @@ export function createPublishing(
             $<HTMLButtonElement>('publishing-decorations-count'),
             !available || !decorationFrame.value,
         );
-        writeDisabled($<HTMLFieldSetElement>('publishing-frame-controls'), !hasStory);
-        const hasFrame =
-            available && !!graph?.frames.some((frame) => frame.id === frameChoice.value);
-        writeDisabled($<HTMLButtonElement>('publishing-frame-apply'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-frame-delete'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-fit'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-extend'), !hasFrame);
         const full =
             ports.current?.compositionView === 'Publication' && !ports.current?.selectedStory;
         const proofCurrent = `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}`;
@@ -892,6 +882,7 @@ export function createPublishing(
                 // What the output cannot take, each reason with its place (a face's licence too).
                 const refused = result.proofRefusal;
                 const kind = request.kind === 'pdfx' ? 'PDF/X-4' : request.kind.toUpperCase();
+                await loadProblemTexts().catch(() => undefined);
                 list.replaceChildren(...refused.map((reason) => reasonRow(reason, '')));
                 // A font whose licence forbids embedding: the person may hold one that allows it.
                 if (refused.some((reason) => reason.code === 3360))
@@ -929,6 +920,7 @@ export function createPublishing(
                 list.replaceChildren();
                 // What PDF/X-4 wrote with a warning, which never refuses: each with its place.
                 const warned = (request.kind === 'pdfx' && result.pdfxWarnings) || [];
+                if (warned.length) await loadProblemTexts().catch(() => undefined);
                 for (const warning of warned)
                     list.append(reasonRow(warning, ` (ICC version ${warning.version})`));
                 text(
@@ -1022,173 +1014,6 @@ export function createPublishing(
             { paginate: graph?.flows[flow.failed]?.id ?? '' },
         );
     }
-    function frameValues() {
-        const frame = graph?.frames.find((frame) => frame.id === frameChoice.value);
-        const values = frameFields.map((_, i) => {
-            const value = frame?.lengths[i];
-            return value ? exactText(value) : ['1', '1', '3', '2', '0', '0'][i]!;
-        });
-        /* A field the user has edited keeps its text across renders (form_draft.ts). */
-        const owner = frame?.id ?? '';
-        frameFields.forEach((key, i) => writeField(input(key), owner, values[i]!));
-        // An auto-size frame's height is derived from its text (`grow`): shown, never written.
-        input('height').readOnly = !!frame?.grow;
-        input('height').title = frame?.grow
-            ? say('publishing.height-grows', { direction: frame.grow })
-            : '';
-        writeField(input('columns'), owner, String(frame?.columns ?? 1));
-        writeChecked(input('column-balance'), owner, frame?.columnBalance ?? false);
-        if (frame && graph) pageChoice.value = graph.pages[frame.page].id;
-        afterChoice.value = frame?.id ?? '';
-        frameBoxValues(frame && frame.node !== null ? graph?.nodes[frame.node]?.box : undefined);
-        frameShapeValues(frame);
-    }
-    // A frame's shape (LANGUAGE §5): a rectangle by its box, an ellipse of its box, or a
-    // declared outline by name; one Undo step. Its size is then its shape's, so the width and
-    // height fields are not its to change.
-    const frameShape = $<HTMLSelectElement>('publishing-frame-shape');
-    function frameShapeValues(frame: PublishingState['frames'][number] | undefined) {
-        const shape = frame?.frameShape;
-        const option = (value: string, label: string) => {
-            const o = document.createElement('option');
-            o.value = value;
-            o.textContent = label;
-            // Drawn in Source: shown, never chosen here.
-            o.disabled = value === 'other';
-            frameShape.append(o);
-        };
-        // Rebuilt each render, keeping what it showed (form_draft.ts keepChoice).
-        keepChoice(frameShape, () => {
-            frameShape.replaceChildren();
-            option('rectangle', 'Rectangle');
-            option('ellipse', 'Ellipse');
-            const declared = (graph?.shapes ?? []).filter((s) => s.id);
-            for (const s of declared) option(s.id, s.id);
-            // Text on a path: one line along a declared outline.
-            for (const s of declared) option('along:' + s.id, 'Along ' + s.id);
-            if (
-                shape?.kind === 'other' ||
-                shape?.kind === 'rectangle' ||
-                shape?.kind === 'along-other'
-            )
-                option('other', 'Drawn in Source');
-        });
-        const outline =
-            shape?.outline !== null && shape?.outline !== undefined
-                ? graph?.shapes.filter((s) => s.id)[shape.outline]?.id
-                : undefined;
-        writeField(
-            frameShape,
-            frameChoice.value,
-            !shape
-                ? 'rectangle'
-                : shape.kind === 'named'
-                  ? (outline ?? 'other')
-                  : shape.kind === 'along'
-                    ? outline
-                        ? 'along:' + outline
-                        : 'other'
-                    : shape.kind === 'rectangle' || shape.kind === 'along-other'
-                      ? 'other'
-                      : shape.kind,
-        );
-        frameShape.disabled = !frame || frame.generated;
-        for (const key of ['width', 'height'] as const) input(key).disabled = !!shape;
-        const along = shape?.kind === 'along' || shape?.kind === 'along-other';
-        writeField(pathSide, frameChoice.value, shape?.bottom ? 'bottom' : 'top');
-        pathSide.disabled = !frame || frame.generated || !along;
-        writeField(pathAlign, frameChoice.value, shape?.align ?? 'baseline');
-        pathAlign.disabled = !frame || frame.generated || !along;
-        writeField(pathEffect, frameChoice.value, shape?.effect ?? 'rainbow');
-        pathEffect.disabled = !frame || frame.generated || !along;
-        writeField(verticalAlign, frameChoice.value, frame?.verticalAlign ?? 'top');
-        verticalAlign.disabled = !frame || frame.generated || along;
-        writeField(firstBaseline, frameChoice.value, frame?.firstBaseline ?? 'ascent');
-        firstBaseline.disabled = !frame || frame.generated || along;
-        const fixed = frame?.firstBaseline === 'length';
-        writeField(
-            firstBaselineLength,
-            frameChoice.value,
-            fixed && frame ? pointsText(frame.firstBaselineLength) : '12',
-        );
-        firstBaselineLength.disabled = !frame || frame.generated || along || !fixed;
-    }
-    frameShape.addEventListener('change', () => {
-        if (frameShape.value === 'other') return;
-        boxEdit(frameChoice.value, 'shape', frameShape.value);
-    });
-    // A path frame's side: top, or bottom reading the path backwards; one Undo step.
-    const pathSide = $<HTMLSelectElement>('publishing-frame-path-side');
-    pathSide.addEventListener('change', () =>
-        boxEdit(frameChoice.value, 'path-side', pathSide.value),
-    );
-    // Which line of its text stands on the path: baseline (the default), center, ascender
-    // or descender; one Undo step.
-    const pathAlign = $<HTMLSelectElement>('publishing-frame-path-align');
-    pathAlign.addEventListener('change', () =>
-        boxEdit(frameChoice.value, 'path-align', pathAlign.value),
-    );
-    // How each letter stands at its place: rainbow (the default), skew, ribbon, stair or
-    // gravity; one Undo step.
-    const pathEffect = $<HTMLSelectElement>('publishing-frame-path-effect');
-    pathEffect.addEventListener('change', () =>
-        boxEdit(frameChoice.value, 'path-effect', pathEffect.value),
-    );
-    // Where the frame's composed text stands in its box (LANGUAGE §5): top (the default),
-    // center, bottom or justify; one Undo step.
-    const verticalAlign = $<HTMLSelectElement>('publishing-frame-vertical-align');
-    verticalAlign.addEventListener('change', () =>
-        boxEdit(frameChoice.value, 'vertical-align', verticalAlign.value),
-    );
-    // Where each column's first baseline stands (LANGUAGE §5): ascent (the default), the cap
-    // height, the x-height, the leading, or Fixed at the length in points beside it; one Undo step.
-    const firstBaseline = $<HTMLSelectElement>('publishing-frame-first-baseline');
-    const firstBaselineLength = $<HTMLInputElement>('publishing-frame-first-baseline-length');
-    firstBaseline.addEventListener('change', () =>
-        boxEdit(
-            frameChoice.value,
-            'first-baseline',
-            firstBaseline.value === 'length' ? firstBaselineLength.value : firstBaseline.value,
-        ),
-    );
-    firstBaselineLength.addEventListener('change', () =>
-        boxEdit(frameChoice.value, 'first-baseline', firstBaselineLength.value),
-    );
-    // A frame's own paint and corners (LANGUAGE §5): each control writes one option of the
-    // chosen frame, one Undo step. A stroke written as a line's name is edited at its \let.
-    function frameBoxValues(box: BoxValues | undefined) {
-        const fill = $<HTMLSelectElement>('publishing-frame-fill'),
-            stroke = $<HTMLSelectElement>('publishing-frame-stroke'),
-            width = input('frame-stroke-width');
-        paintChoices(fill, graph, box?.fill);
-        paintChoices(stroke, graph, box?.stroke);
-        // A column rule (LANGUAGE §5): a paint's name writes `column-rule: name` in place of
-        // the line written there, None removes it; it shows no current value.
-        const rule = $<HTMLSelectElement>('publishing-frame-column-rule');
-        paintChoices(rule, graph, undefined, 'Choose…');
-        rule.value = '';
-        rule.disabled = !box;
-        // A stroke by edge is edited edge by edge.
-        const edged = box?.strokeForm === 'edges';
-        stroke.disabled = box?.strokeForm === 'named' || edged;
-        writeField(width, frameChoice.value, box?.strokeWidth ? pointsText(box.strokeWidth) : '1');
-        width.disabled = !box || box.stroke.kind === 'none' || box.strokeForm === 'named' || edged;
-        cornerValues('frame', frameChoice.value, box);
-        // What it takes from its object style (LANGUAGE §6): a change here is the frame's own.
-        const styled = box
-            ? (['fill', 'stroke', 'corner'] as const).filter((k) => box.styled[k])
-            : [];
-        text(
-            'publishing-frame-styled',
-            styled.length ? say('publishing.frame-styled', { fields: styled.join(', ') }) : '',
-        );
-        edgeValues('frame', true, box, {
-            painted: box ? box.stroke.kind !== 'none' : false,
-            paint: box?.stroke,
-            width: box?.strokeWidth ?? null,
-            named: box?.strokeForm === 'named',
-        });
-    }
     // A box's stroke by edge (LANGUAGE §12): the chosen edge's paint and width, from its edge
     // record, or the box's one line when it is stroked whole (changing an edge then writes the
     // line out as its four edges). A line's name is edited at its \let; on a rounded box each
@@ -1238,7 +1063,7 @@ export function createPublishing(
                 }
               : { paint: undefined, width: null, named: false };
         paintChoices(paint, graph, shown.paint);
-        const selected = panel === 'frame' ? frameChoice.value : graphicChoice.value;
+        const selected = graphicChoice.value;
         writeField(
             width,
             `${selected}:${chosenEdge[panel]}`,
@@ -1250,20 +1075,15 @@ export function createPublishing(
         width.disabled = off || shown.named || !shown.paint || shown.paint.kind === 'none';
     }
     function frameChoices() {
-        const remembered = frameChoice.value;
         const rememberedPage = followUnit ?? pageOrder.value;
         followUnit = null;
-        frameChoice.replaceChildren();
-        pageChoice.replaceChildren();
         pageOrder.replaceChildren();
-        afterChoice.replaceChildren();
         const add = (select: HTMLSelectElement, value: string, label = value) => {
             const option = document.createElement('option');
             option.value = value;
             option.textContent = label;
             select.append(option);
         };
-        add(afterChoice, '', 'Start of story');
         const objectStyle = $<HTMLSelectElement>('object-style');
         const objectNamed = objectStyle.value;
         objectStyle.replaceChildren();
@@ -1282,34 +1102,9 @@ export function createPublishing(
         mask.value = masked;
         if (mask.selectedIndex < 0) mask.value = '';
         if (!graph || graph.outcome !== 0) return;
-        const story = graph.stories.findIndex((story) => story.id === choice.value);
-        // Generated body frames belong to their flow; they are not editable frames.
-        const frames = graph.frames.filter((frame) => frame.story === story && !frame.generated);
-        for (const frame of frames) {
-            add(frameChoice, frame.id);
-            add(afterChoice, frame.id);
-        }
-        for (const [index, page] of graph.pages.entries())
-            add(
-                pageChoice,
-                page.id,
-                page.id.startsWith('@')
-                    ? pageLabel(graph, index)
-                    : `${pageLabel(graph, index)} (${page.id})`,
-            );
         const units = pageUnits(graph);
         for (const unit of units) add(pageOrder, unit.id, unit.label);
         if (units.some((unit) => unit.id === rememberedPage)) pageOrder.value = rememberedPage;
-        if (frames.some((frame) => frame.id === remembered)) frameChoice.value = remembered;
-        const order: string[] = [];
-        let at = graph.stories[story]?.firstFrame ?? null;
-        for (let visits = 0; at !== null && visits < graph.frames.length; visits++) {
-            const frame = graph.frames[at];
-            order.push(frame.id);
-            at = frame.next;
-        }
-        input('order').value = order.join(', ');
-        frameValues();
         decorationChoices();
         graphicChoices();
         imageChoices();
@@ -1396,8 +1191,7 @@ export function createPublishing(
             if (numbered !== selectedOrdinals) {
                 if (ordinalKey(selectedObject)) selectedObject = '';
                 if (ordinalKey(selectedPage)) selectedPage = '';
-                for (const held of [choice, frameChoice, pageOrder])
-                    if (ordinalKey(held.value)) held.value = '';
+                for (const held of [choice, pageOrder]) if (ordinalKey(held.value)) held.value = '';
                 leaveStory = ordinalKey(ports.current?.selectedStory ?? '');
             }
             selectedOrdinals = numbered;
@@ -1536,8 +1330,6 @@ export function createPublishing(
                 choice.value = story.id;
                 frameChoices();
             }
-            frameChoice.value = frame.id;
-            frameValues();
             workspace();
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
@@ -1965,7 +1757,7 @@ export function createPublishing(
     }
     // The edge controls of both inspectors: the Edge choice shows that edge; its paint and width
     // are each one edit of the chosen frame or rectangle.
-    for (const panel of ['frame', 'graphic'] as const) {
+    for (const panel of ['graphic'] as const) {
         const choice = $<HTMLSelectElement>(`publishing-${panel}-edge`);
         choice.addEventListener('change', () => {
             const edge = (['top', 'right', 'bottom', 'left'] as const).find(
@@ -1975,7 +1767,7 @@ export function createPublishing(
             chosenEdge[panel] = edge;
             edgeValues(...shownBox[panel]);
         });
-        const target = () => (panel === 'frame' ? frameChoice.value : graphicChoice.value);
+        const target = () => graphicChoice.value;
         const paint = $<HTMLSelectElement>(`publishing-${panel}-edge-paint`);
         paint.addEventListener('change', () =>
             boxEdit(target(), 'edge-paint', paint.value, chosenEdge[panel]),
@@ -1990,39 +1782,26 @@ export function createPublishing(
             boxEdit(target(), 'edge-width', width.value.trim(), chosenEdge[panel]),
         );
     }
-    const columnRule = $<HTMLSelectElement>('publishing-frame-column-rule');
-    columnRule.addEventListener('change', () => {
-        if (columnRule.value) boxEdit(frameChoice.value, 'column-rule', columnRule.value);
-    });
-    const boxControls = [
-        ['fill', 'publishing-frame-fill'],
-        ['stroke', 'publishing-frame-stroke'],
-        ['stroke-width', 'publishing-frame-stroke-width'],
-        ['corner', 'publishing-frame-corner'],
-        ['corner', 'publishing-graphic-corner'],
-    ] as const;
-    for (const [field, id] of boxControls) {
-        const control = $<HTMLInputElement | HTMLSelectElement>(id);
-        // The lengths are typed: Enter applies them, as a change does.
-        if (field === 'stroke-width' || field === 'corner')
-            control.addEventListener('keydown', (event) => {
-                if ((event as KeyboardEvent).key !== 'Enter') return;
-                event.preventDefault();
-                control.dispatchEvent(new Event('change'));
-            });
-        const panel = id === 'publishing-graphic-corner' ? 'graphic' : 'frame';
+    {
+        const control = input('graphic-corner');
+        // The radius is typed: Enter applies it, as a change does.
+        control.addEventListener('keydown', (event) => {
+            if ((event as KeyboardEvent).key !== 'Enter') return;
+            event.preventDefault();
+            control.dispatchEvent(new Event('change'));
+        });
         control.addEventListener('change', () =>
             boxEdit(
-                panel === 'graphic' ? graphicChoice.value : frameChoice.value,
-                field,
+                graphicChoice.value,
+                'corner',
                 control.value.trim(),
                 undefined,
                 false,
-                field === 'corner' ? cornerOf(panel) : undefined,
+                cornerOf('graphic'),
             ),
         );
     }
-    for (const panel of ['frame', 'graphic'] as const) {
+    for (const panel of ['graphic'] as const) {
         const which = $<HTMLSelectElement>(`publishing-${panel}-corner-which`);
         which.addEventListener('change', () => {
             const chosen = which.value === 'all' ? 'all' : CORNERS.find((c) => c === which.value);
@@ -2596,109 +2375,6 @@ export function createPublishing(
         const direction = (event as SubmitEvent).submitter?.getAttribute('value') ?? '';
         void movePage(pageOrder.value, direction);
     });
-    frameChoice.addEventListener('change', frameValues);
-    // Snapshot actions: one explicit measurement and plain source. Nothing reruns them.
-    for (const [id, action] of [
-        ['publishing-fit', 'fit'],
-        ['publishing-extend', 'extend'],
-    ] as const)
-        $(id).addEventListener('click', () => {
-            const frame = frameChoice.value;
-            text('publishing-fit-status', '');
-            void (async () => {
-                if (await workspaceChange({ kind: 'frame-fit', frame, action })) {
-                    const fit = ports.current?.fit;
-                    text(
-                        'publishing-fit-status',
-                        fit?.outcome === 'unchanged'
-                            ? say(
-                                  action === 'fit'
-                                      ? 'publishing.fit-unchanged'
-                                      : 'publishing.extend-unchanged',
-                              )
-                            : action === 'fit'
-                              ? say('publishing.fit-done')
-                              : fit?.added === 1
-                                ? say('publishing.extend-done-one')
-                                : say('publishing.extend-done', { count: fit?.added ?? 0 }),
-                    );
-                }
-            })();
-        });
-    $('publishing-frame-form').addEventListener('submit', (event) => {
-        event.preventDefault();
-        sync();
-        const captured = ports.current,
-            action = ++attempt;
-        text('publishing-action-error', '');
-        void (async () => {
-            try {
-                if (!captured || pendingInput()) throw busy();
-                if (key !== sourceKey() || graph?.outcome !== 0) throw changed();
-                const operation =
-                    (event as SubmitEvent).submitter?.getAttribute('value') ?? 'geometry';
-                const frame = frameChoice.value,
-                    story = choice.value;
-                const validId = (id: string) =>
-                    /^(?=.{1,63}$)[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/.test(id);
-                if (!validId(story)) throw refusal('publishing.choose-story');
-                if (operation !== 'thread' && operation !== 'create' && !validId(frame))
-                    throw refusal('publishing.choose-frame');
-                let intention: PublishingChange;
-                if (operation === 'thread') {
-                    const spelling = input('order').value.trim();
-                    const order = spelling ? spelling.split(',').map((id) => id.trim()) : [];
-                    if (order.some((id) => !validId(id))) throw refusal('publishing.thread-order');
-                    intention = { kind: 'frame-thread', story, order };
-                } else if (operation === 'delete') {
-                    intention = { kind: 'page-tree', action: 'delete', ids: [frame] };
-                } else {
-                    const growing = graph?.frames.find((f) => f.id === frame)?.grow;
-                    const values = Object.fromEntries(
-                        frameFields
-                            // An auto-size frame's derived height is never written.
-                            .filter(
-                                (key) => !(growing && operation === 'geometry' && key === 'height'),
-                            )
-                            .map((key) => [key, inches(input(key).value)]),
-                    ) as Record<FrameField, ExactInches>;
-                    if (operation === 'create') {
-                        const columns = Number(input('columns').value);
-                        if (
-                            !validId(input('new-id').value) ||
-                            !validId(pageChoice.value) ||
-                            (afterChoice.value !== '' && !validId(afterChoice.value)) ||
-                            input('columns').value.trim() === '' ||
-                            !Number.isInteger(columns) ||
-                            columns < 1 ||
-                            columns > MOST_COLUMNS
-                        )
-                            throw refusal('publishing.new-frame');
-                        intention = {
-                            kind: 'frame-create',
-                            frame: input('new-id').value,
-                            pageId: pageChoice.value,
-                            story,
-                            after: afterChoice.value,
-                            values,
-                            columns: Number(input('columns').value),
-                            unit: 'in',
-                        };
-                    } else if (operation === 'geometry')
-                        intention = { kind: 'frame-geometry', frame, values, unit: 'in' };
-                    else throw Error('Unknown frame operation');
-                }
-                await ports.changePublishing(intention, captured.document, captured.revision);
-            } catch (error) {
-                sync();
-                if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
-            } finally {
-                sync();
-                void read();
-            }
-        })();
-    });
     let objectStyleOf = '';
     function selected() {
         return graph && selectedObject ? objectByKey(graph, selectedObject) : undefined;
@@ -3028,46 +2704,6 @@ export function createPublishing(
             li.append(button);
             list.append(li);
         }
-        const threads = $('thread-list');
-        threads.replaceChildren();
-        if (object && 'story' in object) {
-            const ordered: PublishingState['frames'] = [];
-            let at = graph.stories[object.story].firstFrame;
-            while (at !== null && ordered.length < graph.frames.length) {
-                const f = graph.frames[at];
-                if (f.generated) break;
-                ordered.push(f);
-                at = f.next;
-            }
-            for (const [index, frame] of ordered.entries()) {
-                const li = document.createElement('li');
-                li.textContent = `Page ${frame.page + 1}${frame.id === object.id ? ' · selected' : ''} `;
-                for (const [label, delta] of [
-                    ['↑', -1],
-                    ['↓', 1],
-                ] as const) {
-                    const button = document.createElement('button');
-                    button.textContent = label;
-                    button.setAttribute(
-                        'aria-label',
-                        `Move thread frame ${index + 1} ${delta < 0 ? 'earlier' : 'later'}`,
-                    );
-                    button.disabled = index + delta < 0 || index + delta >= ordered.length;
-                    button.addEventListener('click', () => {
-                        if (captured !== sourceKey()) return;
-                        const order = ordered.map((f) => f.id);
-                        [order[index], order[index + delta]] = [order[index + delta], order[index]];
-                        void workspaceChange({
-                            kind: 'frame-thread',
-                            story: graph!.stories[object.story].id,
-                            order,
-                        });
-                    });
-                    li.append(button);
-                }
-                threads.append(li);
-            }
-        }
     }
     /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
      * read or a publication on its way to the page is waited for, not lost to; a source changed
@@ -3390,22 +3026,8 @@ export function createPublishing(
             })
             .catch((error) => text('publishing-canvas-error', shown(error)));
     });
-    $('thread-draw').addEventListener('click', () => {
-        const object = selected();
-        if (object) beginThread(object);
-    });
     for (const action of ['duplicate', 'delete', 'front', 'back'] as const)
         $('object-' + action).addEventListener('click', () => void objectAction(action));
-    $('frame-columns-apply').addEventListener('click', () => {
-        const o = selected();
-        if (o && 'story' in o)
-            void workspaceChange({
-                kind: 'frame-properties',
-                frame: o.id,
-                columns: Number(input('columns').value),
-                columnBalance: input('column-balance').checked,
-            });
-    });
     // A designed page, after the last declaration, on the selected page's paper: '' or why not.
     /** What the canvas said when a page verb changed nothing, else `key`'s message. */
     const refusedWith = (key: 'publishing.page-not-added' | 'publishing.page-not-deleted') =>

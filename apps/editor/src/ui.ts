@@ -269,7 +269,13 @@ export function createUi(
                   : say('editor.no-problems'));
         if (!ports.pending.length && !ports.sourceComposition)
             for (const p of ports.current.problems || [])
-                $('problem-list').append(...problemRow(p, problemName(p), problemPorts));
+                $('problem-list').append(
+                    ...problemRow(
+                        p,
+                        problemName(p, () => status()),
+                        problemPorts,
+                    ),
+                );
         const lineSelect = $<HTMLSelectElement>('diagnostic-line');
         const lineKey =
             ports.current.document + ':' + ports.current.revision + ':' + ports.current.preview;

@@ -5,7 +5,7 @@ import type { Snapshot } from '../protocol';
 import { adopt } from './session_adopt';
 import { finishQuery, inSlot, pump, scheduleRender } from './session_queue';
 import { type Session, phase, waitQuery, waitTurn } from './session_state';
-import { problemNames } from './problem_names';
+import { problemText as named } from './problem_names';
 import { base64Bytes } from '../edits/base64';
 
 /** Holds the slot for `run`; the slot passes on when it settles. A query made while a request is
@@ -248,14 +248,14 @@ export const readLibrary = (s: Session, path: string) =>
     });
 
 /** The problem a file or a value was refused with, by name. */
-export const problemText = (code: number | null | undefined) =>
-    code ? (problemNames[code] ?? `problem ${code}`) : undefined;
+export const problemText = async (code: number | null | undefined) =>
+    code ? named(code) : undefined;
 
 export const supplyLibrary = (s: Session, path: string, bytes: string) =>
     libraryQuery(s, async (document, revision) => {
         const next = await s.deps.post('library-supply', { document, revision, path, bytes });
         if (next.status) {
-            const refused = problemText(next.refusalProblem);
+            const refused = await problemText(next.refusalProblem);
             throw refused
                 ? refusal('session.file-refused-because', { problem: refused })
                 : refusal('session.file-refused');

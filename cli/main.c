@@ -7,7 +7,6 @@
 #ifdef LITRYN_COMPILE_COMMAND
 #include "compile_command.h"
 #include "new_command.h"
-#include "platform.h"
 #endif
 
 static const char usage[] =
@@ -20,16 +19,6 @@ static const char usage[] =
 
 int main(int argc, char **argv)
 {
-#ifdef LITRYN_COMPILE_COMMAND
-    /* A document written to standard output is bytes, and paths are UTF-8, on every system. */
-    litryn_platform_binary_streams();
-    argv = litryn_platform_arguments(argc, argv);
-    if (!argv)
-    {
-        fputs("litryn: cannot read the arguments\n", stderr);
-        return 1;
-    }
-#endif
     if (argc == 2 && !strcmp(argv[1], "--version"))
     {
         printf("Litryn %s\n", litryn_version_string());

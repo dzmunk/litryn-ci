@@ -15,7 +15,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -70,8 +70,9 @@ try {
             );
             await b.clickElement(selector);
         };
+        // Null until the control is there: a frame's Properties load when one is first selected.
         const checked = (selector) =>
-            b.evaluate(`document.querySelector(${JSON.stringify(selector)}).checked`);
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.checked ?? null`);
         // A checkbox clicked until it shows `value`.
         const tick = async (selector, value) => {
             if ((await checked(selector)) !== value) await click(selector);
@@ -203,7 +204,7 @@ try {
             assert.equal((await state()).cursor, opened);
             console.log(`PASS ${stage}`);
 
-            stage = 'Apply columns clears Balance columns on the summary frame';
+            stage = 'Balance columns, switched off on the summary frame, is one edit';
             await click(hook('tool.select'));
             await b.wait(() =>
                 b.evaluate(
@@ -216,12 +217,13 @@ try {
             await b.click(at.x, at.y);
             await b.wait(async () => (await checked(hook('frame.column-balance'))) === true);
             assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('frame.columns')}).value`),
+                await b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.columns')}).value`,
+                ),
                 '3',
             );
-            await tick(hook('frame.column-balance'), false);
             const step = (await state()).cursor;
-            await click(hook('frame.columns-apply'));
+            await tick(hook('frame.column-balance'), false);
             const single = example.replace(framed, 'gutter: 5mm, stroke:');
             await until(single);
             assert.equal((await state()).cursor, step + 1, 'one history step');
@@ -239,12 +241,12 @@ try {
             assert.equal(await ruled(true), 2, "the frame's two dashed rules");
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const e=document.querySelector(${jsHook('frame.column-rule')});return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='black')})()`,
+                    `(()=>{const e=document.querySelector(${jsFieldControl('frame.column-rule')});return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='black')})()`,
                 ),
             );
             const ruleStep = (await state()).cursor;
             await b.evaluate(
-                `(()=>{const e=document.querySelector(${jsHook('frame.column-rule')});e.value='black';e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+                `(()=>{const e=document.querySelector(${jsFieldControl('frame.column-rule')});e.value='black';e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
             );
             const black = example.replace(
                 'column-rule: (width: 0.5pt, dash: [2pt, 2pt])',
@@ -257,8 +259,8 @@ try {
             await until(example);
             assert.deepEqual(b.errors, []);
             console.log(
-                'PASS balanced columns: the example opens balanced; Properties and Apply columns ' +
-                    'clear and set column-balance, one Undo step each',
+                "PASS balanced columns: the example opens balanced; Properties' Balance columns " +
+                    'clears and sets column-balance, one Undo step each',
             );
         }
     });
