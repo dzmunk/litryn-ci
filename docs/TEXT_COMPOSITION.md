@@ -201,11 +201,12 @@ names) over the engine's defaults: under `\document(hyphenate: false)` Book body
 other restated default out. A value one field resolves by another is compared as the style would
 resolve it with the preset's other values: an unwritten hyphen penalty follows the style's own
 alignment ([Scoring](#scoring)), so Book body's and Narrow column's penalty is left out where it
-equals justified text's. Leading and space before and after are layout's, a heading's apart, so
-each is written unless the document's style gives the same length. Properties › Composition with
-nothing selected edits the document's defaults; a starting set there replaces `\document`'s own
-composition options and writes only the fields that differ from what `\document` then inherits
-(the style its `style:` names, else the engine's defaults).
+equals justified text's. Unwritten, leading is 1.2em and space after 6pt, so a preset's equal leading
+or 6pt after is left out; space before is a heading's 12pt, so it is written unless the document's
+style gives the same length. A length in em is compared at the style's own font size. Properties ›
+Composition with nothing selected edits the document's defaults; a starting set there replaces
+`\document`'s own composition options and writes only the fields that differ from what `\document`
+then inherits (the style its `style:` names, else the engine's defaults).
 
 ### Scoring
 

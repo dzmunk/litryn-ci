@@ -36,7 +36,6 @@ const setup = (specs: readonly CommandSpec[] = commandSpecs) => {
         switchPane: () => dispatched.push('switch-pane'),
         sourcePane: (open: boolean) => dispatched.push(`source pane ${open}`),
         zoom: (value: number | 'fit' | 'page') => dispatched.push(`zoom ${value}`),
-        stepPage: (by: number) => dispatched.push(`page ${by}`),
         workspace: writers.workspace,
         state: () => store.get(),
         events,

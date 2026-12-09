@@ -441,8 +441,6 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
-    // The Outline's tree stands before its note.
-    before() {}
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
