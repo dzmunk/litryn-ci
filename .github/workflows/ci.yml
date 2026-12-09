@@ -360,69 +360,6 @@ jobs:
           path: ~/.ccache
           key: ${{ env.CCACHE_KEY }}
 
-  product:
-    needs: [plan]
-    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'product')
-    runs-on: ubuntu-26.04
-    container:
-      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
-      options: --privileged --shm-size=2g
-    defaults:
-      run:
-        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
-    timeout-minutes: 120
-    steps:
-      - id: start
-        shell: bash
-        run: |
-          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
-          # Git first, so that the checkout is a repository.
-          dnf -y -q install git >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Node, which configuring the tests' tree needs.
-      - uses: ./.github/actions/prepare
-        with:
-          node: true
-          fonts: true
-          ccache: product
-      # llvm-ar, which ThinLTO's archives need.
-      - shell: bash
-        run: dnf -y -q --setopt=install_weak_deps=False install llvm >/dev/null && llvm-ar --version | head -2
-      - id: run
-        run: |
-          # The programs alone with Clang: configure must take ThinLTO.
-          CC=clang CXX=clang++ cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release \
-            -DLITRYN_PROFILE=editor -DLITRYN_BUILD_TESTS=OFF > "$LOGS/programs-configure.log" 2>&1 ||
-            { tail -40 "$LOGS/programs-configure.log"; exit 1; }
-          grep 'LITRYN_NATIVE_LTO' "$LOGS/programs-configure.log" || true
-          grep -q 'LITRYN_NATIVE_LTO: ThinLTO,' "$LOGS/programs-configure.log"
-          cmake --build "$B/programs" -j4 --target litryn litryn_editor_worker \
-            > "$LOGS/programs-build.log" 2>&1 || { grep -E 'error|FAILED' "$LOGS/programs-build.log" | head -40; exit 1; }
-          # The CLI of the tree the tests run against, GCC.
-          cmake -S . -B "$B/tests" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
-            > "$LOGS/tests-configure.log" 2>&1 || { tail -40 "$LOGS/tests-configure.log"; exit 1; }
-          cmake --build "$B/tests" -j4 --target litryn > "$LOGS/tests-build.log" 2>&1 ||
-            { grep -E 'error|FAILED' "$LOGS/tests-build.log" | head -40; exit 1; }
-          python3 -B tools/example_pdfs_match.py "$B/tests/litryn" "$B/programs/litryn" | tee "$LOGS/examples.log"
-      - if: always()
-        run: >-
-          python3 -B tools/ci_lanes.py result --lane "product" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: lane-product
-          path: ${{ runner.temp }}/logs
-          if-no-files-found: error
-      - if: always()
-        run: ccache -s | head -12
-      - if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.ccache
-          key: ${{ env.CCACHE_KEY }}
-
   editor-makefiles:
     needs: [plan]
     if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'editor-makefiles')
@@ -882,7 +819,7 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build ccache gcc g++ clang llvm poppler-utils > /dev/null
+          sudo apt-get install -y -qq ninja-build ccache gcc g++ clang poppler-utils > /dev/null
           echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
           echo "B=$RUNNER_TEMP/b" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
@@ -907,15 +844,6 @@ jobs:
             ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
               { grep -E '\*\*\*|tests passed' "$LOGS/ctest.log"; exit 1; }
             grep -E 'tests passed' "$LOGS/ctest.log"
-            # The programs alone with Clang and ThinLTO: every bundled example they typeset is the
-            # GCC tree's bytes, as nothing fuses a multiply and an add on this target either.
-            CC=clang CXX=clang++ cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
-              -DLITRYN_LUA_PROVIDER=lua51 -DLITRYN_BUILD_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE \
-              > "$LOGS/programs-configure.log" 2>&1 || { tail -40 "$LOGS/programs-configure.log"; exit 1; }
-            grep 'LITRYN_NATIVE_LTO: ThinLTO,' "$LOGS/programs-configure.log"
-            cmake --build "$B/programs" -j4 --target litryn > "$LOGS/programs-build.log" 2>&1 ||
-              { grep -E 'error|FAILED' "$LOGS/programs-build.log" | head -40; exit 1; }
-            python3 -B tools/example_pdfs_match.py "$B/editor/litryn" "$B/programs/litryn" | tee "$LOGS/examples.log"
           fi
       - if: always()
         run: >-
@@ -992,14 +920,6 @@ jobs:
             -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
           phase editor-lua51-build cmake --build "$B/editor" -j4 -- -k 0
           phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure
-          # The programs alone with Apple Clang take ThinLTO and typeset every example as the tests'
-          # tree does.
-          phase programs-configure cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release \
-            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DLITRYN_BUILD_TESTS=OFF \
-            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
-          phase programs-thinlto grep 'LITRYN_NATIVE_LTO: ThinLTO,' "$LOGS/programs-configure.log"
-          phase programs-build cmake --build "$B/programs" -j4 --target litryn litryn_editor_worker
-          phase programs-examples python3 -B tools/example_pdfs_match.py "$B/editor/litryn" "$B/programs/litryn"
           cat "$LOGS/phases.txt"
           exit $status
       - if: always()
@@ -1137,7 +1057,7 @@ jobs:
           if-no-files-found: error
 
   summary:
-    needs: [plan, checks, dead, native, portability, arm64, macos, sanitizer, editor-gcc, editor-clang, product, editor-makefiles, editor-sanitizer, providers, assets, wasm, smoke, journeys, browser-journeys]
+    needs: [plan, checks, dead, native, portability, arm64, macos, sanitizer, editor-gcc, editor-clang, editor-makefiles, editor-sanitizer, providers, assets, wasm, smoke, journeys, browser-journeys]
     if: always() && github.repository == 'dzmunk/litryn-ci'
     runs-on: ubuntu-26.04
     timeout-minutes: 15

@@ -1390,7 +1390,10 @@ export async function createEditorHost({
                 previewCurrent = false;
                 adopt(candidate);
                 if (files.length) libraryGeneration++;
-                bookContext = null;
+                // The new document and its book are one state: a snapshot taken while the book
+                // joins names both.
+                bookContext =
+                    body.book === undefined ? null : { main: body.book, path: body.bookPath };
                 if (body.book !== undefined) await joinBook();
                 if (route === 'new') adopt(await worker.request(8, document, 1, current.revision));
             } else {
@@ -1413,7 +1416,10 @@ export async function createEditorHost({
                     current.revision,
                     Buffer.concat([head, book, own]),
                 );
-                if (joined.status) throw Error('Book refused');
+                if (joined.status) {
+                    bookContext = null;
+                    throw Error('Book refused');
+                }
                 adopt(joined);
                 bookContext = { main: body.book, path: body.bookPath };
             }
