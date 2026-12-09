@@ -1,12 +1,6 @@
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import {
-    withEditorBrowser,
-    check,
-    openSourcePane,
-    closeSourcePane,
-} from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -15,7 +9,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -23,11 +17,9 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
+            b.evaluate('document.querySelector("iframe").contentWindow.litrynPreview?.isActive()'),
         );
         const click = async (selector) => {
             await b.reveal(selector);
@@ -44,61 +36,49 @@ try {
             );
         const fits = () =>
             b.evaluate(
-                `document.documentElement.scrollWidth<=innerWidth&&document.querySelector(${jsHook('workspace.main')}).getBoundingClientRect().height>100`,
+                'document.documentElement.scrollWidth<=innerWidth&&document.querySelector("#workspace").getBoundingClientRect().height>100',
             );
         check(await fits(), 'Desktop layout fits');
         await snap('1440');
-        await click(hook('view.splitter'));
+        await click('#splitter');
         await b.key('ArrowRight');
         check(
             (await b.evaluate(
-                `document.querySelector(${jsHook('view.splitter')}).getAttribute("aria-valuenow")`,
+                'document.querySelector("#splitter").getAttribute("aria-valuenow")',
             )) === '47',
             'Keyboard splitter moves two percent',
         );
-        await openSourcePane(b);
-        await b.evaluate(`document.querySelector('.cm-content').focus()`);
-        const keyboardIn = () =>
-            b.evaluate(
-                `document.activeElement===document.querySelector(${jsHook('preview.frame')})?'page':document.querySelector('.cm-content').contains(document.activeElement)?'source':'elsewhere'`,
-            );
+        await click('[data-mode=source]');
         await b.key('F6');
-        check((await keyboardIn()) === 'page', 'F6 moves the keyboard to the page');
+        check(
+            (await b.evaluate('document.querySelector("#workspace").dataset.mode')) === 'document',
+            'F6 reveals hidden document pane',
+        );
         await snap('document');
         await b.key('F6');
-        check((await keyboardIn()) === 'source', 'F6 returns the keyboard to the source pane');
-        await closeSourcePane(b);
-        await b.key('F6');
         check(
-            (await b.evaluate(
-                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
-            )) === 'open' && (await keyboardIn()) === 'source',
-            'F6 opens a closed source pane',
+            (await b.evaluate('document.querySelector("#workspace").dataset.mode')) === 'source',
+            'F6 reveals source pane',
         );
         await b.key('f', ['Control']);
-        check(
-            await b.evaluate(`!!document.querySelector(${jsHook('search.panel')})`),
-            'Source Find opens',
-        );
+        check(await b.evaluate('!!document.querySelector(".cm-search")'), 'Source Find opens');
         await b.key('Escape');
         await snap('source');
-        await openSourcePane(b);
+        await click('[data-mode=split]');
         await b.viewport(1024, 768);
         check(await fits(), '1024 layout fits');
         await snap('1024');
         const pageWidth = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+            'document.querySelector("iframe").contentDocument.querySelector("svg.page").getBoundingClientRect().width',
         );
-        await click(hook('view.fit-width'));
-        await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
+        await click('[data-command=fit]');
+        await b.evaluate('document.querySelector("#zoom").focus()');
         await b.key('Home');
-        for (let i = 0; i < 8; i++) await b.key('ArrowDown');
+        for (let i = 0; i < 6; i++) await b.key('ArrowDown');
 
-        await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="2"`),
-        );
+        await b.wait(() => b.evaluate('document.querySelector("#zoom").value==="2"'));
         const zoomed = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+            'document.querySelector("iframe").contentDocument.querySelector("svg.page").getBoundingClientRect().width',
         );
         check(
             Math.abs(zoomed - pageWidth * 2) < 1,
@@ -106,34 +86,30 @@ try {
         );
         await snap('document-200-percent');
         check(await fits(), 'Document zoom keeps shell usable');
-        await click(hook('view.fit-width'));
-        await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="fit"`),
-        );
+        await click('[data-command=fit]');
+        await b.wait(() => b.evaluate('document.querySelector("#zoom").value==="fit"'));
         const fitted = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentDocument.querySelector('svg.page').getBoundingClientRect().width;return Math.abs(w-(f.clientWidth-48))<1;})()`,
+                `(()=>{const f=document.querySelector('iframe'),w=f.contentDocument.querySelector('svg.page').getBoundingClientRect().width;return Math.abs(w-(f.clientWidth-48))<1;})()`,
             );
         check(await fitted(), 'Fit width replaces fixed 200% zoom and reports automatic mode');
-        await click(hook('view.splitter'));
+        await click('#splitter');
         await b.key('ArrowRight');
         await b.wait(fitted);
         await b.viewport(1440, 900);
         await b.wait(fitted);
-        await closeSourcePane(b);
+        await click('[data-mode=document]');
         await b.wait(fitted);
-        await openSourcePane(b);
+        await click('[data-mode=split]');
         await b.wait(fitted);
-        await click(hook('view.fit-width'));
-        await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
+        await click('[data-command=fit]');
+        await b.evaluate('document.querySelector("#zoom").focus()');
         await b.key('Home');
-        for (let i = 0; i < 5; i++) await b.key('ArrowDown');
-        await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="1"`),
-        );
+        for (let i = 0; i < 3; i++) await b.key('ArrowDown');
+        await b.wait(() => b.evaluate('document.querySelector("#zoom").value==="1"'));
         check(
             await b.evaluate(
-                `document.querySelector(${jsHook('view.fit-width')}).getAttribute("aria-pressed")==="false"`,
+                'document.querySelector("[data-command=fit]").getAttribute("aria-pressed")==="false"',
             ),
             'Fixed zoom exits fit-width mode',
         );
@@ -141,7 +117,7 @@ try {
         check(
             Math.abs(
                 (await b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("svg.page").getBoundingClientRect().width`,
+                    'document.querySelector("iframe").contentDocument.querySelector("svg.page").getBoundingClientRect().width',
                 )) - pageWidth,
             ) < 1,
             'Fixed 100% stays fixed after resize',
@@ -151,20 +127,15 @@ try {
         );
         await b.viewport(720, 450);
         await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane==="open"&&document.querySelector(${jsHook('preview.pane')}).getBoundingClientRect().width===0`,
-            ),
+            b.evaluate('document.querySelector("#workspace").dataset.mode==="source"'),
         );
         check(await fits(), 'Narrow single pane fits');
         await snap('narrow');
-        await closeSourcePane(b);
+        await click('[data-mode=document]');
         check(await fits(), 'Narrow document fits');
         await snap('narrow-document');
-        await click(hook('about.open'));
-        check(
-            await b.evaluate(`document.querySelector(${jsHook('about.dialog')}).open`),
-            'About dialog opens',
-        );
+        await click('[data-command=about]');
+        check(await b.evaluate('document.querySelector("#about").open'), 'About dialog opens');
         await b.key('Escape');
         check(
             app.snapshot().revision === initial.revision && app.snapshot().steps === initial.steps,

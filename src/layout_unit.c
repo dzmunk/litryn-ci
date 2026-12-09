@@ -85,10 +85,8 @@ litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quant
     return LITRYN_OK;
 }
 
-/* A baseline shift of `shift` times `size` (a prose script's, litryn_typesetting_key.shift),
- * positive up: the exact product materialized once, its sign kept; zero for a zero shift. */
-static litryn_result litryn_layout_shift(litryn_quantity_length size,
-                                         litryn_quantity_rational shift, litryn_layout_unit *out)
+litryn_result litryn_layout_shift(litryn_quantity_length size, litryn_quantity_rational shift,
+                                  litryn_layout_unit *out)
 {
     if (out == NULL || (shift.numerator != 0 && shift.denominator == 0))
     {
@@ -125,96 +123,6 @@ static litryn_result litryn_layout_shift(litryn_quantity_length size,
         *out = shift.negative ? -magnitude : magnitude;
     }
     return status;
-}
-
-/* A `baseline-shift` (LANGUAGE §6) of `shift` in text of `size`, positive up: its absolute part
- * plus its em part times size, the exact sum materialized once, its sign kept; zero for none. */
-static litryn_result litryn_layout_baseline_shift(litryn_quantity_length size,
-                                                  litryn_quantity_length shift,
-                                                  litryn_layout_unit *out)
-{
-    if (out == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (shift.absolute.numerator == 0 && shift.em.numerator == 0)
-    {
-        *out = 0;
-        return LITRYN_OK;
-    }
-    litryn_quantity sum = {.kind = LITRYN_QUANTITY_LENGTH,
-                           .as.length = {.absolute = {0, 1, false}, .em = {0, 1, false}}};
-    litryn_quantity_outcome outcome = LITRYN_QUANTITY_EVALUATED;
-    litryn_result status = LITRYN_OK;
-    if (shift.em.numerator != 0)
-    {
-        litryn_quantity ratio;
-        status = litryn_quantity_scalar(shift.em.numerator, shift.em.denominator, shift.em.negative,
-                                        &outcome, &ratio);
-        if (status == LITRYN_OK && outcome == LITRYN_QUANTITY_EVALUATED)
-        {
-            status = litryn_quantity_binary(
-                (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = size}, ratio,
-                LITRYN_AUTHORED_OPERATOR_MULTIPLY, &outcome, &sum);
-        }
-    }
-    if (status == LITRYN_OK && outcome == LITRYN_QUANTITY_EVALUATED && shift.absolute.numerator)
-    {
-        const litryn_quantity absolute = {
-            .kind = LITRYN_QUANTITY_LENGTH,
-            .as.length = {.absolute = shift.absolute, .em = {0, 1, false}}};
-        status =
-            litryn_quantity_binary(sum, absolute, LITRYN_AUTHORED_OPERATOR_ADD, &outcome, &sum);
-    }
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (outcome != LITRYN_QUANTITY_EVALUATED || sum.kind != LITRYN_QUANTITY_LENGTH ||
-        sum.as.length.em.numerator != 0)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    if (sum.as.length.absolute.numerator == 0)
-    {
-        *out = 0;
-        return LITRYN_OK;
-    }
-    const bool negative = sum.as.length.absolute.negative;
-    sum.as.length.absolute.negative = false;
-    litryn_layout_unit magnitude;
-    status = litryn_layout_from_length(sum.as.length, &magnitude);
-    if (status == LITRYN_OK)
-    {
-        *out = negative ? -magnitude : magnitude;
-    }
-    return status;
-}
-
-litryn_result litryn_layout_raise(litryn_quantity_length size, litryn_quantity_rational shift,
-                                  litryn_quantity_length baseline_shift, litryn_layout_unit *out)
-{
-    litryn_layout_unit script;
-    litryn_layout_unit moved;
-    if (out == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result status = litryn_layout_shift(size, shift, &script);
-    if (status == LITRYN_OK)
-    {
-        status = litryn_layout_baseline_shift(size, baseline_shift, &moved);
-    }
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if ((moved > 0 && script > INT64_MAX - moved) || (moved < 0 && script < INT64_MIN - moved))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    *out = script + moved;
-    return LITRYN_OK;
 }
 
 litryn_result litryn_layout_scale_design(int64_t metric, litryn_layout_unit size,

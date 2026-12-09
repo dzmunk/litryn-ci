@@ -67,19 +67,6 @@ typedef litryn_result (*litryn_line_discretionary_policy_fn)(
     void *user, const litryn_line_discretionary_policy_request *request,
     litryn_line_discretionary_transform *transform, bool *available);
 
-/* Working storage a caller keeps for repeated builds (a search's, a composition's): each build
- * takes it, grows it as it needs and gives it back, so a build after the first allocates its
- * result alone. One build at a time; its vectors hold nothing between builds. */
-typedef struct litryn_line_discretionary_scratch
-{
-    litryn_vector display, mappings, runs, glyphs, clusters;    /* The result, staged. */
-    litryn_vector generated, bytes, scalars, egcs, wire, notes; /* A side's probe. */
-} litryn_line_discretionary_scratch;
-
-litryn_result litryn_line_discretionary_scratch_init(litryn_line_discretionary_scratch *,
-                                                     litryn_allocator);
-void litryn_line_discretionary_scratch_destroy(litryn_line_discretionary_scratch *);
-
 typedef struct litryn_line_discretionary_request
 {
     const litryn_linebreak_result *linebreak;
@@ -94,7 +81,6 @@ typedef struct litryn_line_discretionary_request
     void *font_user;
     litryn_typesetting_shape_fn shape;
     void *shape_user;
-    litryn_line_discretionary_scratch *scratch; /* Optional: NULL builds in storage of its own. */
 } litryn_line_discretionary_request;
 
 typedef struct litryn_line_discretionary_mapping
@@ -167,7 +153,7 @@ typedef struct litryn_line_discretionary_view
     size_t cluster_count;
 } litryn_line_discretionary_view;
 
-/* Immutable owned display data, one allocation; borrows linebreak -> typesetting -> itemization
+/* Immutable owned display data; borrows linebreak -> typesetting -> itemization
  * -> typography -> authored until destruction. No source/CST or callback storage
  * survives. Operational failure preserves *out; semantic refusal publishes NULL.
  * Callback immutability/reentrancy/token rules match generic typesetting. */

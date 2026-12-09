@@ -32,10 +32,7 @@ typedef enum litryn_authored_edit_post_kind
 {
     LITRYN_AUTHORED_EDIT_POST_TEXT = 0,
     LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START,
-    LITRYN_AUTHORED_EDIT_POST_BLANKLINE,
-    /* Where Undo or Redo leaves the caret (EDITING "Undo and Redo"): the stop at the restored
-     * text's end, or with none there the nearest stop to it. */
-    LITRYN_AUTHORED_EDIT_POST_RESTORED
+    LITRYN_AUTHORED_EDIT_POST_BLANKLINE
 } litryn_authored_edit_post_kind;
 
 typedef enum litryn_authored_selection_role
@@ -57,9 +54,6 @@ typedef struct litryn_authored_edit_post_selection
     litryn_authored_edit_post_kind kind;
     /* Independently typed endpoints; structural coverage need not have bytes. */
     litryn_authored_selection_role roles[2];
-    /* RESTORED: [start, start + length) is the restored text, with these whitespace bytes
-     * before and after it (EDITING "Undo and Redo"). */
-    size_t space_before, space_after;
 } litryn_authored_edit_post_selection;
 
 #endif

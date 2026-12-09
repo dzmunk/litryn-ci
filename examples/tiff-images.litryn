@@ -5,15 +5,7 @@
 
 \style(note, font-size: 10pt, leading: 13pt, space-after: 4pt)
 
-\page(sheet, width: 6in, height: 8in){
- \image("resources/harbour.tif", x: 0.75in, y: 0.75in,
-   sha256: "4d353f01fbd8770dcf9c02834a39f85bb6ffa0bfae92c58f29124bc0e025ee1e")
- \image("resources/harbour-cmyk16.tif", x: 3.25in, y: 0.75in,
-   sha256: "31ea6bf335dfcde97dd9ba5eb4fd8420feb3fc1ba2d3d701a1d2d7beac2e2e87")
- \rectangle(x: 2.5in, y: 2.4in, width: 1in, height: 1in, fill: (r: 45, g: 106, b: 143))
- \image("resources/star.tif", x: 2.5in, y: 2.4in,
-   sha256: "bcf2c8a95a7353d42a689bfec3c184497d337721ce00664acd44a5ffb070ad77")
- \frame(text, x: 1in, y: 3.9in, width: 4in, height: 3.85in, text-style: note){
+\story(notes, through: [text]){\block(note){
 Left, the harbour as an RGB TIFF compressed with LZW and a predictor, 480 by 300 pixels at 240
 per inch, 2in by 1.25in. Right, the same picture as a CMYK TIFF of 16 bits a sample, compressed
 with ZIP, 320 by 200 pixels at 160 per inch: the PDF prints its four inks as they are stored, at
@@ -24,5 +16,15 @@ A TIFF's first image is shown; later pages of a multi-page file are not. A TIFF 
 compressed with fax coding, LZMA, Zstandard or WebP, or stored as a palette, bilevel,
 floating-point, YCbCr or Lab image, is refused where the image names it, with the reason and how
 to save it again.
-}
+}}
+
+\page(sheet, width: 6in, height: 8in){
+ \image("resources/harbour.tif", x: 0.75in, y: 0.75in,
+   sha256: "4d353f01fbd8770dcf9c02834a39f85bb6ffa0bfae92c58f29124bc0e025ee1e")
+ \image("resources/harbour-cmyk16.tif", x: 3.25in, y: 0.75in,
+   sha256: "31ea6bf335dfcde97dd9ba5eb4fd8420feb3fc1ba2d3d701a1d2d7beac2e2e87")
+ \rectangle(x: 2.5in, y: 2.4in, width: 1in, height: 1in, fill: (r: 45, g: 106, b: 143))
+ \image("resources/star.tif", x: 2.5in, y: 2.4in,
+   sha256: "bcf2c8a95a7353d42a689bfec3c184497d337721ce00664acd44a5ffb070ad77")
+ \frame(text, x: 1in, y: 3.9in, width: 4in, height: 3.85in)
 }

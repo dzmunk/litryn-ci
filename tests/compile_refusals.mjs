@@ -2,17 +2,14 @@
 // the input bytes alone, and output never claims success on a blocking state.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { storySource } from './story_fixture.mjs';
-import { pdfGlyphs, pdfText } from './pdf_streams.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const litryn = path.resolve(process.argv[2]);
-const fontDir = path.resolve('dependencies/fonts/tinos');
-const directory = temporaryDirectory('litryn-compile-refusals-');
+const fontDir = path.resolve('tests/fonts/tinos');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-compile-refusals-'));
 const run = (...args) => spawnSync(litryn, args, { encoding: 'utf8' });
 const compile = (input, ...args) => run('compile', input, '--font-dir', fontDir, ...args);
 const file = async (name, bytes) => {
@@ -37,28 +34,6 @@ async function refuses(name, bytes, exit, pattern, ...args) {
     return result;
 }
 const located = (line, column, message) => new RegExp(`:${line}:${column}: .*${message}`);
-// A font collection (`ttcf`, version 1) of whole face files, each table's offset moved to where its
-// face now lies.
-const fontCollection = (...faces) => {
-    const at = [];
-    let end = 12 + 4 * faces.length;
-    for (const face of faces) {
-        end = (end + 3) & ~3;
-        at.push(end);
-        end += face.length;
-    }
-    const out = Buffer.alloc(end);
-    out.write('ttcf', 0, 'latin1');
-    out.writeUInt32BE(0x10000, 4);
-    out.writeUInt32BE(faces.length, 8);
-    faces.forEach((face, f) => {
-        out.writeUInt32BE(at[f], 12 + 4 * f);
-        face.copy(out, at[f]);
-        for (let t = 0; t < face.readUInt16BE(4); ++t)
-            out.writeUInt32BE(face.readUInt32BE(12 + 16 * t + 8) + at[f], at[f] + 12 + 16 * t + 8);
-    });
-    return out;
-};
 try {
     assert.equal(run('--version').status, 0);
     assert.match(run('--version').stdout, /^Litryn /);
@@ -72,7 +47,7 @@ try {
     const bareBytes = storySource('', 'Only prose.');
     const bare = await file('bare.litryn', bareBytes);
     const pdf = path.join(directory, 'bare.pdf');
-    let result = compile(bare, '-o', pdf, '--json', '--verbose');
+    let result = compile(bare, '-o', pdf, '--json');
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.exit, 0);
@@ -81,168 +56,26 @@ try {
     assert.equal(report.blocked, 0);
     assert.equal(report.profile.family, 'Tinos');
     assert.equal(report.profile.evaluate, false);
-    assert.equal(report.profile.pageWidthPt, 595.276, 'effective flow page is reported: A4');
+    assert.equal(report.profile.pageWidthPt, 432, 'effective flow page is reported');
     assert.match(result.stderr, /family=Tinos .*pages=1/);
-
-    // Memory (DEVELOPMENT "No artificial limits"): no fixed ceiling; the quota is the memory available, and --memory
-    // overrides it. A shadow whose pixels need more is refused before any is computed (exit 6),
-    // never ended by the system; one that fits composes; a malformed size is a usage error. Its
-    // alpha plane, a byte a pixel at the finest step (about 4,800 pixels a side, 23 MB), is past
-    // the 16 MB quota alone; the page without it takes under 7 MB.
-    {
-        const shadow = [
-            '\\story(s, through: [f]){A card.}',
-            '\\page(p, width: 18in, height: 18in){',
-            '  \\group(x: 1in, y: 1in, shadow: (blur: 0.3mm)){\\rectangle(x: 0in, y: 0in, width: 16in, height: 16in, fill: black)}',
-            '  \\frame(f, x: 2in, y: 2in, width: 4in, height: 1in)',
-            '}',
-            '',
-        ].join('\n');
-        await refuses(
-            'memory-shadow',
-            shadow,
-            6,
-            /composition exhausted its capacity/,
-            '--memory',
-            '16M',
-        );
-        const fits = await file('memory-fits.litryn', shadow);
-        assert.equal(compile(fits, '--check', '--memory', '256M').status, 0);
-        assert.equal(
-            compile(fits, '--check').status,
-            0,
-            'the default quota is the memory there is',
-        );
-        for (const size of ['0', '2GB', '1.5G', '-1', 'M'])
-            assert.match(
-                compile(fits, '--check', '--memory', size).stderr,
-                /--memory takes a size/,
-                size,
-            );
-        // A hundred inches at the finest blur, an alpha plane of about 900 MB, against a 256 MB
-        // quota: refused at once.
-        const huge = shadow
-            .replace('18in, height: 18in', '102in, height: 102in')
-            .replace('16in, height: 16in', '100in, height: 100in');
-        const started = performance.now();
-        await refuses(
-            'memory-huge',
-            huge,
-            6,
-            /composition exhausted its capacity/,
-            '--memory',
-            '256M',
-        );
-        assert.ok(performance.now() - started < 60000, 'refused before its pixels are computed');
-    }
     assert((await fs.readFile(pdf)).subarray(0, 5).equals(Buffer.from('%PDF-')));
     assert.equal(await fs.readFile(bare, 'utf8'), bareBytes);
     assert(((await fs.stat(pdf)).mode & 0o444) === 0o444 || process.umask() & 0o044);
 
-    // A paragraph set with lines beyond its tolerance warns (4040) at its first such line, and
-    // never blocks: justified at 1.2in and unhyphenated, long words space its first line past twice
-    // its ranges; set ragged, no line leaves twice its rag zone empty and nothing warns
-    // (PARAGRAPH_OPTIMIZATION "Tolerance passes").
-    {
-        const tolerant = async (align) =>
-            compile(
-                await file(
-                    `tolerance-${align}.litryn`,
-                    [
-                        `\\style(body, font-family: "Tinos", font-size: 10pt, align: ${align}, hyphenate: false)`,
-                        '\\document(style: body)',
-                        '\\page(p, width: 4in, height: 4in){\\frame(a, x: 0.5in, y: 0.5in, width: 1.2in, height: 3in)}',
-                        '\\story(s, through: [a]){A paragraph with incomprehensibilities and characteristically extraordinary words.}',
-                        '',
-                    ].join('\n'),
-                ),
-                '-o',
-                path.join(directory, `tolerance-${align}.pdf`),
-            );
-        let set = await tolerant('justify');
-        assert.equal(set.status, 0, set.stderr);
-        const warned = set.stderr.split('\n').filter((line) => line.includes('warning:'));
-        assert.equal(warned.length, 1, set.stderr);
-        assert.match(warned[0], /:4:25: warning: this paragraph sets lines beyond its tolerance/);
-        set = await tolerant('start');
-        assert.equal(set.status, 0, set.stderr);
-        assert.doesNotMatch(set.stderr, /warning:/);
-    }
-
-    // Text in a language with no hyphenation patterns, in a paragraph that hyphenates, is set
-    // without automatic hyphens and warns (4041) at each such run; never blocks (LANGUAGE §6).
-    {
-        const unpatterned = async (hyphenate) =>
-            compile(
-                await file(
-                    `unpatterned-${hyphenate}.litryn`,
-                    [
-                        `\\style(body, font-family: "Tinos", hyphenate: ${hyphenate})`,
-                        '\\document(style: body)',
-                        '\\paginate(main){Patterned text, \\format(language: ja){comme il se doit}.',
-                        '',
-                        '\\block(language: "en-GB"){Colour and harbour.}}',
-                        '',
-                    ].join('\n'),
-                ),
-                '-o',
-                path.join(directory, `unpatterned-${hyphenate}.pdf`),
-            );
-        let set = await unpatterned(true);
-        assert.equal(set.status, 0, set.stderr);
-        const warned = set.stderr.split('\n').filter((line) => line.includes('warning:'));
-        // en-GB finds the British patterns; Japanese has none.
-        assert.equal(warned.length, 1, set.stderr);
-        assert.match(warned[0], /:3:55: warning: this text is in a language with no hyphenation/);
-        set = await unpatterned(false);
-        assert.equal(set.status, 0, set.stderr);
-        assert.doesNotMatch(set.stderr, /warning:/);
-    }
-
-    // The release's packs come from --hyphenation (TEXT_COMPOSITION "Packs on first use"): a
-    // directory holding none gives every language none (4041), a damaged pack is unavailable
-    // (4042) and sets its text unhyphenated, and a path that is no directory is refused.
-    {
-        const source = await file(
-            'packs.litryn',
-            '\\style(body, font-family: "Tinos")\n\\document(style: body)\n\\paginate(main){Hyphenation.}\n',
-        );
-        const packs = async (directory) =>
-            compile(source, '--hyphenation', directory, '-o', path.join(directory, 'packs.pdf'));
-        const none = await fs.mkdtemp(path.join(directory, 'packs-none-'));
-        let set = await packs(none);
-        assert.equal(set.status, 0, set.stderr);
-        assert.match(set.stderr, /:3:17: warning: this text is in a language with no hyphenation/);
-        const damaged = await fs.mkdtemp(path.join(directory, 'packs-damaged-'));
-        const bytes = await fs.readFile('dependencies/hyphenation/packs/en-us.hyph');
-        bytes[bytes.length - 1] ^= 1;
-        await fs.writeFile(path.join(damaged, 'en-us.hyph'), bytes);
-        set = await packs(damaged);
-        assert.equal(set.status, 0, set.stderr);
-        assert.match(set.stderr, /:3:17: warning: this text.s hyphenation patterns could not be/);
-        set = compile(source, '--hyphenation', path.join(none, 'absent'), '--check');
-        assert.equal(set.status, 5, set.stderr);
-        assert.match(set.stderr, /missing hyphenation packs: .* is not a directory/);
-    }
-
-    // A tab stop's leader is painted (LANGUAGE §4): the same line with a dotted leader shows
-    // more glyphs in the PDF, every added one the same glyph, and its text is unchanged.
+    // A tab stop's leader is painted (LANGUAGE_12 §4): the same line with a dotted leader draws
+    // more glyphs into the PDF, every added one the same outline, and its text is unchanged.
     const painted = async (name, stop) => {
         const input = await file(
             name + '.litryn',
-            storySource(
-                `\\style(tabbed,tab-stops:[${stop}])\n`,
-                '\\block(tabbed){Boat hire\\tab 12.00}',
-            ),
+            storySource(`\\style(row,tab-stops:[${stop}])\n`, '\\block(row){Boat hire\\tab 12.00}'),
         );
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
+        const text = (await fs.readFile(output)).toString('latin1');
         const draws = {};
-        for (const glyph of pdfGlyphs(await fs.readFile(output))) {
-            const key = glyph.font + ' ' + glyph.code;
-            draws[key] = (draws[key] ?? 0) + 1;
-        }
+        for (const [, form] of text.matchAll(/ cm \/(g[0-9]+) Do Q/g))
+            draws[form] = (draws[form] ?? 0) + 1;
         return draws;
     };
     const plain = await painted('no-leader', '(at:end,align:end)');
@@ -252,11 +85,11 @@ try {
     assert(added > 20, `a leader draws its dots: ${added}`);
     assert(
         Object.values(dotted).some((n) => n >= added),
-        'every added glyph is one glyph, the full stop',
+        'every added glyph is one outline, the full stop',
     );
 
-    // A drop cap is painted (LANGUAGE §4): three lines deep, its letter is shown at more than
-    // three times the text's size, below the first line's baseline.
+    // A drop cap is painted (LANGUAGE_12 §4): three lines deep, its letter's outline is drawn at
+    // more than three times the text's scale, below the first line's baseline.
     const scales = async (name, style) => {
         const input = await file(
             name + '.litryn',
@@ -265,7 +98,12 @@ try {
         const output = path.join(directory, name + '.pdf');
         const compiled = compile(input, '-o', output);
         assert.equal(compiled.status, 0, compiled.stderr);
-        return pdfGlyphs(await fs.readFile(output)).map((g) => ({ scale: g.size, y: g.y }));
+        const text = (await fs.readFile(output)).toString('latin1');
+        return [
+            ...text.matchAll(
+                /q ([0-9.]+) 0\.0+ 0\.0+ -[0-9.]+ ([0-9.]+) ([0-9.]+) cm \/g[0-9]+ Do Q/g,
+            ),
+        ].map(([, scale, x, y]) => ({ scale: Number(scale), x: Number(x), y: Number(y) }));
     };
     const flat = await scales('no-cap', ', align: start');
     const capped = await scales('cap', ', align: start, drop-cap: 3');
@@ -320,232 +158,16 @@ try {
         located(
             1,
             1,
-            'this command does nothing at the top level of the file and did not run.*' + owner,
+            'this command has no receiver at the document root and did not run.*' + owner,
         ),
     );
-    // A heading, \block, \contents or \endnotes ends the paragraph before it and starts a new
-    // one after it, wherever its lines break (LANGUAGE §12 "Paragraphs"): text before it on its
-    // line or an earlier one, text after it on its line, at the root and in a block's body alike,
-    // is no problem. Only a formatting command around one, whose body is inline text, is refused
-    // at the command.
-    const block = (body) => storySource('\\style(b, leading: 15pt)\n', body);
-    for (const body of [
-        'A\\block(b){More.}',
-        '\\block(b){More.} After.',
-        'A\n\\block(b){More.}\nAfter.',
-        '\\block{A\n\\block(b){More.}}',
-        'A\n\n\\block(b){More.}\nAfter.\n\n\\block{B}',
-        '\\block(b){More.} \\heading{H}\nText.',
-        '\\block{A\n\\heading{H}}',
-        'A \\heading{H} B',
-        '\\quote{More.}\n\\heading{H}',
-        'A\n\\contents(depth: 3)\nB',
-        '\\block{A\n\\contents(depth: 3)\nB}',
-        'A\\endnote{N}\n\\endnotes',
-        '\\block{A\\endnote{N} \\endnotes}',
-    ]) {
-        result = compile(await file('blocks-in-text.litryn', block(body)), '--check');
-        assert.equal(result.status, 0, `${JSON.stringify(body)}: ${result.stderr}`);
-    }
+    // `main` is an ordinary identifier: naming it declares nothing.
     await refuses(
-        'block-in-format',
-        block('\\emph{\\block(b){More.}}'),
-        3,
-        located(3, 7, 'not inside a formatting command'),
-    );
-    await refuses(
-        'heading-in-format',
-        block('A \\strong{\\heading{H}}'),
-        3,
-        located(3, 11, 'a heading stands in a paragraph.s text or among its blocks'),
-    );
-    // An inline body (a wrapper's or a span's) ends before its paragraph's blank line (FRONTEND
-    // "Unclosed inline bodies"): one not closed by then is incomplete, its closer missing at the end
-    // of the line before, CRLF too; the document composes with it standing in, marked, and is not
-    // written, the stray `}` after a problem too. Closed before the blank line and opened again
-    // after, as Enter writes it, it composes, and so does a single line break inside.
-    for (const [name, body, line] of [
-        ['strong-blank', 'A \\strong{x\n\ny} B', 4],
-        ['emph-blank', 'A \\emph{x\r\n\r\ny} B', 4],
-        ['strike-blank', '\\strike{\\emph{x}\n\ny}', 4],
-        ['format-blank', 'A \\format(font-size: 11pt){x\n\ny} B', 4],
-        ['underline-blank', 'A \\underline{x\r\n\r\ny} B', 4],
-        ['color-blank', 'A \\color((r: 1, g: 2, b: 3)){x\n\ny} B', 4],
-        ['nobreak-blank', 'A \\nobreak{x\n\ny} B', 4],
-        ['link-blank', 'A \\link("https://example.com"){x\n\ny} B', 4],
-        ['script-blank', 'A^{x\n\ny} B', 4],
-        ['caption-blank', '\\table{\\row{a | b}\n\\caption{x\n\ny}}', 5],
-    ])
-        await refuses(name, block(body), 3, located(line - 1, '\\d+', 'this is incomplete'));
-    await refuses(
-        'figure-caption-blank',
-        storySource(
-            '\\artwork(buoy){\\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, fill: black)}\n',
-            '\\figure(f){\\group(width: 1in, height: 1in){\\buoy}\n\\caption{x\n\ny}}',
-        ),
-        3,
-        located(4, '\\d+', 'this is incomplete'),
-    );
-    for (const body of [
-        'A \\strong{x}\n\n\\strong{y} B',
-        'A \\emph{x\ny} \\strike{z\r\nw}',
-        'A \\format(font-size: 11pt){x}\n\n\\format(font-size: 11pt){y} \\underline{z\nw}',
-    ]) {
-        result = compile(await file('inline-split.litryn', block(body)), '--check');
-        assert.equal(result.status, 0, `${JSON.stringify(body)}: ${result.stderr}`);
-    }
-    // A document with problems (LANGUAGE "Problems and their stand-ins") is refused, each one
-    // named; with --allow-problems it is written as it composes, in any format, each problem
-    // standing in and reported as a warning, and the exit status is 0. A document with none is
-    // written byte for byte as without the flag.
-    {
-        const problems = await file('problems.litryn', block('A \\nosuch{x} and \\strong{open'));
-        await refuses('problems-refused', block('A \\nosuch{x} B'), 3, /1 problem: the document/);
-        for (const [name, extra] of [
-            ['problems.pdf', []],
-            ['problems.svg', []],
-            ['problems-x4.pdf', ['--pdf-standard', 'x4']],
-        ]) {
-            const output = path.join(directory, name);
-            result = compile(problems, '-o', output, '--allow-problems', ...extra);
-            if (extra.length) {
-                // PDF/X-4 still answers its own checks: this document has no CMYK profile.
-                assert.equal(result.status, 7, result.stderr);
-                continue;
-            }
-            assert.equal(result.status, 0, result.stderr);
-            assert.match(result.stderr, /warning: no command has this name/);
-            assert.match(result.stderr, /warning: this is incomplete/);
-            assert.match(result.stderr, /warning: 2 problems, each standing in where they are/);
-            assert.equal(
-                (await fs.readFile(output)).subarray(0, 8).toString(),
-                name.endsWith('.svg') ? '<svg xml' : '%PDF-1.7',
-            );
-        }
-        // A page's number read of a page whose numbering gives it none stands as `?` (2009).
-        await refuses(
-            'unlabelled-page',
-            '\\document(numbering: none)\n' + block('A \\page-number B'),
-            3,
-            /: this reads the number of a page that has none/,
-        );
-        // A paragraph that cannot take its lanes is set plain (3082): refused, then written.
-        const lanes =
-            '\\style(two, split: 2)\n\\page(p, width: 8in, height: 8in){\n' +
-            '  \\frame(f, x: 1in, y: 1in, width: 6in, height: 2in)\n' +
-            '  \\frame(g, x: 1in, y: 4in, width: 5in, height: 2in)\n}\n' +
-            '\\story(s, through: [f, g]){\\block(two){Alpha beta.}}\n';
-        await refuses('lanes-stand-in', lanes, 3, located(6, 40, 'a split paragraph is set in'));
-        result = compile(
-            await file('lanes.litryn', lanes),
-            '-o',
-            path.join(directory, 'lanes.pdf'),
-            '--allow-problems',
-        );
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stderr, /warning: a split paragraph is set in frames/);
-        // Text holding a drop cap beside a wrap is set as if no wrap reached it (3162).
-        const wrapped =
-            '\\style(lead, drop-cap: 2)\n\\page(p, width: 8in, height: 8in){\n' +
-            '  \\frame(f, x: 1in, y: 1in, width: 6in, height: 3in)\n' +
-            '  \\rectangle(x: 1in, y: 1in, width: 1in, height: 1in, fill: black, wrap: bounds)\n}\n' +
-            '\\story(s, through: [f]){\\block(lead){Alpha beta gamma.}}\n';
-        await refuses(
-            'wrap-stand-in',
-            wrapped,
-            3,
-            located(6, 38, 'a drop cap beside a wrap is not implemented'),
-        );
-        result = compile(
-            await file('wrapped.litryn', wrapped),
-            '-o',
-            path.join(directory, 'wrapped.pdf'),
-            '--allow-problems',
-        );
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stderr, /warning: a drop cap beside a wrap is not implemented/);
-        // A style's value only composition reads, reached through `text-style:`, a `base:` chain
-        // or the document's style, is left out of its style (3035), listed once however many
-        // texts read it; a second \document is left out (3317).
-        for (const [name, source, line, column] of [
-            [
-                'text-style',
-                '\\style(body, align: sideways)\n\\paginate(a, text-style: body){x}\n' +
-                    '\\paginate(b, text-style: body){y}\n',
-                1,
-                21,
-            ],
-            [
-                'base-chain',
-                '\\style(base1, font-weight: red)\n\\style(body, base: base1)\n' +
-                    '\\paginate(a, text-style: body){x}\n',
-                1,
-                28,
-            ],
-            [
-                'document-style',
-                '\\style(body, hyphenate: maybe)\n\\document(style: body)\n' + block('x'),
-                1,
-                25,
-            ],
-            [
-                'second-document',
-                '\\document(font-size: 9pt)\n\\document(font-size: 20pt)\n' + block('x'),
-                2,
-                1,
-            ],
-        ]) {
-            const standing = await file(`${name}.litryn`, source);
-            result = compile(
-                standing,
-                '-o',
-                path.join(directory, `${name}.pdf`),
-                '--allow-problems',
-            );
-            assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-            assert.match(result.stderr, new RegExp(`:${line}:${column}: warning: `), name);
-            assert.match(result.stderr, /warning: 1 problem, each standing in where it is/, name);
-        }
-        // Each \document option in error is located at its value, or at the option where it is
-        // the option that is wrong, and left out: the document composes as written without it.
-        const text = '\\paginate(main){Hello there, a line or two.}\n';
-        for (const [name, bad, kept, column] of [
-            ['document-font-size', 'align: justify, font-size: red', 'align: justify', 38],
-            ['document-align', 'align: sideways, font-size: 9pt', 'font-size: 9pt', 18],
-            ['document-binding', 'binding: up, font-size: 9pt', 'font-size: 9pt', 20],
-            ['document-first-page', 'binding: left, first-page: middle', 'binding: left', 38],
-            ['document-columns', 'columns: 0, font-size: 9pt', 'font-size: 9pt', 20],
-            ['document-layers', 'layers: [a, b], font-size: 9pt', 'font-size: 9pt', 11],
-            ['document-numbering', 'numbering: zz, font-size: 9pt', 'font-size: 9pt', 22],
-        ]) {
-            const standing = await file(`${name}.litryn`, `\\document(${bad})\n${text}`);
-            const written = await file(`${name}-kept.litryn`, `\\document(${kept})\n${text}`);
-            const out = path.join(directory, `${name}.pdf`),
-                expected = path.join(directory, `${name}-kept.pdf`);
-            result = compile(standing, '-o', out, '--allow-problems');
-            assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-            assert.match(result.stderr, new RegExp(`:1:${column}: warning: `), name);
-            assert.match(result.stderr, /warning: 1 problem, each standing in where it is/, name);
-            assert.equal(compile(written, '-o', expected).status, 0, name);
-            assert.deepEqual(await fs.readFile(out), await fs.readFile(expected), name);
-        }
-        const valid = await file('valid.litryn', block('A \\strong{x} B'));
-        const final = path.join(directory, 'valid.pdf'),
-            allowed = path.join(directory, 'valid-allowed.pdf');
-        assert.equal(compile(valid, '-o', final).status, 0);
-        result = compile(valid, '-o', allowed, '--allow-problems');
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(await fs.readFile(allowed), await fs.readFile(final));
-    }
-    // `main` is an ordinary identifier: naming it declares nothing. It is left out of the story's
-    // list, and the story runs through no frame: one problem.
-    const noMain = await refuses(
         'no-main',
         '\\story(s,through:[main]){A}\n',
-        3,
-        located(1, 19, 'no frame has this id'),
+        4,
+        located(1, 19, 'undeclared publication object'),
     );
-    assert.match(noMain.stderr, /: 1 problem: /);
 
     // --check composes and preflights without writing, with or without -o.
     const unwritten = path.join(directory, 'unwritten.pdf');
@@ -554,9 +176,8 @@ try {
     assert.equal(await exists(unwritten), false);
 
     // 2: usage and invalid configuration.
-    assert.equal(compile(bare).status, 0, 'with no -o, the output is named after the input');
-    assert((await fs.readFile(pdf)).subarray(0, 5).equals(Buffer.from('%PDF-')));
-    assert.equal(run('compile', bare, '--check').status, 0, 'the default family needs no option');
+    assert.equal(compile(bare).status, 2, '-o is required without --check');
+    assert.equal(run('compile', bare, '--check').status, 2, '--font-dir has no ambient default');
     assert.equal(compile(bare, '-o', path.join(directory, 'name.unknown')).status, 2);
     assert.equal(compile(bare, '-o', unwritten, '--format', 'html').status, 2);
     assert.equal(compile(bare, '-o', unwritten, '--bogus').status, 2);
@@ -604,7 +225,7 @@ try {
         'syntax',
         '\\story(s,through:[]){First line.\nSecond \\x(',
         3,
-        located(2, 11, 'this is incomplete'),
+        located(2, 11, 'incomplete syntax'),
     );
     await refuses(
         'unknown',
@@ -620,16 +241,9 @@ try {
         '--evaluate',
     );
 
-    // A negative page width is a value its option does not take, at the value: the page stands
-    // in left out with it, one problem.
-    const geometry = await refuses(
-        'geometry',
-        '\\page(p,width:-3in,height:3in)\n',
-        3,
-        located(1, 15, 'does not take this value'),
-    );
-    assert.match(geometry.stderr, /: 1 problem: /);
-    // Where a source line breaks never matters (LANGUAGE §12, "Paragraphs"): a figure's parts
+    // 4: publication geometry and graph.
+    await refuses('geometry', '\\page(p,width:-3in,height:3in)\n', 4, located(1, 15, 'geometry'));
+    // Where a source line breaks never matters (LANGUAGE_12 §12, "Paragraphs"): a figure's parts
     // and a list's items on one line, a space between them, make the PDF they make on two lines.
     const art =
         '\\artwork(buoy){\\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, fill: black)}\n';
@@ -662,7 +276,7 @@ try {
         }
         assert(pdfs[0].equals(pdfs[1]), `${name}: one line and two lines make one PDF`);
     }
-    // \\let names strings, records and lists too (LANGUAGE §3): a string or a number written as
+    // \\let names strings, records and lists too (LANGUAGE_12 §3): a string or a number written as
     // a command is shown as text, and `name.field` reads a record's field.
     {
         const input = await file(
@@ -681,7 +295,7 @@ try {
         'length-as-text',
         '\\let(gap: 2mm)\n\\paginate(p){A \\gap{} here.}\n',
         3,
-        located(2, 16, 'does not take this value'),
+        located(2, 16, 'wrong type'),
     );
     await refuses(
         'no-field',
@@ -695,16 +309,9 @@ try {
         'value-named-like-a-library',
         '\\use(house, file: "house.litryn")\n\\let(house: 1in)\n\\paginate(p){A.}\n',
         3,
-        located(2, 6, 'another declaration already has this name'),
+        located(2, 6, 'may not share a name'),
     );
-    // One file used under two names: the second \use is left out, its names unknown.
-    await refuses(
-        'library-used-twice',
-        '\\use(house, file: "house.litryn")\n\\use(home, file: "house.litryn")\n\\paginate(p){A.}\n',
-        3,
-        located(2, 1, 'already used under another name'),
-    );
-    // Warnings never block (LANGUAGE §12): each is located on stderr, and output is written.
+    // Warnings never block (LANGUAGE_12 §12): each is located on stderr, and output is written.
     {
         const input = await file(
             'warnings.litryn',
@@ -736,7 +343,7 @@ try {
         );
         assert.doesNotMatch(compile(bare).stderr, /warning:/, 'a clean document warns of nothing');
     }
-    // The page box (LANGUAGE §7): a frame in the slug is page content; past it, it warns.
+    // The page box (LANGUAGE_12 §7): a frame in the slug is page content; past it, it warns.
     {
         const input = await file(
             'slug.litryn',
@@ -785,7 +392,7 @@ try {
             result.stderr,
         );
     }
-    // `area:` on a group (LANGUAGE §5): a top-level group alone, its own box beside it refused,
+    // `area:` on a group (LANGUAGE_12 §5): a top-level group alone, its own box beside it refused,
     // one box for an artwork's group whichever pages it decorates; images take none (a group
     // fits them).
     await refuses(
@@ -812,13 +419,11 @@ try {
         3,
         located(2, 29, 'one for every page it decorates'),
     );
-    // The option is left out and named; the image it was written on reads its file.
-    await fs.copyFile('examples/resources/river.png', path.join(directory, 'area.png'));
     await refuses(
         'area-image',
-        '\\document(size: a5)\n\\page(p){\\image("area.png", area: page)}\n',
+        '\\document(size: a5)\n\\page(p){\\image("x.png", area: page)}\n',
         3,
-        located(2, 29, 'this command has no option of this name'),
+        located(2, 26, 'this declaration has no field with this name'),
     );
     await refuses(
         'bleed-inside',
@@ -829,22 +434,17 @@ try {
     await refuses(
         'paper-unknown',
         '\\document(size: a5, paper: cream)\n\\page(p){}\n',
-        3,
+        4,
         located(1, 28, 'not a shared value'),
     );
-    // An angle is its own kind (LANGUAGE §12): only an angle's field takes `deg`, and a plain
-    // number is no angle. A count written as an angle is an option in error, left out.
-    await refuses(
-        'angle-columns',
-        '\\document(columns: 2deg)\n',
-        3,
-        located(1, 20, 'does not take this value'),
-    );
+    // An angle is its own kind (LANGUAGE_12 §12): only an angle's field takes `deg`, and a plain
+    // number is no angle.
+    await refuses('angle-columns', '\\document(columns: 2deg)\n', 4, located(1, 20, 'geometry'));
     await refuses(
         'number-rotation',
         '\\page(p, width: 3in, height: 3in){\\group(rotation: 30){}}\n',
-        3,
-        located(1, 52, 'does not take this value'),
+        4,
+        located(1, 52, 'geometry'),
     );
 
     // 5: missing dependencies.
@@ -861,28 +461,29 @@ try {
         5,
         /:4:1: missing font/,
     );
-    // An image's file is read from the project: missing, it is a problem at the image, which
-    // stands in, written only with --allow-problems.
+    // An image's file is read from the project: missing, it refuses at the image.
     const figure = await fs.readFile('examples/field-notes.litryn', 'utf8');
-    await refuses('resource', figure, 3, /:\d+:\d+: .*no file is at this path/, '--evaluate');
-    const missing = compile(
-        await file('resource-anyway.litryn', figure),
+    await refuses(
+        'resource',
+        figure,
+        5,
+        /:\d+:\d+: missing file: cannot read resources\/river\.png/,
         '--evaluate',
-        '--allow-problems',
-        '-o',
-        path.join(directory, 'resource-anyway.pdf'),
     );
-    assert.equal(missing.status, 0, missing.stderr);
-    assert.match(missing.stderr, /:\d+:\d+: .*no file is at this path/);
     await fs.mkdir(path.join(directory, 'resources'), { recursive: true });
     await fs.copyFile('examples/resources/river.png', path.join(directory, 'resources/river.png'));
     assert.equal(compile(await file('figure.litryn', figure), '--check', '--evaluate').status, 0);
-    // Other bytes there than the image pins are a problem at the image, which stands in.
+    // Other bytes there than the image pins refuse at the image.
     await fs.copyFile('examples/resources/fade.png', path.join(directory, 'resources/river.png'));
-    await refuses('pinned', figure, 3, /:\d+:\d+: .*this file's bytes differ/, '--evaluate');
-    // A JPEG whose data is cut short is a problem at the image naming it, with the reason: the
-    // image is left out and the rest composes, written only with --allow-problems; whole, it
-    // compiles.
+    await refuses(
+        'pinned',
+        figure,
+        5,
+        /:\d+:\d+: file resources\/river\.png: these bytes differ/,
+        '--evaluate',
+    );
+    // A JPEG whose data is cut short is refused at the image naming it, with the reason; whole,
+    // it compiles.
     const jpeg = await fs.readFile('examples/resources/harbour.jpg');
     const placed = '\\page(p,width:4in,height:4in){\\image("resources/cut.jpg",x:1in,y:1in)}\n';
     await fs.writeFile(
@@ -892,17 +493,13 @@ try {
     await refuses(
         'truncated',
         placed,
-        3,
-        located(1, 31, "this image's file ends before its picture does"),
+        5,
+        located(
+            1,
+            38,
+            "image file refused: resources/cut\\.jpg: this image's file ends before its picture does",
+        ),
     );
-    const anyway = compile(
-        await file('truncated-anyway.litryn', placed),
-        '--allow-problems',
-        '-o',
-        path.join(directory, 'truncated-anyway.pdf'),
-    );
-    assert.equal(anyway.status, 0, anyway.stderr);
-    assert(await exists(path.join(directory, 'truncated-anyway.pdf')), 'written as it composes');
     await fs.writeFile(path.join(directory, 'resources/cut.jpg'), jpeg);
     assert.equal(compile(await file('whole.litryn', placed), '--check').status, 0);
     // A PNG's refusals, each with its reason, from its header or its decoding: cut short, a
@@ -942,8 +539,8 @@ try {
         await refuses(
             `png ${name}`,
             `\\page(p,width:4in,height:4in){\\image("resources/${name}.png",x:1in,y:1in)}\n`,
-            3,
-            located(1, 31, message),
+            5,
+            located(1, 38, `image file refused: resources/${name}\\.png: ${message}`),
         );
     }
     // Every PNG form compiles: grey, grey and alpha, palette with tRNS, 16 bits (fixtures from
@@ -968,18 +565,10 @@ try {
         [
             'group4',
             await fs.readFile('tests/tiff/refused-group4.tif'),
-            "this TIFF's compression is not implemented",
+            "this TIFF's compression is not read",
         ],
-        [
-            'palette',
-            await fs.readFile('tests/tiff/refused-palette.tif'),
-            "this TIFF's form is not implemented",
-        ],
-        [
-            'float',
-            await fs.readFile('tests/tiff/refused-float.tif'),
-            "this TIFF's form is not implemented",
-        ],
+        ['palette', await fs.readFile('tests/tiff/refused-palette.tif'), "this TIFF's form is not"],
+        ['float', await fs.readFile('tests/tiff/refused-float.tif'), "this TIFF's form is not"],
         ['cut', lzw.subarray(0, 300), "this image's file ends before its picture does"],
         ['scrambled', scrambled, "this image's data is damaged"],
     ];
@@ -988,8 +577,8 @@ try {
         await refuses(
             `tiff ${name}`,
             `\\page(p,width:4in,height:4in){\\image("resources/${name}.tif",x:1in,y:1in)}\n`,
-            3,
-            located(1, 31, message),
+            5,
+            located(1, 38, `image file refused: resources/${name}\\.tif: ${message}`),
         );
     }
     for (const form of (await fs.readdir('tests/tiff')).filter(
@@ -1004,32 +593,19 @@ try {
         assert.equal(result.status, 0, `${form}: ${result.stderr}`);
     }
     // A TIFF with alpha casts a blurred shadow and glow from its alpha, as a PNG does; a hard
-    // shadow (blur 0) of one copies the TIFF's rectangle in its paint through an alpha mask of
-    // the TIFF itself.
+    // shadow (blur 0) of one is refused at the option (3131), its alpha no outline to copy.
     await fs.copyFile('examples/resources/star.tif', path.join(directory, 'resources/star.tif'));
     const shaded = (blur) =>
         `\\page(p,width:4in,height:4in){\\group(x:1in,y:1in,shadow:(offset:(x:2mm,y:2mm),blur:${blur}),glow:(blur:1mm)){\\image("resources/star.tif",x:0in,y:0in)}}\n`;
     const softly = compile(await file('star-shadow.litryn', shaded('1.5mm')), '--check');
     assert.equal(softly.status, 0, softly.stderr);
-    {
-        const pdf = path.join(directory, 'star-hard.pdf');
-        const hard = compile(
-            await file(
-                'star-hard.litryn',
-                `\\page(p,width:4in,height:4in){\\group(x:1in,y:1in,shadow:(offset:(x:2mm,y:2mm),blur:0mm)){\\image("resources/star.tif",x:0in,y:0in)}}\n`,
-            ),
-            '-o',
-            pdf,
-        );
-        assert.equal(hard.status, 0, `star hard shadow: ${hard.stderr}`);
-        const bytes = (await fs.readFile(pdf)).toString('latin1');
-        assert.equal(
-            bytes.split('/S /Alpha /G').length - 1,
-            1,
-            'star hard shadow: one alpha mask, of the TIFF',
-        );
-    }
-    // A PNG's colours and orientation in the PDF (PUBLISHING "Immutable image paint"): a
+    await refuses(
+        'star hard shadow',
+        `\\page(p,width:4in,height:4in){\\group(x:1in,y:1in,shadow:(offset:(x:2mm,y:2mm),blur:0mm)){\\image("resources/star.tif",x:0in,y:0in)}}\n`,
+        3,
+        /a shadow, a glow or a feather is drawn from .*a PNG or TIFF that can be transparent/,
+    );
+    // A PNG's colours and orientation in the PDF (LIVE_PUBLISHING, Immutable image paint): a
     // profile other than sRGB carried as /ICCBased, its iCCP stream as it is; a gAMA as
     // /CalRGB, a grey one's as /CalGray of one channel; one within 5% of 1/2.2 untagged; an eXIf
     // quarter turn placed as the picture shown, 640 by 400 stored, 2in wide and 3.2in tall.
@@ -1115,11 +691,10 @@ try {
             assert.equal(result.status, 0, `${name}: ${result.stderr}`);
             pdfs[name] = await fs.readFile(output);
         }
-        const text = (name) => pdfText(pdfs[name]);
+        const text = (name) => pdfs[name].toString('latin1');
         assert.match(text('iccp'), /\/ColorSpace \[\/ICCBased \d+ 0 R ?\]/);
-        // The iCCP's own zlib stream, as it is (pdfText would inflate it: read the bytes).
         assert.match(
-            pdfs.iccp.toString('latin1'),
+            text('iccp'),
             /<< \/N 3 \/Filter \/FlateDecode \/Length \d+ 0 R ?>>\nstream\n/,
         );
         assert(
@@ -1129,11 +704,11 @@ try {
         );
         assert.match(
             text('linear'),
-            /\/ColorSpace \[\/CalRGB << \/WhitePoint \[\.9504\d* 1 1\.089\d*\s*\] \/Gamma \[1 1 1\s*\] \/Matrix \[\.4123/,
+            /\/ColorSpace \[\/CalRGB << \/WhitePoint \[0\.9504\d* 1(\.0+)? 1\.0890\d*\s*\] \/Gamma \[1(\.0+)? 1(\.0+)? 1(\.0+)?\s*\] \/Matrix \[0\.4123/,
         );
         assert.match(
             text('grey-linear'),
-            /\/ColorSpace \[\/CalGray << \/WhitePoint \[[^\]]*\] \/Gamma 1\s*>>\]/,
+            /\/ColorSpace \[\/CalGray << \/WhitePoint \[[^\]]*\] \/Gamma 1(\.0+)?\s*>>\]/,
         );
         assert.match(
             text('palette-iccp'),
@@ -1152,7 +727,7 @@ try {
         const placed = /\n(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) cm \/im\d+ Do/.exec(text('turned'));
         assert(placed, 'turned: no image placement');
         assert.deepEqual(placed.slice(1).map(Number), [0, 3.2, 2, 0, 1, 1]);
-        assert(!/ -0? /.test(placed[0]));
+        assert(!/ -0\.0+ /.test(placed[0]));
     }
     // No fixed ceiling on an image: a PNG wider and taller than the former 4096 pixels, past the
     // former 4,194,304 pixels and 32 MiB, compiles, its pixels written to the PDF exactly: an
@@ -1183,7 +758,7 @@ try {
             pngChunk('IEND', Buffer.alloc(0)),
         ]);
         await fs.writeFile(path.join(directory, 'resources/large.png'), large);
-        // Effective resolution as placed (LANGUAGE §12, a warning): 300 by 200 pixels at 2in
+        // Effective resolution as placed (LANGUAGE_12 §12, a warning): 300 by 200 pixels at 2in
         // wide is exactly 150 ppi, no warning; wider, or scaled by its group, it warns once a file,
         // at the \image of its lowest placement, with that resolution.
         {
@@ -1252,13 +827,22 @@ try {
         assert(at > 0 && !pdf.includes('/SMask '), 'its own zlib stream, no soft mask');
         assert(zlib.inflateSync(pdf.subarray(at + 10, at + 10 + idat.length)).equals(rows));
     }
-    // A PDF cut short does not read, and a page past its last is not in it: each a problem at the
-    // image, with its reason.
+    // A PDF cut short does not read: refused at its file's name, with the reason. Whole, a page
+    // past its last is refused at the image by the graph, with its problem's message.
     const leaflet = await fs.readFile('examples/resources/leaflet.pdf');
     const page = (n) =>
         `\\page(p,width:4in,height:4in){\\image("resources/cut.pdf",x:1in,y:1in,pdf-page:${n})}\n`;
     await fs.writeFile(path.join(directory, 'resources/cut.pdf'), leaflet.subarray(0, 1000));
-    await refuses('truncated PDF', page(1), 3, located(1, 31, 'this PDF does not read'));
+    await refuses(
+        'truncated PDF',
+        page(1),
+        5,
+        located(
+            1,
+            38,
+            "image file refused: resources/cut\\.pdf: the PDF's structure does not read \\(no repair is attempted\\)",
+        ),
+    );
     await fs.writeFile(path.join(directory, 'resources/cut.pdf'), leaflet);
     assert.equal(compile(await file('pages.litryn', page(2)), '--check').status, 0);
     await refuses(
@@ -1267,19 +851,24 @@ try {
         3,
         located(1, 31, 'this PDF has fewer pages than pdf-page asks for'),
     );
-    // An SVG that does not read, or one with text, is a problem at the image, with its reason; a
-    // plain one compiles.
+    // An SVG that does not read is refused at its file's name, with the reason; one with text is
+    // refused at the image by the graph, with its problem's message; a plain one compiles.
     const drawing = (body) =>
         `<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in">${body}</svg>`;
     const placedSvg = '\\page(p,width:4in,height:4in){\\image("resources/mark.svg",x:1in,y:1in)}\n';
     await fs.writeFile(path.join(directory, 'resources/mark.svg'), drawing('<g>'));
-    await refuses('broken SVG', placedSvg, 3, located(1, 31, 'this SVG does not read'));
+    await refuses(
+        'broken SVG',
+        placedSvg,
+        5,
+        located(1, 38, 'image file refused: resources/mark\\.svg: the SVG does not read'),
+    );
     await fs.writeFile(path.join(directory, 'resources/mark.svg'), drawing('<text>Hi</text>'));
     await refuses(
         'SVG text',
         placedSvg,
         3,
-        located(1, 31, 'this SVG has text a placed SVG cannot set'),
+        located(1, 31, 'this SVG has text, which a placed SVG does not set'),
     );
     await fs.writeFile(
         path.join(directory, 'resources/mark.svg'),
@@ -1288,20 +877,30 @@ try {
     assert.equal(compile(await file('drawing.litryn', placedSvg), '--check').status, 0);
     await fs.rm(path.join(directory, 'resources'), { recursive: true });
 
-    // No source ceiling (DEVELOPMENT "No artificial limits"): past the former 1 MiB, root text gets its located diagnostic.
+    // 6: bounded work; the source grows no further than the shared limit.
+    await refuses(
+        'search',
+        (await fs.readFile('tests/fixtures/flow/automatic-paragraph.litryn', 'utf8')).replace(
+            'objective:fit-first',
+            'objective:score-only',
+        ),
+        6,
+        /search exhausted/,
+    );
+    // No source ceiling (ROADMAP D11): past the former 1 MiB, root text gets its located diagnostic.
     const large = await file('large.litryn', Buffer.alloc(1048577, 0x61));
     result = compile(large, '--check');
     assert.equal(result.status, 3);
     assert.doesNotMatch(result.stderr, /byte limit/);
 
-    // No page ceiling (DEVELOPMENT "No artificial limits"): a flow past the former 1,024 pages compiles whole.
+    // No page ceiling (ROADMAP D11): a flow past the former 1,024 pages compiles whole.
     {
         const long = await file(
             'long-flow.litryn',
             '\\paginate(s,height:1.25in,margin:(top:0.1in,bottom:0.1in)){' +
                 `${'A paragraph of ordinary length.\n\n'.repeat(5400)}}\n`,
         );
-        const result = compile(long, '--check', '--verbose');
+        const result = compile(long, '--check');
         assert.equal(result.status, 0, result.stderr);
         assert(Number(/pages=(\d+)/.exec(result.stderr)[1]) > 1024, result.stderr);
     }
@@ -1347,69 +946,55 @@ try {
         'unknown-story-field',
         '\\story(s,through:[],nonsense:t){A}\n',
         3,
-        located(1, 21, 'this command has no option of this name'),
+        located(1, 21, 'this declaration has no field with this name'),
     );
     await refuses(
         'unknown-document-field',
         '\\document(nonsense:t)\n',
         3,
-        located(1, 11, 'this command has no option of this name'),
+        located(1, 11, 'this declaration has no field with this name'),
     );
-    // Gradient text (LANGUAGE §5): its underline, strike and overline in the text's colour paint
-    // its gradient, but a text-stroke without its own paint would take the text's one colour,
-    // which a gradient is not; located at the stroke, else at the colour.
+    // Gradient text (LANGUAGE_12 §5): a line or a text-stroke without its own paint would take the
+    // text's one colour, which a gradient is not; located at the line, else at the colour.
     const dusk = '\\let(dusk:\\linear-gradient([(r:255,g:150,b:60),(r:150,g:70,b:230)]))\n';
     const framed = '\\page(p,width:4in,height:3in){\\frame(f,x:1in,y:1in,width:2in,height:1in)}\n';
+    for (const [name, style, column] of [
+        ['gradient-underline', '\\style(g,color:dusk,underline:true)', 31],
+        ['gradient-text-stroke', '\\style(g,color:dusk,text-stroke:(width:1pt))', 33],
+        ['gradient-strike', '\\style(g,strike:true,color:dusk)', 17],
+    ])
+        await refuses(
+            name,
+            dusk + style + '\n\\story(s,through:[f]){\\format(g){Glow}}\n' + framed,
+            3,
+            located(2, column, 'a line or a text-stroke has one colour'),
+        );
     await refuses(
-        'gradient-text-stroke',
+        'gradient-inherited-underline',
         dusk +
-            '\\style(g,color:dusk,text-stroke:(width:1pt))\n\\story(s,through:[f]){\\format(g){Glow}}\n' +
+            '\\style(g,color:dusk)\n\\story(s,through:[f]){\\format(underline:true){\\format(g){Glow}}}\n' +
             framed,
         3,
-        located(2, 33, 'a text-stroke has one colour'),
+        located(2, 16, 'a line or a text-stroke has one colour'),
     );
-    await refuses(
-        'gradient-inherited-text-stroke',
-        dusk +
-            '\\style(g,color:dusk)\n\\story(s,through:[f]){\\format(text-stroke:(width:1pt)){\\format(g){Glow}}}\n' +
-            framed,
-        3,
-        located(2, 16, 'a text-stroke has one colour'),
-    );
-    // Its lines in its colour, and lines and a stroke with their own paint, gradients among them,
-    // are drawn: each gradient line clips its shade in the PDF.
+    // With their own paint they are drawn.
     {
         const input = await file(
             'gradient-lines.litryn',
             dusk +
-                '\\style(g,color:dusk,underline:true,strike:(paint:dusk,width:1pt),' +
-                'overline:(paint:black),text-stroke:(paint:black,width:1pt))\n' +
+                '\\style(g,color:dusk,underline:(paint:black),text-stroke:(paint:black,width:1pt))\n' +
                 '\\story(s,through:[f]){\\format(g){Glow}}\n' +
                 framed,
         );
-        const output = path.join(directory, 'gradient-lines.pdf');
-        const result = compile(input, '-o', output);
+        const result = compile(input, '-o', path.join(directory, 'gradient-lines.pdf'));
         assert.equal(result.status, 0, result.stderr);
     }
     await refuses(
         'duplicate-paginate',
         '\\paginate(text){A}\n\\story(text,through:[]){B}\n',
-        3,
-        located(2, 8, 'share one namespace of ids'),
+        4,
+        located(2, 7, 'duplicate publication identifier'),
     );
-    // The later of two paginates sharing an id keeps its text and its page; the reference reads
-    // the first.
-    {
-        const input = await file(
-            'paginate-id-twice.litryn',
-            '\\paginate(river){A}\n\\paginate(river){B}\n\\paginate(sea){See \\ref(river).}\n',
-        );
-        const output = path.join(directory, 'paginate-id-twice.pdf');
-        const result = compile(input, '-o', output, '--allow-problems', '--json');
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stderr, /:2:11: .*another element already has this id/);
-        assert.equal(JSON.parse(result.stdout).pages, 3, result.stdout);
-    }
 
     // Several pages have one standalone SVG each; this format refuses, pdf exports.
     const pages = storySource('', 'A paragraph of ordinary length.\n\n'.repeat(60));
@@ -1484,13 +1069,13 @@ try {
     assert.equal(await fs.readFile(body, 'utf8'), bodyBytes);
     assert.equal(compile(body, '--check', '--expect-language', '1').status, 0);
     {
-        // The release (LANGUAGE §7): a tool setting naming the bundled data, never source.
+        // The release (LANGUAGE_12 §7): a tool setting naming the bundled data, never source.
         // Its pins equal the manifests of the files and providers this build carries.
         const release = identities.release;
         assert.equal(release.name, '2026.1');
         assert.equal(release.chosen, false);
         const manifest = async (at) => JSON.parse(await fs.readFile(at, 'utf8'));
-        const tinos = await manifest('dependencies/fonts/tinos/manifest.json');
+        const tinos = await manifest('tests/fonts/tinos/manifest.json');
         assert.deepEqual(
             release.family,
             ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) => ({
@@ -1498,7 +1083,7 @@ try {
                 sha256: tinos.sha256[`Tinos-${face}.ttf`],
             })),
         );
-        const stix = await manifest('dependencies/fonts/stix-two-math/manifest.json');
+        const stix = await manifest('tests/fonts/stix-two-math/manifest.json');
         assert.equal(release.math.sha256, stix.sha256[release.math.file]);
         const patterns = await manifest('dependencies/hyphenation/manifest.json');
         assert.equal(release.hyphenation, `hyph-utf8 ${patterns.snapshot}`);
@@ -1513,7 +1098,7 @@ try {
         assert.equal(release.unicode, unicode.match(/Unicode \d+\.\d+\.\d+/)[0]);
         // Choosing the build's release changes no byte of the output.
         const maths = await file('release.litryn', storySource('', 'Area \\(x^2\\).'));
-        const mathFont = path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf');
+        const mathFont = path.resolve('tests/fonts/stix-two-math/STIXTwoMath-Regular.otf');
         const write = async (name, ...args) => {
             const output = path.join(directory, name);
             const result = compile(maths, '-o', output, '--math-font', mathFont, ...args);
@@ -1571,215 +1156,6 @@ try {
         );
         answer = compile(declared, '--check', '--release', '2026.1');
         assert.equal(answer.status, 0, answer.stderr);
-        // Its font catalogue (LANGUAGE "Font catalogue"): each family's version and each
-        // face's bytes, as dependencies/fonts/catalogue.json pins them.
-        const catalogue = await manifest('dependencies/fonts/catalogue.json');
-        const pinned = (families) =>
-            families.map((family) => ({
-                family: family.family,
-                version: family.version,
-                faces: [
-                    ...new Map(
-                        family.faces.map((face) => [
-                            face.file,
-                            { file: `${family.directory}/${face.file}`, sha256: face.sha256 },
-                        ]),
-                    ).values(),
-                ],
-            }));
-        assert.deepEqual(release.catalogue, pinned(catalogue.families));
-        // And its fallback, the font bundle (LANGUAGE "Selection"), a collection's file once.
-        const fallback = await manifest('dependencies/fonts/fallback.json');
-        assert.deepEqual(release.fallback, pinned(fallback.families));
-        const digests = (name) =>
-            catalogue.families.find((family) => family.family === name).faces.map((f) => f.sha256);
-        // A document naming catalogue families, text and maths, composes in them: their faces
-        // follow its own in the resources, in catalogue order whatever order it names them in,
-        // then the release's maths face.
-        const named = await file(
-            'catalogue.litryn',
-            storySource(
-                '\\style(basic, font-family: "Inter")\n\\document(style: basic)\n',
-                'Sans \\format(font-family: "EB Garamond"){old style \\emph{italic}} \\(x^2\\) ' +
-                    '\\format(math-font: "Latin Modern Math"){\\(y_1\\)}.',
-            ),
-        );
-        answer = compile(named, '--check', '--json', '--math-font', mathFont);
-        assert.equal(answer.status, 0, answer.stderr);
-        assert.deepEqual(JSON.parse(answer.stdout).identities.resources.fonts.slice(4), [
-            ...digests('EB Garamond'),
-            ...digests('Inter'),
-            ...digests('Latin Modern Math'),
-            stix.sha256[release.math.file],
-        ]);
-        // A family the document declares is its declaration's faces, the catalogue's name or not.
-        const shadowed = await file(
-            'catalogue-declared.litryn',
-            `\\font("EB Garamond", file: "${path.basename(other)}/Tinos-Italic.ttf")\n` +
-                storySource(
-                    '\\style(basic, font-family: "EB Garamond")\n\\document(style: basic)\n',
-                    'Declared.',
-                ),
-        );
-        answer = compile(shadowed, '--check', '--json');
-        assert.equal(answer.status, 0, answer.stderr);
-        assert.deepEqual(JSON.parse(answer.stdout).identities.resources.fonts, [
-            tinos.sha256['Tinos-Italic.ttf'],
-        ]);
-        // A face's licence (OS/2 fsType, LANGUAGE "Fonts"): one restricting embedding refuses PDF
-        // and SVG output at its \font, exit 7, writing nothing; one for preview and print, or a
-        // restricted face nothing is drawn in, writes.
-        const licensed = async (type) => {
-            const bytes = await fs.readFile(path.join(fontDir, 'Tinos-Regular.ttf'));
-            const tables = bytes.readUInt16BE(4);
-            for (let i = 0; i < tables; ++i)
-                if (bytes.toString('latin1', 12 + 16 * i, 16 + 16 * i) === 'OS/2')
-                    bytes.writeUInt16BE(type, bytes.readUInt32BE(12 + 16 * i + 8) + 8);
-            await fs.writeFile(path.join(directory, `licence-${type}.ttf`), bytes);
-            return `licence-${type}.ttf`;
-        };
-        const licensedDocument = async (type, drawn = true) =>
-            file(
-                `licence-${type}-${drawn}.litryn`,
-                `\\font("Tinos", file: "${await licensed(type)}")\n` +
-                    `\\font("Other", file: "${await licensed(0)}")\n` +
-                    storySource(
-                        `\\style(plain, font-family: "${drawn ? 'Tinos' : 'Other'}")\n` +
-                            '\\document(style: plain)\n',
-                        'Licensed.',
-                    ),
-            );
-        for (const format of ['pdf', 'svg'])
-            await refuses(
-                `licence-restricted-${format}`,
-                await fs.readFile(await licensedDocument(2), 'utf8'),
-                7,
-                located(1, 1, "this font's licence does not let its outlines be embedded"),
-                '--format',
-                format,
-            );
-        for (const [type, drawn] of [
-            [4, true],
-            [8, true],
-            [2, false],
-        ]) {
-            const input = await licensedDocument(type, drawn);
-            answer = compile(input, '-o', path.join(directory, `licence-${type}.pdf`));
-            assert.equal(answer.status, 0, `fsType ${type}: ${answer.stderr}`);
-        }
-        // A licence to embed is the person's, by the file's SHA-256, for one run: the restricted
-        // face is admitted, and the PDF is the one an installable face of the same outlines gives
-        // but for nothing; a digest naming no restricted face warns; a malformed one is a usage
-        // error. Nothing enters the document.
-        const restrictedInput = await licensedDocument(2);
-        const restrictedSha = createHash('sha256')
-            .update(await fs.readFile(path.join(directory, 'licence-2.ttf')))
-            .digest('hex');
-        answer = compile(
-            restrictedInput,
-            '-o',
-            path.join(directory, 'licence-licensed.pdf'),
-            '--embedding-licensed',
-            restrictedSha.toUpperCase(),
-        );
-        assert.equal(answer.status, 0, answer.stderr);
-        assert.doesNotMatch(answer.stderr, /warning/);
-        const otherSha = createHash('sha256')
-            .update(await fs.readFile(path.join(directory, 'licence-0.ttf')))
-            .digest('hex');
-        answer = compile(
-            restrictedInput,
-            '--format',
-            'svg',
-            '-o',
-            path.join(directory, 'licence-licensed.svg'),
-            '--embedding-licensed',
-            restrictedSha,
-            '--embedding-licensed',
-            otherSha,
-        );
-        assert.equal(answer.status, 0, answer.stderr);
-        assert.match(
-            answer.stderr,
-            new RegExp(
-                `warning: --embedding-licensed ${otherSha} names no font file this document declares whose licence forbids embedding`,
-            ),
-        );
-        answer = compile(restrictedInput, '--check', '--embedding-licensed', 'abc');
-        assert.equal(answer.status, 2);
-        assert.match(answer.stderr, /--embedding-licensed takes a font file's SHA-256/);
-        answer = compile(
-            restrictedInput,
-            '-o',
-            path.join(directory, 'licence-other.pdf'),
-            '--embedding-licensed',
-            otherSha,
-        );
-        assert.equal(answer.status, 7, "another file's licence admits nothing");
-        // A collection's faces by index (LANGUAGE "Fonts"): the faces of a .ttc compose as the
-        // same faces in their own files do, and an index naming no face it holds is refused at
-        // the value (3361), as is one on a single face's file.
-        const regular = await fs.readFile(path.join(fontDir, 'Tinos-Regular.ttf'));
-        const bold = await fs.readFile(path.join(fontDir, 'Tinos-Bold.ttf'));
-        await file('pair.ttc', fontCollection(regular, bold));
-        assert.deepEqual(
-            await fs.readFile('examples/resources/Tinos-Pair.ttc'),
-            fontCollection(regular, bold),
-            "the example's collection is Tinos Regular and Bold",
-        );
-        await file('pair-regular.ttf', regular);
-        await file('pair-bold.ttf', bold);
-        const pair = (regularFile, boldFile) =>
-            `\\font("Pair", file: ${regularFile})\n\\font("Pair", file: ${boldFile}, font-weight: 700)\n` +
-            storySource(
-                '\\style(plain, font-family: "Pair")\n\\document(style: plain)\n',
-                'Plain and \\strong{bold}.',
-            );
-        const written = async (name, source) => {
-            const output = path.join(directory, name + '.pdf');
-            answer = compile(await file(name + '.litryn', source), '-o', output);
-            assert.equal(answer.status, 0, `${name}: ${answer.stderr}`);
-            return fs.readFile(output);
-        };
-        assert.deepEqual(
-            await written('collected', pair('"pair.ttc", index: 0', '"pair.ttc", index: 1')),
-            await written('separate', pair('"pair-regular.ttf"', '"pair-bold.ttf"')),
-        );
-        for (const [name, index, column] of [
-            ['past', '"pair.ttc", index: 2', 40],
-            ['negative', '"pair.ttc", index: -1', 40],
-            ['single', '"pair-regular.ttf", index: 1', 48],
-        ])
-            await refuses(
-                `collection-${name}`,
-                pair('"pair.ttc"', index),
-                3,
-                located(
-                    2,
-                    column,
-                    "a font's index: is a whole number naming a face its file holds",
-                ),
-            );
-        // The catalogue's files are the release's bytes: a missing or changed face refuses,
-        // naming the family and file, and writes nothing.
-        const elsewhere = await fs.mkdtemp(path.join(directory, 'catalogue-'));
-        answer = compile(named, '--check', '--font-catalogue', elsewhere);
-        assert.equal(answer.status, 5);
-        assert.match(
-            answer.stderr,
-            /missing font: the catalogue family EB Garamond needs .*eb-garamond\/EBGaramond-Variable\.ttf, the release's bytes/,
-        );
-        await fs.mkdir(path.join(elsewhere, 'eb-garamond'));
-        for (const face of ['EBGaramond-Variable.ttf', 'EBGaramond-Italic-Variable.ttf'])
-            await fs.copyFile(
-                path.join(fontDir, 'Tinos-Regular.ttf'),
-                path.join(elsewhere, 'eb-garamond', face),
-            );
-        answer = compile(named, '--check', '--font-catalogue', elsewhere);
-        assert.equal(answer.status, 5);
-        assert.match(answer.stderr, /catalogue family EB Garamond needs .*EBGaramond-Variable/);
-        // A family named in no font-family or math-font is never read.
-        assert.equal(compile(body, '--check', '--font-catalogue', elsewhere).status, 0);
     }
     // Explanations come from composition: a declared transition names itself.
     const chapters = await file(
@@ -1791,13 +1167,13 @@ try {
     assert.match(answer.stdout, /explain\.litryn:5:\d+: story body page 2: break-before next-page/);
     answer = compile(chapters, '--check', '--explain', '--json');
     assert.equal(JSON.parse(answer.stdout).explanations[0].reason, 'next-page');
-    // A side break (LANGUAGE §7) goes to the next right page, after a blank page: three pages.
+    // A side break (LANGUAGE_12 §7) goes to the next right page, after a blank page: three pages.
     const sided = await file(
         'sided.litryn',
         '\\document(binding: left)\n\\style(ch,break-before:right)\n' +
             '\\paginate(body){\nOne.\n\n\\block(ch){Two.}\n}\n',
     );
-    answer = compile(sided, '--check', '--explain', '--verbose');
+    answer = compile(sided, '--check', '--explain');
     assert.equal(answer.status, 0, answer.stderr);
     assert.match(
         answer.stdout,
@@ -1831,7 +1207,7 @@ try {
     assert.equal(baselines.length, 4);
     for (let i = 1; i < 4; i++)
         assert.equal((baselines[i] - baselines[i - 1]) * 72n, 36n * 4294967296n, `step ${i}`);
-    // A book (LANGUAGE §7): its files read from the input's directory compose to the PDF of
+    // A book (LANGUAGE_12 §7): its files read from the input's directory compose to the PDF of
     // the same text written in one file; a problem in an included file is located in its own
     // bytes, a missing one at its \include.
     {
@@ -1870,12 +1246,8 @@ try {
             path.join(book, 'r.pdf'),
             '--json',
         );
-        // The included file's paginate keeps its text and loses the id the book's has.
-        assert.equal(refused.status, 3, refused.stderr);
-        assert.match(
-            refused.stderr,
-            /book\/chapters\/two\.litryn:2:11: .*another element already has this id/,
-        );
+        assert.equal(refused.status, 4, refused.stderr);
+        assert.match(refused.stderr, /book\/chapters\/two\.litryn:2:10: duplicate/);
         assert.equal(JSON.parse(refused.stdout).diagnostics[0].file, 'chapters/two.litryn');
         await fs.writeFile(path.join(book, 'chapters', 'two.litryn'), '\\document(size: a5)\n');
         refused = compile(path.join(book, 'book.litryn'), '-o', path.join(book, 'r.pdf'));
@@ -1890,7 +1262,7 @@ try {
         assert.match(refused.stderr, /book\.litryn:\d+:1: missing included file: .*two\.litryn/);
         assert.equal(await exists(path.join(book, 'r.pdf')), false);
 
-        // Nested: chapter two included by chapter one composes to the book's PDF; a cycle
+        // Nested (I2): chapter two included by chapter one composes to the book's PDF; a cycle
         // names its chain at the closing \include, in its own file.
         const one = await fs.readFile(path.join(example, 'chapters', 'one.litryn'), 'utf8');
         const two = await fs.readFile(path.join(example, 'chapters', 'two.litryn'), 'utf8');
@@ -1971,19 +1343,6 @@ try {
         );
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(refused.stderr, /chapters\/lua\.litryn:3:24: command evaluation refused/);
-        // A call's message is said whole, here naming a 999-byte global.
-        await fs.writeFile(
-            path.join(book, 'chapters', 'lua.litryn'),
-            `\\command(bad){ return ${'w'.repeat(999)}() }\n` + '\\paginate(river){River \\bad.}\n',
-        );
-        refused = compile(
-            path.join(book, 'lua-book.litryn'),
-            '-o',
-            path.join(book, 'r.pdf'),
-            '--evaluate',
-        );
-        assert.equal(refused.status, 3, refused.stderr);
-        assert(refused.stderr.includes(`global '${'w'.repeat(999)}'`));
     }
 
     console.log('PASS litryn compile exit classes');

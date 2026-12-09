@@ -25,6 +25,7 @@ static bool candidate_policy_failures(void)
     CHECK(hyphenate(&s, &language_policy, &h));
     litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 45);
     q.fitting = guarded_fitting;
+    q.selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST;
     score_policy_fault fault = {0};
     litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
                                                     .spacing_intrinsic_user = &p,

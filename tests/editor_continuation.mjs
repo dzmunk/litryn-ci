@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { VisualContinuation } from '../apps/editor/src/core/visual_continuation.ts';
+import { VisualContinuation } from '../apps/editor/src/visual_continuation.ts';
 const q = new VisualContinuation();
 assert.equal(q.append('x'), false);
 assert(q.begin('1', '2'));
@@ -20,7 +20,7 @@ assert(q.active);
 q.finish();
 assert(q.begin('1', '3'));
 for (const bad of ['', '\n', '\r', '\0', '\ud800']) assert(!q.append(bad));
-// No payload ceiling (DEVELOPMENT "No artificial limits"): a value past 64 KiB is one command of its own.
+// No payload ceiling (ROADMAP D11): a value past 64 KiB is one command of its own.
 assert(q.append('a'.repeat(65537)));
 assert(q.append('a'.repeat(65536)));
 assert.equal(q.take().length, 65537);
@@ -87,7 +87,7 @@ assert(paste.appendPaste('é\n\\strong{x}\n'));
 assert(paste.append('after'));
 assert(paste.appendAction(2));
 assert.deepEqual(paste.takeCommand(), { text: 'before', action: 0 });
-assert.deepEqual(paste.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0, paste: true });
+assert.deepEqual(paste.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0 });
 assert.deepEqual(paste.takeCommand(), { text: 'after', action: 0 });
 assert.equal(paste.takeCommand().action, 2);
 assert.equal(paste.pendingBytes, 0);

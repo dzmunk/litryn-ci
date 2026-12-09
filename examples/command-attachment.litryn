@@ -3,7 +3,8 @@
 --
 -- `\strong {x}` is diagnosed, not shown here: a compact command needs its input directly after
 -- its name, so that spelling reports a missing `{`, and `{x}`, a group no command takes, too.
-\document(font-size: 11pt)
+\style(basic,font-size:11pt)
+\document(style:basic)
 
 \paginate(boundaries){
 An adjacent input attaches: \strong{bold}, then \strong{bold again}.
@@ -15,7 +16,7 @@ Parentheses after Content are prose: \emph{slanted}(not options), and they read 
 A spacing command takes an optional empty list, and a space ends it: one\newline (a new line and
 these parentheses are prose), then two\newline{}(the same again, directly after the list).
 
-Options come first and attach to the name: \format(font-size: 14pt){larger}, then the input attaches
+Options come first and attach to the name: \format(font-size:14pt){larger}, then the input attaches
 to the closing parenthesis.
 
 A literal group attaches like a braced one: \verb[[\strong{literal} -- stays as written]].

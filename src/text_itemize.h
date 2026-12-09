@@ -10,7 +10,7 @@ typedef enum litryn_text_item_kind
     LITRYN_TEXT_ITEM_EXPLICIT_SPACE,
     LITRYN_TEXT_ITEM_HARD_BREAK,
     LITRYN_TEXT_ITEM_SUPPRESSED_ORDINARY,
-    /* An inline object (LANGUAGE §5): one U+FFFC standing for an anchored visual set in its
+    /* An inline object (LANGUAGE_12 §5): one U+FFFC standing for an anchored visual set in its
      * line, of the size and picture its litryn_text_object holds. Never text a font sets. */
     LITRYN_TEXT_ITEM_OBJECT
 } litryn_text_item_kind;
@@ -21,9 +21,9 @@ typedef enum litryn_text_suppression
     LITRYN_TEXT_SUPPRESSION_PARAGRAPH_START,
     LITRYN_TEXT_SUPPRESSION_PARAGRAPH_END,
     LITRYN_TEXT_SUPPRESSION_HARD_BREAK,
-    LITRYN_TEXT_SUPPRESSION_TAB, /* Ordinary spaces next to `\\tab` merge into it (LANGUAGE §4).
+    LITRYN_TEXT_SUPPRESSION_TAB, /* Ordinary spaces next to `\\tab` merge into it (LANGUAGE_12 §4).
                                   */
-    /* Ordinary spaces next to `\\space(kind)` merge into it (LANGUAGE §8). */
+    /* Ordinary spaces next to `\\space(kind)` merge into it (LANGUAGE_12 §8). */
     LITRYN_TEXT_SUPPRESSION_FIXED_SPACE
 } litryn_text_suppression;
 
@@ -55,10 +55,10 @@ typedef enum litryn_text_paragraph_kind
 } litryn_text_paragraph_kind;
 
 #define LITRYN_TEXT_OBJECT_ANCHORED 4u
-/* An object at its column's top or bottom (LANGUAGE §5), in object_place. */
+/* An object at its column's top or bottom (LANGUAGE_12 §5), in object_place. */
 #define LITRYN_TEXT_OBJECT_TOP 8u
 #define LITRYN_TEXT_OBJECT_BOTTOM 16u
-/* A margin note (LANGUAGE §5), in object_place: in the page margin away from the binding, or
+/* A margin note (LANGUAGE_12 §5), in object_place: in the page margin away from the binding, or
  * towards it, beside its anchor line. */
 #define LITRYN_TEXT_OBJECT_OUTSIDE 32u
 #define LITRYN_TEXT_OBJECT_INSIDE 64u
@@ -88,36 +88,27 @@ typedef struct litryn_text_paragraph
     size_t first_item, item_count;
     size_t first_mapping, mapping_count;
     litryn_text_paragraph_kind kind;
-    /* Its block's paragraph properties: a record of its typography's store, shared and held
-     * (litryn_typography_paragraph_intern), or litryn_typography_no_paragraph; never NULL. A
-     * writer interns a changed copy and releases the record it had. */
-    const litryn_publishing_paragraph *paragraph_defaults;
+    litryn_publishing_paragraph paragraph_defaults;
     litryn_composition_spec paragraph_composition; /* Explicit block-style contribution. */
     unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
     bool list_marker; /* Generated marker hanging in the next paragraph's indent; no extent. */
     bool object;      /* Block object: a PERSISTENT_EMPTY record with no caret or text. */
-    /* The text after a block written inside its paragraph (LANGUAGE §12): the paragraph goes
+    /* The text after a block written inside its paragraph (LANGUAGE_12 §12): the paragraph goes
      * on, so this part takes no first indent and no space before. */
     bool continues;
     /* With `continues`: text of the same paragraph stands before the block, which this part
-     * continues (for tags, LANGUAGE §12); without it the block began the paragraph. */
+     * continues (for tags, LANGUAGE_12 §12); without it the block began the paragraph. */
     bool continues_lead;
     /* A blank line, separator or heading came between this paragraph and the one before. */
     bool separated_before;
-    /* It takes no first indent its scope inherits (LANGUAGE §4): the first paragraph of its text,
-     * or the one directly after an element whose `indent-after` is false, figures, notes and
-     * anchored objects passed over. */
-    bool unindented;
     /* An empty story's caret line: a PERSISTENT_EMPTY record with a zero-length marker
      * at the story's interior. No source marker exists, and it paints nothing. */
     bool transient;
     litryn_quantity_length object_width, object_height;
-    /* With object_artwork an artwork's name (or a drawn picture's key), held in its
-     * itemization's names; else the SHA-256 of an image's file path in object_digest, as exact as
-     * the path. */
-    const char *object_resource;
-    unsigned char object_digest[32];
+    /* An artwork's name, or for an image the SHA-256 of its file's path: 32 bytes, as exact as
+     * the path and a quarter of its size in every paragraph. */
+    char object_resource[LITRYN_PUBLISHING_ID_BYTES];
     bool object_artwork;                    /* object_resource names an \\artwork. */
     unsigned char object_fit, object_align; /* An image picture's group fit and content-align. */
     bool object_clip;                       /* Its `clip: bounds`. */
@@ -128,46 +119,22 @@ typedef struct litryn_text_paragraph
     /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, or its
      * caption's; zero for every other paragraph. */
     unsigned char edge;
-    /* An object's `span` (LANGUAGE §5): 0 none, 2 or more columns, or
-     * LITRYN_PUBLISHING_SPAN_ALL. Its paragraph and its caption's take it as their paragraph
-     * `span`. */
-    unsigned object_span;
-    /* An anchored object's `x` and `y` nudge (LANGUAGE §5), with object_nudged: its paint moves
-     * by them from where layout places it, which they do not change. */
-    bool object_nudged;
-    litryn_quantity_length object_nudge[2];
-    /* An anchored object's text wrap (LANGUAGE "Text wrap"), kind none without one: on lines of
-     * its own it then takes no room in its text, its line sharing its anchor line's place as a
-     * margin note's does, and the text goes around its placed box. Its origins are where it is
-     * written, which no equality reads. */
-    litryn_publishing_wrap object_wrap;
+    /* An object's `span` (LANGUAGE_12 §5): 0 none, 2 to 16 or LITRYN_PUBLISHING_SPAN_ALL. Its
+     * paragraph and its caption's take it as their paragraph `span`. */
+    unsigned char object_span;
 } litryn_text_paragraph;
 
-/* An inline object's box and picture (LANGUAGE §5), at the result-global logical bytes of its
+/* An inline object's box and picture (LANGUAGE_12 §5), at the result-global logical bytes of its
  * OBJECT item: its bottom stands on its line's baseline, its width its advance. */
 typedef struct litryn_text_object
 {
     size_t logical_start;
     litryn_quantity_length width, height;
-    const char *resource;     /* As litryn_text_paragraph.object_resource. */
-    unsigned char digest[32]; /* As litryn_text_paragraph.object_digest. */
+    char resource[LITRYN_PUBLISHING_ID_BYTES]; /* As litryn_text_paragraph.object_resource. */
     bool artwork;
     unsigned char fit, align;
-    /* Its `x` and `y` nudge, as litryn_text_paragraph.object_nudge: painted from its cluster's
-     * place by them, its cell and line as without them. */
-    bool nudged;
-    litryn_quantity_length nudge[2];
     bool clip;
-    /* A margin note in its line (LANGUAGE §5): LITRYN_TEXT_EDGE_OUTSIDE or _INSIDE, else 0. Its
-     * cell and box in the line are empty, so it moves no text; it paints in the page margin
-     * beside the line holding it, its width and height its picture's. `margin_origin` is the
-     * construct it is written as, where a note that does not fit is refused; no equality or key
-     * reads it, as no other origin of the itemization is. */
-    unsigned char margin;
-    litryn_authored_origin margin_origin;
-    /* A margin note's text wrap (litryn_text_paragraph.object_wrap), kind none without one. */
-    litryn_publishing_wrap wrap;
-    /* Maths (LANGUAGE §12): no picture; its notation is math_bytes[math_start, + math_length)
+    /* Maths (LANGUAGE_12 §12): no picture; its notation is math_bytes[math_start, + math_length)
      * of the itemization, laid out where it is shaped, in display style for an \equation. Its
      * width and height are then the layout's, and its depth below the baseline too. Its
      * `math-font`, when its context sets one, follows the notation: math_family_length bytes, a
@@ -210,10 +177,6 @@ typedef struct litryn_text_itemize_report
     litryn_text_itemize_outcome outcome;
     litryn_text_itemization *result; /* NULL on semantic refusal. */
     litryn_text_itemize_work work;
-    /* INVALID_UTF8 in authored text: the malformed bytes, from the byte its sequence starts at
-     * to the last one read into it; has_malformed false for a scalar no bytes spell. */
-    bool has_malformed;
-    litryn_authored_origin malformed;
 } litryn_text_itemize_report;
 
 typedef struct litryn_text_boundary
@@ -289,17 +252,6 @@ typedef struct litryn_text_chunk_charges
  * locator (litryn_authored_locator token, zero for none): the identity a later walk checks. */
 typedef struct litryn_text_chunk litryn_text_chunk;
 
-/* What a chunk's mappings and items read of one of its suppliers, fixed when it is built: over its
- * mappings into the document itself (source entry zero), the least origin start of a non-empty
- * one and of an empty one (INT64_MAX: none) and the greatest end (INT64_MIN: none), as signed
- * offsets from the supplier's origin base; whether any mapping is its, and whether some item's
- * first mapping is. */
-typedef struct litryn_text_chunk_reach
-{
-    int64_t start, empty_start, end;
-    bool mapped, itemed;
-} litryn_text_chunk_reach;
-
 struct litryn_text_chunk
 {
     litryn_allocator allocator;
@@ -312,10 +264,6 @@ struct litryn_text_chunk
     const litryn_text_fragment_record *fragments;
     const litryn_u64 *locators; /* Per supplier. */
     litryn_text_chunk_charges charges;
-    /* Per supplier, when every record lies within the chunk and every mapping is into the document
-     * itself with offsets a signed 64-bit one holds; NULL otherwise. */
-    const litryn_text_chunk_reach *reaches;
-    bool unmapped_item; /* Some item has no mapping. */
 };
 
 /* Where a chunk stands in its itemization: the first of each kind of record it holds. */
@@ -353,9 +301,6 @@ typedef struct litryn_text_itemization_view
     size_t object_count;
     const unsigned char *math_bytes; /* The maths objects' notations. */
     size_t math_bytes_length;
-    /* What its chunks were made with, which outlives every holder of them: also what records
-     * held across views beside them are made with. Invalid in a view's records of it. */
-    litryn_allocator chunk_allocator;
 } litryn_text_itemization_view;
 
 /* The first inline object at or after logical byte `at` (object_count for none). */
@@ -621,8 +566,7 @@ typedef struct litryn_text_reuse
     litryn_allocator chunks;
 } litryn_text_reuse;
 
-/* Oracle: itemization from a typography result alone, which content realization is compared
- * with. Read-only materialization of complete resolved Paragraphs. Owns bytes
+/* Private, read-only materialization of complete resolved Paragraphs. Owns bytes
  * and records; borrows typography (which borrows authored). No source/CST pointer
  * survives. SourceId-to-object binding follows the authored caller-owned contract.
  * Inputs must stay immutable during the call, including allocator callbacks.

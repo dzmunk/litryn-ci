@@ -1,6 +1,5 @@
 // A list item, link body and caption are authored text: real typing lands in their
-// source, one exact Undo restores it, and generated markers and numbers stay output. Backspace in
-// a link deletes a letter, and deleting all of its text deletes the link. Text before
+// source, one exact Undo restores it, and generated markers and numbers stay output. Text before
 // and after a block inside its paragraph is typed into in place, and the caret crosses the block.
 // A listing's shared indentation is not shown: indenting it in Source leaves the page unchanged.
 import path from 'node:path';
@@ -8,11 +7,10 @@ import { launchEditor } from '../tools/editor.mjs';
 import {
     withEditorBrowser,
     check,
-    openSourcePane,
+    chooseSplit,
     clickExample,
     sourceTextPoint,
 } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome', shot] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -21,7 +19,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
 try {
@@ -29,7 +27,7 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -38,7 +36,7 @@ try {
             await b.clickElement(selector, { y: 12 });
         };
         await b.evaluate('window.confirm=()=>true');
-        await click(hook('file.examples'));
+        await click('[data-command=examples]');
         await clickExample(b, 'Technical article');
         await b.wait(() => app.snapshot().projection.includes('\\list(kind: numbered)'));
         await b.wait(() => app.snapshot().preview === 'current');
@@ -53,10 +51,10 @@ try {
             ['nested point', '\\item{'],
         ]) {
             await place(word);
-            await click(hook('selection.reveal-document'));
+            await click('[data-command=reveal-document]');
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe?.().caret?.usable!==false`,
+                    `document.querySelector('#native-frame').contentWindow.litrynPreview?.observe?.().caret?.usable!==false`,
                 ),
             );
             await b.type('Z');
@@ -69,70 +67,21 @@ try {
                 'Exactly one byte changed and unrelated bytes survive',
             );
             await b.wait(() => app.snapshot().preview === 'current');
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(() => app.snapshot().projection === original);
             await b.wait(() => app.snapshot().preview === 'current');
         }
-        // A link's text is deleted as a wrapper's (EDITING "Inside fixed
-        // formatting"): Backspace inside it deletes one letter; all of its text selected (in
-        // Source, revealed in the document) and deleted deletes the link with its target, the space before it kept as `\space{}`. Each is
-        // one exact Undo step.
-        {
-            const caretUsable = () =>
-                b.wait(() =>
-                    b.evaluate(
-                        `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe?.().caret?.usable!==false`,
-                    ),
-                );
-            const deleted = [
-                ['\\link(usage){how to run it}', '\\link(usage){how to run i}', 0],
-                [
-                    'read \\link(usage){how to run it} or',
-                    'read \\space{}or',
-                    'how to run it'.length,
-                ],
-            ];
-            for (const [before, after, selected] of deleted) {
-                // The selection made in Source, then revealed in the document.
-                await place('how to run it', true);
-                for (let k = 0; k < selected; ++k) await b.key('ArrowLeft', ['Shift']);
-                await click(hook('selection.reveal-document'));
-                await caretUsable();
-                if (selected) {
-                    await b.wait(() =>
-                        b.evaluate(
-                            `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection?.collapsed===false`,
-                        ),
-                    );
-                }
-                await b.key(selected ? 'Delete' : 'Backspace');
-                const expected = original.replace(before, after);
-                check(expected !== original, `The link stage finds ${before}`);
-                await b.wait(() => app.snapshot().projection !== original);
-                check(
-                    app.snapshot().projection === expected,
-                    `Deleting in the link writes ${after}: ${JSON.stringify(app.snapshot().projection.slice(app.snapshot().projection.indexOf('then read'), app.snapshot().projection.indexOf('then read') + 60))}`,
-                );
-                await b.wait(() => app.snapshot().preview === 'current');
-                await click(hook('edit.undo'));
-                await b.wait(() => app.snapshot().projection === original);
-                await b.wait(() => app.snapshot().preview === 'current');
-            }
-        }
-        // A list and a listing inside one paragraph (LANGUAGE §12): the text before and after
+        // A list and a listing inside one paragraph (LANGUAGE_12 §12): the text before and after
         // each is typed into in place, and the caret crosses the block into the list's text.
-        // The document selection the reveal resolved, once it has: the page takes the keyboard
-        // from Source with its selection.
+        // The document selection the reveal resolved, once it has (the notice says so).
         const settle = async () => {
             await b.wait(() =>
                 b.evaluate(
-                    `document.activeElement===document.querySelector(${jsHook('preview.frame')})&&!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                    `!/^Resolving/.test(document.getElementById('notice').textContent)&&!!document.querySelector('#native-frame').contentWindow.litrynPreview.observe().nativeSelection`,
                 ),
             );
-            const notice = await b.evaluate(
-                `document.querySelector(${jsHook('status.notice')}).textContent`,
-            );
-            check(!/no place on the page/.test(notice), notice);
+            const notice = await b.evaluate(`document.getElementById('notice').textContent`);
+            check(!/No unique exact mapping/.test(notice), notice);
         };
         for (const [word, opener] of [
             ['report as', 'the tool writes its\nreport as'],
@@ -140,7 +89,7 @@ try {
             ['after which', 'report.litryn}\nafter which'],
         ]) {
             await place(word, true);
-            await b.clickElement(hook('selection.reveal-document'));
+            await b.clickElement('[data-command=reveal-document]');
             await settle();
             await b.type('Z');
             await b.wait(() => app.snapshot().projection.length === original.length + 1);
@@ -152,12 +101,12 @@ try {
             );
             check(edited.slice(0, at) + edited.slice(at + 1) === original, 'One byte changed');
             await b.wait(() => app.snapshot().preview === 'current');
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(() => app.snapshot().projection === original);
             await b.wait(() => app.snapshot().preview === 'current');
         }
         await place('in that order', true);
-        await b.clickElement(hook('selection.reveal-document'));
+        await b.clickElement('[data-command=reveal-document]');
         await settle();
         for (let k = 0; k <= 'in that order'.length; ++k) await b.key('ArrowLeft');
         await b.type('Z');
@@ -170,24 +119,23 @@ try {
                 'Left from the text after the list crosses into its last item',
             );
             await b.wait(() => app.snapshot().preview === 'current');
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(() => app.snapshot().projection === original);
         }
-        // An indented listing (LANGUAGE §12, "Verbatim"): the indentation its lines share is
+        // An indented listing (LANGUAGE_12 §12, "Verbatim"): the indentation its lines share is
         // not shown, so Tab over its lines in Source moves every one right and leaves the page as
         // it was; Undo.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
                 ),
             );
-        // The listing's paint, without the page's caret, which Undo leaves at the restored text.
         const paint = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-lines]')].map((e)=>{const c=e.cloneNode(true);c.querySelectorAll('[data-native-edit]').forEach((n)=>n.remove());return e.dataset.lines+':'+c.innerHTML}).join('|')`,
+                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('[data-lines]')].map((e)=>e.dataset.lines+':'+e.innerHTML).join('|')`,
             );
-        await click(hook('file.examples'));
+        await click('[data-command=examples]');
         await clickExample(b, 'Code and literal text');
         await b.wait(() => app.snapshot().projection.includes('  \\verbatim{'));
         await ready();
@@ -206,7 +154,7 @@ try {
         );
         await ready();
         check((await paint()) === painted, 'Indenting the listing leaves the page as it was');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === listing);
         await ready();
         check((await paint()) === painted, 'Undo restores the listing');
@@ -216,7 +164,6 @@ try {
             JSON.stringify({
                 browser: b.version,
                 nativeListLinkEditing: true,
-                linkDeletion: true,
                 blockInParagraph: true,
                 indentedListing: true,
             }),

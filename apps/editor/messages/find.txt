@@ -1,8 +1,0 @@
-# Find and Replace: the find bar's count, in Source and on the page.
-find.enter Enter text to find
-find.none No matches
-find.one 1 match
-find.many {count} matches
-find.at {current} of {count}
-# Replace found the matched text no longer there: the document changed meanwhile.
-find.changed The text found has changed. Find it again.

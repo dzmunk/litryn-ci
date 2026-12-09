@@ -1,16 +1,16 @@
+import { commitChoice } from './editor_browser_driver.mjs';
 // Frozen ordinary-prose cold capacity and real native continuation. No OS IME.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    downloadCheck,
     clickExample,
     withEditorBrowser,
     awaitPublication,
     check,
     pause,
-    openSourcePane,
+    chooseSplit,
 } from './editor_browser_driver.mjs';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import {
@@ -20,9 +20,6 @@ import {
     caretToStoryEnd,
     paragraphStart,
 } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
-import { installExchangeHold } from './editor_exchange_hold.mjs';
 const [
     worker = 'build-editor-prose-outgoing-native/litryn_editor_worker',
     browser = 'google-chrome',
@@ -43,7 +40,7 @@ check(selected.length > 0, 'Known frozen capacity case');
 const samples = Number(process.env.LITRYN_PROSE_SAMPLES || 1);
 check(Number.isInteger(samples) && samples > 0 && samples <= 20, 'Bounded sample count');
 for (const row of selected) {
-    const dir = temporaryDirectory('litryn-prose-capacity-');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-prose-capacity-'));
     const file = path.join(dir, row.name + '.litryn');
     await fs.writeFile(file, row.source);
     const app = await launchEditor({
@@ -52,14 +49,14 @@ for (const row of selected) {
         inspectionAssets,
         family: 'Tinos',
         fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-            path.join('dependencies/fonts/tinos', `Tinos-${f}.ttf`),
+            path.join('tests/fonts/tinos', `Tinos-${f}.ttf`),
         ),
     });
     try {
         await withEditorBrowser(browser, async (b) => {
             await b.viewport(1440, 1000);
             await b.navigate(app.url);
-            await openSourcePane(b);
+            await chooseSplit(b);
             const wait = async (predicate) => {
                 const end = Date.now() + 60000;
                 while (Date.now() < end) {
@@ -75,7 +72,7 @@ for (const row of selected) {
                             renderStatus: app.snapshot().renderStatus,
                             diagnostic: app.snapshot().diagnostic,
                             notice: await b.evaluate(
-                                `document.querySelector(${jsHook('status.notice')}).textContent`,
+                                'document.querySelector("#notice").textContent',
                             ),
                         }),
                 );
@@ -83,7 +80,7 @@ for (const row of selected) {
             const ready = () =>
                 wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                        `(()=>{const p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
                     ),
                 );
             const click = async (selector) => {
@@ -97,36 +94,37 @@ for (const row of selected) {
             };
             await ready();
             await b.evaluate('window.confirm=()=>true');
-            // A render held: a render request's reply, or the render a typed command's exchange
-            // carries after its reply.
-            await b.evaluate(`(${installExchangeHold.toString()})()`);
             await b.evaluate(
-                `(()=>{window.__exchangeHold=async()=>{if(!window.__capacityHold)return;window.__capacityRenderPending++;try{await new Promise((done)=>setTimeout(done,window.__capacityHold));}finally{window.__capacityRenderPending--;}};window.__capacityRequests=[];window.__capacityRenderPending=0;const old=window.fetch.bind(window);window.fetch=async(...args)=>{const start=performance.now();const rendering=String(args[0])==='render';if(rendering)window.__capacityRenderPending++;let r;try{r=await old(...args);if(rendering&&window.__capacityHold)await new Promise((done)=>setTimeout(done,window.__capacityHold));}finally{if(rendering)window.__capacityRenderPending--;}const end=performance.now();if(window.__capacityRequests.length===1024)throw Error('Trace bound exceeded');const request=args[1]?.body?JSON.parse(args[1].body):{};window.__capacityRequests.push({route:String(args[0]),start,end,kind:request.kind,revision:request.revision});return r;};})()`,
+                `(()=>{window.__capacityRequests=[];window.__capacityRenderPending=0;const old=window.fetch.bind(window);window.fetch=async(...args)=>{const start=performance.now();const rendering=String(args[0])==='render';if(rendering)window.__capacityRenderPending++;let r;try{r=await old(...args);if(rendering&&window.__capacityHold)await new Promise((done)=>setTimeout(done,window.__capacityHold));}finally{if(rendering)window.__capacityRenderPending--;}const end=performance.now();if(window.__capacityRequests.length===1024)throw Error('Trace bound exceeded');const request=args[1]?.body?JSON.parse(args[1].body):{};window.__capacityRequests.push({route:String(args[0]),start,end,kind:request.kind,revision:request.revision});return r;};})()`,
             );
             const opened = Date.now();
             if (row.name === 'repeated-prose-100') {
-                await click(hook('file.examples'));
+                await click('[data-command=examples]');
                 await clickExample(b, '100 prose paragraphs');
                 await wait(
                     () => app.snapshot().projection === row.source && app.snapshot().authorized,
                 );
             } else {
-                await b.files(hook('file.open-input'), [file]);
+                await b.files('#open-file', [file]);
                 await wait(
                     () => app.snapshot().projection === row.source && !app.snapshot().trusted,
                 );
-                if (!app.snapshot().authorized) await click(hook('scripts.trust'));
-                await b.wait(() => app.snapshot().authorized);
+                if (!app.snapshot().authorized) await click('[data-command=trust]');
             }
             await ready();
             const coldMs = Date.now() - opened;
             await awaitPublication(b, app);
             const cold = structuredClone(app.snapshot().usage);
-            check(cold.optimized && cold.overfull === 0, 'Cold native publication');
+            check(
+                cold.optimized &&
+                    cold.overfull === 0 &&
+                    cold.searchUsed.every((n, i) => n <= [16384, 65536, 262144, 4096][i]),
+                'Cold native publication within unchanged budgets',
+            );
             const sourceUpdates = [];
             for (let sample = 0; sample < samples; sample++) {
-                await openSourcePane(b);
-                await click(hook('source.editor'));
+                await click('[data-mode=split]');
+                await click('#source-editor');
                 await caretToStoryEnd(b, row.source);
                 const inputStarted = Date.now();
                 await b.type('S');
@@ -135,7 +133,7 @@ for (const row of selected) {
                 await ready();
                 await wait(() =>
                     b.evaluate(
-                        `document.querySelector(${jsHook('preview.pane')}).getAttribute("aria-busy")==="false"`,
+                        'document.querySelector("#document-pane").getAttribute("aria-busy")==="false"',
                     ),
                 );
                 sourceUpdates.push({
@@ -143,18 +141,18 @@ for (const row of selected) {
                     commitObservedMs: committed - inputStarted,
                     activeFrameMs: Date.now() - inputStarted,
                     timing: await b.evaluate(
-                        `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).timing`,
+                        'JSON.parse(document.querySelector("#diagnostics").textContent).timing',
                     ),
                 });
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await wait(() => app.snapshot().projection === row.source);
                 await ready();
             }
-            await openSourcePane(b);
-            await click(hook('source.editor'));
+            await click('[data-mode=split]');
+            await click('#source-editor');
             await caretToStoryEnd(b, row.source);
-            // Each render reaches the page 400 ms late, so 'T' is typed while the render 'S'
-            // starts is pending however fast the worker answers.
+            // Each render's reply reaches the page 400 ms late, so 'T' is typed while the render
+            // 'S' starts is pending however fast the worker answers.
             await b.evaluate('void(window.__capacityHold=400)');
             await b.type('S');
             await wait(() => app.snapshot().projection === atStoryEnd(row.source, 'S'));
@@ -166,11 +164,11 @@ for (const row of selected) {
             await ready();
             const busyInputMs = Date.now() - busyInputStarted;
             const busyTiming = await b.evaluate(
-                `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).timing`,
+                'JSON.parse(document.querySelector("#diagnostics").textContent).timing',
             );
             for (let undo = 0; undo < 2 && app.snapshot().projection !== row.source; undo++) {
                 const before = app.snapshot().projection;
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await wait(() => app.snapshot().projection !== before);
                 await ready();
             }
@@ -178,25 +176,40 @@ for (const row of selected) {
                 app.snapshot().projection === row.source,
                 'Source input during native render and Undo preserve exact bytes',
             );
+            await click('[aria-controls=typography-panel]');
+            await wait(() =>
+                b.evaluate('!document.querySelector("#composition-objective").disabled'),
+            );
+            await b.evaluate('document.querySelector("#composition-objective").value="1"');
+            await commitChoice(b, '#composition-objective');
+            // Fit-first is the default: the bundled example writes no objective, so score-only
+            // is added to its style; the generated fixtures name fit-first, which it replaces.
+            const scoreOnly = row.source.includes('objective:fit-first')
+                ? row.source.replace('objective:fit-first', 'objective:score-only')
+                : row.source.replace('\\style(basic, ', '\\style(basic, objective:score-only, ');
+            check(scoreOnly !== row.source, 'The score-only source differs');
+            await wait(() => app.snapshot().projection === scoreOnly);
+            await click('#typography-panel [data-command=typography]');
+            await click('[data-command=undo]');
+            await wait(() => app.snapshot().projection === row.source);
+            await ready();
             const pages = await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll("svg.page").length`,
+                'document.querySelector("#native-frame").contentDocument.querySelectorAll("svg.page").length',
             );
             check(pages > 1, 'Complete later pages exist');
             // Source navigation asks the native source-reveal query for an exact fresh stop.
             // Expected source positions below are assertions only, never submitted patches.
-            // The page holds the keyboard with its caret: a reveal has landed. A caret alone may be
-            // the one an Undo left there, while the keyboard is still in Source.
-            const pageHoldsKeyboard = () =>
-                b.evaluate(
-                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return document.activeElement===f&&!!f.contentWindow.litrynPreview.observe().nativeSelection&&f.contentDocument.activeElement?.getAttribute('aria-label')==='Committed native text input';})()`,
-                );
             const reveal = async (paragraph) => {
-                await openSourcePane(b);
-                await click(hook('source.editor'));
+                await click('[data-mode=source]');
+                await click('#source-editor');
                 await caretAtOffset(b, paragraphStart(row.source, paragraph));
-                await click(hook('selection.reveal-document'));
+                await click('[data-command=reveal-document]');
                 await ready();
-                await wait(pageHoldsKeyboard);
+                await wait(() =>
+                    b.evaluate(
+                        '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
+                    ),
+                );
             };
             for (const paragraph of [0, 50]) {
                 await reveal(paragraph);
@@ -204,21 +217,25 @@ for (const row of selected) {
                 const changed = atParagraphStart(row.source, paragraph, 'Z');
                 await wait(() => app.snapshot().projection === changed);
                 await ready();
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await wait(() => app.snapshot().projection === row.source);
                 await ready();
             }
-            await openSourcePane(b);
-            await click(hook('source.editor'));
+            await click('[data-mode=source]');
+            await click('#source-editor');
             await b.key('f', ['Control']);
-            await click(hook('search.text'));
+            await click('[name=search]');
             await b.type('begins with');
-            await click(hook('search.close'));
-            await click(hook('source.editor'));
+            await click('[data-search=close]');
+            await click('#source-editor');
             await caretToStoryEnd(b, row.source);
-            await click(hook('selection.reveal-document'));
+            await click('[data-command=reveal-document]');
             await ready();
-            await wait(pageHoldsKeyboard);
+            await wait(() =>
+                b.evaluate(
+                    '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
+                ),
+            );
             const start = Date.now();
             for (let i = 0; i < 40; i++) {
                 await b.type('x');
@@ -229,7 +246,7 @@ for (const row of selected) {
             await ready();
             await wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                    '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
                 ),
             );
             const insertReady = Date.now();
@@ -242,27 +259,27 @@ for (const row of selected) {
             await ready();
             await wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                    '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
                 ),
             );
             const drained = Date.now();
             await b.type('Q');
             await wait(() => app.snapshot().projection === atStoryEnd(row.source, 'Q'));
             await ready();
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await wait(() => app.snapshot().projection === row.source);
             await ready();
-            await click(hook('edit.redo'));
+            await click('[data-command=redo]');
             await wait(() => app.snapshot().projection === atStoryEnd(row.source, 'Q'));
             await ready();
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await wait(() => app.snapshot().projection === row.source);
             await ready();
-            await click(hook('view.fit-width'));
+            await click('[data-command=fit]');
             await reveal(99);
             await wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.pane')}).getAttribute("aria-busy")==="false"&&!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                    'document.querySelector("#document-pane").getAttribute("aria-busy")==="false"&&!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
                 ),
             );
             await b.screenshot(
@@ -270,20 +287,22 @@ for (const row of selected) {
             );
             const beforeFiles = new Set(await fs.readdir(b.downloadDir));
             await click(
-                (await b.evaluate(
-                    `document.querySelector(${jsHook('file.download-source')}).hidden`,
-                ))
-                    ? hook('file.save-source')
-                    : hook('file.download-source'),
+                (await b.evaluate('document.querySelector("#download-button").hidden'))
+                    ? '#save-button'
+                    : '#download-button',
             );
-            const whole = downloadCheck(
-                b.downloadDir,
-                beforeFiles,
-                '.litryn',
-                Buffer.byteLength(row.source),
-            );
-            let downloadedFile;
-            await wait(async () => !!(downloadedFile = await whole()));
+            let downloaded;
+            await wait(async () => {
+                downloaded = (await fs.readdir(b.downloadDir)).find(
+                    (n) => n.endsWith('.litryn') && !beforeFiles.has(n),
+                );
+                return (
+                    downloaded &&
+                    (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
+                        Buffer.byteLength(row.source)
+                );
+            });
+            const downloadedFile = path.join(b.downloadDir, downloaded);
             check(
                 (await fs.readFile(downloadedFile, 'utf8')) === row.source,
                 'Exact source Download',
@@ -292,9 +311,9 @@ for (const row of selected) {
             await b.wait(
                 () =>
                     app.snapshot().exported &&
-                    b.evaluate(`!document.querySelector(${jsHook('file.open')}).disabled`),
+                    b.evaluate('!document.querySelector("[data-command=open]").disabled'),
             );
-            await b.files(hook('file.open-input'), [downloadedFile]);
+            await b.files('#open-file', [downloadedFile]);
             await wait(() => app.snapshot().document !== old);
             check(
                 app.snapshot().projection === row.source &&
@@ -302,12 +321,11 @@ for (const row of selected) {
                     !app.snapshot().steps,
                 'Reopen exact source with intentional trust/history reset',
             );
-            if (!app.snapshot().authorized) await click(hook('scripts.trust'));
-            await b.wait(() => app.snapshot().authorized);
+            if (!app.snapshot().authorized) await click('[data-command=trust]');
             await ready();
             check(!b.errors.length, JSON.stringify(b.errors));
             const evidence = await b.evaluate(
-                `({requests:window.__capacityRequests,timing:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).timing})`,
+                '({requests:window.__capacityRequests,timing:JSON.parse(document.querySelector("#diagnostics").textContent).timing})',
             );
             console.log(
                 JSON.stringify({

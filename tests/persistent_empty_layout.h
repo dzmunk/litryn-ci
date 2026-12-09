@@ -38,7 +38,6 @@ static bool persistent_empty_layout(void)
             {
                 p = (litryn_text_paragraph){
                     .kind = LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY,
-                    .paragraph_defaults = &litryn_typography_no_paragraph,
                     .context = original[0].context,
                     .owner = original[0].owner,
                     .identity = original[0].identity,
@@ -63,8 +62,8 @@ static bool persistent_empty_layout(void)
         CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
         CHECK(s.tv.paragraph_count == count && s.tv.scalar_count == texts &&
               s.tv.run_count == texts && s.tv.cluster_count == texts);
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL,
-                                       &s.breaks) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &s.breaks) ==
+              LITRYN_OK);
         CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK &&
               s.bv.opportunity_count == count);
         litryn_line_compose_report cr;

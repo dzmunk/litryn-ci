@@ -52,18 +52,6 @@ static bool plain(unsigned char c)
     return c && c < 0x80 && c != '\r';
 }
 
-/* Whether eight bytes are all plain: none has its high bit set, none is NUL or CR. */
-static bool plain_word(const unsigned char *bytes)
-{
-    uint64_t word;
-    memcpy(&word, bytes, 8);
-    const uint64_t ones = UINT64_C(0x0101010101010101);
-    const uint64_t highs = UINT64_C(0x8080808080808080);
-    const uint64_t returns = word ^ (ones * '\r');
-    return !(word & highs) && !((word - ones) & ~word & highs) &&
-           !((returns - ones) & ~returns & highs);
-}
-
 /* Count and emit share strict decoding, while mapping queries are independent
  * binary searches. At most two visits per input byte, no scan per query. */
 static litryn_result project(const unsigned char *bytes, size_t length,
@@ -91,10 +79,6 @@ static litryn_result project(const unsigned char *bytes, size_t length,
         {
             /* A span of plain bytes: one boundary each, all in the open run. */
             size_t end = at + 1;
-            while (end + 8 <= length && plain_word(bytes + end))
-            {
-                end += 8;
-            }
             while (end < length && plain(bytes[end]))
             {
                 ++end;
@@ -377,32 +361,6 @@ litryn_result litryn_source_projection_insert(litryn_allocator allocator, const 
     return LITRYN_OK;
 }
 
-/* UTF-16 units of well-formed UTF-8, eight ASCII bytes at a time. */
-static size_t units_of(const unsigned char *text, size_t length)
-{
-    size_t units = 0;
-    size_t i = 0;
-    for (; i + 8 <= length; i += 8)
-    {
-        uint64_t word;
-        memcpy(&word, text + i, 8);
-        if (!(word & UINT64_C(0x8080808080808080)))
-        {
-            units += 8;
-            continue;
-        }
-        for (size_t k = i; k < i + 8; ++k)
-        {
-            units += text[k] >= 0xf0u ? 2u : (text[k] & 0xc0u) != 0x80u ? 1u : 0u;
-        }
-    }
-    for (; i < length; ++i)
-    {
-        units += text[i] >= 0xf0u ? 2u : (text[i] & 0xc0u) != 0x80u ? 1u : 0u;
-    }
-    return units;
-}
-
 litryn_result litryn_source_projection_difference(const litryn_source_projection *before,
                                                   const litryn_source_projection *after,
                                                   litryn_source_projection_patch *out)
@@ -421,12 +379,6 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
     const unsigned char *right = after->text;
     size_t prefix = 0;
     size_t visits = 0;
-    /* Eight bytes at a time while they are equal; the visits count each byte compared. */
-    while (prefix + 8 <= a && prefix + 8 <= b && !memcmp(left + prefix, right + prefix, 8))
-    {
-        visits += 16;
-        prefix += 8;
-    }
     while (prefix < a && prefix < b)
     {
         visits += 2;
@@ -442,12 +394,6 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
         --prefix;
     }
     size_t suffix = 0;
-    while (suffix + 8 <= a - prefix && suffix + 8 <= b - prefix &&
-           !memcmp(left + a - suffix - 8, right + b - suffix - 8, 8))
-    {
-        visits += 16;
-        suffix += 8;
-    }
     while (suffix < a - prefix && suffix < b - prefix)
     {
         visits += 2;
@@ -462,9 +408,18 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
         ++visits;
         --suffix;
     }
-    const size_t prefix_units = units_of(left, prefix);
-    const size_t suffix_units = units_of(left + a - suffix, suffix);
-    visits += prefix + suffix;
+    size_t prefix_units = 0;
+    size_t suffix_units = 0;
+    for (size_t i = 0; i < prefix; ++i)
+    {
+        ++visits;
+        prefix_units += left[i] >= 0xf0u ? 2u : (left[i] & 0xc0u) != 0x80u ? 1u : 0u;
+    }
+    for (size_t i = a - suffix; i < a; ++i)
+    {
+        ++visits;
+        suffix_units += left[i] >= 0xf0u ? 2u : (left[i] & 0xc0u) != 0x80u ? 1u : 0u;
+    }
     *out = (litryn_source_projection_patch){prefix_units, before->info.utf16_length - suffix_units,
                                             after->info.utf16_length - prefix_units - suffix_units,
                                             visits};

@@ -33,18 +33,11 @@ typedef enum litryn_typography_property
     LITRYN_TYPOGRAPHY_ORDINALS,
     LITRYN_TYPOGRAPHY_SWASH,
     LITRYN_TYPOGRAPHY_STYLISTIC_SETS,
-    LITRYN_TYPOGRAPHY_TRACKING,    /* Fixed letter spacing (LANGUAGE §6), not a shaping feature. */
-    LITRYN_TYPOGRAPHY_MATH_FONT,   /* Maths' family (LANGUAGE §6, §12). */
-    LITRYN_TYPOGRAPHY_STRIKE_LINE, /* `strike:`, a Boolean or a line (LANGUAGE §5). */
-    LITRYN_TYPOGRAPHY_OVERPRINT,   /* `overprint:` none, fill, stroke or both (LANGUAGE §5). */
-    LITRYN_TYPOGRAPHY_TEXT_STROKE, /* `text-stroke:`, a line or `none` (LANGUAGE §5, §6). */
-    /* The character transforms (LANGUAGE §6), not shaping features. */
-    LITRYN_TYPOGRAPHY_BASELINE_SHIFT,
-    LITRYN_TYPOGRAPHY_HORIZONTAL_SCALE,
-    LITRYN_TYPOGRAPHY_VERTICAL_SCALE,
-    LITRYN_TYPOGRAPHY_SLANT,
-    LITRYN_TYPOGRAPHY_FONT_WIDTH, /* `font-width` (LANGUAGE §6), a Ratio choosing the face. */
-    LITRYN_TYPOGRAPHY_FEATURES,   /* `features` (LANGUAGE §6), the other OpenType tags. */
+    LITRYN_TYPOGRAPHY_TRACKING,  /* Fixed letter spacing (LANGUAGE_12 §6), not a shaping feature. */
+    LITRYN_TYPOGRAPHY_MATH_FONT, /* Maths' family (LANGUAGE_12 §6, §12). */
+    LITRYN_TYPOGRAPHY_STRIKE_LINE, /* `strike:`, a Boolean or a line (LANGUAGE_12 §5). */
+    LITRYN_TYPOGRAPHY_OVERPRINT,   /* `overprint:` none, fill, stroke or both (LANGUAGE_12 §5). */
+    LITRYN_TYPOGRAPHY_TEXT_STROKE, /* `text-stroke:`, a line or `none` (LANGUAGE_12 §5, §6). */
     LITRYN_TYPOGRAPHY_PROPERTY_COUNT
 } litryn_typography_property;
 
@@ -59,51 +52,11 @@ typedef enum litryn_typography_rank
     LITRYN_TYPOGRAPHY_LOCAL_OVERRIDE = 8
 } litryn_typography_rank;
 
-/* A font weight (LANGUAGE §6): a whole number from 1 to 1000, kept as written except that 400,
- * the regular weight, is zero, so a zero-initialized value or key asks the regular face. */
-typedef unsigned short litryn_typography_weight;
-
-enum
+typedef enum litryn_typography_weight
 {
     LITRYN_TYPOGRAPHY_NORMAL_WEIGHT = 0,
-    LITRYN_TYPOGRAPHY_BOLD = 700,
-    LITRYN_TYPOGRAPHY_WEIGHT_MAX = 1000
-};
-
-/* A font width (`font-width`, LANGUAGE §6) in thousandths of the normal width, from 10 (1%) to
- * 10000 (1000%), except that 1000, the normal width, is zero, as weight's 400 is. */
-typedef unsigned short litryn_typography_width;
-
-enum
-{
-    LITRYN_TYPOGRAPHY_NORMAL_WIDTH = 0,
-    LITRYN_TYPOGRAPHY_WIDTH_UNIT = 1000,
-    LITRYN_TYPOGRAPHY_WIDTH_MIN = 10,
-    LITRYN_TYPOGRAPHY_WIDTH_MAX = 10000
-};
-
-/* A weight's number (400 for zero), and a number's weight (zero for 400). */
-static inline unsigned litryn_typography_weight_number(litryn_typography_weight w)
-{
-    return w ? w : 400u;
-}
-
-static inline litryn_typography_weight litryn_typography_weight_of(unsigned number)
-{
-    return (litryn_typography_weight)(number == 400u ? 0u : number);
-}
-
-/* A width's thousandths (1000 for zero), and thousandths' width (zero for 1000). */
-static inline unsigned litryn_typography_width_thousandths(litryn_typography_width w)
-{
-    return w ? w : (unsigned)LITRYN_TYPOGRAPHY_WIDTH_UNIT;
-}
-
-static inline litryn_typography_width litryn_typography_width_of(unsigned thousandths)
-{
-    return (litryn_typography_width)(thousandths == LITRYN_TYPOGRAPHY_WIDTH_UNIT ? 0u
-                                                                                 : thousandths);
-}
+    LITRYN_TYPOGRAPHY_BOLD
+} litryn_typography_weight;
 
 typedef enum litryn_typography_style
 {
@@ -124,35 +77,32 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_UNKNOWN_STYLE, /* A style name no declaration or `\use` gives. */
     /* A paragraph whose first-indent reaches before its start edge (start plus first below 0). */
     LITRYN_TYPOGRAPHY_INDENT_PAST_EDGE,
-    /* An anchored object (LANGUAGE §5) whose `anchor` is not placed yet (`outside`, `inside`;
+    /* An anchored object (LANGUAGE_12 §5) whose `anchor` is not placed yet (`outside`, `inside`;
      * `inline` on a figure or table; `top` and `bottom` on a table). */
     LITRYN_TYPOGRAPHY_ANCHOR_UNPLACED,
-    /* A position on a shape written in text or as a figure's picture: `area` and `layer`, a page's
-     * box and layer, and in a figure `x` and `y`, the figure placing its picture. */
+    /* A shape or other visual written in text that no object there places yet. */
     LITRYN_TYPOGRAPHY_ANCHOR_SIZE,
-    /* An object at the top or bottom of its column written in a footnote, whose text stands at
-     * the column's foot. */
+    /* An inline object (LANGUAGE_12 §5) in a heading, caption, note or a table's caption, header
+     * or footer row, which hold none yet. */
+    LITRYN_TYPOGRAPHY_ANCHOR_SITE,
+    /* An object at the top or bottom of its column written in a list, note, table, heading,
+     * caption or paragraph box, which place none yet. */
     LITRYN_TYPOGRAPHY_ANCHOR_EDGE_SITE,
     /* A figure anchored `outside` or `inside` with a caption, which a margin does not set yet. */
     LITRYN_TYPOGRAPHY_ANCHOR_MARGIN_CAPTION,
-    /* An \\equation (LANGUAGE §12) in a heading, caption or prose script, which hold none
-     * yet, and generated maths in a heading's or caption's title. */
+    /* A prose script inside another (`^{a^{b}}`, LANGUAGE_12 §12): nested scripts are maths. */
+    LITRYN_TYPOGRAPHY_NESTED_SCRIPT,
+    /* Inline maths (LANGUAGE_12 §12) in a heading or caption, or in a prose script, and an
+     * \\equation there or in a note, list or quote, which hold none yet. */
     LITRYN_TYPOGRAPHY_MATH_SITE,
-    /* A wrap on an object written in its line (LANGUAGE "Text wrap"), which stands among its
-     * words. */
+    /* A wrap on an object written in text (LANGUAGE_12 §5), whose place follows layout: not set
+     * yet. */
     LITRYN_TYPOGRAPHY_ANCHOR_WRAP,
-    /* A wrap on a \\figure or a \\table, whose caption or rows are text set in its column. */
-    LITRYN_TYPOGRAPHY_FIGURE_WRAP,
-    /* An object's wrap option written wrongly in text, or a gap or side without `wrap`. */
-    LITRYN_TYPOGRAPHY_WRAP_FORM,
-    /* `wrap: outline` on an object written in text, which wraps its box. */
-    LITRYN_TYPOGRAPHY_WRAP_OUTLINE,
-    /* Text in a gradient (LANGUAGE §5) with a text-stroke in the text's colour: a text-stroke
-     * has one colour, so it takes its own paint there. */
+    /* Text in a gradient (LANGUAGE_12 §5) with an underline, overline, strike or text-stroke in the
+     * text's colour: a line has one colour, so it takes its own paint there. */
     LITRYN_TYPOGRAPHY_GRADIENT_LINE,
-    /* A bare \image or an artwork's use in text writing both `width` and `height`: one scales
-     * it. */
-    LITRYN_TYPOGRAPHY_PICTURE_SCALE,
+    /* A bare \image in text writing both `width` and `height`: one scales it. */
+    LITRYN_TYPOGRAPHY_IMAGE_SCALE,
     /* `fit`, `content-align` or `clip` on a picture's group with no box (natural size). */
     LITRYN_TYPOGRAPHY_OBJECT_BOX,
     /* An object at its picture's natural size whose picture has none: an artwork whose bounds
@@ -160,34 +110,9 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_OBJECT_EXTENT,
     /* A picture's group writing one of `width` and `height`: its box is both or neither. */
     LITRYN_TYPOGRAPHY_OBJECT_HALF_BOX,
-    /* A `features` entry naming a tag another property sets (`liga`, `kern`, `smcp`, `ss01`…) or
-     * a prose script's (`sups`, `subs`, `sinf`): `features` lists the other tags (LANGUAGE §6;
-     * litryn_presentation_feature_owner). */
-    LITRYN_TYPOGRAPHY_OWNED_FEATURE,
-    /* A shape written in text or as a figure's picture whose drawing has no exact size right of
-     * and below its origin (a straight line across or down has none). */
-    LITRYN_TYPOGRAPHY_DRAWN_EXTENT,
-    /* A visual Lua in text made (a doc.rectangle in generated text, doc.figure's doc.image, …)
-     * that the graph composing it does not draw: every graph after Lua in text has run draws what
-     * it made (litryn_document_semantics_pictures), so it stands at the call, never drawn. */
-    LITRYN_TYPOGRAPHY_GENERATED_UNDRAWN,
-    /* A numbered equation with `align: end`: the end of its measure holds its number. */
-    LITRYN_TYPOGRAPHY_EQUATION_END,
-    /* `numbering:` or `start:` written on a bulleted list, which has no counter: its look is
-     * `marker:` (LANGUAGE "Lists"). At the option. */
-    LITRYN_TYPOGRAPHY_LIST_COUNTER,
-    /* `marker:` written on a numbered list, whose items show their numbers: their look is
-     * `numbering:` (LANGUAGE "Lists"). At the option. */
-    LITRYN_TYPOGRAPHY_LIST_MARKER,
-    /* A list nested past LITRYN_SEMANTIC_MAX_LIST_DEPTH levels (LANGUAGE §12 "Limits", 2002): it
-     * stands as its bytes. */
-    LITRYN_TYPOGRAPHY_LIST_DEPTH,
-    /* A box written on a footnote, whose notes stand in their column's footnote area: the area's
-     * rule and space are its text owner's (LANGUAGE "Notes"). At the box option. */
-    LITRYN_TYPOGRAPHY_NOTE_BOX,
-    /* An object at the top or bottom of its column written in a table's cell, which is not
-     * implemented: it stands at its anchor line (LANGUAGE "Where blocks stand"). */
-    LITRYN_TYPOGRAPHY_ANCHOR_CELL_SITE
+    /* A use of an artwork written directly in text, outside a figure, anchored other than in its
+     * line: lowering sets an object on its own lines before any declaration is known. */
+    LITRYN_TYPOGRAPHY_ANCHOR_USE
 } litryn_typography_outcome;
 
 typedef struct litryn_typography_baseline
@@ -227,19 +152,7 @@ typedef struct litryn_typography_request
     const litryn_semantic_placements *placements;
     /* Optional: the pages page references read, and where they record what they read. */
     const litryn_semantic_pages *pages;
-    /* A control: every context its own records, none shared (litryn_typography_store), which
-     * must change nothing a reader sees. */
-    bool distinct_records;
-    /* Optional, by authored node: what stands in for a problem evaluation found
-     * (litryn_content_document_context.stand_in), of which typography reads
-     * LITRYN_TYPOGRAPHY_STAND_IN_EDGE. */
-    const unsigned char *stand_in;
-    size_t stand_in_count;
 } litryn_typography_request;
-
-/* An `anchor: top` or `bottom` value where no object at a column's edge stands: the object stands
- * at its anchor line (LANGUAGE "Problems and their stand-ins", 3305). */
-#define LITRYN_TYPOGRAPHY_STAND_IN_EDGE 2u
 
 typedef enum litryn_typography_route
 {
@@ -256,8 +169,7 @@ typedef enum litryn_typography_contribution
     LITRYN_TYPOGRAPHY_STRIKE_CONTRIBUTION,
     LITRYN_TYPOGRAPHY_STYLE_CONTRIBUTION,
     LITRYN_TYPOGRAPHY_DOCUMENT_CONTRIBUTION,
-    LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION,
-    LITRYN_TYPOGRAPHY_UNDERLINE_CONTRIBUTION /* \\underline{…}, `underline: true` as \\strike is. */
+    LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION
 } litryn_typography_contribution;
 
 typedef struct litryn_typography_provenance
@@ -267,10 +179,8 @@ typedef struct litryn_typography_provenance
     litryn_typography_route route;
     litryn_typography_rank rank;
     litryn_typography_contribution contribution; /* Ultimate supplying contribution. */
-    /* An INHERITED route is the context's parent's property, its other fields the parent's
-     * record. Otherwise (LOCAL), whether the font size was resolved against the context's
-     * parent's (an em or relative size): litryn_typography_basis finds that context. */
-    bool parent_basis;
+    size_t inherited_context;                    /* Immediate parent property, or NONE. */
+    size_t basis_context;                        /* Font-size's immediate parent basis, or NONE. */
     litryn_u64 baseline_origin;
     litryn_authored_handle supplier;
     litryn_authored_handle value;
@@ -303,23 +213,15 @@ enum
     LITRYN_TYPOGRAPHY_FEATURE_ORDN,
     LITRYN_TYPOGRAPHY_FEATURE_SWSH,
     LITRYN_TYPOGRAPHY_FEATURE_SS01,
-    /* A prose script's glyphs (LANGUAGE §12): set by shaping when the face has them for
+    /* A prose script's glyphs (LANGUAGE_12 §12): set by shaping when the face has them for
      * every character of the script (litryn_typesetting_script_glyphs_fn), never by a property. */
     LITRYN_TYPOGRAPHY_FEATURE_SUPS = LITRYN_TYPOGRAPHY_FEATURE_SS01 + 20,
     LITRYN_TYPOGRAPHY_FEATURE_SUBS,
     LITRYN_TYPOGRAPHY_FEATURE_SINF,
-    LITRYN_TYPOGRAPHY_FEATURE_COUNT,
-    /* Not an OpenType feature: letters set as their capitals (`caps: all`, and small capitals
-     * synthesized for a face without them). The shaper and font resolution read each scalar as
-     * its simple uppercase mapping (litryn_typesetting_capital); source and clusters are
-     * unchanged. */
-    LITRYN_TYPOGRAPHY_FEATURE_CAPITALS = LITRYN_TYPOGRAPHY_FEATURE_COUNT,
-    /* Not an OpenType feature: `kerning: optical`, spacing read from the outlines
-     * (optical_kerning.h), with the face's `kern` off. */
-    LITRYN_TYPOGRAPHY_FEATURE_OPTICAL
+    LITRYN_TYPOGRAPHY_FEATURE_COUNT
 };
 
-/* A prose script's asked position (`^{…}`, `_{…}`, LANGUAGE §12), inherited by the contexts
+/* A prose script's asked position (`^{…}`, `_{…}`, LANGUAGE_12 §12), inherited by the contexts
  * inside it. Shaping sets it with the face's superior or inferior glyphs or synthesizes it
  * (litryn_typesetting_key.position). */
 enum
@@ -329,50 +231,42 @@ enum
     LITRYN_TYPOGRAPHY_POSITION_SUBSCRIPT
 };
 
-/* A text line drawn as a line (LANGUAGE §5, §6): an underline, an overline or a strike. Its
+/* A text line drawn as a line (LANGUAGE_12 §5, §6): an underline, an overline or a strike. Its
  * paint, COLOR_SET | 0xRRGGBB (zero, the text's colour), and its width, offset and dash where
  * written (`set`), else the face's metrics and solid. The offset is the distance from the baseline
  * down to the line's centre (negative above it); a dash is `dash_count` positive lengths, on and
- * off alternately from the start of each run of the line, an odd list read twice, the list
- * `dash` names in litryn_typography_stop_lists. */
+ * off alternately from the start of each run of the line, an odd list read twice. */
 #define LITRYN_TYPOGRAPHY_LINE_WIDTH 1u
 #define LITRYN_TYPOGRAPHY_LINE_OFFSET 2u
 #define LITRYN_TYPOGRAPHY_LINE_DASH 4u
 /* A text-stroke's join (`join`, written): LITRYN_LINE_JOIN_*, mitred unless written. */
 #define LITRYN_TYPOGRAPHY_LINE_JOIN 8u
-/* An underline or overline written `skip: false`, drawn whole through the ink it crosses; unset, it
- * is cut round each glyph's ink (LANGUAGE §5). */
-#define LITRYN_TYPOGRAPHY_LINE_WHOLE 16u
+#define LITRYN_TYPOGRAPHY_DASHES 8u
 
 typedef struct litryn_typography_line
 {
     litryn_u32 color;
-    litryn_ink ink; /* What `color` prints as (LANGUAGE §5); zero with it zero. */
+    litryn_ink ink; /* What `color` prints as (LANGUAGE_12 §5); zero with it zero. */
     unsigned set;
     litryn_quantity_length width, offset;
-    size_t dash_count, dash;
+    size_t dash_count;
+    litryn_quantity_length dash[LITRYN_TYPOGRAPHY_DASHES];
     unsigned char join; /* A text-stroke's (LITRYN_TYPOGRAPHY_LINE_JOIN); zero for a text line. */
-    /* A text line's gradient paint (LANGUAGE §5): its index plus one in
-     * litryn_typography_gradient_at, `color` and `ink` its first stop; zero for one colour. */
-    litryn_u32 gradient;
 } litryn_typography_line;
 
 typedef struct litryn_typography_values
 {
-    /* Result-owned decoded UTF-8, no normalization: a `font-family` list, its families separated
-     * by LITRYN_FONT_FAMILY_SEPARATOR (presentation_value.h). */
-    litryn_typography_text font_family;
+    litryn_typography_text font_family; /* Result-owned decoded UTF-8, no normalization. */
     litryn_quantity_length font_size;
     litryn_typography_text language; /* Validated ASCII subtags, lowercased. */
     litryn_typography_weight weight;
-    litryn_typography_width width;
     litryn_typography_style style;
     litryn_u32 decoration;
     litryn_u32 color;
-    /* What `color` prints as (LANGUAGE §5). Zero with `color` zero: text with no colour is in
+    /* What `color` prints as (LANGUAGE_12 §5). Zero with `color` zero: text with no colour is in
      * the built-in black. */
     litryn_ink ink;
-    /* A gradient colour (LANGUAGE §5): its index plus one in litryn_typography_gradient_at, its
+    /* A gradient colour (LANGUAGE_12 §5): its index plus one in litryn_typography_gradient_at, its
      * first stop in `color` and `ink` (without the built-in black's overprint); zero for a plain
      * colour. It spans the box of the frame the text stands in (writers). */
     litryn_u32 gradient;
@@ -382,34 +276,22 @@ typedef struct litryn_typography_values
     /* OpenType features asked on and off (LITRYN_TYPOGRAPHY_FEATURE_* bits); both zero is the
      * face's defaults, as before any was set. */
     litryn_u64 features_on, features_off;
-    /* `features` (LANGUAGE §6): the OpenType features no other property sets, a canonical list
-     * (litryn_presentation_features_canonical) in the string pool, replaced whole by a nearer
-     * `features`; empty ({0, 0}) is none, as before any was set. */
-    litryn_typography_text features;
-    /* `tracking` (LANGUAGE §6): fixed letter spacing as a coefficient of the text's own font
+    /* `tracking` (LANGUAGE_12 §6): fixed letter spacing as a coefficient of the text's own font
      * size, from -1/10 to 1 em; none is all zero, as before any was set. */
     litryn_quantity_rational tracking;
     unsigned char position; /* LITRYN_TYPOGRAPHY_POSITION_*: a prose script's, else NORMAL. */
-    /* `math-font` (LANGUAGE §6): the family maths is set in, decoded UTF-8; empty (as before
+    /* `math-font` (LANGUAGE_12 §6): the family maths is set in, decoded UTF-8; empty (as before
      * any was set) is the release's maths face. */
     litryn_typography_text math_font;
-    /* `overprint` (LANGUAGE §5): LITRYN_TYPOGRAPHY_OVERPRINT_*; UNSET, as before any was set,
+    /* `overprint` (LANGUAGE_12 §5): LITRYN_TYPOGRAPHY_OVERPRINT_*; UNSET, as before any was set,
      * leaves the built-in black's own rule (it overprints its fill). Inherited apart from the
      * colour, so a nested colour keeps it. */
     unsigned char overprint;
-    /* `text-stroke` (LANGUAGE §5, §6): with `stroked`, the glyphs' outlines are stroked over
+    /* `text-stroke` (LANGUAGE_12 §5, §6): with `stroked`, the glyphs' outlines are stroked over
      * their fill in this line: its paint (zero, the text's colour), its width where written (else
      * 1pt) and its join where written (else mitred). Inherited until `text-stroke: none`. */
     bool stroked;
     litryn_typography_line text_stroke;
-    /* The character transforms (LANGUAGE §6), each none all zero, as before any was set:
-     * `baseline-shift` a Length as written, positive up, its em part resolving against the text's
-     * own size where layout reads it (litryn_typesetting_raise); `horizontal-scale` and
-     * `vertical-scale` Ratios from 1% to 1000% (one hundred percent is none, kept zero); `slant` an
-     * Angle from -85deg to 85deg, positive leaning forward, zero none. */
-    litryn_quantity_length baseline_shift;
-    litryn_quantity_rational horizontal_scale, vertical_scale, slant;
-    int64_t slant_tangent; /* tan(slant), Q31.32 (litryn_affine_tangent); zero with it. */
 } litryn_typography_values;
 
 enum
@@ -421,7 +303,7 @@ enum
     LITRYN_TYPOGRAPHY_OVERPRINT_BOTH
 };
 
-/* The colour text in `values` paints and what it prints as, its overprint folded in (LANGUAGE
+/* The colour text in `values` paints and what it prints as, its overprint folded in (LANGUAGE_12
  * §5): the ink takes LITRYN_INK_OVERPRINT where `overprint` includes the fill and
  * LITRYN_INK_KNOCKOUT where it is written without it (so even the built-in black knocks out).
  * Uncoloured text with an `overprint` written is in the built-in black by name, its own colour
@@ -429,7 +311,7 @@ enum
 void litryn_typography_printed(const litryn_typography_values *values, litryn_u32 *color,
                                litryn_ink *ink);
 
-/* The colour the text-stroke in `values` paints and what it prints as (LANGUAGE §5): its own
+/* The colour the text-stroke in `values` paints and what it prints as (LANGUAGE_12 §5): its own
  * paint, or the text's colour where it has none (as litryn_typography_printed gives it, without
  * how the fill prints), with LITRYN_INK_OVERPRINT where `overprint` is `stroke` or `both` and
  * LITRYN_INK_KNOCKOUT otherwise (unset too: the built-in black overprints its fill only). False,
@@ -460,23 +342,18 @@ typedef enum litryn_typography_semantic
      * layout pairs them by the \\footnote both contexts own. */
     LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE,
     LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK,
-    LITRYN_TYPOGRAPHY_SEMANTIC_TABLE, /* A table generated in Lua (`doc.table`). */
-    /* A visual Lua set in text (doc.rectangle{…} in generated text, LANGUAGE §5): its own
-     * picture, as an object anchored where it is written is; its alt is the semantic text. */
-    LITRYN_TYPOGRAPHY_SEMANTIC_OBJECT
+    LITRYN_TYPOGRAPHY_SEMANTIC_TABLE /* A table generated in Lua (`doc.table`). */
 } litryn_typography_semantic;
 
-/* A paragraph box (LANGUAGE §6) as typography resolved it for one block scope, each of its
+/* A paragraph box (LANGUAGE_12 §6) as typography resolved it for one block scope, each of its
  * properties from the scope's own options, else its style, else its `for:` styles, the first that
  * sets it; never inherited. `paint` holds its fill, its stroke when one line, and its corner, read
- * as a frame's (a rectangle's paint; geometry zero), with `parts` its rare parts held beside it
- * (its own rows zero); `edged` when its stroke is written by edge,
+ * as a frame's (a rectangle's paint; geometry zero); `edged` when its stroke is written by edge,
  * `edges` those edges. `inset` is top, right, bottom, left; `width_kind` 0 `column`, 1 `text`, 2
  * the length `width`. Copied values: no handle, no source. */
 typedef struct litryn_paragraph_box
 {
     litryn_publishing_graphic paint;
-    litryn_publishing_parts parts;
     bool edged;
     litryn_publishing_stroke_edges edges;
     litryn_quantity_length inset[4];
@@ -485,12 +362,11 @@ typedef struct litryn_paragraph_box
 } litryn_paragraph_box;
 
 /* Whether two boxes are the same box, so adjacent paragraphs share one: every value equal,
- * however written, its lists named in one table. */
+ * however written. */
 bool litryn_paragraph_box_equal(const litryn_paragraph_box *, const litryn_paragraph_box *);
-/* `box` with every list it names, its lines' dashes and its gradients' stops, named in `into`
- * instead of `from`. */
-litryn_result litryn_paragraph_box_translate(litryn_paragraph_box *box, litryn_stop_table *into,
-                                             const litryn_stop_table *from);
+
+/* A table has at most this many columns (LANGUAGE_12 §8); more are refused at the table. */
+#define LITRYN_TABLE_COLUMNS 64
 
 /* One `column-widths` entry: kind 0 a length, 1 a percentage of the table's width (`share` the
  * ratio), 2 `fr` parts of what the others leave (`share` the parts). */
@@ -501,53 +377,34 @@ typedef struct litryn_table_width
     litryn_quantity_rational share;
 } litryn_table_width;
 
-/* A table as typography resolved it (LANGUAGE §8): copied values, no handle. It has any number of
- * columns, an unsigned count. Its width is the column's measure (width_kind 0), the length `width`
- * (1) or `width_share` of the measure (2); its column widths, when written (`widths_written`), are
- * `columns` of the result's (litryn_typography_table_widths), else each is `1fr`. `box` is its own
- * fill, outer stroke and corner (from its options, else its style), `cell_inset` every cell's inset
- * unless the cell sets one, `rules` the row rule and the column rule (inner lines), each one edge's
- * line, painted when written. align: 0 start, 1 center, 2 end. `alternate` (when `alternating`)
- * is the fill of every other body row, the second, fourth and so on, counted from the first body
- * row (`alternate-fill`). Its rows are parts `first_row` to `first_row + rows - 1` of the
- * result's table parts. */
+/* A table as typography resolved it (LANGUAGE_12 §8): copied values, no handle. Its width is the
+ * column's measure (width_kind 0), the length `width` (1) or `width_share` of the measure (2);
+ * `column_widths` holds `columns` entries, each `1fr` when not written. `box` is its own fill,
+ * outer stroke and corner (from its options, else its style), `cell_inset` every cell's inset
+ * unless the cell sets one, `rules` the row rule and the column rule (inner lines), each one
+ * edge's line, painted when written. align: 0 start, 1 center, 2 end. `alternate` (when
+ * `alternating`) is the fill of every other body row, the second, fourth and so on, counted from
+ * the first body row (`alternate-fill`). Its rows are parts `first_row` to
+ * `first_row + rows - 1` of the result's table parts. */
 typedef struct litryn_table
 {
     unsigned columns, rows, header_rows, footer_rows;
     size_t first_row;
-    size_t first_width; /* With widths_written, its first column width among the result's. */
-    bool widths_written;
     unsigned char width_kind, align;
-    unsigned span; /* Its frame's columns it spans (`span`): 0 none, 2 or more, or
-                    * LITRYN_PUBLISHING_SPAN_ALL. */
+    unsigned char span; /* Its frame's columns it spans (`span`): 0 none, 2 to 16, or 255 all. */
     litryn_quantity_length width;
     litryn_quantity_rational width_share;
+    litryn_table_width column_widths[LITRYN_TABLE_COLUMNS];
     litryn_quantity_length cell_inset[4];
     litryn_paragraph_box box, alternate;
     bool row_rule, column_rule, alternating;
     litryn_publishing_stroke_edge rules[2];
-    /* Its `x` and `y` nudge (LANGUAGE §5), with `nudged`: its rows, rules, fills, cells' text
-     * and caption painted that far from where layout places them, which they do not change. */
-    bool nudged;
-    litryn_quantity_length nudge[2];
-    /* Its start and end indents, absolute (LANGUAGE §6 step 4): its own or the enclosing
-     * scope's, a list item's included; it stands in the measure they leave. */
-    litryn_quantity_length indent[2];
 } litryn_table;
 
-/* One cell of a table's row, as its row is read (LANGUAGE §8): the column it starts in (its row's
- * cells stand, in order, in the columns no cell of an earlier row spans into), the columns and
- * rows it spans (from its row on), and whether it is a bare cell holding no text. */
-typedef struct litryn_table_cell
-{
-    unsigned column, span, row_span;
-    bool empty;
-} litryn_table_cell;
-
 /* A row or a written \\cell of a table. A row: its table, its index there, whether it is a
- * header or footer row, its `cells` cells in order (the result's from `first_cell`,
- * litryn_typography_row_cells), how many of its columns cells of earlier rows span into
- * (`covered`), its box (fill and stroke, from its options, else its style or the table's
+ * header or footer row, its cells' spans and row spans in order (`cells` of them), the columns
+ * cells of earlier rows span into it (`covered`, bit k column k: its own cells stand in the
+ * others, in order), its box (fill and stroke, from its options, else its style or the table's
  * `header-style`) and `min_height`. A cell: its table and row (a part), its ordinal among its
  * row's cells, the rows it spans (`row_span`, from its row on, 1 by default), its box (fill,
  * stroke, corner and, when `inset` is set, its own inset) and `vertical_align` (0 top, 1 center,
@@ -556,16 +413,14 @@ typedef struct litryn_table_part
 {
     size_t table, row;
     unsigned ordinal, cells;
-    size_t first_cell;
-    unsigned covered, row_span;
-    /* A row's: 1 + the part holding the box, inset and alignment its bare cells (those written
-     * between `|` without \\cell) take from `for: \\cell` styles, or zero when none apply. */
-    size_t bare;
+    litryn_u64 empty; /* A row's: bit k when its cell k is bare and holds no text. */
+    litryn_u64 covered;
     bool cell, header, footer, inset;
-    unsigned char vertical_align;
-    /* A cell's `rotation` in quarter turns counter-clockwise (LANGUAGE §8, §12): 0 to 3. Its
+    unsigned char vertical_align, row_span;
+    /* A cell's `rotation` in quarter turns counter-clockwise (LANGUAGE_12 §8, §12): 0 to 3. Its
      * lines are composed unturned and their glyphs turned into the cell (glyph geometry). */
     unsigned char turn;
+    unsigned char spans[LITRYN_TABLE_COLUMNS], row_spans[LITRYN_TABLE_COLUMNS];
     litryn_quantity_length min_height;
     litryn_paragraph_box box;
 } litryn_table_part;
@@ -573,75 +428,49 @@ typedef struct litryn_table_part
 typedef struct litryn_typography_context
 {
     litryn_typography_semantic semantic;
-    /* Its id, or a link's or reference's target, in its store's text, through
-     * litryn_typography_semantic_label. */
-    litryn_typography_text semantic_label;
+    char semantic_label[LITRYN_SEMANTIC_LABEL_BYTES];
     /* A link's url or a figure's alt, through litryn_typography_semantic_text. */
     size_t semantic_text, semantic_text_length;
     bool semantic_has_text;
     litryn_flow_owner identity;
     litryn_authored_handle owner; /* Only meaningful for AUTHORED identity. */
-    /* A generated `\\page-number`'s call (doc.page_number), which reads its page as an authored
-     * one's invocation does; zero length otherwise. */
-    litryn_authored_origin field_call;
-    size_t field_ordinal; /* Its place among its call's page fields, from zero. */
-    /* A generated note's mark or body (doc.footnote): 1 + its mark's occurrence, by which the two
-     * pair as an authored note's pair by `owner`; zero otherwise. */
-    size_t note;
     size_t parent;
     /* Explicit block scope context; zero means ordinary flow. Copied resolved
      * values retain no graph/source pointers and grant no editing authority. */
     size_t paragraph_scope;
     bool list_item; /* A list item or \quote: nested block scopes are admitted, indented. */
     bool container; /* A \block: nested block scopes are admitted, not indented. */
-    /* A block that may stand inside a paragraph, which goes on after it (LANGUAGE §12):
+    /* A block that may stand inside a paragraph, which goes on after it (LANGUAGE_12 §12):
      * \list, \quote, \verbatim, \equation, \figure and \table. */
     bool inner_block;
     /* The innermost enclosing list: nesting depth, and how a generated item counts in it. */
     unsigned list_depth, list_start;
     bool list_ordered;
     size_t list_native; /* A generated list: one more than its node in the item's own value. */
-    /* The innermost enclosing item's label, which a generated list's `{p}` reads (doc.list), in
-     * its store's text. */
-    litryn_typography_text item_label;
-    /* Shared, read-only and interned, as `properties` is. */
-    const litryn_publishing_paragraph *paragraph_defaults;
+    /* The innermost enclosing item's label, which a generated list's `{p}` reads (doc.list). */
+    char item_label[LITRYN_SEMANTIC_NUMBER_BYTES];
+    litryn_publishing_paragraph paragraph_defaults;
     litryn_composition_spec paragraph_composition;
-    const char *paragraph_style; /* Held in its store's names; "" for none. */
+    char paragraph_style[LITRYN_PUBLISHING_ID_BYTES];
     litryn_authored_handle local_composition;
     litryn_typography_literal literal; /* Inherited by descendant contexts. */
     bool nobreak; /* Inside \nobreak: no optional line break follows its text. Inherited. */
-    /* An element whose `indent-after` is false, a heading's unless set (LANGUAGE §4): the
-     * paragraph directly after it takes no first indent its scope inherits. */
-    bool unindent_next;
-    /* A figure or a footnote's body: what follows it follows what came before it (LANGUAGE §4). */
-    bool passed_over;
-    /* A paragraph scope whose own options or styles set its first indent, which is then its
-     * paragraphs' own even directly after such an element. */
-    bool first_indent_own;
-    /* Inside a table (LANGUAGE §8), inherited (litryn_typography_context_table reads it):
+    /* Inside a table (LANGUAGE_12 §8), inherited (litryn_typography_context_table reads it):
      * table_kind 1 in a table outside its rows (its caption), 2 in a row, 3 in a written \cell,
      * zero outside tables; table_at 1 + the table, the row's part or the cell's part; and the
-     * ordinal of the cell among its row's cells, counted at the row's `|` separators. Packed
-     * beside `nobreak`, as every context of a deep nesting holds them. */
-    unsigned char table_kind;
-    uint32_t table_at, table_ordinal;
-    /* How many prose scripts hold its text (LANGUAGE §12), inherited: a context deeper than
-     * its parent is a script's own, whose values.position is that script's kind. */
-    litryn_u32 script_depth;
-    /* Inside a block scope with a first-line style (LANGUAGE §4): one more than its twin, the
+     * ordinal of the cell among its row's cells, counted at the row's `|` separators (at most
+     * UINT8_MAX: a row has at most LITRYN_TABLE_COLUMNS cells). Packed beside `nobreak`, as every
+     * context of a deep nesting holds them. */
+    unsigned char table_kind, table_ordinal;
+    uint32_t table_at;
+    /* Inside a block scope with a first-line style (LANGUAGE_12 §4): one more than its twin, the
      * context its text has on the paragraph's first line, zero for none. The scope's twin is its
      * text with that style over it, an inline context's its own properties over its parent's
      * twin, as CSS ::first-line stands between a block and its inline elements. A twin has none:
      * read for its values alone, never for structure. */
     size_t first_line;
-    /* Its values, and where each came from (LITRYN_TYPOGRAPHY_PROPERTY_COUNT records): shared,
-     * read-only and interned with the records equal to them in its result's store
-     * (litryn_typography_store), so contexts with the same values or provenance cost one copy
-     * (DEVELOPMENT "No artificial limits"). An address is no identity: readers compare the records,
-     * never the pointers. */
-    const litryn_typography_values *values;
-    const litryn_typography_provenance *properties;
+    litryn_typography_values values;
+    litryn_typography_provenance properties[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
 } litryn_typography_context;
 
 typedef struct litryn_typography_fragment
@@ -665,55 +494,6 @@ typedef struct litryn_typography_work
 
 typedef struct litryn_typography_result litryn_typography_result;
 
-/* A result's contexts and the strings their text values address (font family, language, maths
- * font, features, semantic text), immutable once the result is resolved. The result holds it,
- * and anything that outlives the result holds it too (an evaluated view), so neither copies a
- * context: hold and drop count its holders, the last drop frees it. Its allocator must outlive
- * every holder. */
-typedef struct litryn_typography_store litryn_typography_store;
-const litryn_typography_store *litryn_typography_store_of(const litryn_typography_result *);
-void litryn_typography_store_hold(const litryn_typography_store *);
-void litryn_typography_store_drop(const litryn_typography_store *);
-/* Its contexts in order (litryn_typography_context_at's) and its string pool, by which a
- * litryn_typography_text's offset and length are read. */
-const litryn_typography_context *litryn_typography_store_contexts(const litryn_typography_store *,
-                                                                  size_t *count);
-const unsigned char *litryn_typography_store_text(const litryn_typography_store *, size_t *length);
-/* The tab stop lists its paragraph records name by handle (litryn_publishing_tab_stops). */
-const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *);
-/* The `protrusion-amounts` tables its paragraph compositions name by digest
- * (litryn_composition_spec.protrusion_amounts). */
-const litryn_protrusion_tables *
-litryn_typography_protrusion_tables(const litryn_typography_result *);
-/* The lists its lines' dashes and its gradients' stops name (litryn_typography_line.dash,
- * litryn_gradient.stops): its graph's, copied, so a handle names the same list in both, and those
- * it reads itself. */
-const litryn_stop_table *litryn_typography_stop_lists(const litryn_typography_result *);
-/* The bytes it holds, which its maker charges as its own storage. */
-size_t litryn_typography_store_bytes(const litryn_typography_store *);
-/* Paragraph blocks of a result's store held by text paragraphs (litryn_text_paragraph), each with
- * a hold of its own: `block` interned (an equal record shared, else a copy made) with one more
- * holder; one more holder of a record of the store; one fewer, a record no one holds being
- * reused. Holds count only while the result is built: the store only grows then, its records
- * never move, and it frees them all at once. litryn_typography_no_paragraph is no record of a
- * store, a paragraph with no block's properties, which holds and releases ignore. */
-extern const litryn_publishing_paragraph litryn_typography_no_paragraph;
-litryn_result litryn_typography_paragraph_intern(const litryn_typography_result *,
-                                                 const litryn_publishing_paragraph *block,
-                                                 const litryn_publishing_paragraph **out);
-void litryn_typography_paragraph_hold(const litryn_publishing_paragraph *block);
-void litryn_typography_paragraph_release(const litryn_typography_result *,
-                                         const litryn_publishing_paragraph *block);
-/* Oracle: how many hold `record`, a record of the store's: its contexts and text paragraphs
- * pointing at it, once a build has finished (each holds exactly once). */
-size_t litryn_typography_store_holders(const void *record);
-
-/* The context `property` of context `at` was resolved against (the font size's basis): up the
- * parents from `at` while the property is inherited, then that context's parent if its record
- * says so; NONE for none, or for an index or chain outside `count` contexts. */
-size_t litryn_typography_basis(const litryn_typography_context *contexts, size_t count, size_t at,
-                               litryn_typography_property property);
-
 typedef struct litryn_typography_resolution
 {
     litryn_typography_outcome outcome;
@@ -724,8 +504,7 @@ typedef struct litryn_typography_resolution
     litryn_typography_work work;
 } litryn_typography_resolution;
 
-/* Oracle: typography resolved from the authored result alone, which content realization is
- * compared with. Independent of EditorView and fonts.
+/* Immutable private typesetting request, independent of EditorView and fonts.
  * Operational failure leaves *out untouched; semantic failure publishes only a
  * diagnostic and frees all staging. Result owns decoded strings and records, but
  * borrows authored identity: keep authored alive until result destruction. No
@@ -736,16 +515,9 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
                                         litryn_typography_resolution *out);
 void litryn_typography_destroy(litryn_typography_result *result);
 size_t litryn_typography_context_count(const litryn_typography_result *result);
-/* Whether its store has made a context for a script in a script (script_depth above 1), here or
- * for a result sharing it: false means no context of it is one. */
-bool litryn_typography_nested_scripts(const litryn_typography_result *result);
 size_t litryn_typography_fragment_count(const litryn_typography_result *result);
 const unsigned char *litryn_typography_semantic_text(const litryn_typography_result *result,
                                                      const litryn_typography_context *context);
-/* A context's semantic label, `length` bytes (not NUL-ended), however long. */
-const char *litryn_typography_semantic_label(const litryn_typography_result *result,
-                                             const litryn_typography_context *context,
-                                             size_t *length);
 litryn_result litryn_typography_get_context(const litryn_typography_result *result, size_t index,
                                             litryn_typography_context *out);
 /* The same context in place, borrowed from the result: no copy of its two kilobytes or so. NULL
@@ -754,26 +526,15 @@ litryn_result litryn_typography_get_context(const litryn_typography_result *resu
 const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *, size_t box);
 const litryn_typography_context *litryn_typography_context_at(const litryn_typography_result *,
                                                               size_t);
-/* Whether text in context `before` and text in context `after` beside it are inside the same
- * \\nobreak body (LANGUAGE "its edges stay as they are"), so no optional line break stands between
- * them: a body's edges are free, only the breaks strictly inside it are removed. */
-bool litryn_typography_nobreak_joins(const litryn_typography_result *, size_t before, size_t after);
 /* A table (an index of the result's tables) and a row's or cell's part (1 + an index, as
  * litryn_typography_table_place holds it); NULL when out of range. */
-/* The gradients of text colours and text lines (values.gradient, a line's gradient), each once,
- * their stops in litryn_typography_stop_lists; NULL for zero or past the end. */
+/* The text colours' gradients (values.gradient), each once; NULL for zero or past the end. */
 const litryn_gradient *litryn_typography_gradient_at(const litryn_typography_result *,
                                                      litryn_u32 gradient);
 size_t litryn_typography_gradient_count(const litryn_typography_result *);
 const litryn_table *litryn_typography_table_at(const litryn_typography_result *, size_t table);
 const litryn_table_part *litryn_typography_table_part_at(const litryn_typography_result *,
                                                          size_t part);
-/* A table's `columns` column widths, NULL when none are written (each `1fr`), and a row's `cells`
- * cells in order: the result's, held while it lives. */
-const litryn_table_width *litryn_typography_table_widths(const litryn_typography_result *,
-                                                         const litryn_table *table);
-const litryn_table_cell *litryn_typography_row_cells(const litryn_typography_result *,
-                                                     const litryn_table_part *row);
 
 /* A context's place in a table: 1 + its table, its row's part and its written cell's part, zero
  * for none, and its cell's ordinal in its row. All zero outside tables. */

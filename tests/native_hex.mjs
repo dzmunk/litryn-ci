@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const source = await fs.readFile('cli/evaluated_preview.js', 'utf8');
 const begin = source.indexOf('    const unhex = (s) => {');
 const end = source.indexOf('    const decoder', begin);
@@ -154,7 +153,7 @@ if (supplied || process.argv[2]) {
         const path = await import('node:path'),
             os = await import('node:os'),
             { execFileSync } = await import('node:child_process');
-        temporary = temporaryDirectory('litryn-scene-snapshot-');
+        temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-scene-snapshot-'));
         filename = path.join(temporary, 'scene.html');
         const producer = path.join(
             path.dirname(path.resolve(process.argv[2])),
@@ -189,21 +188,6 @@ if (supplied || process.argv[2]) {
     );
     const observed = normalize(serialized);
     assert.equal(observed.version, 3);
-    // Snapshot 5's lists of units: each ends with null, no unit is empty, every entry is whole.
-    assert.equal(serialized.version, 5);
-    for (const mutate of [
-        (d) => d.native.edits.pop(),
-        (d) => d.native.edits.splice(0, 0, []),
-        (d) => (d.native.edits[0][0] = [0]),
-        (d) => d.stories[0].bindings.pop(),
-        (d) => d.stories[0].bindings.splice(0, 0, []),
-        (d) => (d.stories[0].bindings[0][0] = ['0', 0, 0]),
-        (d) => d.stories[0].bindings[0].push([0, 0, 0, 0]),
-    ]) {
-        const bad = structuredClone(serialized);
-        mutate(bad);
-        assert.throws(() => normalize(bad), /Invalid publication snapshot/);
-    }
     assert.equal(observed.stories.length, 4);
     assert.deepEqual(
         Array.from(observed.stories, (s) => Buffer.from(s.id, 'hex').toString()),
@@ -216,7 +200,7 @@ if (supplied || process.argv[2]) {
     );
     const { packetOracle } = await import('./native_packet_oracle.mjs');
     const packet = packetOracle(serialized.native);
-    assert.equal(packet[3], 16, 'Actual current native packet version');
+    assert.equal(packet[3], 15, 'Actual current native packet version');
     // Independent v12 field offsets, never generated from the producer schema.
     assert.equal(Number(packet.readBigUInt64LE(88)), observed.components.length);
     assert.equal(Number(packet.readBigUInt64LE(112)), observed.native.edits.length);

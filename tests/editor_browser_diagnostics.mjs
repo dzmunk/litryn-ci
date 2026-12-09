@@ -17,63 +17,6 @@ export function redactBrowserText(value) {
         .replace(/\b(?:set-cookie|cookie|authorization)\s*[:=][^\r\n]*/gi, '<redacted-header>');
 }
 
-// A remote object as text, as a console prints an argument: a string as itself, any other value
-// by its value or description.
-const remoteText = (o) =>
-    o.type === 'string'
-        ? o.value
-        : (o.unserializableValue ??
-          o.description ??
-          (o.type === 'undefined' ? 'undefined' : JSON.stringify(o.value)));
-
-// A Chrome DevTools event as the WebDriver BiDi `log.entryAdded` entry Firefox records for the same
-// error, so a journey fails in both browsers on the same evidence: `console.error` and a failed
-// `console.assert` (type `console`), an uncaught exception or rejection (type `javascript`), and
-// an error the browser itself logs, such as a failed load or an intervention (type: its source).
-// `target` names where it arose: the page (with its same-process frames), a frame or a worker.
-// Any other event, a warning or a passing assertion gives undefined.
-export function chromeLogEntry(message, target = 'page') {
-    const p = message.params || {};
-    let entry;
-    if (
-        message.method === 'Runtime.consoleAPICalled' &&
-        (p.type === 'error' || p.type === 'assert')
-    )
-        entry = {
-            type: 'console',
-            method: p.type,
-            text: (p.args || []).map(remoteText).join(' '),
-            stackTrace: p.stackTrace,
-        };
-    else if (message.method === 'Runtime.exceptionThrown') {
-        const d = p.exceptionDetails || {};
-        const thrown = d.exception ? remoteText(d.exception) : d.text;
-        entry = {
-            type: 'javascript',
-            // The message as Firefox gives it; the frames are in stackTrace.
-            text: String(thrown ?? d.text).split(/\n\s+at /)[0],
-            stackTrace: d.stackTrace,
-        };
-    } else if (
-        message.method === 'Log.entryAdded' &&
-        p.entry?.level === 'error' &&
-        // The page's copy of what a worker logs: the worker's own session reports it.
-        p.entry.source !== 'worker'
-    )
-        entry = {
-            type: p.entry.source,
-            text: p.entry.text,
-            url: p.entry.url,
-            stackTrace: p.entry.stackTrace,
-        };
-    else return undefined;
-    return {
-        type: 'event',
-        method: 'log.entryAdded',
-        params: { ...entry, level: 'error', source: { target } },
-    };
-}
-
 export function browserDiagnostics(child, profile) {
     const history = [];
     let stderr = '',

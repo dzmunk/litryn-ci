@@ -1,9 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
 import { caretToStoryEnd, storySource } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -12,7 +11,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -20,7 +19,7 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
@@ -58,9 +57,6 @@ try {
                 app.snapshot().cursor === before.cursor + 1,
             'Lost response commits once',
         );
-        // The host has committed and rendered the edit once its first response is lost; the page's
-        // replay is answered after that render, so its receipt is awaited before it is compared.
-        await b.wait(() => b.evaluate('networkControl.requests.length >= 2'));
         const requests = await b.evaluate('networkControl.requests');
         check(
             requests.length === 2 && JSON.stringify(requests[0]) === JSON.stringify(requests[1]),
@@ -71,7 +67,7 @@ try {
         await b.type('Y');
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('session.state')}).textContent.includes("Disconnected")`,
+                'document.querySelector("#connection-state").textContent.includes("Disconnected")',
             ),
         );
         check(
@@ -84,8 +80,8 @@ try {
                 shown('HelloXY'),
             'Uncommitted source draft retained',
         );
-        await click(hook('problems.toggle'));
-        await click(hook('problems.recovery-bundle'));
+        await click('#problems-button');
+        await click('[data-command=recovery]');
         let recovery;
         await b.wait(async () => {
             try {

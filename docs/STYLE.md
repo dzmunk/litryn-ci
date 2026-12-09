@@ -90,7 +90,7 @@ error. Run it against a Clang compilation database from the repository root:
 
 ```sh
 tools/run-clang-tidy.sh build-clang
-tools/run-clang-tidy.sh build-clang src/native_edit.c src/forward_targets.c
+tools/run-clang-tidy.sh build-clang src/editor_view.c src/editor_caret.c
 ```
 
 The mandatory scope is every `src/*.c` translation unit. `cli/*.c` is audited

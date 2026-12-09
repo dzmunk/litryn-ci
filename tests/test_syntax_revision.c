@@ -557,15 +557,15 @@ static bool header_ownership(void)
 /* An edit next to a command keeps full-parse equality and leaves unrelated commands
  * reusable, whether the inserted opener attaches (adjacent) or stays prose (behind a
  * comment or whitespace). This witness bounds the reparsed region as the surrounding
- * document grows: to 1001 copies of the pattern, or with `fewer` to 101. */
-static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
+ * document grows. */
+static bool suffix_locality(const char *pattern, const char *insert)
 {
     char *text = NULL;
     const litryn_allocator a = litryn_allocator_system();
     /* Keep fixed neighbors on both sides, independent of unrelated owner count. */
     const size_t sizes[] = {1, 101, 1001};
     size_t first_work = 0;
-    for (size_t n = 0; n < (fewer ? 2u : 3u); ++n)
+    for (size_t n = 0; n < 3; ++n)
     {
         const size_t count = sizes[n];
         const size_t width = strlen(pattern);
@@ -618,15 +618,11 @@ static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
 
 static bool header_locality(void)
 {
-    CHECK(suffix_locality("\\brandx\n\n", "()", false));
-    CHECK(suffix_locality("\\pair{}x\n\n", "{B}", false));
-    CHECK(suffix_locality("\\brand\n-- comment\nx\n\n", "()", false));
-    CHECK(suffix_locality("\\component\n-- comment\nx\n\n", "()", false));
-    CHECK(suffix_locality("\\slot\n-- comment\nx\n\n", "(body)", false));
-    /* At the sanitizer size the patterns of 256 groups, whose full parse at 1001 copies is most
-     * of this test's time, grow to 101 copies; the others still reach 1001 (docs/VALIDATION.md
-     * "Sanitizer sizes"). */
-    const bool reduced = test_size_reduced();
+    CHECK(suffix_locality("\\brandx\n\n", "()"));
+    CHECK(suffix_locality("\\pair{}x\n\n", "{B}"));
+    CHECK(suffix_locality("\\brand\n-- comment\nx\n\n", "()"));
+    CHECK(suffix_locality("\\component\n-- comment\nx\n\n", "()"));
+    CHECK(suffix_locality("\\slot\n-- comment\nx\n\n", "(body)"));
     const size_t groups[] = {1, 32, 256};
     const size_t gaps[] = {1, 100, 1000};
     for (size_t g = 0; g < 3; ++g)
@@ -645,7 +641,7 @@ static bool header_locality(void)
             memset(pattern + used, 'a', gaps[n]);
             used += gaps[n];
             memcpy(pattern + used, "]\nx\n\n", 6);
-            CHECK(suffix_locality(pattern, "{B}", reduced && groups[g] == 256));
+            CHECK(suffix_locality(pattern, "{B}"));
         }
     return true;
 }
@@ -681,7 +677,7 @@ static bool command_headers(void)
                 const bool attached = g == 0;
                 const bool requires_body = n >= 3 && n != 6 && n != 7;
                 const bool separated = !attached && (args || *body);
-                /* Attached empty options are diagnosed (EMPTY_OPTIONS, LANGUAGE). */
+                /* Attached empty options are diagnosed (EMPTY_OPTIONS, LANGUAGE_12). */
                 const bool error = (separated && requires_body) || (attached && args);
                 const revision_case item = {text, error, "ARGUMENTS", attached ? args : 0,
                                             n == 8 && attached ? "return '}'" : NULL};
@@ -821,14 +817,12 @@ static bool content_argument_ownership(void)
 int main(void)
 {
     static const revision_case cases[] = {
-        /* An inline body ends before its paragraph's blank line: its closer is missing there, and
-         * the later `}` is stray (FRONTEND "Unclosed inline bodies"). */
-        {"Before\n\\strong{A.\n\nB.} after.", true, "STRONG", 1, NULL},
+        {"Before\n\\strong{A.\n\nB.} after.", false, "STRONG", 1, NULL},
         {"\\format{Text}", false, "CONSTRUCT", 1, NULL},
         {"\\format{A}{B}", false, "CONTENT", 2, NULL}, /* One body; {B} is text. */
         {"\\format", true, "MISSING", 1, NULL},
-        {"before \\format{a\n\nb} after", true, "CONTENT", 1, NULL},
-        {"\\format{a\n\nb}", true, "CONTENT", 1, NULL},
+        {"before \\format{a\n\nb} after", false, "CONTENT", 1, NULL},
+        {"\\format{a\n\nb}", false, "CONTENT", 1, NULL},
         {"\\component", false, "CONSTRUCT", 1, NULL},
         {"\\component(title: {T}){A}{B}", true, "CONTENT", 3, NULL}, /* CONTENT_VALUE */
         {"\\slot(body)\n-- note\nNext.", false, "STANDALONE_CONSTRUCT", 1, NULL},

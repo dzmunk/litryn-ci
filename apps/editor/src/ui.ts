@@ -1,65 +1,26 @@
+import {
+    generatedSourceFormat,
+    setGeneratedSourceFormat,
+    type SourceFormat,
+} from './source_format';
+import { EditorView } from '@codemirror/view';
 import { $, encoder } from './dom';
 import { writeField } from './form_draft';
 import type { EditorPorts } from './editor_ports';
-import { problemName } from './core/problem_names';
-import type { KeyContext } from './commands/keymap';
-import type { ZoomChoice } from './commands/registry';
-import { fitPageScale, zoomBounded } from './ui/canvas/page_scale';
-import { createPinch, keepPoint } from './ui/canvas/pinch';
-import { problemRow } from './ui/shell/problem_row';
-import { declaredCommands } from './ui/shell/declared_commands';
-import type { Example, Starter } from './ui/dialogs/example_list';
-import { installIcons } from './ui/kit/icons';
-import { placeOf, showNotice } from './ui/shell/notice';
-import { type MessageKind, fault, say } from './messages/say';
-import { base64Encode } from './edits/base64';
-import { statusSchedule } from './status_schedule';
+import { examples } from './examples';
+import { starters } from './starters';
+import { initWorkspaceView } from './workspace_view';
+import { installIcons } from './icons';
+import type { NativePreview } from './native_bridge';
+import type { CompositionState } from './protocol';
+import { type PublicationTransfer } from './publication';
+import { isRangePart, RANGE_PARTS, rangeEntry, rangeHelp } from './typography_units';
 
-// Owns activePane, zoom, fitWidth, progressShow and progressHide.
+// Owns activePane, zoom, fitWidth, progressShow, progressHide, typographyKey, typographyState, pointerZoom, split.
 // Foreign access is restricted to these explicit application ports.
-// The UTF-8 bytes of text in base64, as Open takes a file's bytes.
-function base64(text: string) {
-    return base64Encode(encoder.encode(text));
-}
-
-/** The shell's legacy owner: the panes, zoom and the status line. */
-export interface Ui {
-    /** The pane that has the keyboard: 'source' or 'document'. */
-    activePane: string;
-    zoom: number;
-    fitWidth: boolean;
-    progressShow: number;
-    progressHide: number;
-    /** Shows a message of `kind` (a refusal unless said), replacing the one shown; '' removes
-     * it. */
-    message(text: string, kind?: MessageKind): void;
-    progress(updating: boolean): void;
-    statusText(id: string, value: string): void;
-    status(): void;
-    nextPageCount(): number;
-    focusEditor(pane?: string): void;
-    /** Opens or closes the source pane. The keyboard goes to the pane in use, or to the source
-     * (`'source'`), or stays (`false`). */
-    showSource(open: boolean, focus?: boolean | 'source'): void;
-    applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
-    setZoom(value: ZoomChoice): void;
-    showLineFacts(): void;
-    shortcut(event: KeyboardEvent): boolean;
-    switchPane(): void;
-    /** Whether the source pane is open. */
-    sourceOpen(): boolean;
-}
-
 export function createUi(
     ports: Pick<
         EditorPorts,
-        | 'store'
-        | 'events'
-        | 'commands'
-        | 'mirror'
-        | 'showView'
-        | 'menus'
-        | 'hosts'
         | 'refreshPublishing'
         | 'current'
         | 'installation'
@@ -68,29 +29,66 @@ export function createUi(
         | 'sourceComposition'
         | 'disconnected'
         | 'continuation'
+        | 'continuationReason'
         | 'pending'
         | 'busy'
-        | 'queryCommandSchema'
-        | 'trustWaiting'
+        | 'historyWaiting'
         | 'wantedRender'
         | 'renderSchedule'
         | 'upToDate'
         | 'frame'
+        | 'problemName'
         | 'view'
         | 'pendingBytes'
         | 'querying'
         | 'installationUrl'
         | 'installedUrl'
-        | 'queryComposition'
+        | 'barrierWaiters'
+        | 'post'
+        | 'queryWaiters'
+        | 'pump'
+        | 'dispatch'
         | 'sourceBarrier'
         | 'interruptContinuation'
-        | 'focusSource'
         | 'command'
         | 'replaceDocument'
         | 'newDocumentCaret'
-        | 'stageTiming'
+        | 'filenameInput'
     >,
-): Ui {
+): Pick<
+    EditorPorts,
+    | 'activePane'
+    | 'zoom'
+    | 'fitWidth'
+    | 'progressShow'
+    | 'progressHide'
+    | 'reuseStatistics'
+    | 'stageTiming'
+    | 'message'
+    | 'progress'
+    | 'statusText'
+    | 'status'
+    | 'nextPageCount'
+    | 'focusEditor'
+    | 'mode'
+    | 'applyZoom'
+    | 'showLineFacts'
+    | 'typographyKey'
+    | 'typographyState'
+    | 'positionTypography'
+    | 'refreshTypography'
+    | 'beginTypographyAction'
+    | 'pointerZoom'
+    | 'splitter'
+    | 'split'
+    | 'setSplit'
+    | 'shortcut'
+> {
+    const sourceFormat = $('generated-source-format') as HTMLSelectElement;
+    sourceFormat.value = generatedSourceFormat();
+    sourceFormat.addEventListener('change', () =>
+        setGeneratedSourceFormat(sourceFormat.value as SourceFormat),
+    );
     let activePane = 'source';
     let zoom = 1;
     let fitWidth = false;
@@ -112,20 +110,70 @@ export function createUi(
         attributes: true,
         attributeFilter: ['disabled', 'aria-busy'],
     });
+    // Bounded diagnostics only. Timings never decide queue order or frame authority.
+    function reuseStatistics(p: NativePreview | undefined) {
+        const values = p?.planReuse();
+        if (!values || values.length !== 10 || values[0] !== 1) return null;
+        return {
+            version: 1,
+            hits: values[1],
+            misses: values[2],
+            keyBytes: values[3],
+            comparisonBytes: values[4],
+            probes: values[5],
+            avoidedSearch: {
+                candidates: values[6],
+                states: values[7],
+                edges: values[8],
+                materializations: values[9],
+            },
+        };
+    }
+    const stageTiming: {
+        publication?: {
+            document: string;
+            revision: string;
+            publication: string;
+            generation?: string;
+            phase: string;
+            error?: string;
+        };
+        command?: {
+            document: string;
+            revision: string;
+            kind: unknown;
+            cpuUs: number;
+            roundTripMs: number;
+        };
+        render?: {
+            document: string;
+            revision: string;
+            roundTripMs: number;
+        };
+        sourceQueueWaitMs?: number;
+        frame?: {
+            document: string;
+            revision: string;
+            publication: string;
+            readinessMs: number;
+            transfer?: PublicationTransfer;
+            planReuse?: ReturnType<typeof reuseStatistics>;
+            paint?: {
+                pages: number;
+                reusedPages: number;
+                parsedPages: number;
+                reusedOutlines: number;
+            };
+            readerMarks: {
+                name: string;
+                ms: number;
+            }[];
+        };
+    } = {};
     installIcons();
-    /** One message, at the place of its kind (shell/notice.ts). */
-    function message(text: string, kind: MessageKind = 'refusal') {
-        const at =
-            kind === 'refusal' && text
-                ? placeOf(
-                      ports.frame,
-                      activePane === 'document',
-                      document.querySelector(
-                          '#source-pane .cm-cursor-primary, #source-pane .cm-cursor',
-                      ),
-                  )
-                : null;
-        showNotice($('notice'), text, kind, at);
+    function message(text: string) {
+        $('notice').textContent = text;
+        $('notice').hidden = !text;
     }
     // Presentation only: a brief operation need not flash, and adjacent updates
     // share one animation. No command eligibility or IME state depends on a timer.
@@ -153,46 +201,66 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports);
-    const declared = declaredCommands(ports, () => status());
-    const problemPorts = {
-        get view() {
-            return ports.view;
-        },
-        busy: () => !ports.current || !!ports.pending.length || ports.sourceComposition,
-        showSource: () => showSource(true, 'source'),
-        declared,
-        redraw: () => status(),
-    };
+    // Several owners report in one task (an adoption, its pump, its commit); the shell and
+    // diagnostics are rebuilt once, before any later task can observe them.
+    let statusQueued = false;
+    function status() {
+        if (statusQueued) return;
+        statusQueued = true;
+        queueMicrotask(() => {
+            statusQueued = false;
+            statusNow();
+        });
+    }
     function statusNow() {
-        ports.mirror();
         syncMenuFrame();
-        // Where a paginate's pages stop is visible; text is never dropped or shrunk.
+        syncTypographyFeedback();
+        // Continuation failures are visible; they never drop or shrink text.
         const flow = ports.current?.flow.outcome;
-        const unplaced = ports.current?.flow.unplaced ?? 0;
         statusText(
             'composition-view',
             flow === 'unplaceable'
-                ? say('editor.flow-unplaceable')
+                ? 'Continuation stopped: text does not fit the text area of its pages'
                 : flow === 'limit'
-                  ? say('editor.flow-limit')
-                  : unplaced
-                    ? unplaced === 1
-                        ? say('editor.unplaced-story')
-                        : say('editor.unplaced-stories', { count: unplaced })
-                    : ports.current?.compositionView || 'Publication',
+                  ? 'Continuation stopped at the most pages a page number can count'
+                  : flow === 'search'
+                    ? 'Continuation stopped: paragraph search allowance exhausted'
+                    : ports.current?.flow.unplaced
+                      ? `${ports.current.flow.unplaced} unplaced ${ports.current.flow.unplaced === 1 ? 'story' : 'stories'}: add a paginate or frame to export`
+                      : ports.current?.compositionView || 'Publication',
         );
         if (!ports.current) return;
         if (
             (ports.continuation.recovery || ports.continuation.recoveryActions.length) &&
             $('notice').hidden
         )
-            message(say('input.text-kept'));
-        writeField(ports.hosts.name, 'document', ports.current.name);
+            message(
+                ports.continuationReason +
+                    ' Unsent text is retained under Problems → Download recovery bundle.',
+            );
+        const filename = $<HTMLInputElement>('document-name');
+        writeField(filename, 'document', ports.current.name);
         const title = `${ports.current.name} — Litryn Editor`;
         if (document.title !== title) document.title = title;
-        // The encoding, save and connection states are the status bar's, from the store: dirty
-        // state describes recoverable work, not each transport acknowledgement.
+        $('encoding').textContent =
+            `UTF-8${ports.current.bom ? ' BOM' : ''} · inserted ${ports.current.eol}`;
+        // Dirty state describes recoverable work, not each transport acknowledgement.
+        // Routine activity has one smoothed indicator; text labels do not cycle per key.
+        statusText(
+            'save-state',
+            ports.pending.length
+                ? 'Unsaved changes'
+                : ports.current.saved
+                  ? 'Saved'
+                  : ports.current.exported
+                    ? 'Exported copy · no linked file'
+                    : 'Unsaved changes',
+        );
+        statusText(
+            'connection-state',
+            (ports.disconnected ? 'Disconnected draft — text retained' : 'In-memory document') +
+                (ports.current.truncated ? ' · Older Undo steps discarded' : ''),
+        );
         const updating =
             !ports.disconnected &&
             (ports.busy ||
@@ -205,22 +273,20 @@ export function createUi(
         statusText(
             'preview-state',
             !ports.current.authorized
-                ? ports.trustWaiting
-                    ? say('editor.trust-chosen')
-                    : say('editor.needs-trust')
+                ? 'Needs trust: its Lua calls show as blocks; export waits for trust'
                 : ports.current.preview === 'outdated' && !updating
-                  ? say('editor.pages-outdated')
-                  : say('editor.pages-current'),
+                  ? 'Preview out of date'
+                  : 'Native pages',
         );
         progress(updating);
-        // Out of date (a problem that stands in leaves its publication current; the status bar
-        // counts it) or untrusted: Retry, or Trust (§9).
-        const failed = !ports.upToDate() && !updating;
-        $('stale-banner').hidden = !failed && ports.current.authorized;
-        $('stale-text').textContent = failed
-            ? say('editor.preview-outdated')
-            : say('editor.lua-not-run');
-        document.querySelector<HTMLButtonElement>('[data-run="session.render"]')!.hidden = !failed;
+        // Out of date, or untrusted (even while it updates): the banner offers Trust beside the
+        // page, whose Lua calls stand as Needs trust blocks (LANGUAGE_12 §9a).
+        const stale = !ports.upToDate() && !updating;
+        $('stale-banner').hidden = !stale && ports.current.authorized;
+        $('stale-text').textContent = stale
+            ? 'Preview out of date. Edit source to repair the document.'
+            : 'Its Lua has not run: each call shows as a Needs trust block.';
+        document.querySelector<HTMLButtonElement>('[data-command=render]')!.hidden = !stale;
         $('document-pane').setAttribute('aria-busy', String(updating));
         const observed = ports.frame.contentWindow?.litrynPreview?.selectionState(),
             pages = observed?.pages || 0,
@@ -235,36 +301,58 @@ export function createUi(
                     : '',
             );
         $('empty-state').hidden = !!pages || ports.current.preview !== 'current';
-        const trust = document.querySelector<HTMLButtonElement>('[data-run="session.trust"]')!;
+        const trust = document.querySelector<HTMLButtonElement>('[data-command=trust]')!;
         trust.hidden = ports.current.authorized;
-        // A press waiting for the update is taken (one is enough); in source composition or
-        // disconnected Trust cannot act, and says so.
-        trust.disabled = !!ports.trustWaiting || ports.sourceComposition || ports.disconnected;
-        // A press being honoured is the kit's loading state: busy, and inert until it lands.
-        trust.setAttribute('aria-busy', String(!!ports.trustWaiting));
-        const trustLabel = ports.trustWaiting
-            ? 'Trusting after this update…'
-            : ports.disconnected
-              ? 'Trust after reconnecting'
-              : ports.sourceComposition
-                ? 'Trust after composing'
-                : 'Trust and run this document';
-        if (trust.textContent !== trustLabel) trust.textContent = trustLabel;
-        // Undo and Redo's enabled state is the menus', from the store (edit.undo's spec).
+        for (const name of ['undo', 'redo']) {
+            const disabled =
+                ports.busy ||
+                ports.historyWaiting > 0 ||
+                !!ports.pending.length ||
+                ports.sourceComposition ||
+                ports.disconnected ||
+                (name === 'undo'
+                    ? ports.current.cursor === 0
+                    : ports.current.cursor === ports.current.steps);
+            // Toolbar and Edit menu entries present one command state.
+            document
+                .querySelectorAll<HTMLButtonElement>(
+                    `[data-command=${name}],[data-menu-command=${name}]`,
+                )
+                .forEach((button) => (button.disabled = disabled));
+        }
         $('problem-list').textContent =
             ports.current.diagnostic ||
             (ports.current.preview === 'outdated'
-                ? say(
-                      ports.current.renderStatus === 2
-                          ? 'editor.needs-memory'
-                          : 'editor.pages-failed',
-                  )
-                : ports.current.problems?.length
-                  ? '' // Its rows follow: never "no problems" beside them.
-                  : say('editor.no-problems'));
+                ? `${ports.current.renderStatus === 2 ? 'This document needs more memory than this editor route has; the source is kept. ' : ''}Native rendering unavailable (phase ${ports.current.phase}, result ${ports.current.renderStatus}, document ${ports.current.documentOutcome}). Source and Undo remain available.`
+                : 'No current problems.');
         if (!ports.pending.length && !ports.sourceComposition)
-            for (const p of ports.current.problems || [])
-                $('problem-list').append(...problemRow(p, problemName(p), problemPorts));
+            for (const p of ports.current.problems || []) {
+                const button = document.createElement('button');
+                // A warning never blocks output (LANGUAGE_12 §12): shown apart from errors.
+                const warning = p.code >= 4000;
+                button.dataset.severity = warning ? 'warning' : 'error';
+                button.textContent = `${warning ? 'Warning: ' : ''}${ports.problemName(p)} · source position ${p.from}`;
+                button.addEventListener('click', () => {
+                    if (
+                        !ports.current ||
+                        ports.pending.length ||
+                        ports.sourceComposition ||
+                        p.to > ports.view.state.doc.length
+                    )
+                        return;
+                    mode('source');
+                    ports.view.dispatch({
+                        selection: { anchor: p.from, head: p.to },
+                        effects: EditorView.scrollIntoView(p.from, { y: 'center' }),
+                    });
+                    ports.view.focus();
+                });
+                $('problem-list').append(button);
+            }
+        const warnings = (ports.current.problems || []).filter((p) => p.code >= 4000).length;
+        const errors = (ports.current.problems?.length ?? 0) - warnings;
+        $('problems-button').textContent =
+            `Problems${errors ? ' (' + errors + ')' : ''}${warnings ? ` · ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}`;
         const lineSelect = $<HTMLSelectElement>('diagnostic-line');
         const lineKey =
             ports.current.document + ':' + ports.current.revision + ':' + ports.current.preview;
@@ -287,7 +375,7 @@ export function createUi(
                 document: ports.current.document,
                 revision: ports.current.revision,
                 history: ports.current.cursor + '/' + ports.current.steps,
-                timing: ports.stageTiming,
+                timing: stageTiming,
                 queue: {
                     pendingCommands: ports.pending.length,
                     pendingBytes: ports.pendingBytes,
@@ -307,14 +395,15 @@ export function createUi(
                     retained: ports.current.liveBytes,
                     sessionPeak: ports.current.peakBytes,
                 },
-                composition: ports.store.get().model.composition?.state ?? null,
+                composition: typographyState,
                 usage:
                     ports.current.preview === 'current'
                         ? ports.current.usage
                         : {
                               available: false,
-                              // A diagnostic, never shown as a message.
-                              why: 'no current render: effect and provider counters unavailable',
+                              reason: 'No current accepted render; effect/provider counters are unavailable.',
+                              searchUsed: ports.current.usage.searchUsed,
+                              exhausted: ports.current.usage.exhausted,
                               cpuUs: ports.current.usage.cpuUs,
                           },
                 cpuStageNames: [
@@ -339,7 +428,24 @@ export function createUi(
             null,
             2,
         );
+        if (
+            ports.disconnected ||
+            (!ports.busy && !ports.querying && !ports.pending.length && !ports.sourceComposition)
+        )
+            ports.barrierWaiters.splice(0).forEach((resolve) => resolve());
         ports.refreshPublishing();
+        if (!$('typography-panel').hidden) {
+            positionTypography();
+            queueMicrotask(() => void refreshTypography());
+        }
+        $('typography-effect').textContent =
+            ports.current.preview === 'current'
+                ? `Native optimized result: ${ports.current.usage.lines} lines, ${ports.current.usage.spaces} adjusted spaces; ${ports.current.usage.candidates} automatic candidates, ${ports.current.usage.automaticBreaks} selected marks, ${ports.current.usage.unavailableLanguages} unavailable language spans; ${ports.current.usage.expansion} expanded fragments, ${ports.current.usage.tracking} tracked pairs, ${ports.current.usage.optical} optical edges. ${ports.current.usage.overfull} overfull lines. ${ports.current.usage.spaces ? '' : 'Zero use: start alignment, final/forced lines, zero capacity or no residual.'}`
+                : ports.current.usage.exhausted
+                  ? `Optimization work limit reached: ${['', 'candidates', 'states', 'edges', 'materializations'][ports.current.usage.exhausted]}. Source and Undo are preserved; Retry does not recommit.`
+                  : ports.current.usage.unavailable
+                    ? 'Requested policy is not available in this native coordinator. Source and Undo remain available.'
+                    : 'Waiting for a current native render.';
         $('build-info').textContent =
             `${ports.current.build}${ports.current.buildDirty ? ' (dirty build)' : ''} · worker ${ports.current.workerBuild.slice(0, 12)} · app ${ports.current.protocols.app} · packet ${ports.current.protocols.inspection} / ABI ${ports.current.protocols.abi}\nPolicies: ${JSON.stringify(ports.current.policies)}\nStartup font resources: ${ports.current.fonts.map((font) => font.name + ' ' + font.sha256).join('; ')}`;
     }
@@ -347,7 +453,10 @@ export function createUi(
         return ports.frame.contentWindow?.litrynPreview?.selectionState().pages || 0;
     }
     function focusEditor(pane = activePane) {
-        if (pane === 'source') return ports.focusSource();
+        if (pane === 'source') {
+            ports.view.focus();
+            return;
+        }
         const p = ports.frame.contentWindow?.litrynPreview;
         activePane = 'document';
         if (ports.upToDate() && p) {
@@ -358,21 +467,18 @@ export function createUi(
         // Focusing the frame creates no caret or editing permission.
         ports.frame.focus({ preventScroll: true });
     }
-    // In a narrow window an open source pane fills the centre: the page shows when it closes.
-    const narrow = () => matchMedia('(max-width:900px)').matches;
-    let sourceOpen = $('workspace').dataset.sourcePane === 'open';
-    function showSource(open: boolean, focus: boolean | 'source' = true) {
+    function mode(value: string, focus = true) {
+        if (value === 'split' && matchMedia('(max-width:900px)').matches) value = 'source';
         if (ports.sourceComposition) {
-            message(say('editor.composing'));
+            message('Finish or cancel source composition before changing panes.');
             return;
         }
-        $('workspace').dataset.sourcePane = open ? 'open' : 'closed';
-        sourceOpen = open;
-        ports.showView({ sourcePane: open });
+        $('workspace').dataset.mode = value;
+        document
+            .querySelectorAll<HTMLButtonElement>('[data-mode]')
+            .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === value)));
         applyZoom(ports.frame, true);
-        if (focus === 'source') activePane = 'source';
-        if (focus)
-            focusEditor(open && (narrow() || activePane === 'source') ? 'source' : 'document');
+        if (focus) focusEditor(value === 'split' ? activePane : value);
     }
     function applyZoom(target = ports.frame, keepCaret = false) {
         const doc = target.contentDocument;
@@ -393,7 +499,7 @@ export function createUi(
         // the document to fit the pane. Each newly published page starts unscaled.
         const width = Math.max(0, ...pages.map((page) => Number(page.getAttribute('width')) || 0));
         if (fitWidth && width && ports.frame.clientWidth)
-            zoom = zoomBounded((ports.frame.clientWidth - 48) / width);
+            zoom = (ports.frame.clientWidth - 48) / width;
         // Scale the SVG viewport itself: Firefox's getScreenCTM does not include an
         // ancestor CSS zoom. Attribute dimensions and native viewBox stay unchanged.
         pages.forEach((page) => {
@@ -402,7 +508,13 @@ export function createUi(
         });
         // Canvas glyph layers draw again at the shown scale.
         target.contentWindow?.litrynGlyphRescale?.(zoom);
-        ports.showView({ zoom, fitWidth });
+        const select = $<HTMLSelectElement>('zoom');
+        select.value = fitWidth ? 'fit' : String(zoom);
+        select.querySelector<HTMLOptionElement>('[value=fit]')!.textContent =
+            `Fit width (${Math.round(zoom * 100)}%)`;
+        document
+            .querySelector('[data-command=fit]')!
+            .setAttribute('aria-pressed', String(fitWidth));
         if (caret) {
             if (visible && before) {
                 const after = caret.getBoundingClientRect();
@@ -453,101 +565,463 @@ export function createUi(
                 : '';
     }
     $('diagnostic-line').addEventListener('change', showLineFacts);
-    // Write is the document view with its text tool; Design only restores chrome; Review
-    // shows the problems.
-    let workspace = ports.store.get().workspace.workspace;
-    ports.store.watch(
-        (s) => s.workspace.workspace,
-        (next) => {
-            $('problems').hidden = next !== 'review';
-            if (next === workspace) return;
-            workspace = next;
-            if (next === 'write') {
-                showSource(false, false);
-                $<HTMLButtonElement>('publishing-text-tool').click();
+    let typographyKey = '';
+    let typographyState: CompositionState | null = null;
+    // One panel-action result (presets/reset, source reveal and blocked pointer
+    // activation), separate from query status and the existing per-form results.
+    let typographyDocument: string | null = null;
+    let typographyAttempt = 0;
+    function syncTypographyFeedback() {
+        const identity = ports.current?.document ?? null;
+        if (identity === typographyDocument) return;
+        typographyDocument = identity;
+        typographyAttempt++;
+        statusText('typography-action-error', '');
+        statusText('typography-error', '');
+    }
+    function beginTypographyAction(): (text: string) => void {
+        syncTypographyFeedback();
+        const identity = typographyDocument;
+        const attempt = ++typographyAttempt;
+        statusText('typography-action-error', '');
+        return (text) => {
+            syncTypographyFeedback();
+            if (identity === typographyDocument && attempt === typographyAttempt)
+                statusText('typography-action-error', text);
+        };
+    }
+    function positionTypography() {
+        const top = document.querySelector('.toolbar')!.getBoundingClientRect().bottom + 4;
+        const panel = $('typography-panel');
+        panel.style.top = top + 'px';
+        panel.style.maxHeight = Math.max(100, innerHeight - top - 40) + 'px';
+    }
+    // Values last written from the native settings query. A refresh never replaces
+    // a field the user changed since then: the query may complete after an edit
+    // that was not yet applied. Submitting clears the record (see typographyKey).
+    const shownTypography = new Map<string, string>();
+    // A refused stale intention is consumed: show the current native values again.
+    function staleSettings() {
+        shownTypography.clear();
+        typographyKey = '';
+        queueMicrotask(() => void refreshTypography());
+        return Error(
+            'Settings changed while input was pending. Review the refreshed native values.',
+        );
+    }
+    function nativeValue(id: string, value: string) {
+        const field = $<HTMLInputElement | HTMLSelectElement>(id),
+            shown = shownTypography.get(id);
+        if (shown === undefined || field.value === shown) field.value = value;
+        shownTypography.set(id, value);
+    }
+    async function refreshTypography() {
+        syncTypographyFeedback();
+        if (
+            !ports.current ||
+            ports.busy ||
+            ports.querying ||
+            ports.pending.length ||
+            ports.sourceComposition ||
+            ports.disconnected ||
+            $('typography-panel').hidden
+        )
+            return;
+        const key = ports.current.document + ':' + ports.current.revision;
+        if (key === typographyKey) return;
+        ports.querying = true;
+        for (const input of document.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+            '#typography-panel input,#typography-panel select,#typography-panel form button',
+        ))
+            input.disabled = true;
+        try {
+            const result = await ports.post('composition-state', {
+                document: ports.current.document,
+                revision: ports.current.revision,
+            });
+            if (!ports.current || key !== ports.current.document + ':' + ports.current.revision)
+                return;
+            typographyKey = key;
+            typographyState = result.composition;
+            // Query completion refreshes native values, not the result of a user action.
+            // In particular, a post-barrier refusal must survive this asynchronous refresh.
+            // The form's next submission acknowledges and clears its own refusal.
+            const state = typographyState;
+            if (result.status || !state) {
+                statusText(
+                    'typography-error',
+                    'Native configuration query refused. Edit source to repair the settings.',
+                );
+                return;
+            }
+            statusText(
+                'typography-error',
+                state.outcome
+                    ? `Native configuration refusal (${state.outcome}). Repair the source or Undo.`
+                    : '',
+            );
+            $('typography-state').textContent = state.present
+                ? `Requested: ${state.objective === 1 ? 'score-only' : 'fit-first'}, optimized, ${state.justify ? 'justify' : 'start'}.`
+                : 'No composition record: fit-first, start alignment. Applying a setting writes an explicit record.';
+            state.scoring.forEach((value, i) => {
+                nativeValue('scoring-' + i, String(value));
+            });
+            nativeValue('composition-objective', String(state.objective));
+            nativeValue('composition-alignment', String(state.alignment));
+            nativeValue('composition-hyphenation', state.hyphenation ? '1' : '0');
+            nativeValue('composition-language', state.language.text);
+            $('language-help').textContent = state.language.outcome
+                ? 'Native language value is not editable. Go to Source to repair it.'
+                : state.language.present
+                  ? `Declared default: ${state.language.text}. Local overrides retain their own language. Audited packs: en-us and da only.`
+                  : 'No document-default language is declared. Enter en-us, da, or a custom tag. This never changes keyboard settings.';
+            // Each range's min, desired and max; desired glyph scaling is shown, not edited.
+            for (const [name, range] of [
+                ['word-spacing', state.wordSpacing],
+                ['letter-spacing', state.letterSpacing],
+                ['glyph-scaling', state.glyphScaling],
+            ] as const) {
+                nativeValue(name + '-min', range.min.slice(0, -1));
+                nativeValue(name + '-max', range.max.slice(0, -1));
+                if (name === 'glyph-scaling') $(name + '-desired').textContent = range.desired;
+                else nativeValue(name + '-desired', range.desired.slice(0, -1));
+            }
+            nativeValue('composition-protrusion', state.protrusion ? '1' : '0');
+            for (const input of document.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+                '#typography-panel input,#typography-panel select,#typography-panel form button',
+            ))
+                input.disabled = !!state.outcome;
+            $<HTMLSelectElement>('composition-hyphenation').options[1].disabled = !(
+                state.capabilities & 4
+            );
+            $('composition-availability').textContent =
+                (state.capabilities & 2
+                    ? 'Available: optimized line breaking and bounded word-space justification.'
+                    : 'The paragraph optimizer is unavailable in this worker; documents do not compose.') +
+                (state.capabilities & 4
+                    ? ' Automatic hyphenation uses the pinned en-us/da packs.'
+                    : ' Liang automatic hyphenation is unavailable in this worker.') +
+                ' Every line takes the desired word and letter spacing; justified lines then adjust word spacing, glyph scaling and letter spacing between their min and max. Letter spacing and glyph scaling adjust only proved compatible Latin left-to-right clusters, and optical margin alignment uses the fixed Latin edge table. Other scripts are not adjusted. Zero adjustments mean no eligible residual or edge; final/forced lines remain ragged.';
+        } catch (error) {
+            if (!ports.current || key !== ports.current.document + ':' + ports.current.revision)
+                return;
+            statusText('typography-error', String(error));
+            typographyKey = key;
+        } finally {
+            ports.querying = false;
+            ports.queryWaiters.splice(0).forEach((resolve) => resolve());
+            // The revision whose native values the panel now shows and accepts.
+            if (typographyKey === key) $('typography-panel').dataset.revision = key;
+            status();
+            void ports.pump();
+        }
+    }
+    $('typography-panel').addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            void ports.dispatch('typography');
+        }
+    });
+    $('typography-panel').addEventListener(
+        'pointerdown',
+        (event) => {
+            if (ports.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                beginTypographyAction()(
+                    'Finish or cancel document composition before applying settings.',
+                );
             }
         },
+        true,
     );
+    // Composition settings; the baseline grid's form writes \document (publishing.ts).
+    for (const form of document.querySelectorAll<HTMLFormElement>(
+        '#typography-panel form[data-setting]',
+    )) {
+        const error = document.createElement('p');
+        error.className = 'setting-error';
+        error.hidden = true;
+        error.id = 'setting-error-' + form.dataset.setting;
+        error.setAttribute('role', 'alert');
+        form.append(error);
+        const input = form.querySelector<HTMLInputElement | HTMLSelectElement>('input,select')!;
+        input.setAttribute(
+            'aria-describedby',
+            [input.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '),
+        );
+        if (input.tagName === 'SELECT')
+            input.addEventListener('change', () => form.requestSubmit());
+        const fail = (text: string) => {
+            error.textContent = text;
+            error.hidden = !text;
+        };
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            fail('');
+            void (async () => {
+                if (!ports.current || ports.sourceComposition || ports.continuation.active) {
+                    fail(
+                        'Wait for pending input, or finish/cancel composition, before applying document settings.',
+                    );
+                    return;
+                }
+                const identity = ports.current.document,
+                    field = form.dataset.setting!,
+                    language = field === 'language',
+                    raw = form.querySelector<HTMLInputElement | HTMLSelectElement>(
+                        'input,select',
+                    )!.value,
+                    part = isRangePart(field) ? field : null,
+                    value = part ? rangeEntry(raw, part) : Number(raw);
+                if (part && value === null) {
+                    const decimals = RANGE_PARTS[part].decimals;
+                    fail(
+                        `Enter a percentage from ${rangeHelp(part)}${decimals ? ` with at most ${decimals} decimal places` : ', whole'}.`,
+                    );
+                    return;
+                }
+                // A range keeps min <= desired <= max; the native owner checks it too.
+                if (part && typographyState) {
+                    const record = part.startsWith('word-spacing.')
+                            ? typographyState.wordSpacing
+                            : part.startsWith('glyph-scaling.')
+                              ? typographyState.glyphScaling
+                              : typographyState.letterSpacing,
+                        parts = { ...record, [part.slice(part.indexOf('.') + 1)]: value as string },
+                        n = (v: string) => Number(v.slice(0, -1));
+                    if (n(parts.min) > n(parts.desired) || n(parts.desired) > n(parts.max)) {
+                        fail(
+                            `Keep min ≤ desired ≤ max: here min is ${parts.min}, desired ${parts.desired} and max ${parts.max}. Change the other part first.`,
+                        );
+                        return;
+                    }
+                }
+                if (field === 'align' && value === 0 && typographyState?.objective === 1) {
+                    fail('Score-only requires Justify. Choose fit-first first.');
+                    return;
+                }
+                if (field === 'objective' && value === 1 && !typographyState?.justify) {
+                    fail('Score-only requires Justify. Apply Justify first.');
+                    return;
+                }
+                try {
+                    await ports.sourceBarrier();
+                    if (
+                        !ports.current ||
+                        ports.current.document !== identity ||
+                        typographyKey !== ports.current.document + ':' + ports.current.revision
+                    )
+                        throw staleSettings();
+                    ports.interruptContinuation(
+                        'A document setting interrupted pending visual typing.',
+                    );
+                    const preview = ports.frame.contentWindow?.litrynPreview;
+                    if (preview?.observe().input?.hasIntent)
+                        throw Error(
+                            'Finish or cancel document composition before applying settings.',
+                        );
+                    const target =
+                        activePane === 'document'
+                            ? preview?.commandSelection(preview.publication)
+                            : null;
+                    const next = await ports.command(language ? 'language' : 'composition', {
+                        ...(language ? { value: raw } : { field, value }),
+                        ...(target ? { target } : {}),
+                    });
+                    if (!next || next.status)
+                        throw Error(
+                            'Native settings planner refused this edit. The combination or source footprint is unsupported; edit the source instead.',
+                        );
+                    typographyKey = '';
+                    shownTypography.clear();
+                    await refreshTypography();
+                } catch (error) {
+                    fail(String(error));
+                }
+            })();
+        });
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-composition-preset]'))
+        button.addEventListener(
+            'click',
+            () =>
+                void (async () => {
+                    const feedback = beginTypographyAction();
+                    if (
+                        !ports.current ||
+                        ports.sourceComposition ||
+                        ports.continuation.active ||
+                        ports.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent
+                    ) {
+                        feedback('Finish or cancel composition before applying settings.');
+                        return;
+                    }
+                    const identity = ports.current.document;
+                    try {
+                        await ports.sourceBarrier();
+                        if (
+                            !ports.current ||
+                            identity !== ports.current.document ||
+                            typographyKey !== ports.current.document + ':' + ports.current.revision
+                        )
+                            throw staleSettings();
+                        ports.interruptContinuation(
+                            'A document preset interrupted pending visual typing.',
+                        );
+                        if (ports.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent)
+                            throw Error(
+                                'Finish or cancel document composition before applying settings.',
+                            );
+                        const preview = ports.frame.contentWindow?.litrynPreview;
+                        const target =
+                            activePane === 'document'
+                                ? preview?.commandSelection(preview.publication)
+                                : null;
+                        const next = await ports.command('composition-preset', {
+                            value: Number(button.dataset.compositionPreset),
+                            ...(target ? { target } : {}),
+                        });
+                        if (!next || next.status)
+                            throw Error(
+                                'Native preset/reset refused: computed, malformed or comment-bearing settings need source editing. No source was changed.',
+                            );
+                        typographyKey = '';
+                        shownTypography.clear();
+                        await refreshTypography();
+                    } catch (error) {
+                        feedback(String(error));
+                    }
+                })(),
+        );
     // A starter is copied through the ordinary Open lifecycle: new document, empty
     // history, exact bytes. No starter identity reaches the session.
-    async function openStarter(starter: Starter) {
-        const previous = ports.current?.document;
-        ports.newDocumentCaret = true;
-        await ports.replaceDocument('open', {
-            bytes: base64(starter.source),
-            name: starter.filename,
-            ...(starter.assets ? { assets: starter.assets } : {}),
-        });
-        if (ports.current?.document !== previous) {
-            $<HTMLDialogElement>('new-publication').close();
-            showSource(false);
-        }
+    for (const starter of starters) {
+        const button = document.createElement('button'),
+            description = document.createElement('p');
+        button.textContent = starter.name;
+        button.dataset.starter = starter.id;
+        description.textContent = starter.description;
+        button.addEventListener(
+            'click',
+            () =>
+                void (async () => {
+                    const previous = ports.current?.document;
+                    ports.newDocumentCaret = true;
+                    let binary = '';
+                    for (const byte of encoder.encode(starter.source))
+                        binary += String.fromCharCode(byte);
+                    await ports.replaceDocument('open', {
+                        bytes: btoa(binary),
+                        name: starter.filename,
+                        ...(starter.assets ? { assets: starter.assets } : {}),
+                    });
+                    if (ports.current?.document !== previous) {
+                        $<HTMLDialogElement>('new-publication').close();
+                        mode('document');
+                    }
+                })(),
+        );
+        $('starter-list').append(button, description);
     }
-    async function openExample(example: Example) {
-        const previous = ports.current?.document;
-        await ports.replaceDocument('open', {
-            bytes: base64(example.source),
-            name: example.filename,
-            ...(example.assets ? { assets: example.assets } : {}),
-            ...(example.libraries
-                ? {
-                      libraries: example.libraries.map(({ path, source }) => ({
-                          path,
-                          bytes: base64(source),
-                      })),
-                  }
-                : {}),
-        });
-        if (ports.current?.document !== previous) {
-            $<HTMLDialogElement>('examples').close();
-            await ports.command('trust');
-            message(say('editor.try-this', { hint: example.tryThis }), 'confirmation');
+    initWorkspaceView((view) => {
+        // Writing is the document view with its text tool; Design only restores chrome.
+        if (view === 'writing') {
+            mode('document', false);
+            $<HTMLButtonElement>('publishing-text-tool').click();
         }
+    });
+    for (const example of examples) {
+        const article = document.createElement('article'),
+            button = document.createElement('button'),
+            description = document.createElement('p');
+        button.textContent = example.name;
+        description.textContent = 'Try this: ' + example.tryThis;
+        button.addEventListener(
+            'click',
+            () =>
+                void (async () => {
+                    const previous = ports.current?.document;
+                    let binary = '';
+                    for (const byte of encoder.encode(example.source))
+                        binary += String.fromCharCode(byte);
+                    await ports.replaceDocument('open', {
+                        bytes: btoa(binary),
+                        name: example.filename,
+                        ...(example.assets ? { assets: example.assets } : {}),
+                        ...(example.libraries
+                            ? {
+                                  libraries: example.libraries.map(({ path, source }) => {
+                                      let text = '';
+                                      for (const byte of encoder.encode(source))
+                                          text += String.fromCharCode(byte);
+                                      return { path, bytes: btoa(text) };
+                                  }),
+                              }
+                            : {}),
+                    });
+                    if (ports.current?.document !== previous) {
+                        $<HTMLDialogElement>('examples').close();
+                        await ports.command('trust');
+                        message('Try this: ' + example.tryThis);
+                    }
+                })(),
+        );
+        article.append(button, description);
+        $('example-list').append(article);
     }
-    // The example and starter lists load with their catalogues when their dialog first opens.
-    let lists: Promise<void> | null = null;
-    const loadLists = () =>
-        (lists ??= import('./ui/dialogs/example_list').then((module) => {
-            $('example-list').append(
-                module.createExampleList({ open: (example) => void openExample(example) }).root,
-            );
-            $('starter-list').append(
-                module.createStarterList({ open: (starter) => void openStarter(starter) }).root,
-            );
-        }));
-    // The shell's consumers of the session's requests and renderers of its facts.
-    ports.events.on('focus-source', () => {
-        // An open menu or dialog, or a field the person moved to meanwhile, keeps focus.
-        if (ports.menus.isOpen || document.querySelector('dialog[open]')) return;
-        if (document.activeElement?.matches('input, textarea, select')) return;
-        activePane = 'source';
-        ports.focusSource();
+    document.querySelectorAll<HTMLButtonElement>('[data-command]').forEach((button) => {
+        if (
+            ['bold', 'italic', 'strike', 'reveal-source', 'reveal-document', 'fit'].includes(
+                button.dataset.command!,
+            )
+        )
+            button.addEventListener('pointerdown', (event) => event.preventDefault());
+        button.addEventListener('click', () => void ports.dispatch(button.dataset.command!));
     });
-    ports.events.on('open-dialog', (name) => {
-        if (name !== 'about' && name !== 'examples' && name !== 'new-publication') return;
-        const dialog = $<HTMLDialogElement>(name);
-        if (name === 'about') dialog.showModal();
-        else
-            void loadLists().then(
-                () => dialog.showModal(),
-                (error) => {
-                    fault(error);
-                    message(say('editor.examples-unloaded'));
-                },
-            );
+    document
+        .querySelectorAll<HTMLButtonElement>('[data-menu-command]')
+        .forEach((button) =>
+            button.addEventListener(
+                'click',
+                () => void ports.dispatch(button.dataset.menuCommand!),
+            ),
+        );
+    const menus = [...document.querySelectorAll<HTMLDetailsElement>('.app-menu')];
+    const closeMenus = (except?: Element | null) => {
+        for (const menu of menus) if (menu !== except) menu.open = false;
+    };
+    for (const menu of menus) {
+        menu.addEventListener('toggle', () => {
+            if (menu.open) closeMenus(menu);
+        });
+        menu.addEventListener('click', (event) => {
+            if ((event.target as Element).closest('button')) closeMenus();
+        });
+    }
+    document.addEventListener(
+        'pointerdown',
+        (event) => {
+            closeMenus((event.target as Element).closest?.('.app-menu'));
+        },
+        true,
+    );
+    document.addEventListener('focusin', (event) => {
+        closeMenus((event.target as Element).closest?.('.app-menu'));
     });
-    ports.events.on('close-dialog', (name) => {
-        if (name === 'about' || name === 'examples' || name === 'new-publication')
-            $<HTMLDialogElement>(name).close();
-    });
-    ports.events.on('focus-page', () => focusEditor());
-    // A pinch zooms the page, never the interface (`ui/canvas/pinch.ts`).
-    const pinch = createPinch({
-        frame: () => ports.frame,
-        zoom: () => zoom,
-        zoomAt: (scale, x, y) => keepPoint(ports.frame, x, y, () => setZoom(scale)),
-    });
-    pinch.install(document, false);
+    document.addEventListener(
+        'keydown',
+        (event) => {
+            if (event.key !== 'Escape') return;
+            const open = menus.find((menu) => menu.open);
+            if (!open) return;
+            event.preventDefault();
+            closeMenus();
+            open.querySelector('summary')?.focus();
+        },
+        true,
+    );
     let menuFrame: Document | null = null;
     let menuFrameLifetime: AbortController | null = null;
     const syncMenuFrame = () => {
@@ -556,69 +1030,113 @@ export function createUi(
         menuFrameLifetime?.abort();
         menuFrame = next;
         menuFrameLifetime = next ? new AbortController() : null;
-        next?.addEventListener('pointerdown', () => ports.menus.close(), {
+        next?.addEventListener('pointerdown', () => closeMenus(), {
             capture: true,
             signal: menuFrameLifetime!.signal,
         });
-        if (next) pinch.install(next, true, menuFrameLifetime!.signal);
-        // A key pressed on the page with no caret reaches the page's document; the page's text
-        // input passes its own keys to the editor itself.
-        next?.addEventListener(
-            'keydown',
-            (event) => {
-                if (!(event.target as Element).matches?.('textarea, [role="textbox"]'))
-                    shortcut(event);
-            },
-            { signal: menuFrameLifetime!.signal },
-        );
     };
-    // A zoom from the status bar or the View menu: a scale, the width of the pane, or the whole
-    // widest page once (it stays that scale as the pane resizes). A zoom is the page's, so in a
-    // narrow window, where the open source pane hides the page, it shows the page first.
-    function setZoom(value: ZoomChoice) {
-        if (sourceOpen && narrow()) showPage();
-        fitWidth = value === 'fit';
-        if (typeof value === 'number') zoom = zoomBounded(value);
-        if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
-        applyZoom(ports.frame, true);
-    }
-    // The page takes the keyboard; in a narrow window the open pane closes to show it.
-    function showPage() {
-        if (narrow()) showSource(false, false);
-        activePane = 'document';
-        const p = ports.frame.contentWindow?.litrynPreview;
-        if (!p?.focusInput(p.publication)) ports.frame.focus();
-    }
-    // F6: the source pane and the page take turns holding the keyboard. A closed pane opens; in a
-    // narrow window, where the open pane hides the page, the page closes it.
-    function switchPane() {
-        if (ports.sourceComposition) return message(say('editor.composing'));
-        if (activePane === 'source' && sourceOpen) showPage();
-        else {
-            if (!sourceOpen) showSource(true, false);
-            ports.view.focus();
-            activePane = 'source';
+    document.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((button) => {
+        button.addEventListener('pointerdown', (event) => event.preventDefault());
+        button.addEventListener('click', () => mode(button.dataset.mode!));
+    });
+    let pointerZoom = false;
+    $('zoom').addEventListener('pointerdown', () => {
+        pointerZoom = true;
+    });
+    $('zoom').addEventListener('keydown', (event) => {
+        pointerZoom = false;
+        if (event.key === 'Enter' || event.key === 'Escape') {
+            event.preventDefault();
+            focusEditor();
         }
-    }
-    // Text commands act in the page and the source pane; a form field keeps its own keys.
-    function keyContext(event: KeyboardEvent): KeyContext {
-        const target = event.target as Element | null;
-        if (!target || target.ownerDocument !== document) return 'text';
-        if (ports.view?.contentDOM.contains(target)) return 'text';
-        return target.closest('input, textarea, select') ? 'field' : 'text';
-    }
-    function shortcut(event: KeyboardEvent): boolean {
-        if (event.isComposing || ports.sourceComposition || event.target === ports.hosts.name)
-            return false;
-        const command = ports.commands.match(event, keyContext(event));
-        if (!command) return false;
+    });
+    $<HTMLSelectElement>('zoom').addEventListener('change', (event) => {
+        const value = (event.target as HTMLSelectElement).value;
+        fitWidth = value === 'fit';
+        if (!fitWidth) zoom = Number(value);
+        applyZoom(ports.frame, true);
+        if (pointerZoom) {
+            pointerZoom = false;
+            focusEditor();
+        }
+    });
+    const splitter = $('splitter');
+    let split = 45;
+    const setSplit = (value: number) => {
+        split = Math.max(25, Math.min(75, value));
+        document.documentElement.style.setProperty('--split', `${split}%`);
+        splitter.setAttribute('aria-valuenow', String(Math.round(split)));
+    };
+    splitter.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            setSplit(split + (event.key === 'ArrowLeft' ? -2 : 2));
+        }
+    });
+    splitter.addEventListener('pointerdown', (event) => {
+        splitter.focus({ preventScroll: true });
+        splitter.setPointerCapture(event.pointerId);
         event.preventDefault();
-        void ports.commands.run(command);
-        return true;
+    });
+    splitter.addEventListener('pointermove', (event) => {
+        if (splitter.hasPointerCapture(event.pointerId)) {
+            const rect = $('workspace').getBoundingClientRect();
+            setSplit(((event.clientX - rect.left) / rect.width) * 100);
+        }
+    });
+    function shortcut(event: KeyboardEvent): boolean {
+        if (event.isComposing || ports.sourceComposition || event.target === ports.filenameInput)
+            return false;
+        if (event.key === 'F6') {
+            event.preventDefault();
+            if (activePane === 'source') {
+                if ($('workspace').dataset.mode !== 'split') mode('document');
+                activePane = 'document';
+                const p = ports.frame.contentWindow?.litrynPreview;
+                if (!p?.focusInput(p.publication)) ports.frame.focus();
+            } else {
+                if ($('workspace').dataset.mode !== 'split') mode('source');
+                ports.view.focus();
+                activePane = 'source';
+            }
+            return true;
+        }
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+        const key = event.key.toLowerCase();
+        const action =
+            key === 'z'
+                ? event.shiftKey
+                    ? 'redo'
+                    : 'undo'
+                : key === 'y' && !event.metaKey
+                  ? 'redo'
+                  : key === 'b'
+                    ? 'bold'
+                    : key === 'i'
+                      ? 'italic'
+                      : key === 'x' && event.shiftKey
+                        ? 'strike'
+                        : key === '.'
+                          ? 'superscript'
+                          : key === ','
+                            ? 'subscript'
+                            : key === 'f'
+                              ? 'find'
+                              : key === 's'
+                                ? 'save'
+                                : null;
+        if (action) {
+            event.preventDefault();
+            void ports.dispatch(action);
+            return true;
+        }
+        return false;
     }
     document.addEventListener('keydown', shortcut);
     window.addEventListener('resize', () => {
-        if (narrow() && sourceOpen && activePane === 'document') focusEditor('source');
+        if (!$('typography-panel').hidden) positionTypography();
+        if (matchMedia('(max-width:900px)').matches && $('workspace').dataset.mode === 'split')
+            mode('source', activePane === 'document');
     });
     return {
         get activePane() {
@@ -651,18 +1169,46 @@ export function createUi(
         set progressHide(value) {
             progressHide = value;
         },
+        reuseStatistics,
+        stageTiming,
         message,
         progress,
         statusText,
         status,
         nextPageCount,
         focusEditor,
-        showSource,
+        mode,
         applyZoom,
-        setZoom,
         showLineFacts,
+        get typographyKey() {
+            return typographyKey;
+        },
+        set typographyKey(value) {
+            typographyKey = value;
+        },
+        get typographyState() {
+            return typographyState;
+        },
+        set typographyState(value) {
+            typographyState = value;
+        },
+        positionTypography,
+        refreshTypography,
+        beginTypographyAction,
+        get pointerZoom() {
+            return pointerZoom;
+        },
+        set pointerZoom(value) {
+            pointerZoom = value;
+        },
+        splitter,
+        get split() {
+            return split;
+        },
+        set split(value) {
+            split = value;
+        },
+        setSplit,
         shortcut,
-        switchPane,
-        sourceOpen: () => sourceOpen,
     };
 }

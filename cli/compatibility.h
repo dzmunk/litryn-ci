@@ -2,9 +2,9 @@
 #define LITRYN_COMPATIBILITY_H
 #include <stdbool.h>
 
-/* Four separate identities (PUBLISHING_SDK "Project and profile fields"). Source acceptance needs
- * only the language; exact proof reproduction needs all four. A build difference never refuses
- * ordinary source, and nothing migrates. */
+/* Four separate identities (ROADMAP D8). Source acceptance needs only the language;
+ * exact proof reproduction needs all four. A build difference never refuses ordinary
+ * source, and nothing migrates. */
 typedef struct litryn_compatibility_identity
 {
     unsigned language;     /* Source-language version; zero when the caller states none. */
@@ -35,12 +35,11 @@ litryn_compatibility_report litryn_compatibility_check(const litryn_compatibilit
                                                        unsigned language_minimum,
                                                        bool require_exact_proof);
 
-/* A Litryn release (LANGUAGE §7, P10): the bundled data that decides pages besides the source,
+/* A Litryn release (LANGUAGE_12 §7, P10): the bundled data that decides pages besides the source,
  * chosen as a tool setting like a compiler, never in the document. A build carries the data of
  * the releases it lists; the default family's four faces and the maths face are files read at
  * run time, so a release pins their bytes, while its hyphenation patterns, shaping and line-
- * breaking data are compiled in and named here. Its font catalogue (font_catalogue.h) pins each
- * face's bytes and records each family's version; a host reads only those bytes. */
+ * breaking data are compiled in and named here. */
 typedef struct litryn_release_file
 {
     const char *name;   /* File name, as --font-dir and --math-font give it. */
