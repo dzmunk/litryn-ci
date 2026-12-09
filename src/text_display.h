@@ -281,6 +281,11 @@ litryn_result litryn_text_display_signer_create(litryn_allocator,
                                                 const litryn_publishing_flow_result *flow,
                                                 size_t pages, litryn_text_display_signer **);
 void litryn_text_display_signer_destroy(litryn_text_display_signer *);
+/* The request the signer borrows, moved to `q` (the same request's values, kept elsewhere), and
+ * the flow it read read again (litryn_publishing_flow_rebind); NULL keeps it. */
+litryn_result litryn_text_display_signer_rebind(litryn_text_display_signer *,
+                                                const litryn_text_display_request *q,
+                                                const litryn_publishing_flow_result *flow);
 litryn_result litryn_text_display_sign_page(void *user, size_t page,
                                             const litryn_glyph_geometry_page *,
                                             const litryn_glyph_geometry_line *,

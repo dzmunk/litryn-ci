@@ -119,7 +119,7 @@ typedef struct litryn_native_html_parts
      * and editing records were taken from there too, lines taken from the last display on other
      * pages, those of them whose editing cells were taken from the last capture, and those of
      * them carried, their display records referenced unbuilt. */
-    size_t page_reuse[6];
+    size_t page_reuse[8];
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then

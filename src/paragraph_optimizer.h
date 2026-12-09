@@ -111,6 +111,9 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *, litryn_paragrap
  * made for them starts there (litryn_typesetting_request.first_generation), so a generation names
  * one shaping across all of theirs. */
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *);
+/* Raised each time the store or its partner gives up or takes a shaping or kept lines, and when
+ * they are partnered or parted: while it stays the same, what they held stands as it was. */
+litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
 /* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
 litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
 

@@ -4272,6 +4272,198 @@ litryn_text_layout_hyphenation_generation(const struct litryn_hyphenation_liang_
 #endif
 }
 
+struct litryn_text_layout_continuation
+{
+    litryn_allocator allocator;
+    litryn_text_layout_report report; /* Its display NULL. */
+    litryn_text_display_request dq;   /* Its geometry, signer and arrays the ones held here. */
+    litryn_text_display_local local;
+    const litryn_paragraph_reuse *reuse;
+    litryn_u64 stamp;
+    size_t story; /* Its frames' story: the graph it read is the request's, made again. */
+    /* The shaping the store holds (the stamp says it is still this one), which reads the
+     * realization the request states, made again. */
+    litryn_typesetting_result *shaping;
+    litryn_glyph_geometry_result *glyphs;
+    litryn_publishing_flow_result *flow;
+    litryn_pagination_result *pages;
+    litryn_block_layout_result *blocks;
+    litryn_line_geometry_result *lines;
+    litryn_tracking_result *track;
+    litryn_font_expansion_result *expand;
+    litryn_justification_result *justify;
+    litryn_line_compose_result *compose;
+    litryn_text_display_signer *signer;
+    litryn_u64 *identities;
+    size_t *first_lines;
+    size_t identity_count;
+    unsigned char *placements;
+    size_t placement_bytes;
+    litryn_text_display_strike *strikes, *underlines, *overlines;
+    size_t strike_count, underline_count, overline_count;
+    litryn_text_display_color *colors;
+    size_t color_count;
+    cap_color *cap_colored;
+    size_t cap_colored_count;
+    litryn_text_display_line *lines_drawn[3];
+    size_t line_count[3];
+    litryn_text_display_line *strokes;
+    size_t stroke_count;
+#ifdef LITRYN_TEXT_OPTIMIZER
+    frame_composition frames;
+    standing_request standing;
+    litryn_paragraph_optimizer_result *optimized;
+#endif
+    /* The stand-ins and placements the layout appended to its request's. */
+    litryn_vector stand_ins, placed;
+};
+
+void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *c)
+{
+    if (!c)
+    {
+        return;
+    }
+    const litryn_allocator a = c->allocator;
+    litryn_text_display_signer_destroy(c->signer);
+    litryn_glyph_geometry_destroy(c->glyphs);
+    litryn_publishing_flow_destroy(c->flow);
+    litryn_pagination_destroy(c->pages);
+    litryn_block_layout_destroy(c->blocks);
+    litryn_line_geometry_destroy(c->lines);
+    litryn_tracking_destroy(c->track);
+    litryn_font_expansion_destroy(c->expand);
+    litryn_justification_destroy(c->justify);
+    litryn_line_compose_destroy(c->compose);
+#ifdef LITRYN_TEXT_OPTIMIZER
+    frame_destroy(&c->frames);
+    standing_destroy(a, &c->standing);
+    litryn_paragraph_optimizer_destroy(c->optimized);
+#endif
+    litryn_deallocate(a, c->identities, c->identity_count * sizeof(litryn_u64),
+                      _Alignof(litryn_u64));
+    litryn_deallocate(a, c->first_lines, c->identity_count * sizeof(size_t), _Alignof(size_t));
+    litryn_deallocate(a, c->placements, c->placement_bytes, 1);
+    litryn_deallocate(a, c->strikes, c->strike_count * sizeof(*c->strikes),
+                      _Alignof(litryn_text_display_strike));
+    litryn_deallocate(a, c->underlines, c->underline_count * sizeof(*c->underlines),
+                      _Alignof(litryn_text_display_strike));
+    litryn_deallocate(a, c->overlines, c->overline_count * sizeof(*c->overlines),
+                      _Alignof(litryn_text_display_strike));
+    litryn_deallocate(a, c->colors, c->color_count * sizeof(*c->colors),
+                      _Alignof(litryn_text_display_color));
+    litryn_deallocate(a, c->cap_colored, c->cap_colored_count * sizeof(*c->cap_colored),
+                      _Alignof(cap_color));
+    for (size_t k = 0; k < 3; ++k)
+    {
+        litryn_deallocate(a, c->lines_drawn[k], c->line_count[k] * sizeof(*c->lines_drawn[k]),
+                          _Alignof(litryn_text_display_line));
+    }
+    litryn_deallocate(a, c->strokes, c->stroke_count * sizeof(*c->strokes),
+                      _Alignof(litryn_text_display_line));
+    litryn_vector_destroy(&c->stand_ins);
+    litryn_vector_destroy(&c->placed);
+    litryn_deallocate(a, c, sizeof(*c), _Alignof(litryn_text_layout_continuation));
+}
+
+bool litryn_text_layout_continuable(const litryn_text_layout_continuation *c,
+                                    const litryn_text_layout_request *q)
+{
+    return c && q && q->reuse == c->reuse && litryn_paragraph_reuse_stamp(q->reuse) == c->stamp &&
+           q->previous == c->dq.previous && (q->frames != NULL) == (c->flow != NULL) &&
+           (!q->frames || (q->frames->publishing && q->frames->story == c->story)) &&
+           (!q->stand_ins || c->stand_ins.element_size == q->stand_ins->element_size) &&
+           (!q->placements || c->placed.element_size == q->placements->element_size);
+}
+
+litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout_continuation *c,
+                                          const litryn_text_layout_request *q,
+                                          litryn_text_layout_report *out)
+{
+    if (!litryn_text_layout_continuable(c, q) || !out || !q->items)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_text_layout_report r = c->report;
+    r.display = NULL;
+    r.continuation = NULL;
+    /* The values the request borrows for this call; the rest are what the layout read. */
+    litryn_text_display_request dq = c->dq;
+    dq.resources = q->resources;
+    dq.resource_namespace = q->resource_namespace;
+    dq.publication = q->publication;
+    dq.limits = q->limits;
+    dq.page = q->page;
+    litryn_text_itemization_view items;
+    const litryn_result itemized = litryn_text_itemization_get(q->items, &items);
+    if (itemized != LITRYN_OK)
+    {
+        return itemized;
+    }
+    dq.gradients = litryn_typography_gradient_at(items.typography, 1);
+    dq.gradient_count = litryn_typography_gradient_count(items.typography);
+    dq.stops = litryn_typography_stop_lists(items.typography);
+    dq.records = q->records;
+    dq.verify = q->verify_reuse;
+    dq.exact_pages = q->exact_pages;
+    dq.exact_sources = q->exact_sources;
+    dq.exact_source_count = q->exact_source_count;
+    dq.sources_read_later = q->sources_read_later;
+    dq.painted_pages = q->painted_pages;
+    dq.local = c->dq.local ? &c->local : NULL;
+    /* The realization and graph the layout read are gone with their publication: this
+     * request's are the same ones made again, which the shaping, the flow and the signer read
+     * from now on. */
+    litryn_typesetting_rebind(c->shaping, q->items);
+    if (q->frames)
+    {
+        litryn_publishing_flow_rebind(c->flow, q->frames->publishing);
+    }
+    if (q->observe_phase)
+    {
+        q->observe_phase(q->observe_user, LITRYN_TEXT_LAYOUT_CAPTURE);
+    }
+    litryn_result s = litryn_text_display_signer_rebind(c->signer, &dq, c->flow);
+    s = s == LITRYN_OK ? litryn_text_display_capture(a, &dq, &r.display) : s;
+    (void)litryn_text_display_signer_rebind(c->signer, &c->dq, NULL);
+    litryn_text_display_view captured;
+    s = s == LITRYN_OK ? litryn_text_display_get(r.display, &captured) : s;
+    if (s == LITRYN_OK)
+    {
+        r.matched_pages = captured.matched_pages;
+        r.matched_lines = captured.matched_lines;
+    }
+    const size_t stood = q->stand_ins ? q->stand_ins->length : 0;
+    const size_t placed = q->placements ? q->placements->length : 0;
+    if (s == LITRYN_OK && q->stand_ins && c->stand_ins.length)
+    {
+        s = litryn_vector_append(q->stand_ins, c->stand_ins.data, c->stand_ins.length);
+    }
+    if (s == LITRYN_OK && q->placements && c->placed.length)
+    {
+        s = litryn_vector_append(q->placements, c->placed.data, c->placed.length);
+    }
+    if (s != LITRYN_OK)
+    {
+        litryn_text_display_destroy(r.display);
+        if (q->stand_ins)
+        {
+            q->stand_ins->length = stood;
+        }
+        if (q->placements)
+        {
+            q->placements->length = placed;
+        }
+        return s;
+    }
+    if (q->observe_phase)
+    {
+        q->observe_phase(q->observe_user, LITRYN_TEXT_LAYOUT_READY);
+    }
+    *out = r;
+    return LITRYN_OK;
+}
+
 static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_request *q,
                                  litryn_text_layout_report *out);
 
@@ -4366,6 +4558,49 @@ static litryn_result capped_scripts(const litryn_text_itemization_view *items,
     return LITRYN_OK;
 }
 
+/* The stand-ins and placements the layout appended past `stood` and `placed`, kept with its
+ * continuation; without room for them, no continuation is kept. */
+static litryn_result kept_appended(const litryn_text_layout_request *q, size_t stood, size_t placed,
+                                   litryn_text_layout_report *out)
+{
+    litryn_text_layout_continuation *c = out->continuation;
+    if (!c)
+    {
+        return LITRYN_OK;
+    }
+    litryn_result s = LITRYN_OK;
+    if (q->stand_ins)
+    {
+        s = litryn_vector_init(&c->stand_ins, c->allocator, q->stand_ins->element_size,
+                               _Alignof(litryn_text_layout_stand_in));
+        if (s == LITRYN_OK && q->stand_ins->length > stood)
+        {
+            s = litryn_vector_append(&c->stand_ins,
+                                     (const unsigned char *)q->stand_ins->data +
+                                         stood * q->stand_ins->element_size,
+                                     q->stand_ins->length - stood);
+        }
+    }
+    if (s == LITRYN_OK && q->placements)
+    {
+        s = litryn_vector_init(&c->placed, c->allocator, q->placements->element_size,
+                               q->placements->alignment);
+        if (s == LITRYN_OK && q->placements->length > placed)
+        {
+            s = litryn_vector_append(&c->placed,
+                                     (const unsigned char *)q->placements->data +
+                                         placed * q->placements->element_size,
+                                     q->placements->length - placed);
+        }
+    }
+    if (s != LITRYN_OK)
+    {
+        litryn_text_layout_continuation_destroy(c);
+        out->continuation = NULL;
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_request *q,
                                  litryn_text_layout_report *out)
 {
@@ -4374,7 +4609,7 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     litryn_result s = text_layout(a, q, out);
     if (s != LITRYN_OK || !q->stand_ins || !q->frames)
     {
-        return s;
+        return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
     }
     /* What is found only once the text is composed: a wrap reaching into its column's notes
      * (WRAP_NOTES) or meeting the lines an object at a column's edge moves (WRAP_ANCHOR), the
@@ -4456,7 +4691,7 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     }
     litryn_vector_destroy(&found);
     litryn_deallocate(a, roles, roles ? n : 0, 1);
-    return s;
+    return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
 }
 
 static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_request *q,
@@ -4770,6 +5005,8 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     litryn_pagination_report pages = {0};
     litryn_publishing_flow_result *frame_flow = NULL;
     litryn_glyph_geometry_report glyphs = {0};
+    /* With keep_continuation: what this layout keeps for a capture past its stop. */
+    litryn_text_layout_continuation *continued = NULL;
     litryn_text_display_strike *strikes = NULL;
     size_t strike_count = 0;
     litryn_text_display_strike *underlines = NULL;
@@ -6143,6 +6380,86 @@ shaping:
         RUN(litryn_text_display_get(r.display, &captured));
         r.matched_pages = captured.matched_pages;
         r.matched_lines = captured.matched_lines;
+#ifdef LITRYN_TEXT_OPTIMIZER
+        if (q->keep_continuation && q->reuse && signer &&
+            captured.exact_pages < captured.page_count)
+        {
+            RUN(litryn_allocate(a, sizeof(*continued), _Alignof(litryn_text_layout_continuation),
+                                (void **)&continued));
+            *continued = (litryn_text_layout_continuation){
+                .allocator = a,
+                .dq = dq,
+                .local = display_local,
+                .reuse = q->reuse,
+                .story = q->frames ? q->frames->story : 0,
+                .shaping = shape.result,
+                .glyphs = glyphs.result,
+                .flow = frame_flow,
+                .pages = pages.result,
+                .blocks = blocks.result,
+                .lines = lines.result,
+                .track = track.result,
+                .expand = expand.result,
+                .justify = justify.result,
+                .compose = compose.result,
+                .signer = signer,
+                .identities = identities,
+                .first_lines = first_lines,
+                .identity_count = identity_count,
+                .placements = placements,
+                .placement_bytes = placement_bytes,
+                .strikes = strikes,
+                .underlines = underlines,
+                .overlines = overlines,
+                .strike_count = strike_count,
+                .underline_count = underline_count,
+                .overline_count = overline_count,
+                .colors = colors,
+                .color_count = color_count,
+                .cap_colored = cap_colored,
+                .cap_colored_count = cap_colored_count,
+                .lines_drawn = {lines_drawn[0], lines_drawn[1], lines_drawn[2]},
+                .line_count = {line_count[0], line_count[1], line_count[2]},
+                .strokes = strokes,
+                .stroke_count = stroke_count,
+                .frames = frames,
+                .standing = standing,
+                .optimized = optimized.result};
+            continued->dq.local = dq.local ? &continued->local : NULL;
+            (void)litryn_text_display_signer_rebind(signer, &continued->dq, NULL);
+            glyphs.result = NULL;
+            frame_flow = NULL;
+            pages.result = NULL;
+            blocks.result = NULL;
+            lines.result = NULL;
+            track.result = NULL;
+            expand.result = NULL;
+            justify.result = NULL;
+            compose.result = NULL;
+            signer = NULL;
+            identities = NULL;
+            first_lines = NULL;
+            identity_count = 0;
+            placements = NULL;
+            placement_bytes = 0;
+            strikes = underlines = overlines = NULL;
+            strike_count = underline_count = overline_count = 0;
+            colors = NULL;
+            color_count = 0;
+            cap_colored = NULL;
+            cap_colored_count = 0;
+            for (size_t k = 0; k < 3; ++k)
+            {
+                lines_drawn[k] = NULL;
+                line_count[k] = 0;
+            }
+            strokes = NULL;
+            stroke_count = 0;
+            frames = (frame_composition){.allocator = a, .request = q};
+            standing = (standing_request){0};
+            optimized.result = NULL;
+        }
+#endif
     }
     phase(q, &r, LITRYN_TEXT_LAYOUT_READY);
 cleanup:
@@ -6199,6 +6516,8 @@ cleanup:
             carried = (litryn_paragraph_reuse_lines){c, carried_destroy};
         }
     }
+    /* A continuation reads the lines the store now holds: it needs them kept. */
+    const bool lines_kept = s == LITRYN_OK && q->reuse && !protrude.result;
     if (q->reuse)
     {
         litryn_paragraph_reuse_keep_lines(q->reuse, carried);
@@ -6255,9 +6574,25 @@ cleanup:
     litryn_hyphenation_destroy(was_hyphens);
 #endif
     (void)mismatch;
+    /* And the shaping the store holds now. */
+    const bool shaping_kept = !shape.result;
     litryn_linebreak_destroy(breaks.result);
     litryn_linebreak_destroy(was_breaks);
     litryn_typesetting_destroy(shape.result);
+#ifdef LITRYN_TEXT_OPTIMIZER
+    if (continued && s == LITRYN_OK && lines_kept && shaping_kept)
+    {
+        continued->stamp = litryn_paragraph_reuse_stamp(q->reuse);
+        continued->report = r;
+        continued->report.display = NULL;
+        r.continuation = continued;
+        continued = NULL;
+    }
+#else
+    (void)lines_kept;
+    (void)shaping_kept;
+#endif
+    litryn_text_layout_continuation_destroy(continued);
     if (s == LITRYN_OK)
     {
         *out = r;

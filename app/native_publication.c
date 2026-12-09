@@ -1456,6 +1456,9 @@ struct litryn_story_result
     litryn_vector unknown;
     size_t problems;
     litryn_held_text page_names; /* Their keys, and the calls' names. */
+    /* While its presentation holds a layout continuation: the result whose presentation was its
+     * capture's previous one, which the continuation's display reads (a reference). */
+    litryn_story_result *continued_from;
 };
 
 struct litryn_story_store
@@ -1478,7 +1481,13 @@ typedef struct story_entry
      * capture of more pages than the result holds takes its pages and lines from, as the stopped
      * one has none past its stop. */
     litryn_story_result *whole;
-    bool assumed;
+    /* A stopped result whose capture's layout continuation (litryn_native_presentation
+     * .continuation) the story's captures of the same inputs past its stop continue: the result
+     * itself or one before it, counted in the store's retained bytes once. `held`: made or taken
+     * by the publication under way; one that is neither drops it when it ends. */
+    litryn_story_result *continued;
+    size_t continued_bytes; /* What it adds to the store's retained bytes, its previous's too. */
+    bool assumed, held;
 } story_entry;
 
 static void *story_allocate(void *user, size_t size, size_t alignment)
@@ -1689,6 +1698,7 @@ static void story_result_release(litryn_story_result *r)
         return;
     }
     r->charged = NULL;
+    story_result_release(r->continued_from);
     litryn_native_presentation_destroy(&r->native);
     litryn_vector_destroy(&r->key);
     litryn_vector_destroy(&r->reads);
@@ -1700,9 +1710,50 @@ static void story_result_release(litryn_story_result *r)
     litryn_deallocate(r->store->allocator, r, sizeof(*r), _Alignof(litryn_story_result));
 }
 
+/* The entry's continued result, out of it and its bytes no longer counted where they were counted
+ * for it alone; the caller holds its reference. */
+static litryn_story_result *continued_take(litryn_story_store *store, story_entry *e)
+{
+    litryn_story_result *c = e->continued;
+    e->continued = NULL;
+    store->retained_bytes -= e->continued_bytes;
+    e->continued_bytes = 0;
+    return c;
+}
+
+/* Ends r's layout continuation and its hold on the result its previous presentation is; `counted`:
+ * r's bytes are in the store's retained bytes, which lose what it frees. */
+static void continuation_end(litryn_story_store *store, litryn_story_result *r, bool counted)
+{
+    if (!r || !r->native.continuation)
+    {
+        return;
+    }
+    const size_t bytes = r->bytes;
+    litryn_text_layout_continuation_destroy(r->native.continuation);
+    r->native.continuation = NULL;
+    store->retained_bytes -= counted ? bytes - r->bytes : 0;
+    story_result_release(r->continued_from);
+    r->continued_from = NULL;
+}
+
+/* A continued result's continuation ended and the reference to it released. */
+static void continued_release(litryn_story_store *store, litryn_story_result *c, bool counted)
+{
+    continuation_end(store, c, counted);
+    story_result_release(c);
+}
+
+static void continued_drop(litryn_story_store *store, story_entry *e)
+{
+    litryn_story_result *c = continued_take(store, e);
+    continued_release(store, c, c == e->result || c == e->whole);
+}
+
 static void store_drop(litryn_story_store *store, size_t at)
 {
     story_entry *e = (story_entry *)store->entries.data + at;
+    continued_drop(store, e);
     litryn_story_result *kept[2] = {e->result, e->whole};
     e->result = NULL;
     e->whole = NULL;
@@ -1725,16 +1776,33 @@ static void store_clear(litryn_story_store *store)
     store->entries.length = 0;
 }
 
+/* A continuation the publication just ended neither made nor took is dropped, whether it ended
+ * well or not: it serves only the captures that follow its own at its revision, past its stop. */
+static void continuations_settle(litryn_story_store *store)
+{
+    story_entry *entries = store ? store->entries.data : NULL;
+    for (size_t k = 0; store && k < store->entries.length; ++k)
+    {
+        if (!entries[k].held)
+        {
+            continued_drop(store, &entries[k]);
+        }
+        entries[k].held = false;
+    }
+}
+
 /* What every story's last result was made from is no longer known: none is replayed whole. */
 static void store_unkeyed(litryn_story_store *store)
 {
-    const story_entry *entries = store->entries.data;
+    story_entry *entries = store->entries.data;
     for (size_t i = 0; i < store->entries.length; ++i)
     {
         if (entries[i].result)
         {
             entries[i].result->key.length = 0;
         }
+        /* A continuation's flow reads the pages its graph had. */
+        continued_drop(store, &entries[i]);
     }
 }
 
@@ -1798,7 +1866,6 @@ void litryn_story_store_destroy(litryn_story_store *store)
 struct litryn_story_store_mark
 {
     litryn_vector shared, pages, entries; /* entries hold a reference on each result. */
-    size_t retained_bytes;
 };
 
 static void mark_entries_release(litryn_vector *entries)
@@ -1849,7 +1916,12 @@ litryn_result litryn_story_store_mark_create(litryn_story_store *store,
             {
                 ++e[i].whole->references;
             }
-            (void)litryn_vector_append(&m->entries, &e[i], 1); /* Reserved. */
+            /* A continuation is not marked: the store put back has none. */
+            story_entry copy = e[i];
+            copy.continued = NULL;
+            copy.continued_bytes = 0;
+            copy.held = false;
+            (void)litryn_vector_append(&m->entries, &copy, 1); /* Reserved. */
         }
     }
     if (r != LITRYN_OK)
@@ -1860,7 +1932,6 @@ litryn_result litryn_story_store_mark_create(litryn_story_store *store,
         litryn_deallocate(a, m, sizeof(*m), _Alignof(litryn_story_store_mark));
         return r;
     }
-    m->retained_bytes = store->retained_bytes;
     *out = m;
     return LITRYN_OK;
 }
@@ -1890,7 +1961,13 @@ litryn_result litryn_story_store_restore(litryn_story_store *store,
         }
         (void)litryn_vector_append(&store->entries, &e[i], 1);
     }
-    store->retained_bytes = m->retained_bytes;
+    /* Counted as they are now: a continuation ended since frees bytes its result was counted
+     * with when marked. */
+    store->retained_bytes = 0;
+    for (size_t i = 0; i < m->entries.length; ++i)
+    {
+        store->retained_bytes += e[i].result->bytes + (e[i].whole ? e[i].whole->bytes : 0);
+    }
     return LITRYN_OK;
 }
 
@@ -3238,6 +3315,12 @@ static litryn_result produce(litryn_native_publication *p,
             }
             if (admitted)
             {
+                /* The same stop again keeps what its captures past it continue. */
+                if (entry != SIZE_MAX)
+                {
+                    story_entry *e = (story_entry *)store->entries.data + entry;
+                    e->held |= e->continued && same_key(&e->continued->key, &key);
+                }
                 litryn_vector_destroy(&key);
                 report->document = kept->document;
                 report->native = kept->report;
@@ -3284,6 +3367,19 @@ static litryn_result produce(litryn_native_publication *p,
                 ++report->completed;
                 ++report->stories_retained;
                 continue;
+            }
+        }
+        /* A stopped capture of the same inputs: this one, wanting more pages, continues its
+         * layout (PUBLISHING "Pending pages"). */
+        const litryn_story_result *continuing = NULL;
+        if (entry != SIZE_MAX && q->pages != LITRYN_PUBLICATION_REUSE_OFF)
+        {
+            const litryn_story_result *c =
+                ((const story_entry *)store->entries.data)[entry].continued;
+            if (c && c->native.continuation && same_key(&c->key, &key) &&
+                reads_hold(&p->pages, &c->reads))
+            {
+                continuing = c;
             }
         }
         litryn_document_request request = q->document;
@@ -3396,10 +3492,14 @@ static litryn_result produce(litryn_native_publication *p,
         const story_entry *was = entry != SIZE_MAX && q->pages != LITRYN_PUBLICATION_REUSE_OFF
                                      ? (const story_entry *)store->entries.data + entry
                                      : NULL;
-        const litryn_native_presentation *previous = !was ? NULL
-                                                     : was->whole && !covers(was->result, p->stop)
-                                                         ? &was->whole->native
-                                                         : &was->result->native;
+        litryn_story_result *previous_result = !was ? NULL
+                                               : was->whole && !covers(was->result, p->stop)
+                                                   ? was->whole
+                                                   : was->result;
+        /* A continued layout reads the presentation its capture read. */
+        previous_result = continuing ? continuing->continued_from : previous_result;
+        const litryn_native_presentation *previous =
+            previous_result ? &previous_result->native : NULL;
         litryn_native_presentation child = {0};
         if (r == LITRYN_OK)
         {
@@ -3434,7 +3534,11 @@ static litryn_result produce(litryn_native_publication *p,
                 .exact_source_count = q->exact_source_count,
                 .sources_read_later = i + 1 < graph->story_count,
                 .painted_pages = q->painted_pages,
-                .paragraph_edits_full = q->paragraph_edits_full};
+                .paragraph_edits_full = q->paragraph_edits_full,
+                .continuation = continuing ? continuing->native.continuation : NULL,
+                /* Only where it reads a whole capture or none, as a completion reads the
+                 * story's last whole one: one past another stopped one reads that. */
+                .keep_continuation = made && (!previous_result || covers(previous_result, 0))};
             r = litryn_native_presentation_capture(
                 child_allocator, document.result, request.document.source, q->syntax,
                 request.document.authored, q->publication, &policy, report->projection_remaining,
@@ -3504,6 +3608,11 @@ static litryn_result produce(litryn_native_publication *p,
             if (r == LITRYN_OK && made)
             {
                 made->native = child;
+                if (child.continuation && previous_result)
+                {
+                    made->continued_from = previous_result;
+                    ++previous_result->references;
+                }
                 /* A story kept evaluated whole: it holds no diagnostic, and none of the
                  * report's text, which the report alone owns. */
                 made->document = report->document;
@@ -3547,6 +3656,24 @@ static litryn_result produce(litryn_native_publication *p,
             {
                 store_drop(store, alternate);
             }
+            /* The continued result: kept while this one is stopped and continued it, replaced by
+             * this one when its own capture keeps a continuation, else dropped. */
+            story_entry *at = slot != SIZE_MAX ? (story_entry *)store->entries.data + slot : NULL;
+            litryn_story_result *continued = at && !assumed ? continued_take(store, at) : NULL;
+            const bool counted = continued && (continued == at->result || continued == at->whole);
+            const bool pending = !covers(made, 0);
+            const bool replaced = !assumed && pending && made->native.continuation;
+            if (replaced || !pending || !report->native.layout_continued)
+            {
+                continued_release(store, continued, counted);
+                continued = NULL;
+            }
+            if (replaced)
+            {
+                continued = made;
+                ++made->references;
+            }
+            continuation_end(store, replaced ? NULL : made, false);
             /* A stopped result keeps the story's last whole one (story_entry.whole). */
             litryn_story_result *whole = NULL;
             if (slot != SIZE_MAX && !assumed && !covers(made, 0))
@@ -3582,7 +3709,14 @@ static litryn_result produce(litryn_native_publication *p,
                 }
             }
             const size_t id_bytes = strlen(graph->stories[i].id) + 1;
-            if (slot != SIZE_MAX && made->bytes <= store->limit - store->retained_bytes &&
+            /* Kept beside the entry's results: the continued one when not this one, and the one
+             * whose presentation its continuation reads when it is neither. */
+            const litryn_story_result *from = continued ? continued->continued_from : NULL;
+            const size_t apart =
+                (continued && continued != made ? continued->bytes : 0) +
+                (from && from != made && from != continued && from != whole ? from->bytes : 0);
+            if (slot != SIZE_MAX && apart <= store->limit - store->retained_bytes &&
+                made->bytes <= store->limit - store->retained_bytes - apart &&
                 (made->id ||
                  litryn_allocate(store->allocator, id_bytes, 1, (void **)&made->id) == LITRYN_OK))
             {
@@ -3598,12 +3732,18 @@ static litryn_result produce(litryn_native_publication *p,
                 whole = NULL;
                 e->assumed = assumed;
                 store->retained_bytes += made->bytes;
+                e->continued = continued;
+                e->continued_bytes = continued ? apart : 0;
+                e->held = continued != NULL;
+                continued = NULL;
+                store->retained_bytes += e->continued_bytes;
             }
             if (whole)
             {
                 store->retained_bytes -= whole->bytes;
                 story_result_release(whole);
             }
+            continued_release(store, continued, false);
         }
         ++report->completed;
         ++report->stories_captured;
@@ -5149,6 +5289,7 @@ litryn_result litryn_native_publication_create(litryn_allocator a,
                                      .stop = q->exact_pages};
     litryn_held_text_init(&p->names, p->allocator);
     litryn_result r = produce(p, q, &graph, report);
+    continuations_settle(q->reference_search ? NULL : q->stories);
     report->live_bytes = p->live;
     report->peak_bytes = p->peak;
     if (r != LITRYN_OK)
@@ -7726,6 +7867,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                 parts.page_reuse[3] += shown.matched_lines;
                 parts.page_reuse[4] += child->interaction.lines_passed;
                 parts.page_reuse[5] += shown.carried_lines;
+                parts.page_reuse[6] += child->page_semantics.taken_pieces;
+                parts.page_reuse[7] += child->layout_continued;
                 _Static_assert(LITRYN_PARAGRAPH_EDIT_OUTCOMES == 8, "paragraphEdits' counts");
                 ++parts.paragraph_edits[child->paragraph_edit];
                 if (child->layout.splice < 5)

@@ -5636,6 +5636,84 @@ static bool stopped_at(const litryn_vector whole[2], const litryn_vector *was, s
     return true;
 }
 
+/* Completes the stopping session (every page exact) and gives each session's whole sections output,
+ * every page painted alike; `continued`: its capture continued the stopped one's layout. */
+static bool completed_alike(session t[2], litryn_vector whole[2], bool continued)
+{
+    t[1].native.exact_pages = 0;
+    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
+          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
+    size_t reuse[8];
+    CHECK(reuse_tuple(t[1].s, "pageReuse", reuse, 8) == 8 && reuse[7] == continued);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_live_snapshot snap;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole[i]));
+    }
+    const size_t pages = sections_pages(&whole[0]);
+    unsigned char states[64];
+    CHECK(pages && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
+          page_states(&whole[1], pages, states));
+    for (size_t p = 0; p < pages; ++p)
+    {
+        const unsigned char *a, *b;
+        size_t an, bn;
+        CHECK(states[p] && page_paint(&whole[0], p, &a, &an) && page_paint(&whole[1], p, &b, &bn) &&
+              an == bn && !memcmp(a, b, an));
+    }
+    return true;
+}
+
+/* A completion of a capture stopped after a whole one continues its layout: only the display past
+ * the stop is captured (PUBLISHING "Pending pages"). One stopped after another stopped one keeps
+ * none, the first's dropped, and its completion lays the text out again. Every completion equals
+ * the whole session's. */
+static bool completions_continue_the_stopped_layout(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 80; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    static const char added[] = "Added words that make the paragraph longer by more than two whole "
+                                "lines of its page, so that every later line moves down. ";
+    for (size_t round = 0; round < 2; ++round)
+    {
+        /* One edit, or two, each stopped with later pages pending: words added, then taken
+         * away and added further on, so that no page is added past those painted. */
+        for (size_t k = 0; k <= round; ++k)
+        {
+            char at[32], longer[256];
+            snprintf(at, sizeof(at), "Paragraph %d ", k ? 5 : 3);
+            snprintf(longer, sizeof(longer), "%s%s", at, added);
+            const bool shorten = round && !k;
+            litryn_vector whole[2] = {0};
+            CHECK(stopping_edit(t, 1, shorten ? longer : at, shorten ? at : longer, whole));
+            litryn_vector_destroy(&whole[0]);
+            litryn_vector_destroy(&whole[1]);
+            size_t stops[4] = {0};
+            CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0]);
+        }
+        litryn_vector whole[2] = {0};
+        CHECK(completed_alike(t, whole, round == 0));
+        litryn_vector_destroy(&whole[0]);
+        litryn_vector_destroy(&whole[1]);
+    }
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS a completion continues a layout stopped after a whole capture, and equals the "
+         "whole session's");
+    return true;
+}
+
 /* The exact pages run to the furthest of the viewport's last page, the edit's end's and the caret's
  * (PUBLISHING "Pending pages"): an edit far past the viewport makes its page exact and leaves the
  * later ones pending; in two texts, the first stopped short of the stop the second's edit asked
@@ -6026,7 +6104,8 @@ int main(int argc, char **argv)
                     moved_lines_keep_their_paint_units() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
-                    pending_pages_keep_their_pictures() && exact_pages_follow_the_edit() &&
+                    pending_pages_keep_their_pictures() &&
+                    completions_continue_the_stopped_layout() && exact_pages_follow_the_edit() &&
                     taken_pages_stay_exact() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&

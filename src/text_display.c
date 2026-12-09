@@ -2035,6 +2035,23 @@ static size_t line_signature_start(const litryn_text_display_view *d, size_t lin
     return line ? d->line_signature_ends[line - 1] : 0;
 }
 
+litryn_result litryn_text_display_signer_rebind(litryn_text_display_signer *g,
+                                                const litryn_text_display_request *q,
+                                                const litryn_publishing_flow_result *flow)
+{
+    if (!g)
+    {
+        return LITRYN_OK;
+    }
+    g->q = q;
+    if (flow && g->framed)
+    {
+        TRY(litryn_publishing_flow_get(flow, &g->flow));
+        TRY(litryn_publishing_get(g->flow.publishing, &g->model));
+    }
+    return LITRYN_OK;
+}
+
 void litryn_text_display_signer_destroy(litryn_text_display_signer *g)
 {
     if (!g)
