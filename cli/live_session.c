@@ -5089,7 +5089,6 @@ static unsigned composition_difference(const litryn_composition_spec *a,
     DIFFERENT(LITRYN_COMPOSITION_PROTRUSION, protrusion);
     DIFFERENT(LITRYN_COMPOSITION_DIRECTION, direction);
     DIFFERENT(LITRYN_COMPOSITION_COMPOSER, composer);
-    DIFFERENT(LITRYN_COMPOSITION_PROTRUSION_AMOUNTS, protrusion_amounts);
     for (size_t i = 0; i < sizeof(a->scoring) / sizeof(*a->scoring); ++i)
     {
         DIFFERENT(LITRYN_COMPOSITION_LINE_PENALTY + i, scoring[i]);

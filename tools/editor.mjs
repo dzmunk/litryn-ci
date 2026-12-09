@@ -258,6 +258,9 @@ export async function launchEditor(options) {
             const body = JSON.parse(
                 new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)),
             );
+            // A page gone (its request's connection closed) before its turn is never served.
+            const gone = new AbortController();
+            res.once('close', () => res.writableFinished || gone.abort());
             const asked = route === 'command' ? renderAsked(body) : null;
             if (asked) {
                 // Each part leaves as soon as it is ready (host/exchange.mjs).
@@ -270,6 +273,7 @@ export async function launchEditor(options) {
                     source: req.headers['x-litryn-source'],
                     asked,
                     carry: renderAhead === 'on',
+                    gone: gone.signal,
                     write: (pieces) => {
                         if (!res.headersSent) res.setHeader('Content-Type', EXCHANGE_TYPE);
                         res.cork();
@@ -281,7 +285,7 @@ export async function launchEditor(options) {
                 return;
             }
             const started = performance.now();
-            const reply = await session.post(route, body);
+            const reply = await session.post(route, body, gone.signal);
             const replacing = performance.now(),
                 replied = sourceDeltas.reply(reply, req.headers['x-litryn-source']),
                 encoding = performance.now(),

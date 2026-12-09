@@ -255,10 +255,8 @@ qualification remain separate acceptance requirements.
 `{kind:'style-composition',style:'Body',field:'scoring.auto-hyphen-penalty',inherit:false,value:20000}`.
 `field` is the property's path in the [value matrix](VALUE_MATRIX.md): `composer`, `align`,
 `direction`, `hyphenate`, the `min`, `desired` and `max` of `word-spacing`, `glyph-scaling` and
-`letter-spacing` (`glyph-scaling.desired` only 100%), `protrusion`, `scoring.line-penalty`,
-`scoring.auto-hyphen-penalty` and `protrusion-amounts`, whose `value` is its entries
-(`[{characters:'.,',right:'70%'},{characters:'“',left:'50%',right:'0%'}]`, each Ratio 0%–100% to
-0.1%) or 0 for the empty list, spelled natively; `style:'#document'` writes `\document`'s own. Numeric field IDs and the record names `word-spacing`,
+`letter-spacing` (`glyph-scaling.desired` only 100%), `protrusion`, `scoring.line-penalty` and
+`scoring.auto-hyphen-penalty`. Numeric field IDs and the record names `word-spacing`,
 `glyph-scaling`, `letter-spacing` and `scoring` refuse. A range part's `value` is its exact source
 spelling, a Ratio (`{field:'word-spacing.max',value:'150%'}`,
 `{field:'glyph-scaling.min',value:'99.9999%'}`, `{field:'letter-spacing.min',value:'-0.4%'}`);
