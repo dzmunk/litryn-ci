@@ -11,7 +11,7 @@ add_executable(litryn_inspection
     "${root}/src/page_box.c" "${root}/src/allocator.c" "${root}/src/vector.c")
 target_include_directories(litryn_inspection PRIVATE "${root}/src" "${root}/include")
 set_target_properties(litryn_inspection PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO SUFFIX ".mjs")
-target_compile_options(litryn_inspection PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion -Wshadow -Wvla)
+target_compile_options(litryn_inspection PRIVATE -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion -Wshadow -Wvla)
 target_link_options(litryn_inspection PRIVATE --no-entry
     "-sMODULARIZE=1" "-sEXPORT_ES6=1" "-sENVIRONMENT=web,node"
     "-sFILESYSTEM=0" "-sDYNAMIC_EXECUTION=0"

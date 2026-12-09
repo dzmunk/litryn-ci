@@ -146,7 +146,7 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
             l.content_descent = f.descent > l.content_descent ? f.descent : l.content_descent;
             if (b->result)
             {
-                TRY(litryn_vector_append(&b->result->fragments, &f, 1));
+                TRY(litryn_vector_push(&b->result->fragments, &f, sizeof(f)));
             }
             ++l.fragment_count;
             ++b->report.work.measurement_fragments;
@@ -196,7 +196,7 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         }
         if (b->result)
         {
-            TRY(litryn_vector_append(&b->result->fragments, &f, 1));
+            TRY(litryn_vector_push(&b->result->fragments, &f, sizeof(f)));
         }
         ++l.fragment_count;
         ++b->report.work.measurement_fragments;
@@ -209,7 +209,7 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
     *cursor = l.block_end;
     if (b->result)
     {
-        TRY(litryn_vector_append(&b->result->lines, &l, 1));
+        TRY(litryn_vector_push(&b->result->lines, &l, sizeof(l)));
     }
     ++b->report.work.lines;
     b->report.work.empty_lines += in->run_count == 0;
@@ -273,7 +273,7 @@ static litryn_result build(builder *b)
                 return LITRYN_OK;
             }
         }
-        TRY(litryn_vector_append(&b->result->paragraphs, &out, 1));
+        TRY(litryn_vector_push(&b->result->paragraphs, &out, sizeof(out)));
         ++b->report.work.paragraphs;
     }
     return b->result->lines.length == b->composed.line_count ? LITRYN_OK
