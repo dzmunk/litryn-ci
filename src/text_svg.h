@@ -709,7 +709,7 @@ litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *, const li
  * pairs) whose v lies in [low, high], widened into *least and *most: its ends, where it crosses
  * either bound, and its turns in u, each where v is inside. A decoration skipping ink cuts across
  * each glyph from the least to the greatest u where its outline meets the line's band: a placed
- * SVG's (app/native_scene.c) and a text line's (litryn_text_rule) alike. */
+ * SVG's (cli/native_scene.c) and a text line's (litryn_text_rule) alike. */
 void litryn_text_svg_band_reach(const double (*p)[2], size_t degree, double low, double high,
                                 double *least, double *most);
 #endif

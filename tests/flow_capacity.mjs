@@ -18,8 +18,8 @@ const evaluate = (file) =>
     );
 // At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") only the
 // evaluations named here run, the long article three times over in place of four (still past the
-// diagnostics' line allowance): together they reach every line and branch of src/, app/ and cli/
-// the whole corpus does. Every generator still draws each of its stories, so those that run are those
+// diagnostics' line allowance): together they reach every line and branch of src/ and cli/ the
+// whole corpus does. Every generator still draws each of its stories, so those that run are those
 // of the full size.
 const reduced = process.env.LITRYN_TEST_SIZE === 'reduced';
 const sanitizerRuns = new Set([

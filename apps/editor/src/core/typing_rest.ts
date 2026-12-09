@@ -26,7 +26,7 @@ export interface TypingRest {
 interface RestDeps {
     /** The editor's root element: `data-typing` while typing, which Source's caret reads. */
     root(): HTMLElement;
-    /** The page's window, whose caret layer (app/native_caret.js) is told of each key and rest. */
+    /** The page's window, whose caret layer (cli/native_caret.js) is told of each key and rest. */
     page(): Window | null;
 }
 

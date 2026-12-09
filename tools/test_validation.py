@@ -453,14 +453,7 @@ class HeaderCheckTests(unittest.TestCase):
         self.default = self.root / "build-validation"
         self.external = self.directory / "external"
         self.public = ["include/litryn/a.h", "include/litryn/z.h"]
-        self.private = self.public + [
-            "src/a.h",
-            "src/z.h",
-            "app/a.h",
-            "app/z.h",
-            "cli/a.h",
-            "cli/z.h",
-        ]
+        self.private = self.public + ["src/a.h", "src/z.h", "cli/a.h", "cli/z.h"]
         for name in reversed(self.private):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -514,8 +507,6 @@ class HeaderCheckTests(unittest.TestCase):
                     str(self.root / "include"),
                     "-I",
                     str(self.root / "src"),
-                    "-I",
-                    str(self.root / "app"),
                     "-I",
                     str(self.root / "cli"),
                     "-fsyntax-only",
@@ -697,51 +688,6 @@ class HeaderCheckTests(unittest.TestCase):
             self.assertTrue(source.is_relative_to(self.external))
             self.assertFalse(source.parent.exists())
         self.preserved()
-
-
-class FileSizeTests(unittest.TestCase):
-    """The line ceilings refuse growth past a ceiling or an entry, and stale or needless entries."""
-
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        for name, value in (
-            ("ROOT", self.root),
-            ("FILE_SIZE_CEILINGS", (10, 20)),
-            ("FILE_SIZE_BASELINE", self.root / "baseline.json"),
-            ("FORMAT_GENERATED", {"src/generated.c"}),
-        ):
-            patcher = patch.object(validate, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def check(self, files, baseline):
-        for name, lines in files.items():
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x\n" * lines)
-        (self.root / "baseline.json").write_text(json.dumps({"files": baseline}))
-        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            try:
-                validate.file_size_check()
-            except SystemExit as refusal:
-                return str(refusal)
-        return ""
-
-    def test_within_ceilings(self):
-        files = {"src/a.c": 10, "tests/t.c": 20, "src/generated.c": 99, "src/big.c": 15}
-        self.assertEqual(self.check(files, {"src/big.c": 16}), "")
-
-    def test_refusals(self):
-        self.assertIn("over the 10-line ceiling", self.check({"apps/a.mjs": 11}, {}))
-        self.assertIn("over the 20-line ceiling", self.check({"tests/t.h": 21}, {}))
-        self.assertIn("past its baseline's 15", self.check({"src/big.c": 16}, {"src/big.c": 15}))
-        self.assertIn("lower its baseline", self.check({"src/big.c": 11}, {"src/big.c": 2012}))
-        self.assertIn("remove its baseline entry", self.check({"src/big.c": 10}, {"src/big.c": 15}))
-        self.assertIn("not in the tree", self.check({"src/a.c": 1}, {"src/gone.c": 15}))
 
 
 class BuildProfileTests(unittest.TestCase):

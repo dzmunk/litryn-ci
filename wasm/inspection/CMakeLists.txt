@@ -6,7 +6,7 @@ endif()
 set(root "${CMAKE_CURRENT_LIST_DIR}/../..")
 include("${root}/cmake/InspectionAbi.cmake")
 add_executable(litryn_inspection
-    "${root}/app/inspection_wasm.c"
+    "${root}/cli/inspection_wasm.c"
     "${root}/src/native_edit.c" "${root}/src/native_inspection.c" "${root}/src/native_inspection_packet.c"
     "${root}/src/page_box.c" "${root}/src/allocator.c" "${root}/src/vector.c")
 target_include_directories(litryn_inspection PRIVATE "${root}/src" "${root}/include")

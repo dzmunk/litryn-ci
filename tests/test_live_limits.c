@@ -1,7 +1,7 @@
 /* Controlled private counter-endpoint witness. Include the owning implementation
  * so impossible-to-reach uint64 endpoints can be set without a production setter
  * or billions of source edits. All checked operations below are production APIs. */
-#include "../app/live_session.c"
+#include "../cli/live_session.c"
 #include "native_policy.h"
 #include "test.h"
 #include "test_live_native.h"

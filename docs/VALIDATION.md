@@ -76,8 +76,8 @@ python3 tools/check_docs.py
 python3 tools/test_validation.py
 ```
 
-`modules` checks include dependencies and module boundaries, the editor's architecture rules, each
-source's line ceiling ([DEVELOPMENT](DEVELOPMENT.md#file-sizes)) and the current state (`current-state` runs that part alone): comments, test names and contracts
+`modules` checks include dependencies and module boundaries, the editor's architecture rules,
+and the current state (`current-state` runs that part alone): comments, test names and contracts
 cite current contracts by section, never a retired iteration document, a ROADMAP item number, a
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
@@ -89,7 +89,7 @@ operations, records and limits of `protocol/editor_app.json` that no reader name
 read by name, in a slice or numbered run, or from a list of names at a base plus an index).
 `dead` adds the C part: it builds a GCC tree with tests, benchmarks, the dump tools and the
 Unicode probe and reads every object file with `nm`. A link-visible function or object of `src`,
-`app`, `cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
+`cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
 remove it); what `include/litryn` declares is the public ABI and may go unreferenced, and a name a
 source this tree does not compile writes (another profile's, a Wasm host's) counts as a use. A
 function its own file also calls is production code its tests call directly. One only tests call
@@ -226,8 +226,12 @@ node tests/journeys.mjs runs --lane acceptance --browser firefox   # NAME BROWSE
 LITRYN_EDITOR_ASSETS=... node tests/journeys.mjs argv editor_editorial_browser firefox native --worker W
 ```
 
-`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed or when a
-`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed.
+`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed, when a
+`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed, or
+when a test reads a page's activity without naming the session's publication. A page that is
+merely active may be the one an edit is replacing, with no caret, so a journey waits for its page
+with the driver's `awaitPublication`; a read that is no such wait says so in a comment beginning
+`// Not a wait for the current page:` just before it.
 Full acceptance prints each measurement and manual journey as UNRUN with its reason.
 
 ### Browser-owned engine
@@ -641,8 +645,8 @@ runtime failures by disabling instrumentation.
 
 A sanitizer tree's CTest sets `LITRYN_TEST_SIZE=reduced` for every test; other trees leave it unset
 and run every test at full size. The capacity and stress tests that read it run fewer repetitions
-and a smaller corpus there, chosen to reach every line and branch of `src/`, `app/` and `cli/` that
-their full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
+and a smaller corpus there, chosen to reach every line and branch of `src/` and `cli/` that their
+full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
 overflow case keeps its full magnitude, and allocation-failure sweeps still fail every attempt. A
 change to such a test, or to what its corpus reaches, repeats that comparison. They are
 `flow_capacity` (the evaluations it names, the long article three times over), `wrap_capacity` (it

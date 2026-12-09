@@ -4,7 +4,7 @@ import vm from 'node:vm';
 // Synthetic state/negative controls. Real OS traces and native source histories
 // are separate acceptance requirements; these objects cannot prove browser trust.
 const sandbox = { window: {}, TextEncoder, Intl };
-vm.runInNewContext(fs.readFileSync('app/native_input.js', 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync('cli/native_input.js', 'utf8'), sandbox);
 let sequences = 0;
 const fixture = (editContext = false, signal) => {
     const handlers = new Map(),

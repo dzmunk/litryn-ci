@@ -1,7 +1,12 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { caretToStoryEnd, storySource } from './story_fixture.mjs';
 import { jsHook } from './editor_hooks.mjs';
 
@@ -35,11 +40,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             await b.evaluate(
                 `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()`,
@@ -62,11 +63,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.abcdef') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         const requests = await b.evaluate('delayedRequests.filter(r=>r.kind==="source").length');
         check(
             requests < 6,
@@ -84,11 +81,7 @@ try {
                 app.snapshot().projection === inStory('Hello world.abcdef') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             await b.evaluate('window.__statusWrites===0'),
             'Held source typing/deletion keeps unsaved and connection labels steady without repeated DOM writes',
@@ -121,11 +114,7 @@ try {
                 app.snapshot().projection === inStory('XHello world.abcdef!') &&
                 app.snapshot().preview === 'current',
         );
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-            ),
-        );
+        await awaitPublication(b);
         check(
             (await b.evaluate('document.querySelector(".cm-content").textContent')) ===
                 inStory('XHello world.abcdef!').replaceAll('\n', ''),

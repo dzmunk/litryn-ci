@@ -59,7 +59,7 @@ const workerModuleSha256 = browser
           .update(await fs.readFile(worker))
           .digest('hex')
     : null;
-// Capability markers are exact bytes of the Prettier-formatted app/evaluated_preview.js.
+// Capability markers are exact bytes of the Prettier-formatted cli/evaluated_preview.js.
 if (
     !workerBytes.includes(Buffer.from('visualMetadata: 1')) ||
     !workerBytes.includes(Buffer.from('window.litrynPreviewInstallation'))

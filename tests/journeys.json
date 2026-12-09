@@ -80,6 +80,7 @@
         {"name": "editor_placed_svg_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_wrap_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_keyboard_owner_browser", "lane": "acceptance", "seconds": 30},
+        {"name": "editor_carried_keys_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_phone_keyboard_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_touch_selection_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_transforms_browser", "lane": "acceptance", "seconds": 30},

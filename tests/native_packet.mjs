@@ -52,7 +52,7 @@ for (const bad of [
     good.replace('/>', ' extra="0"/>'),
 ])
     assert.throws(() => decodeDraw(bad));
-const source = await fs.readFile('app/native_geometry.js', 'utf8');
+const source = await fs.readFile('cli/native_geometry.js', 'utf8');
 const end = source.indexOf('// Geometry adapter');
 assert(end > 0);
 let allocations = 0;

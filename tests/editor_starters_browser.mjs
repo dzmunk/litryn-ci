@@ -69,7 +69,7 @@ try {
             );
         // Page paint without the canvas chrome layer: the bytes the document draws. A glyph
         // canvas's backing store is as many device pixels as its laid-out size takes at the
-        // view's zoom and pixel ratio (app/native_glyph_canvas.js): a property of the view, not
+        // view's zoom and pixel ratio (cli/native_glyph_canvas.js): a property of the view, not
         // of the output, so its width and height attributes are left out; its laid-out size,
         // in its style, is compared.
         const paint = () =>

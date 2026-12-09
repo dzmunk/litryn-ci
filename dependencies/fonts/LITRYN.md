@@ -25,6 +25,6 @@ Every family is redistributable with its licence: the SIL Open Font License 1.1,
 License for Latin Modern Math. No face sets OS/2 `fsType` to restricted embedding, which
 `tools/font_catalogue.py` checks with each file's bytes, size and digest, the files present in each
 directory, each static face's weight and that each maths family's faces hold a MATH table. It writes
-the table the hosts compile in (`app/font_catalogue_faces.h`); `tools/validate.py modules` runs it
+the table the hosts compile in (`cli/font_catalogue_faces.h`); `tools/validate.py modules` runs it
 with `--check`. The browser app serves each face as `catalogue-FILE` and appends each licence to its
 `LICENSES.txt`.

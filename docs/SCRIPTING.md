@@ -107,7 +107,7 @@ Lua: it binds the call and reads its value from a results table the caller passe
 with no value is a miss; the build continues with a stand-in of the declared kind to find every
 other miss, and a graph with a miss is never ready.
 
-Every host builds through `litryn_preview_graph` (`app/preview_policy.c`). Trusted, it runs each
+Every host builds through `litryn_preview_graph` (`cli/preview_policy.c`). Trusted, it runs each
 miss once (`litryn_luajit_invoke`, in a fresh environment of the declaring file's root helpers and
 commands, under the preview policy's limits) and rebuilds until every reached call has a value. The
 editor session keeps the table, one entry per distinct bound call and unbounded, across builds and
@@ -737,7 +737,7 @@ child under 10pt and 20pt gives 20pt and 40pt without rerunning the callback.
 ### Generated semantics
 
 Numbering and references span every story, so
-[`litryn_publication_compile`](../app/publication_compile.h) first runs
+[`litryn_publication_compile`](../cli/publication_compile.h) first runs
 `litryn_document_semantics_collect` when a story holds an invocation that could reach a command: it
 assembles each such story, stops before realization and walks the assembly's events, in output
 order, into one evaluated index in the graph's shape, numbered in one pass. Stories with no call

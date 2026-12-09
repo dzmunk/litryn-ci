@@ -2,7 +2,7 @@
 """The release's faces (docs/LANGUAGE.md "Font catalogue" and "Selection"): checks every pinned
 file of the catalogue in dependencies/fonts against catalogue.json, and of the release fallback in
 the separately pinned font bundle against fallback.json, and writes, or with --check compares, the
-table the hosts compile in (app/font_catalogue_faces.h): each face, each family and the characters
+table the hosts compile in (cli/font_catalogue_faces.h): each face, each family and the characters
 each family covers.
 
     font_catalogue.py [--check] [--bundle DIR]
@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "dependencies/fonts"
-HEADER = ROOT / "app/font_catalogue_faces.h"
+HEADER = ROOT / "cli/font_catalogue_faces.h"
 KINDS = {"text": "TEXT", "sans": "SANS", "mono": "MONO", "maths": "MATHS"}
 RESTRICTED = 0x0002
 # The languages a collection's regional faces stand for (LANGUAGE "Selection").

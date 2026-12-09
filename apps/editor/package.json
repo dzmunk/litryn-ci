@@ -6,8 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
-    "format": "prettier --write --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../app/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\"",
-    "format:check": "prettier --check --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../app/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\""
+    "format": "prettier --write --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../cli/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\"",
+    "format:check": "prettier --check --ignore-path ../../.prettierignore \"src/**/*.ts\" \"host/**/*.mjs\" \"browser/**/*.mjs\" \"*.mjs\" \"../publishing/**/*.mjs\" \"../../cli/*.js\" \"../../tests/**/*.mjs\" \"../../tools/**/*.mjs\" \"../../benchmarks/*.mjs\""
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",

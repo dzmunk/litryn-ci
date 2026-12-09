@@ -7,7 +7,7 @@
 // for the number of an unnumbered target numbers that target, numbers every one of its kind (its
 // `for:` style), or shows its title instead; one asking for the title of a target with none shows
 // its page instead; an inline format with nothing in its braces is removed. Close names come from the names in scope alone, as `litryn compile` suggests
-// them (src/close_name.h, app/scope_names.c): the built-in commands and the commands the document
+// them (src/close_name.h, cli/scope_names.c): the built-in commands and the commands the document
 // and its libraries declare, a built-in command's options and a declared one's inputs, the styles
 // and shared values the document declares, the built-in colours, the names maths knows.
 import { mathNames } from './math_names';

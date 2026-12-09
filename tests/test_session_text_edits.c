@@ -886,8 +886,8 @@ static bool allocation_sweeps(int count, char **names)
 }
 
 /* The sources of 16 KiB or less whose cases the default run takes at the sanitizer size: those
- * that together reach every line and branch of src/, app/ and cli/ all of them do, in 13% of their
- * time, and 254, whose case is the one of its relation (docs/VALIDATION.md "Sanitizer sizes"). */
+ * that together reach every line and branch of src/ and cli/ all of them do, in 13% of their time,
+ * and 254, whose case is the one of its relation (docs/VALIDATION.md "Sanitizer sizes"). */
 static const unsigned sanitizer_sources[] = {
     3,    4,    5,    9,    14,   15,   19,   24,   25,   26,   27,   28,   30,   56,   62,
     68,   80,   94,   108,  109,  141,  143,  152,  155,  156,  161,  166,  186,  189,  195,
@@ -912,7 +912,7 @@ static bool sanitizer_source(unsigned source)
 }
 
 /* The cases of sources over 16 KiB that `--large` runs at the sanitizer size: those that together
- * reach every line and branch of src/, app/ and cli/ the whole sweep does, in 45% of its time
+ * reach every line and branch of src/ and cli/ the whole sweep does, in 45% of its time
  * (docs/VALIDATION.md "Sanitizer sizes"). */
 static const size_t sanitizer_large_cases[] = {1488, 1490, 1497, 1616, 1622,
                                                1623, 1624, 1667, 1680, 1689};

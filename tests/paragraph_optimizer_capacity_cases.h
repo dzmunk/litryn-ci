@@ -1283,8 +1283,8 @@ static bool scaled_window(void)
 
 /* The cases of the hyphenate zone's corpus (kind * 9 + style * 3 + measures) that run at the
  * sanitizer size: with the plain corpus's round in its shard they reach every line and branch of
- * src/, app/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively
- * and warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
+ * src/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively and
+ * warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
 static bool sanitizer_zone_case(unsigned index)
 {
     static const unsigned cases[] = {6, 9, 10, 11, 15, 17, 36};

@@ -10,7 +10,7 @@ import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { fixtures } from './editor_prose_fixtures.mjs';
 const window = {};
-vm.runInNewContext(await fs.readFile('app/native_presentation_reuse.js', 'utf8'), { window });
+vm.runInNewContext(await fs.readFile('cli/native_presentation_reuse.js', 'utf8'), { window });
 const executable = path.resolve(
     process.argv[2] || 'build-editor-prose-plans-native/litryn_editor_worker',
 );

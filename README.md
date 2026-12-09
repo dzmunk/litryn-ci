@@ -86,9 +86,8 @@ requires fresh operator consent and is never enabled by ordinary automation.
 | Document model, pages and continuation | [PUBLISHING](docs/PUBLISHING.md) |
 | Typography and paper coordinates | [TEXT_COMPOSITION](docs/TEXT_COMPOSITION.md), [PUBLISHING](docs/PUBLISHING.md) |
 
-Public C headers live in `include/litryn`, core implementation in `src`, the private native
-application layer (editor session, worker, publication and preview) in `app`, the `litryn` command
-in `cli`, and browser/Node application code in `apps/editor`.
+Public C headers live in `include/litryn`, core implementation in `src`, private
+native application/hosts in `cli`, and browser/Node application code in `apps/editor`.
 The [developer map](docs/DEVELOPMENT.md) links the specialized contracts and retained
 independent numerical/reference oracles. Git history holds superseded milestones.
 

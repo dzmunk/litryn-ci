@@ -58,7 +58,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.inputReady?.(p.publication)!==false&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&p.inputReady?.(p.publication)!==false&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         // A page past the viewport keeps its last paint until the session is quiet (PUBLISHING
@@ -770,7 +770,9 @@ try {
                         preview: host.preview,
                         problems: host.problems,
                     },
-                    app: await b.evaluate(`document.getElementById('diagnostics')?.textContent`),
+                    app: await b.evaluate(
+                        `document.querySelector(${jsHook('problems.diagnostics')})?.textContent`,
+                    ),
                 };
                 throw Error(`${error.message}: Problems shows ${JSON.stringify(facts)}`);
             });

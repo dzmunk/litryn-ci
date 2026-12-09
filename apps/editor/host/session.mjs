@@ -1127,7 +1127,7 @@ export async function createEditorHost({
             compositionView: selectedStory ? `Story — ${selectedStory}` : 'Publication',
             publicationUpdate: updateMode,
             // The reader's interface version is the one its built assets recorded (build.mjs
-            // checked it against app/inspection_abi.h).
+            // checked it against cli/inspection_abi.h).
             protocols: { app: 7, inspection: 16, abi: manifest.inspection?.abi, worker: VERSION },
             artifact: artifact
                 ? {

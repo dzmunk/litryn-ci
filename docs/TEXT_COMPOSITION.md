@@ -484,7 +484,7 @@ so output never depends on timing; a loader refusal fails that composition.
 `litryn_hyphenation_liang_registry_retry` forgets UNAVAILABLE answers and advances the generation (up
 to UINT32_MAX), which keys discovery, so only paragraphs that lacked a pack recompose. Word lists
 come the same way (`litryn_hyphenation_liang_words`): the loader is asked for `<tag>.hyph` or
-`<stem>.words`. The hosts' loader (`app/native_policy.c`) accepts a lower-case name with one dot, at
+`<stem>.words`. The hosts' loader (`cli/native_policy.c`) accepts a lower-case name with one dot, at
 most 80 bytes, from the release directory (`litryn compile --hyphenation DIR`, the worker's argument,
 by default the build's packs); the browser (`apps/editor/browser/engine.mjs`) fetches the manifest's
 content-named file through the service worker, checks its SHA-256, and before composing fetches the

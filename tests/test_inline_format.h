@@ -1,4 +1,4 @@
-/* Inline formatting as the session plans it (app/live_session.c, the format command): a format
+/* Inline formatting as the session plans it (cli/live_session.c, the format command): a format
  * range over the root Content looking through containers, a window at the selection where the
  * whole projection refuses, then ON or OFF for one wrapper kind, its footprint inside the
  * Content's interior. The session's Unicode certification (litryn_editor_range_certify) and

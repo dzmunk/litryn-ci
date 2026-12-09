@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 const window = {};
-vm.runInNewContext(await fs.readFile('app/native_presentation_reuse.js', 'utf8'), { window });
+vm.runInNewContext(await fs.readFile('cli/native_presentation_reuse.js', 'utf8'), { window });
 // Producer names are g<face * 2^32 + glyph>: face 1, glyph 2.
 const g12 = 'g4294967298';
 const defs = `<svg width="0"><defs><path id="${g12}" d="M1 2L3 4"/></defs></svg>`;
@@ -474,7 +474,7 @@ const canvasOwner = {
     },
 };
 canvasOwner.window = canvasOwner;
-vm.runInNewContext(await fs.readFile('app/native_glyph_canvas.js', 'utf8'), canvasOwner);
+vm.runInNewContext(await fs.readFile('cli/native_glyph_canvas.js', 'utf8'), canvasOwner);
 const square = 'M0 0L1 1';
 const at = (x, glyph = '2') => {
     const f = [...fields0];
@@ -1153,7 +1153,7 @@ console.log("PASS a placed SVG's even-odd fills and scope clips and its miter li
 
 // Execute the actual stage grouping block, with minimal DOM ownership adapters.
 // This detects lost mixed order without copying its element-selection predicate.
-const shell = await fs.readFile('app/evaluated_preview.js', 'utf8');
+const shell = await fs.readFile('cli/evaluated_preview.js', 'utf8');
 const beginGroup = shell.indexOf(
     "const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');",
 );
@@ -1369,7 +1369,7 @@ console.log(
     const sectionTag = new Function(
         shell.slice(tagStart, shell.indexOf('\n};\n', tagStart) + 3) + 'return litrynSectionTag;',
     )();
-    const geometry = await fs.readFile('app/native_geometry.js', 'utf8');
+    const geometry = await fs.readFile('cli/native_geometry.js', 'utf8');
     const bindStart = geometry.indexOf('for (const a of [...section.attributes])');
     assert(bindStart >= 0);
     const bindEnd = geometry.indexOf('page.attributes = attributes;', bindStart);

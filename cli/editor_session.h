@@ -359,7 +359,7 @@ typedef struct litryn_editor_problem
 } litryn_editor_problem;
 
 /* What `litryn compile` says after `problem`'s text where only the source before it decides it
- * (app/scope_names.h): for a value its option refuses (3034, 3035), what the option takes, "`align`
+ * (cli/scope_names.h): for a value its option refuses (3034, 3035), what the option takes, "`align`
  * takes …", from its value matrix row. Writes it NUL-terminated into `note`, of at least
  * LITRYN_EDITOR_PROBLEM_NOTE_BYTES, and returns its length; 0 for none. */
 #define LITRYN_EDITOR_PROBLEM_NOTE_BYTES LITRYN_SCOPE_NOTE_BYTES

@@ -79,11 +79,11 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.document_evaluate PROPERTIES LABELS "luajit;runtime;witness" TIMEOUT 60)
         add_test(NAME litryn.document_error_retry COMMAND litryn_document_evaluate_tests --error-retry)
         set_tests_properties(litryn.document_error_retry PROPERTIES LABELS "luajit;runtime;witness" TIMEOUT 60)
-        # The hosts' evaluation policy (app/preview_policy.c), whose baseline the default proof reads.
+        # The hosts' evaluation policy (cli/preview_policy.c), whose baseline the default proof reads.
         add_executable(litryn_value_matrix_tests tests/test_value_matrix.c tests/test_allocator.c
-                       app/preview_policy.c)
+                       cli/preview_policy.c)
         target_include_directories(litryn_value_matrix_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/app")
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/cli")
         target_link_libraries(litryn_value_matrix_tests PRIVATE litryn::luajit)
         litryn_configure_target(litryn_value_matrix_tests)
         if(EMSCRIPTEN)

@@ -360,7 +360,7 @@ Backspace at any other heading's start makes it a plain paragraph, with the line
 it apart from text written beside it. Deleting all of a heading's or caption's text refuses
 (UNSUPPORTED_EMPTY_BLOCK): the language has no empty heading (3301). Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
-(`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
+(`two_paragraphs` in `cli/live_session.c`) applies only to an insertion.
 
 ### Fixed-format leaves
 
@@ -448,7 +448,7 @@ paragraph leaving `\blankline{}` (never the story's only text). Typing over such
 range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
 windowed and committed only where the window holds an ATOM (`atoms` in
 `litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
-planned windowed at its start (`format_selection` in `app/live_session.c`,
+planned windowed at its start (`format_selection` in `cli/live_session.c`,
 `litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
 another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
 scope closes before the whitespace ending its last line. A window in a note's body plans there.
@@ -494,11 +494,11 @@ BODY interior from current delimiter origins, never its braces, header, other ar
 prose. Collected endnote text keeps the story's authority but plans in the note's body
 (`litryn_forward_target.scope`); a range across notes, or a note and text, refuses. The page sends
 typed text as strict UTF-8 of at most 65,536 bytes without CR, LF or NUL (`payload` in
-`app/native_input.js`).
+`cli/native_input.js`).
 
 The coordinator stages a plan's edits within the session policy's edit and storage limits and calls
 `litryn_live_apply` once. Planning charges 100,000 records and a byte allowance of 1 MB or four
-times the source length, whichever is larger (`forward_limits` in `app/live_session.c`). A session
+times the source length, whichever is larger (`forward_limits` in `cli/live_session.c`). A session
 accepts 1,000,000 edit operations, no-ops included. Capture of targets, GAPs and stops has no fixed
 ceiling (`litryn_native_capture_default_limits`,
 [DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): counts are bounded by the memory they take,

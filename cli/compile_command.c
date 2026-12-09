@@ -736,7 +736,7 @@ static const char *malformed_note(job *j, const unsigned char *bytes, size_t fro
 }
 
 /* A problem's text (protocol/problems.txt) and, where it names nothing by a name written in the
- * document, the closest current name in scope (app/scope_names.h), as the editor's Problems list
+ * document, the closest current name in scope (cli/scope_names.h), as the editor's Problems list
  * offers it: "did you mean `\\strong`?". An option no name close to it renames says which commands
  * take it; a value its option refuses, what the option takes (its value matrix row); text that is
  * not UTF-8 says what its bytes read as in Latin-1. The text is held in the job, whole, until the

@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRS = ("src", "app", "cli", "include", "apps", "tests", "tools", "docs", "examples")
+DIRS = ("src", "cli", "include", "apps", "tests", "tools", "docs", "examples")
 SKIP = ("tests/unicode/data/", "tests/fonts/", "apps/editor/node_modules/")
 # This check's own test spells what it looks for.
 EXEMPT = {"tools/test_current_state.py"}

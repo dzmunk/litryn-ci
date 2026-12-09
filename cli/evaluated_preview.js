@@ -18,6 +18,23 @@ addEventListener('pagehide', () => window.litrynPreviewLifecycle.retire(), { onc
 // (window.litrynPreview); a publication made but not yet shown, or retired, has no say. Between a
 // publication retired by its edit and the next one shown, what is typed goes to the editor's
 // continuation, which applies it at the next page's exact caret.
+// The caret keys: an arrow or Home/End, extending the selection with Shift, and an arrow with
+// Ctrl (Option on a Mac) by word or by paragraph, as Word moves. Null for another key, false for
+// a caret key with a modifier that moves nothing.
+const CARET_ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+const caretMove = (event) => {
+    if (CARET_ARROWS.includes(event.key)) {
+        const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+        const unit =
+            !event.metaKey &&
+            (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
+        if (!unit && (event.ctrlKey || event.altKey || event.metaKey)) return false;
+        return { key: event.key, shift: event.shiftKey, unit };
+    }
+    if (event.key !== 'Home' && event.key !== 'End') return null;
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    return { key: event.key, shift: event.shiftKey, unit: false };
+};
 const litrynKeyboard = (() => {
     let sink = null,
         transport = null;
@@ -36,7 +53,12 @@ const litrynKeyboard = (() => {
         if (kind) editor.typed?.(window, kind);
         if (transport.keydown(event) || editor.keydown?.(window, event)) return;
         const action = ACTIONS[event.key];
-        if (event.key === 'Escape') {
+        const move = caretMove(event);
+        if (move !== null) {
+            event.preventDefault();
+            if (move && event.isTrusted && !event.isComposing)
+                editor.pending?.(window, 'move', move);
+        } else if (event.key === 'Escape') {
             event.preventDefault();
             editor.pending?.(window, 'cancel');
         } else if (action) {
@@ -647,6 +669,10 @@ const litrynBuildPreview = async (
     // While an edit lands, the editor's continuation takes what is typed meanwhile
     // (EDITOR_APP "One keyboard owner").
     const pendingInput = () => !!editorHost && (!!editController || editorHost.continuing(window));
+    // A key the page cannot take here and now goes to the editor, which carries it to the page's
+    // next caret or says why it cannot: while an edit lands, or with no caret on a page being
+    // replaced (EDITOR_APP "One keyboard owner").
+    const handOver = () => !!editorHost && (pendingInput() || !nativeSelection);
     // A key that no in-flight edit or caret can take is refused visibly, never dropped.
     const refuseKey = () => {
         const why =
@@ -791,7 +817,7 @@ const litrynBuildPreview = async (
     const removeAt = (forward, word = false) => {
         if (!active) return;
         const action = forward ? 3 : 2;
-        if (pendingInput()) {
+        if (handOver()) {
             // The continuation deletes by character; a word deletion waits for its caret.
             if (word) refuseKey();
             else editorHost.pending(window, 'action', action);
@@ -865,7 +891,7 @@ const litrynBuildPreview = async (
                 submit: (value, selection, bytes, typed = false) =>
                     void submit(value, 0, selection, bytes, selection, typed),
                 report: line,
-                pending: pendingInput,
+                pending: handOver,
                 forward: editorHost
                     ? (kind, value) => editorHost.pending(window, kind, value)
                     : null,
@@ -962,78 +988,15 @@ const litrynBuildPreview = async (
                 editClear();
                 return;
             }
-            const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(
-                event.key,
-            );
-            if (direction >= 0) {
+            // A caret key moves the caret here, or is carried while an edit lands (EDITOR_APP
+            // "One keyboard owner").
+            const move = caretMove(event);
+            if (move !== null) {
                 event.preventDefault();
-                // Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph (Option on a Mac), as Word
-                // moves; with Shift each extends the selection.
-                const unit =
-                    !event.metaKey &&
-                    (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
-                const word = unit && direction < 2;
-                const paragraph = unit && direction >= 2;
-                if (
-                    !event.isTrusted ||
-                    event.isComposing ||
-                    (!unit && (event.ctrlKey || event.altKey || event.metaKey)) ||
-                    !active
-                )
-                    return;
-                if (!nativeSelection || pendingInput() || editController || preferredX === null) {
-                    refuseKey();
-                    return;
-                }
-                try {
-                    const next = word
-                        ? geometry.wordMove(nativeSelection.focus, direction)
-                        : paragraph
-                          ? paragraphKey(nativeSelection.focus, direction === 3, event.shiftKey)
-                          : geometry.move(nativeSelection.focus, direction, preferredX);
-                    if (
-                        navigable(next) &&
-                        (!event.shiftKey ||
-                            !word ||
-                            geometry.stop(next).target === nativeSelection.target)
-                    )
-                        setRange(
-                            event.shiftKey ? nativeSelection.anchor : next,
-                            next,
-                            direction >= 2 && !paragraph,
-                        );
-                } catch (error) {
-                    line('Navigation refused', error.message);
-                }
-                return;
-            }
-            if (event.key === 'Home' || event.key === 'End') {
-                // The line's first or last native caret position; Shift extends the selection's
-                // focus there from its anchor, wherever that is, as a drag to that stop does:
-                // over an inline picture or maths at the line's start or end (its own target), a
-                // selection across targets, the native range deciding. Ctrl/Cmd+Home and End have
-                // no story move.
-                event.preventDefault();
-                if (
-                    !event.isTrusted ||
-                    event.isComposing ||
-                    event.ctrlKey ||
-                    event.altKey ||
-                    event.metaKey ||
-                    !active
-                )
-                    return;
-                if (!nativeSelection || pendingInput() || editController) {
-                    refuseKey();
-                    return;
-                }
-                try {
-                    const next = geometry.lineEdge(nativeSelection.focus, event.key === 'End');
-                    if (navigable(next))
-                        setRange(event.shiftKey ? nativeSelection.anchor : next, next);
-                } catch (error) {
-                    line('Navigation refused', error.message);
-                }
+                if (!move || !event.isTrusted || event.isComposing || !active) return;
+                if (handOver()) editorHost.pending(window, 'move', move);
+                else if (!nativeSelection || editController || preferredX === null) refuseKey();
+                else moveCaret(move);
                 return;
             }
             if (event.key === 'Enter') {
@@ -1052,7 +1015,7 @@ const litrynBuildPreview = async (
                     !event.metaKey &&
                     active
                 ) {
-                    if (pendingInput()) editorHost.pending(window, 'action', 1);
+                    if (handOver()) editorHost.pending(window, 'action', 1);
                     else if (!nativeSelection || editController) refuseKey();
                     else void submit('', 1);
                 }
@@ -1269,6 +1232,35 @@ const litrynBuildPreview = async (
         if (here && geometry.stop(here.end).logical > geometry.stop(focus).logical) return here.end;
         const next = geometry.unitStep(focus, PARAGRAPH, true);
         return next === null ? null : (geometry.unitRange(next, PARAGRAPH)?.end ?? null);
+    };
+    // A caret key's move: an arrow (Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph, Option
+    // on a Mac, as Word moves) or Home/End, extending the selection with Shift.
+    const moveCaret = ({ key, shift, unit }) => {
+        try {
+            const focus = nativeSelection.focus;
+            if (key === 'Home' || key === 'End') {
+                // The line's first or last native caret position; Shift extends the selection's
+                // focus there from its anchor, wherever that is, as a drag to that stop does.
+                const next = geometry.lineEdge(focus, key === 'End');
+                if (navigable(next)) setRange(shift ? nativeSelection.anchor : next, next);
+                return;
+            }
+            const direction = CARET_ARROWS.indexOf(key);
+            const word = unit && direction < 2;
+            const paragraph = unit && direction >= 2;
+            const next = word
+                ? geometry.wordMove(focus, direction)
+                : paragraph
+                  ? paragraphKey(focus, direction === 3, shift)
+                  : geometry.move(focus, direction, preferredX);
+            if (
+                navigable(next) &&
+                (!shift || !word || geometry.stop(next).target === nativeSelection.target)
+            )
+                setRange(shift ? nativeSelection.anchor : next, next, direction >= 2 && !paragraph);
+        } catch (error) {
+            line('Navigation refused', error.message);
+        }
     };
     // Selection units (native word, sentence and paragraph edges, never browser geometry).
     const WORD = 0,
@@ -1625,6 +1617,22 @@ const litrynBuildPreview = async (
                 nativeSelection.anchor,
                 nativeSelection.focus,
             ].map(String);
+        },
+        // A caret key carried while an edit landed, moving the caret this page placed.
+        moveCaret: (token, move) => {
+            if (
+                token !== pageToken ||
+                !active ||
+                (editorHost && !associated()) ||
+                !nativeSelection ||
+                editController ||
+                preferredX === null ||
+                inputTransport?.observe().hasIntent ||
+                !(CARET_ARROWS.includes(move?.key) || move?.key === 'Home' || move?.key === 'End')
+            )
+                return false;
+            moveCaret({ key: move.key, shift: !!move.shift, unit: !!move.unit });
+            return true;
         },
         deletionSelection: (token, forward, count = 1) => {
             if (

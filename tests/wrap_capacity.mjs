@@ -16,7 +16,7 @@ import { temporaryDirectory } from './temporary_directory.mjs';
 
 const litryn = path.resolve(process.argv[2]);
 // At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") these
-// compiles are left out: the others reach every line and branch of src/, app/ and cli/ they do.
+// compiles are left out: the others reach every line and branch of src/ and cli/ they do.
 const left = new Set(
     process.env.LITRYN_TEST_SIZE === 'reduced'
         ? [

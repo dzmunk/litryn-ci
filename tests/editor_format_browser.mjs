@@ -50,7 +50,7 @@ try {
         await b.type(inStory('Hello world.'));
         // The page of the session's current publication, installed: a key pressed before it is
         // there finds the page the edit replaces, with no caret.
-        const current = () => awaitPublication(b, app);
+        const current = () => awaitPublication(b);
         await current();
         // CodeMirror paints selections behind the source text. An opaque active-line
         // background hides a same-line selection even though its native range exists.
