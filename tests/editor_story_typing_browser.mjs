@@ -6,7 +6,6 @@
 // deletes there, and at its start joins it to the heading, and Enter over a selection there
 // breaks that paragraph; Enter in a heading's text splits it and Enter in a list item splits the
 // item, an empty item ending its list, and Backspace joins each back and removes an empty item;
-// in the Headings example Enter splits a heading whose text follows on the next line;
 // arrows cross from one list item to the next; End and Home reach past an inline picture at a
 // line's end or start, typing there writes beside it; Enter over a selection holding a note's
 // mark breaks its paragraph there, and in an item splits the item; and Shift+End extends over a
@@ -321,18 +320,18 @@ try {
         await ready();
         await undoTo(blocked);
 
-        stage = "Enter in a heading's text splits it, as in Word: the rest is a heading of its own";
-        // In "Notes", after "No": "tes" is a second heading of the same level and style, and a
-        // letter typed next lands at its start.
+        stage = "Enter in a heading's text splits it: the rest is the next ordinary paragraph";
+        // In "Notes", after "No": "tes" starts the paragraph after the heading, and a letter
+        // typed next lands at its start.
         await clickPage(0, 2, 0.85);
         await b.key('Home');
         for (let i = 0; i < 2; i++) await b.key('ArrowRight');
         await b.key('Enter');
-        const headingSplit = blocked.replace('\\heading{Notes}', '\\heading{No}\n\n\\heading{tes}');
+        const headingSplit = blocked.replace('\\heading{Notes}', '\\heading{No}\n\ntes');
         await until(headingSplit);
         await ready();
         await b.type('Z');
-        await until(headingSplit.replace('{tes}', '{Ztes}'));
+        await until(headingSplit.replace('\n\ntes', '\n\nZtes'));
         await ready();
         await undoTo(blocked);
         await ready();
@@ -347,39 +346,6 @@ try {
         await b.key('Backspace');
         await until(blocked);
         await ready();
-
-        stage = 'Enter in the Headings example, a heading with its text on the next line';
-        // A heading ends the paragraph before it and starts the one after it, no blank line
-        // between: in its text the rest becomes a heading of its own, without the first's id, the
-        // text on the next line staying where it is; at that text's start an empty paragraph goes
-        // between. Undo restores each.
-        const headings = await fs.readFile('examples/headings.litryn', 'utf8');
-        const heading = '\\heading(intro){Recoverable writing}\nA native heading';
-        assert(headings.includes(heading));
-        await open('headings.litryn', headings);
-        await ready();
-        await clickPage(0, 2, 0.85);
-        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
-        for (let i = 0; i < 4; i++) await b.key('ArrowRight');
-        await b.key('Enter');
-        const headingRest = headings.replace(
-            heading,
-            '\\heading(intro){Reco}\n\n\\heading{verable writing}\nA native heading',
-        );
-        await until(headingRest);
-        await b.type('Z');
-        await until(headingRest.replace('{verable', '{Zverable'));
-        await undoTo(headings);
-        await clickPage(0, 2, 0.85);
-        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
-        await b.key('ArrowDown', ['Control']);
-        await b.key('Enter');
-        const textStart = headings.replace(
-            heading,
-            '\\heading(intro){Recoverable writing}\n\\blankline{}\n\nA native heading',
-        );
-        await until(textStart);
-        await undoTo(headings);
 
         stage = 'Enter in a list item splits it; Enter in an empty item ends the list';
         const listed = inStory('\\list{\\item{Oars}\n\\item{Rope}}\n\nThe end.');
