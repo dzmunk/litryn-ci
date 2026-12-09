@@ -1,9 +1,0 @@
-Hyphenation patterns for Spanish (es), version 5.0 2019-09-24.
-Copyright (C) 1993, 1997 Javier Bezos, 2001-2019 Javier Bezos, CervanTeX
-Authors: Javier Bezos.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-es.tex is the original source, and upstream/hyph-es.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/es.hyph is generated from hyph-es.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT; see LICENSE.

@@ -3,7 +3,6 @@
 #include "math_parse.h"
 #include "space_kind.h"
 #include "utf8.h"
-#include <limits.h>
 #include <string.h>
 
 typedef struct buffer
@@ -134,83 +133,14 @@ static litryn_result refusal(litryn_content_outcome *outcome, litryn_content_out
     return LITRYN_OK;
 }
 
-/* Whether a property holds text bytes the value owns: a family, a language, a maths face, a
- * `features` list (canonical, litryn_presentation_features_canonical), or a colour or text stroke
- * given by name (`doc.color{color = 'rust'}`, `text_stroke = 'pen'`). */
+/* Whether a property holds text bytes the value owns: a family, a language, a maths face, or a
+ * colour or text stroke given by name (`doc.color{color = 'rust'}`, `text_stroke = 'pen'`). */
 static bool text_property(const litryn_content_property *p)
 {
     return p->kind == LITRYN_PRESENTATION_FAMILY || p->kind == LITRYN_PRESENTATION_LANGUAGE ||
-           p->kind == LITRYN_PRESENTATION_MATH_FONT || p->kind == LITRYN_PRESENTATION_FEATURES ||
+           p->kind == LITRYN_PRESENTATION_MATH_FONT ||
            ((p->kind == LITRYN_PRESENTATION_COLOR || p->kind == LITRYN_PRESENTATION_TEXT_STROKE) &&
             p->named);
-}
-
-/* low <= value <= high, each a rational's magnitude and sign (litryn_quantity_compare). */
-static bool within(litryn_quantity_rational value, litryn_quantity_rational low,
-                   litryn_quantity_rational high)
-{
-    const litryn_quantity a = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = value};
-    litryn_quantity_order first, second;
-    return value.denominator &&
-           litryn_quantity_compare(
-               a, (litryn_quantity){.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = low}, &first) ==
-               LITRYN_OK &&
-           litryn_quantity_compare(
-               a, (litryn_quantity){.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = high}, &second) ==
-               LITRYN_OK &&
-           first.outcome == LITRYN_QUANTITY_EVALUATED &&
-           second.outcome == LITRYN_QUANTITY_EVALUATED && first.order >= 0 && second.order <= 0;
-}
-
-bool litryn_content_transform_valid(litryn_presentation_property kind, litryn_quantity q)
-{
-    if (!litryn_quantity_is_valid(q))
-    {
-        return false;
-    }
-    switch (kind)
-    {
-        case LITRYN_PRESENTATION_BASELINE_SHIFT:
-            /* Absolute parts are inches: 1000pt is 125/9 in. */
-            return q.kind == LITRYN_QUANTITY_LENGTH &&
-                   (!q.as.length.absolute.numerator ||
-                    within(q.as.length.absolute, (litryn_quantity_rational){125, 9, true},
-                           (litryn_quantity_rational){125, 9, false})) &&
-                   (!q.as.length.em.numerator ||
-                    within(q.as.length.em, (litryn_quantity_rational){100, 1, true},
-                           (litryn_quantity_rational){100, 1, false}));
-        case LITRYN_PRESENTATION_HORIZONTAL_SCALE:
-        case LITRYN_PRESENTATION_VERTICAL_SCALE:
-            return q.kind == LITRYN_QUANTITY_RATIO &&
-                   within(q.as.ratio, (litryn_quantity_rational){1, 100, false},
-                          (litryn_quantity_rational){10, 1, false});
-        case LITRYN_PRESENTATION_SLANT:
-            return q.kind == LITRYN_QUANTITY_ANGLE &&
-                   (!q.as.angle.numerator ||
-                    within(q.as.angle, (litryn_quantity_rational){85, 1, true},
-                           (litryn_quantity_rational){85, 1, false}));
-        case LITRYN_PRESENTATION_FONT_WIDTH:
-        {
-            unsigned thousandths;
-            return litryn_content_font_width(q, &thousandths);
-        }
-        default:
-            return false;
-    }
-}
-
-bool litryn_content_font_width(litryn_quantity q, unsigned *thousandths)
-{
-    if (!litryn_quantity_is_valid(q) || q.kind != LITRYN_QUANTITY_RATIO ||
-        !within(q.as.ratio, (litryn_quantity_rational){1, 100, false},
-                (litryn_quantity_rational){10, 1, false}) ||
-        q.as.ratio.numerator > UINT64_MAX / 1000 ||
-        q.as.ratio.numerator * 1000 % q.as.ratio.denominator)
-    {
-        return false;
-    }
-    *thousandths = (unsigned)(q.as.ratio.numerator * 1000 / q.as.ratio.denominator);
-    return true;
 }
 
 /* Whether a text stroke's line is one source's `text-stroke:` takes (litryn_content_property):
@@ -397,7 +327,7 @@ static litryn_result append_settings(litryn_content_builder *b, node n,
         }
         else if (p->kind == LITRYN_PRESENTATION_TRACKING)
         {
-            /* An em length of the text's own size, -0.1em to 1em, as source's (TEXT_COMPOSITION).
+            /* An em length of the text's own size, -0.1em to 1em, as source's (EDITOR_TYPOGRAPHY).
              */
             const litryn_quantity_rational em = p->as.size.as.length.em;
             if (!litryn_quantity_is_valid(p->as.size))
@@ -413,28 +343,9 @@ static litryn_result append_settings(litryn_content_builder *b, node n,
                 return refusal(outcome, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
             }
         }
-        else if (p->kind >= LITRYN_PRESENTATION_BASELINE_SHIFT &&
-                 p->kind <= LITRYN_PRESENTATION_FONT_WIDTH)
-        {
-            /* A character transform or a font width, as source's (litryn_content_transform_valid).
-             */
-            if (!litryn_quantity_is_valid(p->as.size))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            if (!litryn_content_transform_valid(p->kind, p->as.size))
-            {
-                return refusal(outcome, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-        }
         else if ((p->kind >= LITRYN_PRESENTATION_CAPS &&
-                  p->kind <= LITRYN_PRESENTATION_FIGURE_SPACING &&
-                  p->as.choice > (p->kind == LITRYN_PRESENTATION_CAPS ? 3u : 2u)) ||
-                 (p->kind == LITRYN_PRESENTATION_KERNING && p->as.choice > 2) ||
-                 (p->kind == LITRYN_PRESENTATION_STRONG &&
-                  (!p->as.choice || p->as.choice > 1000u)) ||
-                 (p->kind == LITRYN_PRESENTATION_EMPHASIS &&
-                  p->as.choice > LITRYN_CONTENT_ITALIC_TOGGLE) ||
+                  p->kind <= LITRYN_PRESENTATION_FIGURE_SPACING && p->as.choice > 2) ||
+                 (p->kind == LITRYN_PRESENTATION_KERNING && p->as.choice > 1) ||
                  (p->kind == LITRYN_PRESENTATION_OVERPRINT && p->as.choice > 3) ||
                  (p->kind == LITRYN_PRESENTATION_STYLISTIC_SETS && p->as.choice >> 20))
         {
@@ -474,23 +385,11 @@ static litryn_result append_settings(litryn_content_builder *b, node n,
     for (size_t i = 0; i < n.properties; ++i)
     {
         const litryn_content_property *p = &properties[i];
-        if (p->kind == LITRYN_PRESENTATION_FEATURES)
-        {
-            /* A canonical list, `[]` (no bytes) none. */
-            b->work.validated_bytes += p->as.text.length;
-            if (!litryn_presentation_features_canonical(p->as.text.data, p->as.text.length))
-            {
-                return refusal(outcome, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
-            }
-        }
-        else if (text_property(p))
+        if (text_property(p))
         {
             size_t visited = 0;
             const bool valid =
-                p->kind == LITRYN_PRESENTATION_FAMILY
-                    ? litryn_presentation_family_list(p->as.text.data, p->as.text.length, &visited)
-                    : litryn_presentation_valid_text(p->as.text.data, p->as.text.length, true,
-                                                     &visited);
+                litryn_presentation_valid_text(p->as.text.data, p->as.text.length, true, &visited);
             b->work.validated_bytes += visited;
             if (!valid || p->as.text.length == 0)
             {
@@ -554,10 +453,7 @@ static litryn_result append_settings(litryn_content_builder *b, node n,
         if (text_property(&p.value))
         {
             unsigned char *destination = (unsigned char *)b->bytes.data + at;
-            if (p.value.as.text.length)
-            {
-                memcpy(destination, p.value.as.text.data, p.value.as.text.length);
-            }
+            memcpy(destination, p.value.as.text.data, p.value.as.text.length);
             b->work.copied_bytes += p.value.as.text.length;
             if (p.value.kind == LITRYN_PRESENTATION_LANGUAGE &&
                 !litryn_presentation_language(destination, p.value.as.text.length))
@@ -638,11 +534,11 @@ static bool word_byte(unsigned char c)
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-/* Letters, digits and hyphens from a letter, a hyphen only before a letter or digit (LANGUAGE
+/* Letters, digits and hyphens from a letter, a hyphen only before a letter or digit (LANGUAGE_12
  * §12, "Tokens"), with one optional library qualifier: `house.body`. */
 static bool name_valid(const unsigned char *name, size_t length)
 {
-    if (!length)
+    if (!length || length > 63)
     {
         return false;
     }
@@ -672,7 +568,7 @@ typedef struct setting_spec
     litryn_content_setting_kind kind;
 } setting_spec;
 
-/* `numbering:` is a style's name or a format string, as in source (LANGUAGE §8). */
+/* `numbering:` is a style's name or a format string, as in source (LANGUAGE_12 §8). */
 static const setting_spec heading_settings[] = {
     {"level", LITRYN_CONTENT_SETTING_QUANTITY},   {"id", LITRYN_CONTENT_SETTING_SYMBOL},
     {"numbering", LITRYN_CONTENT_SETTING_SYMBOL}, {"numbering", LITRYN_CONTENT_SETTING_STRING},
@@ -689,34 +585,20 @@ static const setting_spec link_settings[] = {{"to", LITRYN_CONTENT_SETTING_STRIN
 static const setting_spec ref_settings[] = {{"to", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {"show", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-/* `\\figure(id, kind, numbering, start, anchor, align, span, style, x, y)` (LANGUAGE §3, §5,
- * §8); its picture is a VISUAL child, which holds its size and alternative text. */
 static const setting_spec figure_settings[] = {
-    {"id", LITRYN_CONTENT_SETTING_SYMBOL},        {"kind", LITRYN_CONTENT_SETTING_SYMBOL},
+    {"file", LITRYN_CONTENT_SETTING_STRING},      {"artwork", LITRYN_CONTENT_SETTING_SYMBOL},
+    {"width", LITRYN_CONTENT_SETTING_QUANTITY},   {"height", LITRYN_CONTENT_SETTING_QUANTITY},
+    {"alt", LITRYN_CONTENT_SETTING_STRING},       {"id", LITRYN_CONTENT_SETTING_SYMBOL},
     {"numbering", LITRYN_CONTENT_SETTING_SYMBOL}, {"numbering", LITRYN_CONTENT_SETTING_STRING},
-    {"start", LITRYN_CONTENT_SETTING_QUANTITY},   {"anchor", LITRYN_CONTENT_SETTING_SYMBOL},
-    {"align", LITRYN_CONTENT_SETTING_SYMBOL},     {"span", LITRYN_CONTENT_SETTING_SYMBOL},
-    {"span", LITRYN_CONTENT_SETTING_QUANTITY},    {"style", LITRYN_CONTENT_SETTING_SYMBOL},
-    {"x", LITRYN_CONTENT_SETTING_QUANTITY},       {"y", LITRYN_CONTENT_SETTING_QUANTITY},
-    {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
+    {"start", LITRYN_CONTENT_SETTING_QUANTITY},   {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 static const setting_spec no_settings[] = {{NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 static const setting_spec equation_settings[] = {
     {"id", LITRYN_CONTENT_SETTING_SYMBOL},        {"style", LITRYN_CONTENT_SETTING_SYMBOL},
     {"numbering", LITRYN_CONTENT_SETTING_SYMBOL}, {"numbering", LITRYN_CONTENT_SETTING_STRING},
     {"start", LITRYN_CONTENT_SETTING_QUANTITY},   {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-/* `\\space(kind)`: thin, hair, em, en or figure (LANGUAGE §4). */
+/* `\\space(kind)`: thin, hair, em, en or figure (LANGUAGE_12 §4). */
 static const setting_spec space_settings[] = {{"kind", LITRYN_CONTENT_SETTING_SYMBOL},
                                               {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec quote_settings[] = {{"style", LITRYN_CONTENT_SETTING_SYMBOL},
-                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec note_settings[] = {
-    {"style", LITRYN_CONTENT_SETTING_SYMBOL},      {"numbering", LITRYN_CONTENT_SETTING_SYMBOL},
-    {"numbering", LITRYN_CONTENT_SETTING_STRING},  {"start", LITRYN_CONTENT_SETTING_QUANTITY},
-    {"mark-style", LITRYN_CONTENT_SETTING_SYMBOL}, {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec contents_settings[] = {
-    {"of", LITRYN_CONTENT_SETTING_SYMBOL},      {"kind", LITRYN_CONTENT_SETTING_SYMBOL},
-    {"depth", LITRYN_CONTENT_SETTING_QUANTITY}, {"page-numbers", LITRYN_CONTENT_SETTING_BOOLEAN},
-    {"style", LITRYN_CONTENT_SETTING_SYMBOL},   {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 
 static const litryn_content_setting *setting_named(const litryn_content_setting *settings,
                                                    size_t count, const char *key)
@@ -731,7 +613,14 @@ static const litryn_content_setting *setting_named(const litryn_content_setting 
     return NULL;
 }
 
-/* A table's, row's or cell's option keys (LANGUAGE §8), flat: a record's parts and a list's
+static bool positive_absolute(const litryn_content_setting *s)
+{
+    return s && s->quantity.kind == LITRYN_QUANTITY_LENGTH &&
+           s->quantity.as.length.absolute.numerator && !s->quantity.as.length.absolute.negative &&
+           !s->quantity.as.length.em.numerator;
+}
+
+/* A table's, row's or cell's option keys (LANGUAGE_12 §8), flat: a record's parts and a list's
  * entries are dotted segments of the option's key. Each segment is checked here with its value's
  * kind; what a value means, its range and how parts combine are realization's, as in source. */
 enum
@@ -773,8 +662,6 @@ static const table_option table_options[] = {{"id", OPT_NAME},
                                              {"alternate-fill", OPT_PAINT},
                                              {"span", OPT_NAME_OR_NUMBER},
                                              {"anchor", OPT_NAME},
-                                             {"x", OPT_NUMBER},
-                                             {"y", OPT_NUMBER},
                                              {NULL, 0}};
 static const table_option row_options[] = {{"fill", OPT_PAINT},
                                            {"stroke", OPT_STROKE},
@@ -799,11 +686,11 @@ static bool word_in(const char *word, size_t length, const char *const *words)
     return false;
 }
 
-/* `1` to `limit`, written without a leading zero in at most nine digits. */
-static bool index_segment(const char *at, size_t length, unsigned long limit)
+/* `1` to `limit`, written without a leading zero. */
+static bool index_segment(const char *at, size_t length, unsigned limit)
 {
-    unsigned long n = 0;
-    if (!length || length > 9 || at[0] == '0')
+    unsigned n = 0;
+    if (!length || length > 3 || at[0] == '0')
     {
         return false;
     }
@@ -813,7 +700,7 @@ static bool index_segment(const char *at, size_t length, unsigned long limit)
         {
             return false;
         }
-        n = n * 10 + (unsigned long)(at[i] - '0');
+        n = n * 10 + (unsigned)(at[i] - '0');
     }
     return n <= limit;
 }
@@ -821,7 +708,7 @@ static bool index_segment(const char *at, size_t length, unsigned long limit)
 /* The rest of a line's key after its option (and edge): a whole line, or one part. */
 static bool line_key(const char *rest, litryn_content_setting_kind kind)
 {
-    static const char *const words[] = {"cap", "join", "position", NULL};
+    static const char *const words[] = {"cap", "join", "align", NULL};
     const bool paint =
         kind == LITRYN_CONTENT_SETTING_SYMBOL || kind == LITRYN_CONTENT_SETTING_COLOR;
     if (!*rest)
@@ -844,7 +731,7 @@ static bool line_key(const char *rest, litryn_content_setting_kind kind)
     {
         return kind == LITRYN_CONTENT_SETTING_QUANTITY;
     }
-    return !strncmp(rest, "dash.", 5) && index_segment(rest + 5, strlen(rest + 5), ULONG_MAX) &&
+    return !strncmp(rest, "dash.", 5) && index_segment(rest + 5, strlen(rest + 5), 8) &&
            kind == LITRYN_CONTENT_SETTING_QUANTITY;
 }
 
@@ -909,7 +796,7 @@ static bool table_key(litryn_content_kind kind, const litryn_content_setting *s)
                    word_in(rest + 1, strlen(rest + 1), o->form == OPT_SIDES ? sides : corners) &&
                    k == LITRYN_CONTENT_SETTING_QUANTITY;
         case OPT_WIDTHS:
-            return *rest == '.' && index_segment(rest + 1, strlen(rest + 1), UINT_MAX) &&
+            return *rest == '.' && index_segment(rest + 1, strlen(rest + 1), 64) &&
                    (k == LITRYN_CONTENT_SETTING_QUANTITY || k == LITRYN_CONTENT_SETTING_FR);
         default:
             return false;
@@ -926,6 +813,10 @@ static litryn_content_outcome table_outcome(const litryn_content_builder *b,
                                             size_t child_count,
                                             const litryn_content_setting *settings, size_t count)
 {
+    if (count > LITRYN_CONTENT_MAX_TABLE_SETTINGS)
+    {
+        return LITRYN_CONTENT_UNSUPPORTED_PROPERTY;
+    }
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_content_setting *s = &settings[i];
@@ -972,8 +863,7 @@ static litryn_content_outcome table_outcome(const litryn_content_builder *b,
                  (kind == LITRYN_CONTENT_ROW &&
                   (child == LITRYN_CONTENT_FORWARD || child == LITRYN_CONTENT_AUTHORED ||
                    child == LITRYN_CONTENT_LIST || child == LITRYN_CONTENT_VERBATIM ||
-                   child == LITRYN_CONTENT_EQUATION || child == LITRYN_CONTENT_QUOTE ||
-                   child == LITRYN_CONTENT_CONTENTS || child == LITRYN_CONTENT_ENDNOTES ||
+                   child == LITRYN_CONTENT_EQUATION ||
                    (child == LITRYN_CONTENT_STYLE && nodes[children[i].index].paragraph_style))))
         {
             /* A row's own value is a bare cell's inline text; a forwarded input, a list or a
@@ -1003,11 +893,11 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                                : kind == LITRYN_CONTENT_FIGURE   ? figure_settings
                                : kind == LITRYN_CONTENT_SPACE    ? space_settings
                                : kind == LITRYN_CONTENT_EQUATION ? equation_settings
-                               : kind == LITRYN_CONTENT_QUOTE    ? quote_settings
-                               : kind == LITRYN_CONTENT_CONTENTS ? contents_settings
-                               : kind == LITRYN_CONTENT_FOOTNOTE || kind == LITRYN_CONTENT_ENDNOTE
-                                   ? note_settings
-                                   : no_settings;
+                                                                 : no_settings;
+    if (count > LITRYN_CONTENT_MAX_SETTINGS)
+    {
+        return LITRYN_CONTENT_UNSUPPORTED_PROPERTY;
+    }
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_content_setting *s = &settings[i];
@@ -1026,24 +916,16 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
         }
     }
     const node *nodes = b->nodes.data;
-    size_t pictures = 0;
     for (size_t i = 0; i < child_count; ++i)
     {
         const litryn_content_kind child = nodes[children[i].index].kind;
         if ((kind == LITRYN_CONTENT_LIST && child != LITRYN_CONTENT_ITEM) ||
-            (kind == LITRYN_CONTENT_FIGURE && child != LITRYN_CONTENT_CAPTION &&
-             child != LITRYN_CONTENT_VISUAL) ||
-            /* A visual is a figure's picture, or stands in text (LANGUAGE §5): not among a
-             * list's items, a table's rows or a row's cells. */
-            (child == LITRYN_CONTENT_VISUAL &&
-             (kind == LITRYN_CONTENT_TABLE || kind == LITRYN_CONTENT_ROW)))
+            (kind == LITRYN_CONTENT_FIGURE && child != LITRYN_CONTENT_CAPTION))
         {
             return LITRYN_CONTENT_INVALID_INPUT;
         }
-        /* A figure holds one picture and at most one caption, above or below it as written. */
-        pictures += child == LITRYN_CONTENT_VISUAL;
     }
-    /* `numbering:` is read as source reads it (LANGUAGE §8). A generated list's items stand
+    /* `numbering:` is read as source reads it (LANGUAGE_12 §8). A generated list's items stand
      * outside the index, so its format gives `{n}` and the enclosing item's `{p}`: no heading's
      * number. */
     const litryn_content_setting *numbering = setting_named(settings, count, "numbering");
@@ -1054,13 +936,16 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
     {
         return LITRYN_CONTENT_INVALID_INPUT;
     }
-    size_t fault = 0;
-    if (numbering && kind == LITRYN_CONTENT_LIST &&
-        litryn_counter_format_fault(read.format, read.length,
-                                    LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
-                                    &fault) < read.length)
+    for (size_t at = 0; numbering && kind == LITRYN_CONTENT_LIST && at < read.length; ++at)
     {
-        return LITRYN_CONTENT_INVALID_INPUT;
+        char what = 0;
+        unsigned char style = 0;
+        if (read.format[at] == '{' &&
+            litryn_counter_placeholder(read.format, read.length, at, &what, &style) &&
+            what != 'n' && what != 'p')
+        {
+            return LITRYN_CONTENT_INVALID_INPUT;
+        }
     }
     const litryn_content_setting *first = NULL;
     switch (kind)
@@ -1093,8 +978,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             if (first &&
                 (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
                  first->quantity.as.scalar.negative || first->quantity.as.scalar.denominator != 1 ||
-                 first->quantity.as.scalar.numerator < 1 ||
-                 first->quantity.as.scalar.numerator > UINT_MAX))
+                 first->quantity.as.scalar.numerator > 999999))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1110,20 +994,17 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             if (child_count != 0 || !setting_named(settings, count, "to") ||
                 (first && !(first->text_length == 5 && !memcmp(first->text, "title", 5)) &&
                  !(first->text_length == 5 && !memcmp(first->text, "label", 5)) &&
-                 !(first->text_length == 6 && !memcmp(first->text, "number", 6)) &&
-                 !(first->text_length == 11 && !memcmp(first->text, "label-title", 11))))
+                 !(first->text_length == 6 && !memcmp(first->text, "number", 6))))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
             break;
         case LITRYN_CONTENT_FIGURE:
-            first = setting_named(settings, count, "start");
-            if (pictures != 1 || child_count > 2 ||
-                (first && (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
-                           first->quantity.as.scalar.negative ||
-                           first->quantity.as.scalar.denominator != 1 ||
-                           first->quantity.as.scalar.numerator < 1 ||
-                           first->quantity.as.scalar.numerator > UINT_MAX)))
+            if (child_count > 1 ||
+                !setting_named(settings, count, "file") ==
+                    !setting_named(settings, count, "artwork") ||
+                !positive_absolute(setting_named(settings, count, "width")) ||
+                !positive_absolute(setting_named(settings, count, "height")))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1131,7 +1012,6 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
         case LITRYN_CONTENT_ITEM:
         case LITRYN_CONTENT_CAPTION:
         case LITRYN_CONTENT_NOBREAK:
-        case LITRYN_CONTENT_QUOTE:
             if (child_count != 1)
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
@@ -1148,53 +1028,8 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             }
             break;
         }
-        case LITRYN_CONTENT_FOOTNOTE:
-        case LITRYN_CONTENT_ENDNOTE:
-            /* Its body, and a `start` that is a whole number from 1, as source's. */
-            first = setting_named(settings, count, "start");
-            if (child_count != 1 || (first && (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
-                                               first->quantity.as.scalar.negative ||
-                                               first->quantity.as.scalar.denominator != 1 ||
-                                               first->quantity.as.scalar.numerator < 1 ||
-                                               first->quantity.as.scalar.numerator > UINT_MAX)))
-            {
-                return LITRYN_CONTENT_INVALID_INPUT;
-            }
-            break;
-        case LITRYN_CONTENT_TAB:
-        case LITRYN_CONTENT_PAGE_COUNT:
-        case LITRYN_CONTENT_PAGE_NUMBER:
-        case LITRYN_CONTENT_ENDNOTES:
-            if (child_count != 0)
-            {
-                return LITRYN_CONTENT_INVALID_INPUT;
-            }
-            break;
-        case LITRYN_CONTENT_CONTENTS:
-        {
-            /* What source's `\\contents` admits: headings, tables or one kind of figure, and a
-             * depth from 1 to 6 for headings only (tables and figures have no levels). */
-            const litryn_content_setting *of = setting_named(settings, count, "of");
-            const bool tables = of && of->text_length == 5 && !memcmp(of->text, "table", 5);
-            const bool figures = of && of->text_length == 6 && !memcmp(of->text, "figure", 6);
-            const litryn_content_setting *depth = setting_named(settings, count, "depth");
-            if (child_count != 0 ||
-                (of && !tables && !figures &&
-                 !(of->text_length == 7 && !memcmp(of->text, "heading", 7))) ||
-                (setting_named(settings, count, "kind") && !figures) ||
-                (depth && (tables || figures || depth->quantity.kind != LITRYN_QUANTITY_SCALAR ||
-                           depth->quantity.as.scalar.negative ||
-                           depth->quantity.as.scalar.denominator != 1 ||
-                           depth->quantity.as.scalar.numerator < 1 ||
-                           depth->quantity.as.scalar.numerator > 6)))
-            {
-                return LITRYN_CONTENT_INVALID_INPUT;
-            }
-            break;
-        }
         case LITRYN_CONTENT_EQUATION:
         case LITRYN_CONTENT_MATH:
-        case LITRYN_CONTENT_VISUAL:
         case LITRYN_CONTENT_VERB:
         case LITRYN_CONTENT_VERBATIM:
             /* Its body is literal: one text, no Content inside it; an equation's `start` is a
@@ -1204,7 +1039,7 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
                 (first->quantity.kind != LITRYN_QUANTITY_SCALAR ||
                  first->quantity.as.scalar.negative || first->quantity.as.scalar.denominator != 1 ||
                  first->quantity.as.scalar.numerator < 1 ||
-                 first->quantity.as.scalar.numerator > UINT_MAX))
+                 first->quantity.as.scalar.numerator > 99999))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
@@ -1248,7 +1083,7 @@ litryn_result litryn_content_native(litryn_content_builder *b, litryn_content_ki
     }
     if (kind == LITRYN_CONTENT_MATH || kind == LITRYN_CONTENT_EQUATION)
     {
-        /* Notation source's parser refuses is refused here, at its construction (LANGUAGE
+        /* Notation source's parser refuses is refused here, at its construction (LANGUAGE_12
          * §12): an equation's `&` and `\\\\` stand at its top level, inline maths' nowhere. */
         const node *text = &((const node *)b->nodes.data)[children[0].index];
         static const unsigned char none[1] = {0};
@@ -1282,9 +1117,13 @@ litryn_result litryn_content_block(litryn_content_builder *b, const unsigned cha
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (length && !name_valid(name, length))
+    if ((length && !name_valid(name, length)) || (!length && !count))
     {
         return refusal(outcome, LITRYN_CONTENT_INVALID_INPUT);
+    }
+    if (count > LITRYN_CONTENT_MAX_SETTINGS)
+    {
+        return refusal(outcome, LITRYN_CONTENT_UNSUPPORTED_PROPERTY);
     }
     return append_settings(b,
                            (node){.kind = LITRYN_CONTENT_STYLE,

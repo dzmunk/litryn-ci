@@ -1,9 +1,0 @@
-Hyphenation patterns for Dutch (nl), version 1.1 (November 1996).
-Copyright (C) 1996 Piet Tutelaers
-Authors: Piet Tutelaers.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-nl.tex is the original source, and upstream/hyph-nl.pat.txt and upstream/hyph-nl.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/nl.hyph is generated from hyph-nl.pat.txt and hyph-nl.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: MIT; see LICENSE.

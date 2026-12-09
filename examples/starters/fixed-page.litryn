@@ -1,15 +1,21 @@
--- A fixed page: one page, placed frames and no generated pages. Text beyond a frame's
--- end is overset and blocks export until you enlarge the frame, or use Fit frame to
--- text from the frame's properties.
-\document(font-size: 11pt, width: 8.5in, height: 11in)
+-- A fixed page: one page, placed frames and no generated pages. Text beyond a story's
+-- last frame is overset and blocks export until you enlarge the frame, add one, or
+-- use Fit frame to text or Extend to fit from the frame's properties.
+\style(basic,font-size:11pt)
+\document(style:basic)
 
-\style(headline, font-size: 40pt, font-weight: 700, leading: 44pt, composer: line)
-\style(details, font-size: 13pt, leading: 18pt, space-after: 8pt, composer: line)
-
-\page(sheet){
-  \frame(notice, x: 1in, y: 3.5in, width: 6.5in, height: 3in, text-style: details){Say what is happening, when and where. Each frame holds its own text.
-
-Add the one further thing a reader needs to know before they come.}
-  \line(x: 1in, y: 3.2in, to: (x: 6.5in, y: 0in))
-  \frame(title, x: 1in, y: 1in, width: 6.5in, height: 2in, text-style: headline){Event title}
+\page(sheet,width:8.5in,height:11in){
+  \frame(notice-frame,x:1in,y:3.5in,width:6.5in,height:3in)
+  \line(x:1in,y:3.2in,to:(x:6.5in,y:0in),stroke:(r:0,g:0,b:0))
+  \frame(title-frame,x:1in,y:1in,width:6.5in,height:2in)
 }
+
+\style(headline,font-size:40pt,font-weight:700,leading:44pt,composer:line)
+\style(details,font-size:13pt,leading:18pt,space-after:8pt,composer:line)
+
+\story(title,through:[title-frame]){\block(headline){Event title}}
+
+\story(notice,through:[notice-frame]){\block(details){Say what is happening, when and where. Each story keeps to the frames it is placed in.
+
+Add the one further thing a reader needs to know before they come.}}
+

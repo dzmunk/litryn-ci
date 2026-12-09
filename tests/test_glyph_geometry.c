@@ -6,7 +6,7 @@
 #include "text_display_checks.h"
 #endif
 static uint64_t suite = UINT64_C(14695981039346656037);
-/* Clusters seen with fixed letter spacing (LANGUAGE §6), and of those right-to-left. */
+/* Clusters seen with fixed letter spacing (LANGUAGE_12 §6), and of those right-to-left. */
 static size_t fixed_seen, fixed_rtl_seen;
 
 static litryn_result flow_spacing(void *user, const litryn_block_layout_spacing_request *q,
@@ -350,8 +350,8 @@ static litryn_result fit_edges(void *user, const litryn_optical_fitting_request 
 {
     const optical_case *c = user;
     const bool empty = !q->composition->lines[q->line].visual_cluster_count;
-    *out = (litryn_optical_fitting_allowance){
-        .left = empty ? 0 : c->left, .right = empty ? 0 : c->right, .justify = c->justify};
+    *out =
+        (litryn_optical_fitting_allowance){empty ? 0 : c->left, empty ? 0 : c->right, c->justify};
     return LITRYN_OK;
 }
 
@@ -360,8 +360,7 @@ static litryn_result final_edges(void *user, const litryn_margin_protrusion_poli
 {
     const optical_case *c = user;
     *out = (litryn_margin_protrusion_limit){
-        .enabled = true,
-        .amount = q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT ? c->left : c->right};
+        true, q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT ? c->left : c->right};
     return LITRYN_OK;
 }
 
@@ -547,7 +546,7 @@ static bool fixtures(void)
 {
     const char *texts[] = {"", "abc", "a b c", "אבג דהו", "abc אבג", "\\newline{}\\newline{}",
                            "ab­", "a \\format(font-family: \"Other\", font-size: 2em){b}",
-                           /* Fixed letter spacing (LANGUAGE §6) of a size of one unit: mixed
+                           /* Fixed letter spacing (LANGUAGE_12 §6) of a size of one unit: mixed
                             * runs, a word space, a right-to-left run, a negative amount, a run
                             * ending its line, a soft hyphen. */
                            "ab \\format(tracking: 1em){cd ef} g",
@@ -850,8 +849,8 @@ static bool harfbuzz_geometry(void)
         CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s.shaped) == LITRYN_OK &&
               s.shaped.result);
         CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL,
-                                       &s.breaks) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &s.breaks) ==
+              LITRYN_OK);
         CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK);
         litryn_line_compose_request cq = {.linebreak = s.breaks.result,
                                           .max_inline_advance = 85,
@@ -914,8 +913,8 @@ static bool frame_paint(void)
     fixture f;
     CHECK(create(&f, document, 0));
     litryn_publishing_report model;
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &model) == LITRYN_OK &&
           model.result);
     destroy(&f);
     setup s = {0};
@@ -1032,7 +1031,7 @@ static bool frame_paint(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    litryn_publishing_report_destroy(&model);
+    litryn_publishing_destroy(model.result);
 #ifdef LITRYN_TEST_TEXT_DISPLAY
     litryn_text_display_view detached_view;
     CHECK(litryn_text_display_get(detached, &detached_view) == LITRYN_OK && detached_view.framed &&
@@ -1068,15 +1067,15 @@ int main(void)
     if (!detached_display())
         return 1;
     printf("text display fingerprint=%016llx\n", (unsigned long long)display_suite);
-    if (display_suite != UINT64_C(0x28755f9993ff552d))
+    if (display_suite != UINT64_C(0xc411edbbd6cf7b84))
     {
         return 1;
     }
 #endif
     printf("glyph geometry fingerprint=%016llx\n", (unsigned long long)suite);
 #ifdef LITRYN_TEST_HARFBUZZ
-    return suite == UINT64_C(0x12eca50a056dfc86) ? 0 : 1;
+    return suite == UINT64_C(0xfe8151b4d237d5f3) ? 0 : 1;
 #else
-    return suite == UINT64_C(0xbead3b13fbd1b566) ? 0 : 1;
+    return suite == UINT64_C(0x4f70389e84c7f85b) ? 0 : 1;
 #endif
 }

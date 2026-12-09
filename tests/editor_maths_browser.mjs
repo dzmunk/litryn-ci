@@ -1,12 +1,11 @@
-// Maths in the running editor, through visible UI and real input only (LANGUAGE §12). A story
-// typed in Source gets inline maths from Insert → Inline Maths, its notation typed between
+// Maths in the running editor, through visible UI and real input only (LANGUAGE_12 §12). A story
+// typed in Source gets inline maths from Edit → Insert inline maths, its notation typed between
 // \( and \); on the page it is one object: Backspace just after it and Delete just before it
-// remove the whole construct, in one Undo step. Insert → Equation on an empty line writes \equation{} with the caret
+// remove the whole construct, in one Undo step. Edit → Insert equation on an empty line writes \equation{} with the caret
 // inside, and the notation typed there is set on lines of its own. A name maths does not have is
-// a problem at its letters (3150) while the maths stands in as its bytes and the page stays
-// current; Problems offers a close maths name, `\sqrt` for `\sqr`. The PDF exported from Export
+// a problem at its letters (3150), and the pages wait for the fix. The PDF exported from Export
 // reads each maths as its TeX: a Formula element with the notation as /Alt, and pdftotext (where
-// it is installed) copies `x^2`, never U+FFFC. Type › Edit Style › Maths font names the face
+// it is installed) copies `x^2`, never U+FFFC. Styles → Edit style → Maths font names the face
 // maths is set in: Tinos has no MATH table, a problem at the maths (3154); STIX Two Math, the
 // release's face, sets it. Inline maths longer than a line breaks after a relation or a binary
 // operator and stays one object: one cell, no stop inside, Backspace after it and Delete before it
@@ -17,23 +16,17 @@
 // share of the line, as TeX's do.
 // argv: worker, browser.
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { launchEditor } from '../tools/editor.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import {
     withEditorBrowser,
     check,
-    closeEditStyle,
-    openEditStyle,
-    openSourcePane,
-    setStyleField,
+    chooseSplit,
     sourceTextPoint,
-    pdfCheck,
-    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
-import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
-import { pdfText } from './pdf_streams.mjs';
 
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
@@ -43,7 +36,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 let stage = 'startup';
@@ -52,20 +45,18 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
-        // A control is pressed once it can be: Export's controls wait for the pages' reading.
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
-            await b.wait(() =>
-                b.evaluate(
-                    `!document.querySelector(${JSON.stringify(selector)}).matches(':disabled')`,
-                ),
-            );
             await b.clickElement(selector);
         };
         const current = async () => {
             await b.wait(() => app.snapshot().preview === 'current');
-            await awaitPublication(b);
+            await b.wait(() =>
+                b.evaluate(
+                    'document.querySelector("iframe").contentWindow.litrynPreview?.isActive()',
+                ),
+            );
         };
         const until = async (expected) => {
             try {
@@ -85,19 +76,13 @@ try {
             for (let i = 0; i < from; i++) await b.key('ArrowRight');
         };
         const menu = async (command) => {
-            await click(hook('menu.edit'));
-            await click({ math: hook('menu.math'), equation: hook('menu.equation') }[command]);
+            await click('details.app-menu:nth-of-type(2) summary');
+            await click(`[data-menu-command=${command}]`);
         };
-        // The preview scrolled sideways, when a page is wider than its pane, until screen x `x`
-        // stands well inside the preview frame `f`.
-        const reveal = `(f,x)=>{const d=f.contentDocument,up=(s)=>{while(s&&s.scrollWidth<=s.clientWidth+1)s=s.parentElement;return s;},e=d.scrollingElement,s=e.scrollWidth>e.clientWidth+1?e:up(d.querySelector('svg.page').parentElement),r=f.getBoundingClientRect();if(s&&(x<r.x+24||x>r.right-24))s.scrollBy(Math.round(x-(r.x+r.width/2)),0);}`;
-        // A native caret edge on the page, brought into view: the display position's cluster,
-        // before or after it; a
-        // maths broken across lines by its own cell, on the line where it ends, not a continuation
-        // cell (flag 2048) of its pieces on an earlier line, which may stand anywhere across it.
+        // A native caret edge on the page: the display position's cluster, before or after it.
         const edge = async (position, after) =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position}||n(at+80)&2048)continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),screen=()=>{const p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};};(${reveal})(f,screen().x);return screen();}throw Error('No native edge');})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
             );
         const inStory = (text) => storySource('', text);
 
@@ -108,7 +93,7 @@ try {
         await until(inStory('Area is  here.\n\n\n\nLast.'));
         console.log(`PASS ${stage}`);
 
-        stage = 'Insert → Inline Maths, its notation typed inside';
+        stage = 'Edit → Insert inline maths, its notation typed inside';
         let cursor = app.snapshot().cursor;
         await caretInSource('Area is '.length);
         await menu('math');
@@ -127,7 +112,7 @@ try {
         // The space before it goes with it, as two would collapse into one.
         await until(inStory('Area is here.\n\n\n\nLast.'));
         check(app.snapshot().cursor === cursor + 1, 'one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(inStory('Area is \\(x^2\\) here.\n\n\n\nLast.'));
         console.log(`PASS ${stage}`);
 
@@ -138,7 +123,7 @@ try {
         await b.key('Delete');
         await until(inStory('Area is here.\n\n\n\nLast.'));
         check(app.snapshot().cursor === cursor + 1, 'one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(inStory('Area is \\(x^2\\) here.\n\n\n\nLast.'));
         console.log(`PASS ${stage}`);
 
@@ -147,11 +132,11 @@ try {
         await b.click(beside.x, beside.y);
         await b.type('y');
         await until(inStory('Area is \\(x^2\\)y here.\n\n\n\nLast.'));
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(inStory('Area is \\(x^2\\) here.\n\n\n\nLast.'));
         console.log(`PASS ${stage}`);
 
-        stage = 'Insert → Equation on an empty line, its notation typed inside';
+        stage = 'Edit → Insert equation on an empty line, its notation typed inside';
         await caretInSource('Area is \\(x^2\\) here.\n\n'.length);
         await menu('equation');
         await until(inStory('Area is \\(x^2\\) here.\n\n\\equation{}\n\nLast.'));
@@ -172,52 +157,33 @@ try {
         const at = wrong.indexOf('\\qq');
         const problem = app.snapshot().problems.find((p) => p.code === 3150);
         check(problem.from === at && problem.to === at + 3, JSON.stringify(problem));
-        await b.wait(() => app.snapshot().preview === 'current');
         for (let i = 0; i < 3; i++) await b.key('Backspace');
         await until(inStory('Area is \\(x^2\\) here.\n\n\\equation{a+b=c}\n\nLast.'));
         check(!app.snapshot().problems.length, 'repaired');
         console.log(`PASS ${stage}`);
 
-        stage = 'Problems offers the close maths name, one Undo step';
-        await caretInSource('Area is \\(x^2\\) here.\n\n\\equation{a+b=c'.length);
-        await b.type('\\alpah');
-        const close = inStory('Area is \\(x^2\\) here.\n\n\\equation{a+b=c\\alpah}\n\nLast.');
-        await b.wait(
-            () =>
-                app.snapshot().projection === close &&
-                app.snapshot().preview === 'current' &&
-                app.snapshot().problems.some((p) => p.code === 3150),
-        );
-        await click(hook('problems.toggle'));
-        const rename = jsHookKey('problems.fix', 'rename');
-        await b.wait(() => b.evaluate(`!!document.querySelector(${rename})`));
-        const label = await b.evaluate(`document.querySelector(${rename}).textContent`);
-        check(label === 'Use \\alpha', `the close name first (${label})`);
-        await b.evaluate(`document.querySelector(${rename}).click()`);
-        await until(inStory('Area is \\(x^2\\) here.\n\n\\equation{a+b=c\\alpha}\n\nLast.'));
-        check(!app.snapshot().problems.length, 'renamed');
-        await click(hook('edit.undo'));
-        await until(close);
-        await click(hook('problems.toggle'));
-        await caretInSource('Area is \\(x^2\\) here.\n\n\\equation{a+b=c\\alpah'.length);
-        for (let i = 0; i < 6; i++) await b.key('Backspace');
-        await until(inStory('Area is \\(x^2\\) here.\n\n\\equation{a+b=c}\n\nLast.'));
-        console.log(`PASS ${stage}`);
-
         stage = 'the exported PDF reads each maths as its TeX, a Formula with it as /Alt';
-        await click(hook('export.open'));
-        await click(hook('export.preflight'));
+        await click('#export-open');
+        await click('#publishing-preflight');
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('export.result')}).textContent.includes("0 blocking stories")`,
+                'document.querySelector("#publishing-proof-result").textContent.includes("0 blocking stories")',
             ),
         );
-        await click(hook('export.pdf-proof'));
-        const whole = pdfCheck(b.downloadDir);
+        await click('#publishing-proof-pdf');
         let pdf = null;
-        await b.wait(async () => !!(pdf = await whole()));
-        // Spans and MathML are in streams the writer compresses: read them inflated.
-        const bytes = pdfText(pdf.bytes);
+        await b.wait(async () => {
+            for (const name of await fs.readdir(b.downloadDir)) {
+                if (!name.endsWith('.pdf')) continue;
+                const bytes = await fs.readFile(path.join(b.downloadDir, name));
+                if (bytes.subarray(-6).toString().includes('%%EOF')) {
+                    pdf = path.join(b.downloadDir, name);
+                    return true;
+                }
+            }
+            return false;
+        });
+        const bytes = (await fs.readFile(pdf)).toString('latin1');
         const formulas = bytes.split('/S /Formula ').length - 1;
         check(formulas === 2, `two Formula elements, not ${formulas}`);
         // x^2 and a+b=c, each in UTF-16BE: its /Alt and its /ActualText span.
@@ -225,22 +191,21 @@ try {
             check(bytes.includes(`/Alt ${hex}`), `the /Alt ${hex}`);
             check(bytes.includes(`/Span << /ActualText ${hex} >> BDC`), `the span ${hex}`);
         }
-        // Each Formula's MathML is its associated file (OUTPUT "Tagged PDF profile").
+        // Each Formula's MathML is its associated file (LIVE_PUBLISHING "Tagged PDF profile").
         const files = bytes.split('/AFRelationship /Supplement ').length - 1;
         check(files === 2, `two MathML files, not ${files}`);
         check(bytes.includes('/Subtype /application#2Fmathml+xml'), 'a MathML embedded file');
         check(bytes.includes('<mn>2</mn></msup>'), 'the MathML of x^2');
-        const reader = spawnSync('pdftotext', ['-raw', pdf.at, '-'], { encoding: 'utf8' });
+        const reader = spawnSync('pdftotext', ['-raw', pdf, '-'], { encoding: 'utf8' });
         if (!reader.error) {
             check(reader.stdout.includes('Area is x^2 here.'), reader.stdout);
             check(reader.stdout.includes('a+b=c'), reader.stdout);
             check(!reader.stdout.includes('\ufffc'), reader.stdout);
         }
-        await click(hook('export.close'));
+        await click('#export-close');
         console.log(`PASS ${stage}`);
 
-        stage =
-            'Edit Style › Maths font: Tinos is refused at the maths (3154), STIX Two Math sets it';
+        stage = 'Styles → Maths font: Tinos is refused at the maths (3154), STIX Two Math sets it';
         const body = 'Area is \\(x^2\\) here.\n\n\\equation{a+b=c}\n\nLast.';
         await click('.cm-content');
         await b.key('Home', ['Control']);
@@ -252,19 +217,32 @@ try {
         }
         const styled = storySource('\\style(plain)\n\\document(style: plain)\n', body);
         await until(styled);
-        const mathsFont = async (family) => {
-            await openEditStyle(b, 'plain');
-            await setStyleField(b, 'math-font', family);
+        // A select changed with the keyboard, as a person does.
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            check(index >= 0, `${selector} offers ${value}`);
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
         };
+        const mathsFont = async (family) => {
+            await click('#publishing-declaration-text');
+            await b.key('a', ['Control']);
+            await b.type(family);
+            await click('#publishing-declaration-apply');
+        };
+        await click('#styles-open');
+        await choose('#publishing-declaration', 'plain');
+        await choose('#publishing-declaration-field', 'math-font');
         cursor = app.snapshot().cursor;
-        // The field lists the faces it can name: the release's maths face and the catalogue's maths
-        // families, each with a MATH table.
-        await openEditStyle(b, 'plain');
-        await b.wait(() =>
-            b.evaluate(
-                `[...document.querySelectorAll(${jsHook('edit-style.maths-families', ' option')})].map((o)=>o.value).join()==='STIX Two Math,Libertinus Math,Fira Math,Latin Modern Math'`,
-            ),
-        );
         await mathsFont('Tinos');
         const tinos = storySource(
             '\\style(plain,math-font:"Tinos")\n\\document(style: plain)\n',
@@ -287,12 +265,12 @@ try {
             ),
         );
         check(!app.snapshot().problems.length, 'the release face sets it');
-        await closeEditStyle(b);
-        await click(hook('edit.undo'));
+        await click('#styles-close');
+        await click('[data-command=undo]');
         await b.wait(() => app.snapshot().projection === tinos);
         // Undo waits while the refused document settles.
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`));
-        await click(hook('edit.undo'));
+        await b.wait(() => b.evaluate('!document.querySelector("[data-command=undo]").disabled'));
+        await click('[data-command=undo]');
         await until(styled);
         check(app.snapshot().cursor === cursor, 'two Undo steps');
         console.log(`PASS ${stage}`);
@@ -318,7 +296,7 @@ try {
         check(!app.snapshot().problems.length, JSON.stringify(app.snapshot().problems));
         console.log(`PASS ${stage}`);
 
-        stage = 'maths in a heading, an equation in a quote, maths in a prose script';
+        stage = 'maths in a heading, an equation in a quote; maths in a prose script is refused';
         const head = '\\document(style: plain)\n\\paginate(text){\n';
         const before =
             'Area is \\(x^2\\) here.\\footnote{Note \\(y^2\\).}\n\\table{\\row{a | \\(z\\)}}' +
@@ -341,11 +319,14 @@ try {
         await b.type('m^{\\(s\\)} ');
         await b.key('Escape');
         const scripted = blocks.replace('\n\nLast.', '\n\nm^{\\(s\\)} Last.');
-        await until(scripted);
-        check(!app.snapshot().problems.length, JSON.stringify(app.snapshot().problems));
+        await b.wait(
+            () => app.snapshot().projection === scripted && app.snapshot().problems.length > 0,
+        );
+        const site = app.snapshot().problems[0];
+        check(site.from === scripted.indexOf('\\(s\\)'), JSON.stringify(site));
         for (let i = 0; i < 'm^{\\(s\\)} '.length; i++) await b.key('Backspace');
         await until(blocks);
-        check(!app.snapshot().problems.length, 'removed');
+        check(!app.snapshot().problems.length, 'repaired');
         console.log(`PASS ${stage}`);
 
         stage = 'a hat over a wide base and a kerned subscript are set';
@@ -365,7 +346,7 @@ try {
         check(!app.snapshot().problems.length, JSON.stringify(app.snapshot().problems));
         // The native cells: the maths is one cell, on the line where it ends, below "Sum".
         const cells = await b.evaluate(
-            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;out.push({start:n(at+32),length:n(at+40),top:Number(v.getBigInt64(at+56,true)),flags:n(at+80)});}return out;})()`,
+            `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;out.push({start:n(at+32),length:n(at+40),top:Number(v.getBigInt64(at+56,true)),flags:n(at+80)});}return out;})()`,
         );
         // Its pieces on earlier lines are continuation cells (flag 2048), checked below.
         const broken = cells.filter((c) => c.length === 3 * 49 && !(c.flags & 2048));
@@ -384,7 +365,7 @@ try {
         await b.key('Backspace');
         await until(longBlocks.replace(long, 'Sum end. '));
         check(app.snapshot().cursor === cursor + 1, 'one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(longBlocks);
         // Delete from the end of the text before it, on the line it starts on, removes it whole.
         const start = await edge(broken[0].start, true);
@@ -393,25 +374,7 @@ try {
         await b.key('Delete');
         await until(longBlocks.replace(long, 'Sum end. '));
         check(app.snapshot().cursor === cursor + 1, 'one history step');
-        await click(hook('edit.undo'));
-        await until(longBlocks);
-        // Left from its end puts the caret where it starts, on the line it starts on (its own
-        // cell is one-sided: no stop at the start of the line it ends on), and typing there writes
-        // before it.
-        // The export's download took the window's focus (Firefox): the page takes it back before
-        // text typed there counts.
-        await b.activate();
-        const ending = await edge(broken[0].start + broken[0].length, true);
-        await b.click(ending.x, ending.y);
-        await b.key('ArrowLeft');
-        await b.wait(() =>
-            b.evaluate(
-                `(()=>{const l=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=caret]');return !!l&&Number(l.getAttribute('y1'))*4294967296<${broken[0].top};})()`,
-            ),
-        );
-        await b.type('Q');
-        await until(longBlocks.replace('Sum \\(', 'Sum Q\\('));
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await until(longBlocks);
         console.log(`PASS ${stage}`);
 
@@ -421,7 +384,7 @@ try {
         // part puts the caret before the maths, on its right part after it, as on its own cell;
         // Shift+Right from before it selects it whole, highlighting every line it stands on.
         const parts = await b.evaluate(
-            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+40)!==3*49)continue;const point=(share)=>{const x=Number(v.getBigInt64(at+48,true))/4294967296*(1-share)+Number(v.getBigInt64(at+64,true))/4294967296*share,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592;return{x,y};};out.push({continuation:(n(at+80)&2048)!==0,left:point(0.1),right:point(0.9)});}return out;})()`,
+            `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+40)!==3*49)continue;const point=(share)=>{const x=Number(v.getBigInt64(at+48,true))/4294967296*(1-share)+Number(v.getBigInt64(at+64,true))/4294967296*share,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592;return{x,y};};out.push({continuation:(n(at+80)&2048)!==0,left:point(0.1),right:point(0.9)});}return out;})()`,
         );
         // The export's download took the window's focus (Firefox): the page takes it back before
         // keys typed there count.
@@ -432,15 +395,14 @@ try {
             continued.length >= 1 && parts.length === continued.length + 1,
             JSON.stringify(parts),
         );
-        // A page point (its parts are in page units) on the screen as the page stands at the click,
-        // first brought into view.
+        // A page point (its parts are in page units) on the screen as the page stands at the click.
         const pointAt = (p) =>
-            `((first)=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,at=()=>{const q=new w.DOMPoint(${p.x},${p.y}).matrixTransform(w.document.querySelector('svg.page').getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y,within:f};};if(first)(${reveal})(f,at().x);return at();})`;
+            `(()=>{const f=document.querySelector('iframe'),w=f.contentWindow,q=new w.DOMPoint(${p.x},${p.y}).matrixTransform(w.document.querySelector('svg.page').getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y,within:f};})`;
         const typedAt = async (point, expected) => {
             await b.clickAt(pointAt(point));
             await b.type('Q');
             await until(expected);
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await until(longBlocks);
         };
         await typedAt(continued[0].left, longBlocks.replace('Sum \\(', 'Sum Q\\('));
@@ -449,7 +411,7 @@ try {
         await b.key('ArrowRight', ['Shift']);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-native-edit=range]').length === ${parts.length}`,
+                `document.querySelector('iframe').contentDocument.querySelectorAll('[data-native-edit=range]').length === ${parts.length}`,
             ),
         );
         await b.key('Escape');
@@ -465,7 +427,7 @@ try {
             inStory(`\\block(align: ${align}){Then \\(${terms} = s\\)${tail}}`);
         const mathsCell = async () => {
             const all = await b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;out.push({length:n(at+40),left:Number(v.getBigInt64(at+48,true)),right:Number(v.getBigInt64(at+64,true)),flags:n(at+80)});}return out;})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,out=[];for(let i=0;i<n(120);i++){const at=base+i*96;out.push({length:n(at+40),left:Number(v.getBigInt64(at+48,true)),right:Number(v.getBigInt64(at+64,true)),flags:n(at+80)});}return out;})()`,
             );
             const found = all.filter((c) => c.length === 3 * 49 && !(c.flags & 2048));
             check(found.length >= 1, `the maths' cell: ${found.length}`);

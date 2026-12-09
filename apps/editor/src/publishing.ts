@@ -1,12 +1,15 @@
-import { convertibleType, convertOnPlace } from './image_repair';
-import { trapFocus } from './ui/kit';
-import { pageRow, pageRowMenu } from './ui/pages/page_row';
-import { embeddingOffers } from './ui/dialogs/embedding_licence';
+import { convertOnPlace } from './image_repair';
 import { EditorView } from '@codemirror/view';
 import { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
-import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
-import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
+import { createParagraphControls } from './paragraph_controls';
+import {
+    createPublishingCanvas,
+    objectChange,
+    type CanvasContext,
+    type CanvasObject,
+    type CanvasTool,
+} from './publishing_canvas';
 import { $ } from './dom';
 import { colorOf, paintOf } from './paint_values';
 import {
@@ -19,15 +22,15 @@ import {
     writeRebuilt,
 } from './form_draft';
 import type { EditorPorts } from './editor_ports';
-import { problemName } from './core/problem_names';
-import { problemItems } from './ui/dialogs/export_problems';
-import { objectSubject } from './core/selection';
 import type {
     PublishingState,
     PublishingChange,
     ExactInches,
     FrameField,
+    TextStyleField,
     ProofRequest,
+    FlowField,
+    CompositionField,
     ContentAlign,
     GroupFit,
     SignedInches,
@@ -37,10 +40,8 @@ import type {
     BoxPaint,
     BoxValues,
 } from './protocol';
-import { objectStyleChanges } from './edits/heading_source';
-import { nameableStyle } from './edits/styles';
-import { onChange } from './state/store';
-import type { PageAction } from './state/events';
+import { elementStyleChanges, objectStyleChanges } from './heading_source';
+import { styleLabel, unnamedStyle } from './styles';
 import {
     add,
     frameTextStates,
@@ -48,29 +49,51 @@ import {
     inchesOf,
     ownlyTransformed,
     objectKey,
-    ordinalKey,
-    ordinalShape,
     rational,
     treeShape,
-} from './edits/geometry';
-import { declaredArtwork, storyName, type HeadShow } from './protocol';
-import { MOST_COLUMNS, producerName } from './edits/pages';
-import { refusal, say, shown } from './messages/say';
-import { keepOptions, writeDisabled } from './ui/kit/steady';
-import { base64Encode } from './edits/base64';
+} from './composition_geometry';
+import { FLOW_FIELDS, PAPER_SIZES, storyName } from './protocol';
+import { isRangePart, RANGE_PARTS, rangeEntry, rangeHelp } from './typography_units';
 
+const textFields: TextStyleField[] = [
+    'font-family',
+    'font-size',
+    'language',
+    'font-weight',
+    'italic',
+    'underline',
+    'overline',
+    'color',
+    'caps',
+    'figures',
+    'figure-spacing',
+    'ligatures',
+    'discretionary-ligatures',
+    'kerning',
+    'fractions',
+    'ordinals',
+    'swash',
+    'stylistic-sets',
+    'tracking',
+    'math-font',
+    'strike',
+    'overprint',
+    'text-stroke',
+];
+const isTextField = (value: string): value is TextStyleField =>
+    textFields.some((field) => field === value);
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
-function inches(text: string, scale = 1n): ExactInches {
+function inches(text: string, scale = 1n, unit = 'inches'): ExactInches {
     const spelling = text.trim();
     if (!/^[0-9]{1,20}(?:\.[0-9]{1,12}|\/[0-9]{1,20})?$/.test(spelling))
-        throw refusal('publishing.number');
+        throw Error(`Use nonnegative ${unit}, such as 1.5 or 3/2.`);
     const [whole, fraction] = spelling.split('.');
     const parts = spelling.split('/');
     let numerator = BigInt(fraction === undefined ? parts[0] : whole + fraction);
     let denominator =
         (fraction === undefined ? BigInt(parts[1] ?? '1') : 10n ** BigInt(fraction.length)) * scale;
-    if (!denominator) throw refusal('publishing.number');
+    if (!denominator) throw Error('A length denominator must be positive.');
     let a = numerator,
         b = denominator;
     while (b) {
@@ -81,11 +104,22 @@ function inches(text: string, scale = 1n): ExactInches {
     numerator /= a;
     denominator /= a;
     if (numerator > (1n << 64n) - 1n || denominator > (1n << 64n) - 1n)
-        throw refusal('publishing.number-too-large');
+        throw Error('Exact length exceeds the native range.');
     return { numerator: String(numerator), denominator: String(denominator) };
 }
 // Read-only panel evidence. Source, operation admission and publication adoption
 // stay with the session owner. Queries never acknowledge an explicit action.
+/** A page producer's name for display: its id, or for one written without an id (LANGUAGE_12 §3,
+ * `@paginateN`, `@pageN`) Paginate N, or the page's number in page order. */
+export function producerName(graph: PublishingState, id: string) {
+    const flow = /^@paginate([1-9][0-9]{0,5})$/.exec(id);
+    if (flow) return `Paginate ${flow[1]}`;
+    if (/^@page[1-9][0-9]{0,5}$/.test(id)) {
+        const index = graph.pages.findIndex((page) => page.id === id);
+        return index < 0 ? 'Page' : `Page ${index + 1}`;
+    }
+    return id;
+}
 /** What decorates a page: itself when declared, else the flow that generated it. */
 function decorationOwnerOf(graph: PublishingState, pageId: string) {
     const page = graph.pages.find((row) => row.id === pageId);
@@ -113,13 +147,14 @@ function pointsText(q: { numerator: string; denominator: string }) {
     return String(Math.round((Number(q.numerator) * 72 * 10000) / Number(q.denominator)) / 10000);
 }
 
-/** A box's paint choices (LANGUAGE §5): none, the built-in colours and the document's colours
- * and gradients (a fill and every line take either); a paint written otherwise than by a name
- * shows as written. */
+/** A box's paint choices (LANGUAGE_12 §5): none, the built-in colours, the document's colours and,
+ * for a fill or a whole stroke, its gradients; a paint written otherwise than by a name shows as
+ * written. */
 function paintChoices(
     select: HTMLSelectElement,
     graph: PublishingState | null,
     paint: BoxPaint | undefined,
+    gradients: boolean,
     lead?: string,
 ) {
     const option = (value: string, label = value) => {
@@ -133,9 +168,9 @@ function paintChoices(
     if (lead) option('', lead);
     option('none', 'None');
     if (paint?.kind === 'written') option('', 'As written in Source');
-    const builtin = ['black', 'white', 'paper', 'registration'];
-    for (const name of builtin) option(name);
-    for (const v of graph?.values ?? []) if (colorOf(v.spelled) || paintOf(v.spelled)) option(v.id);
+    for (const name of ['black', 'white', 'paper', 'registration']) option(name);
+    for (const v of graph?.values ?? [])
+        if (colorOf(v.spelled) || (gradients && paintOf(v.spelled))) option(v.id);
     select.value =
         !paint || paint.kind === 'none'
             ? 'none'
@@ -144,23 +179,9 @@ function paintChoices(
               : (paint.name ?? graph?.values[paint.value ?? -1]?.id ?? '');
 }
 
-/** Whether a field of the publishing controls is in use: work in flight disables their
- * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
-function fieldInUse(field: Element | null) {
-    return (
-        !!field?.closest('fieldset[id^="publishing-"]') && field.matches('select, input, textarea')
-    );
-}
-
 export function createPublishing(
     ports: Pick<
         EditorPorts,
-        | 'commands'
-        | 'events'
-        | 'store'
-        | 'showObject'
-        | 'showCaret'
-        | 'showPage'
         | 'upToDate'
         | 'current'
         | 'busy'
@@ -170,36 +191,31 @@ export function createPublishing(
         | 'sourceComposition'
         | 'continuation'
         | 'frame'
-        | 'readPublishing'
-        | 'readComposition'
+        | 'queryPublishing'
         | 'queryOutline'
         | 'querySourceAt'
         | 'queryExplanation'
         | 'selectionKey'
-        | 'showSource'
+        | 'mode'
         | 'activePane'
         | 'view'
         | 'queryProof'
-        | 'completePages'
-        | 'settled'
-        | 'holdCompletion'
         | 'bytes'
         | 'download'
         | 'selectStory'
         | 'changePublishing'
         | 'supplyLibrary'
         | 'queryTypography'
-        | 'queryLibraries'
-        | 'licenseEmbedding'
+        | 'problemName'
     >,
-): { refreshPublishing(): void; revealSubject(): boolean } {
+): Pick<EditorPorts, 'refreshPublishing'> {
+    const paragraphControls = createParagraphControls(ports);
     const layers = createLayersPanel({
         graph: () => graph,
         page: () => selectedPage,
         selectedObject: () => selectedObject,
         selectObject(id) {
             selectedObject = id;
-            ports.showObject(objectSubject(graph, id, readPublication), true);
             if (graph?.images.some((image) => objectKey(image) === id)) {
                 imageChoice.value = id;
                 imageValues();
@@ -207,7 +223,7 @@ export function createPublishing(
         },
         change: (change) => workspaceChange(change),
         reveal(start, length) {
-            ports.showSource(true);
+            ports.mode('split');
             ports.view.dispatch({
                 selection: { anchor: start, head: start + length },
                 effects: EditorView.scrollIntoView(start, { y: 'center', x: 'start' }),
@@ -229,13 +245,17 @@ export function createPublishing(
         },
         exact: (q) => exactText(q),
         source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
-        events: ports.events,
     });
     const outlinePanel = createOutlinePanel(ports);
     const panel = $('publishing-panel'),
+        toggle = $('publishing-toggle'),
         choice = $<HTMLSelectElement>('publishing-story'),
         submit = $<HTMLButtonElement>('publishing-select'),
         composer = $<HTMLSelectElement>('publishing-composer'),
+        style = $<HTMLSelectElement>('publishing-style'),
+        declaration = $<HTMLSelectElement>('publishing-declaration'),
+        declarationField = $<HTMLSelectElement>('publishing-declaration-field'),
+        applyStyle = $<HTMLButtonElement>('publishing-style-apply'),
         frameChoice = $<HTMLSelectElement>('publishing-frame'),
         pageChoice = $<HTMLSelectElement>('publishing-page'),
         pageOrder = $<HTMLSelectElement>('publishing-page-order'),
@@ -249,14 +269,14 @@ export function createPublishing(
         graphicChoice = $<HTMLSelectElement>('publishing-graphic'),
         graphicPage = $<HTMLSelectElement>('publishing-graphic-page'),
         graphicShape = $<HTMLSelectElement>('publishing-graphic-shape'),
-        afterChoice = $<HTMLSelectElement>('publishing-after');
+        afterChoice = $<HTMLSelectElement>('publishing-after'),
+        flowChoice = $<HTMLSelectElement>('publishing-flow-choice'),
+        flowField = $<HTMLSelectElement>('publishing-flow-field');
     let documentId: string | null = null,
         key = '',
         readPublication = '',
         attempt = 0,
         reading = false;
-    // The graph read in flight, which a proof waits for.
-    let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
     let tool: CanvasTool = 'select';
@@ -265,7 +285,6 @@ export function createPublishing(
     let follow: { from: string; to: string; digest: string } | null = null,
         imageFollow = '';
     let selectedShape = '';
-    let selectedOrdinals = '';
     let revealNode: number | null = null;
     let selectedPage = '';
     // The unit the editor's own page move just placed, and the source it moved it from.
@@ -296,13 +315,10 @@ export function createPublishing(
     let proofKey = '',
         proofAttempt = 0,
         proofBusy = false;
-    // The export a document with problems is waiting on, asked once (LANGUAGE "Problems and their
-    // stand-ins"): Show problems, the default, or Export anyway.
-    let asked: Exclude<ProofRequest, { kind: 'preflight' }> | null = null;
     const text = (id: string, value: string) => {
         if ($(id).textContent !== value) $(id).textContent = value;
-        // Show in Source reveals a refused frame's text only while the canvas line says so.
-        if (id === 'publishing-canvas-error') revealNode = null;
+        // The modal Styles dialog shows the same action outcome it would otherwise hide.
+        if (id === 'publishing-action-error') text('styles-action-error', value);
     };
     const sourceKey = () =>
         ports.current ? `${ports.current.document}:${ports.current.revision}` : '';
@@ -313,84 +329,15 @@ export function createPublishing(
         ports.sourceComposition ||
         ports.continuation.active ||
         !!ports.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent;
-    // Why an action waits: a character being composed, or typed input still landing.
-    const busy = () =>
-        refusal(ports.sourceComposition ? 'editor.composing' : 'editor.still-updating');
-    const changed = () => refusal('editor.changed-meanwhile');
     const idle = () =>
         !ports.busy &&
         !ports.querying &&
         !ports.pending.length &&
         !ports.disconnected &&
         !ports.sourceComposition;
-    // The chosen story's composer is its text's composition (LANGUAGE §6), read from the
-    // session once per story and source revision, when nothing is pending, the story list is not
-    // being chosen from and no canvas gesture is under way (a read makes the session busy, which
-    // disables that list and would end the gesture). Until it is read, and for text no story ID
-    // names (a frame's own), the composer control is off.
-    const addressable = (story: string) =>
-        /^@@paginate[1-9][0-9]{0,5}$/.test(story) ||
-        (story.length < 64 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(story));
-    const composerWanted = () =>
-        ports.current && choice.value ? `${sourceKey()}:${choice.value}` : '';
-    let followedStory = '';
-    // The canvas's gesture state, once the canvas exists (below).
-    let gesturing = () => false;
-    let composerShown = '',
-        composerStory = '', // Its composer shown: the control stays on while it is read again.
-        composerReading = false,
-        composerTried = '',
-        composerTries = 0;
-    // Decided after the event that asked: a canvas press selects its object's story before its
-    // gesture starts.
-    const storyComposer = (): Promise<void> => Promise.resolve().then(readComposer);
-    function readComposer(): Promise<void> {
-        const current = ports.current,
-            story = choice.value,
-            wanted = composerWanted();
-        if (
-            !current ||
-            !wanted ||
-            wanted === composerShown ||
-            composerReading ||
-            gesturing() ||
-            !idle() ||
-            pendingInput() ||
-            key !== sourceKey() ||
-            document.activeElement === choice ||
-            !addressable(story)
-        )
-            return Promise.resolve();
-        if (composerTried !== wanted) {
-            composerTried = wanted;
-            composerTries = 0;
-        }
-        // A read that threw is tried once more; a refusal leaves the control off.
-        if (composerTries++ >= 2) return Promise.resolve();
-        composerReading = true;
-        return ports
-            .queryTypography({ story }, current.document, current.revision)
-            .then((r) => {
-                if (wanted !== composerWanted()) return;
-                if (!r.status && r.composition) {
-                    if (composer.value !== r.composition.composer)
-                        composer.value = r.composition.composer;
-                    composerShown = wanted;
-                    composerStory = story;
-                    composerTries = 0;
-                } else composerTries = 2;
-            })
-            .catch(() => undefined)
-            .finally(() => {
-                composerReading = false;
-                sync();
-                void storyComposer();
-            });
-    }
     // Every document is a publication: its tools open by default once per
     // document. Applied on change only, so View toggles remain the person's choice.
     let shownFor = '';
-    let storyShown = false;
     function workflowPanels() {
         const key = ports.current?.document ?? '';
         if (!ports.current || key === shownFor) return;
@@ -398,6 +345,7 @@ export function createPublishing(
         // Narrow layouts keep these as closed drawers so the canvas stays clear.
         panel.hidden = false;
         panel.dataset.open = 'false';
+        toggle.setAttribute('aria-expanded', 'true');
         const pages = $('pages-panel');
         pages.hidden = false;
         pages.dataset.open = 'false';
@@ -407,8 +355,6 @@ export function createPublishing(
         if (documentId !== (ports.current?.document ?? null)) {
             documentId = ports.current?.document ?? null;
             key = '';
-            storyShown = false;
-            composerStory = '';
             graph = null;
             displayedSelection = null;
             frameMode = false;
@@ -418,6 +364,7 @@ export function createPublishing(
             placing = null;
             attempt++;
             choice.replaceChildren();
+            declaration.replaceChildren();
             pageOrder.replaceChildren();
             decorationOwner.replaceChildren();
             decorationArtwork.replaceChildren();
@@ -426,6 +373,16 @@ export function createPublishing(
             input('image-file').value = '';
             graphicChoice.replaceChildren();
             graphicPage.replaceChildren();
+            flowChoice.replaceChildren();
+            flowField.value = 'width';
+            declarationField.value = 'leading';
+            $<HTMLInputElement>('publishing-declaration-length').value = '18';
+            $<HTMLSelectElement>('publishing-declaration-composer').value = 'paragraph';
+            $<HTMLSelectElement>('publishing-declaration-break').value = 'none';
+            $<HTMLSelectElement>('publishing-declaration-alignment').value = 'start';
+            $<HTMLInputElement>('publishing-declaration-text').value = '';
+            $<HTMLInputElement>('publishing-declaration-boolean').checked = false;
+            $<HTMLInputElement>('publishing-declaration-number').value = '0';
             text('publishing-action-error', '');
             text('publishing-query-error', '');
             text('publishing-canvas-error', '');
@@ -435,107 +392,75 @@ export function createPublishing(
             text('publishing-proof-result', '');
             $('publishing-preflight-stories').replaceChildren();
         }
-        // The controls follow the graph of the current source: a read of it (a publication's, the
-        // selection's typography once typing rests) leaves them as they are, so a click then is
-        // not lost. What they ask waits the read out (workspaceChange, the source barrier).
-        const available = key === sourceKey() && graph?.outcome === 0;
+        const available = idle() && key === sourceKey() && graph?.outcome === 0;
         const hasStory = available && !!graph?.stories.length;
-        // Steady while a key lands and the graph is read again (an action meanwhile is refused).
-        if (idle() && key === sourceKey()) storyShown = hasStory;
-        writeDisabled(choice, !storyShown);
-        writeDisabled(composer, !storyShown || !choice.value || composerStory !== choice.value);
-        writeDisabled($<HTMLFieldSetElement>('publishing-page-controls'), !available);
+        choice.disabled = composer.disabled = style.disabled = applyStyle.disabled = !hasStory;
+        for (const id of ['publishing-style-selection', 'publishing-style-paragraph'])
+            $<HTMLButtonElement>(id).disabled = !hasStory || !ports.upToDate();
+        $<HTMLButtonElement>('publishing-style-element').disabled = !available;
+        $<HTMLFieldSetElement>('publishing-declaration-controls').disabled =
+            !available || !graph?.styles.length;
+        $<HTMLFieldSetElement>('publishing-page-controls').disabled = !available;
         const units = graph?.outcome === 0 ? pageUnits(graph) : [];
         const pageIndex = units.findIndex((unit) => unit.id === pageOrder.value);
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-page-earlier'),
-            !available || pageIndex <= 0,
-        );
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-page-later'),
-            !available || pageIndex < 0 || pageIndex + 1 >= units.length,
-        );
+        $<HTMLButtonElement>('publishing-page-earlier').disabled = !available || pageIndex <= 0;
+        $<HTMLButtonElement>('publishing-page-later').disabled =
+            !available || pageIndex < 0 || pageIndex + 1 >= units.length;
+        $<HTMLFieldSetElement>('publishing-flow-controls').disabled =
+            !available || !graph?.flows.length;
         text('publishing-flow', flowText());
-        writeDisabled(submit, !storyShown || !ports.current?.authorized);
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-canvas'),
-            !available || !ports.current?.authorized,
-        );
-        writeDisabled($<HTMLFieldSetElement>('publishing-image-controls'), !available);
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-image-apply'),
-            $<HTMLButtonElement>('publishing-image-delete'),
-            !available || !imageChoice.value,
-        );
-        writeDisabled($<HTMLFieldSetElement>('publishing-graphic-controls'), !available);
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-graphic-apply'),
-            $<HTMLButtonElement>('publishing-graphic-delete'),
-            !available || !graphicChoice.value,
-        );
-        writeDisabled($<HTMLFieldSetElement>('publishing-decorations-controls'), !available);
+        declarationStatus();
+        styleBoxValues();
+        submit.disabled = !hasStory || !ports.current?.authorized;
+        $<HTMLButtonElement>('publishing-canvas').disabled =
+            !available || !ports.current?.authorized;
+        $<HTMLFieldSetElement>('publishing-image-controls').disabled = !available;
+        $<HTMLButtonElement>('publishing-image-apply').disabled = $<HTMLButtonElement>(
+            'publishing-image-delete',
+        ).disabled = !available || !imageChoice.value;
+        $<HTMLFieldSetElement>('publishing-graphic-controls').disabled = !available;
+        $<HTMLButtonElement>('publishing-graphic-apply').disabled = $<HTMLButtonElement>(
+            'publishing-graphic-delete',
+        ).disabled = !available || !graphicChoice.value;
+        $<HTMLFieldSetElement>('publishing-decorations-controls').disabled = !available;
         const decorations = decorationsOf(graph, decorationOwner.value);
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-decorations-add'),
-            !available || !decorations || !decorationArtwork.value,
-        );
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-decorations-remove'),
-            !available || !decorations?.length,
-        );
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-decorations-detach'),
+        $<HTMLButtonElement>('publishing-decorations-add').disabled =
+            !available || !decorations || !decorationArtwork.value;
+        $<HTMLButtonElement>('publishing-decorations-remove').disabled =
+            !available || !decorations?.length;
+        $<HTMLButtonElement>('publishing-decorations-detach').disabled =
             !available ||
-                !decorations?.includes(decorationArtwork.value) ||
-                !graph?.pages.some(
-                    (page) => page.id === decorationOwner.value && page.flow === null,
-                ),
-        );
-        writeDisabled(
-            $<HTMLButtonElement>('publishing-decorations-head'),
-            $<HTMLButtonElement>('publishing-decorations-count'),
-            !available || !decorationFrame.value,
-        );
-        writeDisabled($<HTMLFieldSetElement>('publishing-frame-controls'), !hasStory);
+            !decorations?.includes(decorationArtwork.value) ||
+            !graph?.pages.some((page) => page.id === decorationOwner.value && page.flow === null);
+        $<HTMLButtonElement>('publishing-decorations-head').disabled = $<HTMLButtonElement>(
+            'publishing-decorations-count',
+        ).disabled = !available || !decorationFrame.value;
+        $<HTMLFieldSetElement>('publishing-frame-controls').disabled = !hasStory;
         const hasFrame =
             available && !!graph?.frames.some((frame) => frame.id === frameChoice.value);
-        writeDisabled($<HTMLButtonElement>('publishing-frame-apply'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-frame-delete'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-fit'), !hasFrame);
-        writeDisabled($<HTMLButtonElement>('publishing-extend'), !hasFrame);
+        $<HTMLButtonElement>('publishing-frame-apply').disabled = !hasFrame;
+        $<HTMLButtonElement>('publishing-frame-delete').disabled = !hasFrame;
+        $<HTMLButtonElement>('publishing-fit').disabled = !hasFrame;
+        $<HTMLButtonElement>('publishing-extend').disabled = !hasFrame;
         const full =
             ports.current?.compositionView === 'Publication' && !ports.current?.selectedStory;
         const proofCurrent = `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}`;
         if (proofKey && proofKey !== proofCurrent) {
             proofKey = '';
-            text('publishing-proof-result', say('publishing.preflight-stale'));
+            text('publishing-proof-result', 'Publication changed; run preflight again.');
             $('publishing-preflight-stories').replaceChildren();
         }
-        // Not disabled while a publication is on its way to the page or the session reads: the
-        // proof waits for both. A graph this source refused takes them away.
-        writeDisabled(
-            $<HTMLFieldSetElement>('publishing-proof-controls'),
-            (key === sourceKey() && !!graph && graph.outcome !== 0) ||
-                !full ||
-                !ports.current?.authorized ||
-                proofBusy,
-        );
-        // The question an export of a document with problems asks lasts while they do.
-        if (!problemCount()) asked = null;
-        if ($('publishing-proof-problems').hidden !== !asked)
-            $('publishing-proof-problems').hidden = !asked;
+        $<HTMLFieldSetElement>('publishing-proof-controls').disabled =
+            !available || !full || !ports.current?.authorized || !ports.upToDate() || proofBusy;
         $('publishing-tools').hidden = !full;
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
-            writeDisabled(
-                $<HTMLButtonElement>('tool-' + name),
-                !available || !full || pendingInput(),
-            );
-        for (const [id, on] of [
-            ['publishing-frame-tool', frameMode && tool === 'select'],
-            ['publishing-text-tool', !frameMode],
-        ] as const)
-            if ($(id).getAttribute('aria-pressed') !== String(on))
-                $(id).setAttribute('aria-pressed', String(on));
+            $<HTMLButtonElement>('tool-' + name).disabled =
+                !available || !full || !ports.upToDate() || pendingInput();
+        $('publishing-frame-tool').setAttribute(
+            'aria-pressed',
+            String(frameMode && tool === 'select'),
+        );
+        $('publishing-text-tool').setAttribute('aria-pressed', String(!frameMode));
         syncTextRefusals();
         canvas.sync(canvasContext(), !!graph && key !== '' && !!ports.current?.authorized, {
             tool,
@@ -543,13 +468,215 @@ export function createPublishing(
         });
         capacity();
         workspace();
-        // The object is the subject only while the select tool holds it.
-        ports.showObject(frameMode ? objectSubject(graph, selectedObject, readPublication) : null);
     }
+    const declarable: readonly CompositionField[] = [
+        'align',
+        'hyphenate',
+        'word-spacing.min',
+        'word-spacing.desired',
+        'word-spacing.max',
+        'letter-spacing.min',
+        'letter-spacing.desired',
+        'letter-spacing.max',
+        'glyph-scaling.min',
+        'glyph-scaling.max',
+        'protrusion',
+    ];
+    const compositionField = (field: string): CompositionField | null => {
+        const name = field.startsWith('composition-') ? field.slice(12) : '';
+        return declarable.find((f) => f === name) ?? null;
+    };
+    const compositionToggle = (field: CompositionField | null) =>
+        field === 'hyphenate' || field === 'protrusion';
+    function declarationStatus() {
+        const field = [
+            'leading',
+            'space-before',
+            'space-after',
+            'composer',
+            'break-before',
+            'keep-with-next',
+            'orphans',
+            'widows',
+            'start-indent',
+            'tab-size',
+            'tab-stops',
+            'drop-cap',
+            'drop-cap-letters',
+            'drop-cap-style',
+            'first-indent',
+            'end-indent',
+            'split',
+            'split-gutter',
+            'span',
+            'first-line-style',
+            'baseline-grid-align',
+        ].indexOf(declarationField.value);
+        // Indents (LANGUAGE_12 §4) and a split's gutter are lengths, the first-line indent signed.
+        const indent = field === 8 || field === 14 || field === 15 || field === 17;
+        const style =
+            key === sourceKey()
+                ? graph?.styles.find((item) => item.id === declaration.value)
+                : null;
+        const paragraph = style?.paragraph;
+        $('publishing-declaration-length-label').hidden =
+            (field >= 3 && !indent) || (field < 0 && declarationField.value !== 'font-size');
+        // OpenType properties and tracking are typed as their spelling, `small`, `[1, 3]`, `0.05em`.
+        // A span is typed as `all` or its columns.
+        $('publishing-declaration-text-label').hidden = ![
+            'font-family',
+            'language',
+            'color',
+            'span',
+            ...textFields.slice(textFields.indexOf('caps')),
+        ].includes(declarationField.value);
+        const composition = compositionField(declarationField.value);
+        $('publishing-declaration-boolean-label').hidden =
+            ![
+                'font-weight',
+                'italic',
+                'underline',
+                'overline',
+                'keep-with-next',
+                'baseline-grid-align',
+            ].includes(declarationField.value) && !compositionToggle(composition);
+        $('publishing-declaration-number-label').hidden =
+            (field < 6 || indent || field === 18 || field === 19 || field === 20) &&
+            (!composition || composition === 'align' || compositionToggle(composition));
+        $('publishing-declaration-alignment-label').hidden = composition !== 'align';
+        $('publishing-declaration-composition-help').hidden = !composition;
+        $('publishing-declaration-composer-label').hidden = field !== 3;
+        $('publishing-declaration-break-label').hidden = field !== 4;
+        // A side break needs pages with sides (LANGUAGE_12 §4 rule 7): only with a binding.
+        const sided = !!graph?.pages.some((page) => page.side !== null);
+        for (const option of Array.from(
+            $<HTMLSelectElement>('publishing-declaration-break').options ?? [],
+        ))
+            if (option.value === 'left' || option.value === 'right') option.disabled = !sided;
+        // A first line's style (LANGUAGE_12 §4): one of the declared styles.
+        $('publishing-declaration-first-line-label').hidden = field !== 19;
+        const value = paragraph?.lengths[field];
+        text(
+            'publishing-declaration-current',
+            field < 0 && style
+                ? 'Set this local property, or restore inheritance.'
+                : !paragraph
+                  ? 'Current declaration unavailable.'
+                  : !(paragraph.specified & (1 << field))
+                    ? 'Current value is inherited.'
+                    : field === 11
+                      ? 'Declared drop cap: its lines are written in Source (drop-cap:).'
+                      : field === 16
+                        ? 'Declared split: its lanes are written in Source (split:).'
+                        : field === 18
+                          ? 'Declared span: its columns are written in Source (span:).'
+                          : field === 19
+                            ? 'Declared first line style: its name is written in Source (first-line-style:).'
+                            : field === 20
+                              ? 'Declared baseline grid alignment: it is written in Source (baseline-grid-align:).'
+                              : indent
+                                ? `Declared ${declarationField.value}: its length is written in Source.`
+                                : field >= 6
+                                  ? `Declared ${declarationField.value}: ${field === 6 ? paragraph.orphans : paragraph.widows} lines (0 or 1 is unrestricted).`
+                                  : field === 5
+                                    ? `Declared keep with next: ${paragraph.keepWithNext ? 'yes' : 'no'}.`
+                                    : field === 4
+                                      ? `Declared break before: ${paragraph.breakBefore}.`
+                                      : field === 3
+                                        ? `Declared composer: ${paragraph.composer}.`
+                                        : value
+                                          ? `Declared length: ${BigInt(value.numerator) * 72n}/${value.denominator} points.`
+                                          : 'Current declaration unavailable.',
+        );
+    }
+    declaration.addEventListener('change', declarationStatus);
+    declarationField.addEventListener('change', declarationStatus);
+    // The chosen style's paragraph box (LANGUAGE_12 §6): each control writes one of its options,
+    // one Undo step. What it already sets shows as written in Source; a library's style is edited
+    // in its own source.
+    const styleBoxPaints = [
+        ['publishing-style-box-fill', 'fill', undefined, 'fill'],
+        ['publishing-style-box-stroke', 'stroke', undefined, 'stroke'],
+        ['publishing-style-box-rule-top', 'edge-paint', 'top', 'stroke'],
+        ['publishing-style-box-rule-bottom', 'edge-paint', 'bottom', 'stroke'],
+    ] as const;
+    const styleBoxLengths = [
+        ['style-box-stroke-width', 'stroke-width', undefined],
+        ['style-box-rule-top-width', 'edge-width', 'top'],
+        ['style-box-rule-bottom-width', 'edge-width', 'bottom'],
+        ['style-box-corner', 'corner', undefined],
+        ['style-box-inset', 'inset', undefined],
+        ['style-box-width-length', 'box-width', undefined],
+    ] as const;
+    const styleBoxWidth = $<HTMLSelectElement>('publishing-style-box-width');
+    const styleBoxInput = (key: string) => $<HTMLInputElement>(`publishing-${key}`);
+    function styleBoxValues() {
+        const style =
+            key === sourceKey()
+                ? graph?.styles.find((item) => item.id === declaration.value)
+                : null;
+        const sets: readonly string[] = style?.box ?? [];
+        for (const [id, , , property] of styleBoxPaints)
+            paintChoices(
+                $<HTMLSelectElement>(id),
+                graph,
+                sets.includes(property) ? { kind: 'written' } : undefined,
+                property === 'fill',
+            );
+        const editable = !!style && !style.id.includes('.');
+        for (const [id] of styleBoxPaints) $<HTMLSelectElement>(id).disabled = !editable;
+        for (const [id] of styleBoxLengths) styleBoxInput(id).disabled = !editable;
+        styleBoxWidth.disabled = !editable;
+        writeField(styleBoxWidth, style?.id ?? '', '');
+        text(
+            'publishing-style-box-current',
+            !style
+                ? ''
+                : !editable
+                  ? "A library's style is edited in its own source."
+                  : sets.length
+                    ? `This style's box sets ${sets.join(', ')}.`
+                    : 'This style draws no box.',
+        );
+    }
+    declaration.addEventListener('change', styleBoxValues);
+    for (const [id, field, edge] of styleBoxPaints) {
+        const control = $<HTMLSelectElement>(id);
+        control.addEventListener('change', () => {
+            if (control.value) boxEdit(declaration.value, field, control.value, edge, true);
+        });
+    }
+    for (const [id, field, edge] of styleBoxLengths) {
+        const control = styleBoxInput(id);
+        control.addEventListener('keydown', (event) => {
+            if ((event as KeyboardEvent).key !== 'Enter') return;
+            event.preventDefault();
+            control.dispatchEvent(new Event('change'));
+        });
+        control.addEventListener('change', () =>
+            boxEdit(
+                declaration.value,
+                field,
+                control.value.trim(),
+                edge,
+                true,
+                field === 'corner' ? cornerOf('style') : undefined,
+            ),
+        );
+    }
+    styleBoxWidth.addEventListener('change', () => {
+        if (!styleBoxWidth.value) return;
+        boxEdit(
+            declaration.value,
+            'box-width',
+            styleBoxWidth.value === 'length'
+                ? styleBoxInput('style-box-width-length').value.trim()
+                : styleBoxWidth.value,
+            undefined,
+            true,
+        );
+    });
     function capacity() {
-        // While a key lands the reports stand until the graph is read again; a page not yet
-        // composed at it says so, as stale results never claim capacity.
-        if (graph && key !== sourceKey() && capacityKey) return;
         const currentGraph = graph?.outcome === 0 && key === sourceKey() ? graph : null;
         const valid = !!currentGraph;
         const native =
@@ -574,7 +701,7 @@ export function createPublishing(
                         unplaced: false,
                         overset: report.overset ?? null,
                     });
-        const signature = JSON.stringify(reports);
+        const signature = JSON.stringify([sourceKey(), idle(), reports]);
         if (signature === capacityKey) return;
         capacityKey = signature;
         const list = $('publishing-story-status');
@@ -591,40 +718,18 @@ export function createPublishing(
             'publishing-capacity',
             !valid
                 ? ''
-                : say(
-                      reports.some((r) => r.overset === null)
-                          ? 'publishing.capacity-composing'
-                          : 'publishing.capacity',
-                      {
-                          overset: reports.filter((r) => r.overset === true).length,
-                          unplaced: reports.filter((r) => r.unplaced).length,
-                      },
-                  ),
+                : `${reports.filter((r) => r.overset === true).length} overset · ${reports.filter((r) => r.unplaced).length} unplaced` +
+                      (reports.some((r) => r.overset === null)
+                          ? ' · composition incomplete or unavailable'
+                          : ' · current native composition'),
         );
+        const captured = sourceKey();
         for (const report of reports) {
             const li = document.createElement('li');
             const label = document.createElement('span');
-            const story = { story: report.id };
-            label.textContent =
-                say(
-                    report.unplaced
-                        ? 'publishing.story-unplaced'
-                        : report.overset === true
-                          ? 'publishing.story-overset'
-                          : report.overset === false
-                            ? 'publishing.story-fits'
-                            : 'publishing.story-composing',
-                    story,
-                ) + ' ';
+            label.textContent = `${report.id}: ${report.unplaced ? 'unplaced; story retained' : report.overset === true ? 'overset; add or enlarge threaded frames' : report.overset === false ? 'fits current frames' : 'composition unavailable'}. `;
             if (report.readonly) {
-                label.textContent = say(
-                    report.overset === true
-                        ? 'publishing.repeat-overset'
-                        : report.overset === false
-                          ? 'publishing.repeat-fits'
-                          : 'publishing.repeat-composing',
-                    story,
-                );
+                label.textContent = `${report.id}: ${report.overset === true ? 'overset; enlarge its text in the artwork' : report.overset === false ? 'fits current frame' : 'composition unavailable'} · read-only repeated text.`;
                 li.append(label);
                 list.append(li);
                 continue;
@@ -632,14 +737,19 @@ export function createPublishing(
             const select = document.createElement('button');
             select.type = 'button';
             select.textContent = `Select ${report.id} controls`;
+            select.disabled = !idle();
             select.addEventListener('click', () => {
-                if (!idle() || pendingInput()) {
-                    text('publishing-action-error', busy().message);
+                if (captured !== sourceKey() || !idle() || pendingInput()) {
+                    text(
+                        'publishing-action-error',
+                        'Source changed or input is pending; refresh before selecting story controls.',
+                    );
                     return;
                 }
                 choice.value = report.id;
                 frameChoices();
-                void storyComposer();
+                composer.value =
+                    graph?.stories.find((story) => story.id === report.id)?.composer ?? 'paragraph';
                 choice.focus();
             });
             li.append(label, select);
@@ -649,17 +759,18 @@ export function createPublishing(
     const input = (key: string) => $<HTMLInputElement>(`publishing-${key}`);
     // The edge each inspector's edge controls show and change, chosen by its Edge control.
     const chosenEdge: Record<'frame' | 'graphic', BoxEdge> = { frame: 'top', graphic: 'top' };
-    // Which corner each Corner field shows and writes: all four, or one.
+    // Which corner each Corner field shows and writes (protocol 126): all four, or one.
     const CORNERS: readonly BoxCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
-    const chosenCorner: Record<'frame' | 'graphic', BoxCorner | 'all'> = {
+    const chosenCorner: Record<'frame' | 'graphic' | 'style', BoxCorner | 'all'> = {
         frame: 'all',
         graphic: 'all',
+        style: 'all',
     };
     const shownCorner: Record<'frame' | 'graphic', [string, BoxValues | undefined]> = {
         frame: ['', undefined],
         graphic: ['', undefined],
     };
-    const cornerOf = (panel: 'frame' | 'graphic') => {
+    const cornerOf = (panel: 'frame' | 'graphic' | 'style') => {
         const which = chosenCorner[panel];
         return which === 'all' ? undefined : which;
     };
@@ -667,15 +778,15 @@ export function createPublishing(
         frame: ['frame', false, undefined, { painted: false, width: null, named: false }],
         graphic: ['graphic', false, undefined, { painted: false, width: null, named: false }],
     };
-    // An output's refusal reason or PDF/X-4 warning in the export dialog: its name, and Show in
-    // source where it has a place (OUTPUT "PDF/X-4", LANGUAGE "Fonts").
-    const reasonRow = (
+    // A PDF/X-4 reason or warning in the export dialog: its name, and Show in source where it
+    // has a place (LIVE_PUBLISHING "PDF/X-4").
+    const pdfxRow = (
         reason: { code: number; from: number | null; to: number | null },
         detail: string,
     ) => {
         const row = document.createElement('li');
         row.dataset.code = String(reason.code);
-        row.textContent = `${problemName({ code: reason.code })}${detail}. `;
+        row.textContent = `${ports.problemName({ code: reason.code, from: reason.from ?? 0, to: reason.to ?? 0 })}${detail}. `;
         const { from, to } = reason;
         if (from !== null && to !== null) {
             const button = document.createElement('button');
@@ -686,10 +797,13 @@ export function createPublishing(
                     proofKey !== `${sourceKey()}:${ports.current?.artifact?.publication ?? ''}` ||
                     to > ports.view.state.doc.length
                 ) {
-                    text('publishing-proof-error', say('publishing.export-stale'));
+                    text(
+                        'publishing-proof-error',
+                        'Source changed since this export; export again.',
+                    );
                     return;
                 }
-                ports.showSource(true);
+                ports.mode('split');
                 ports.view.dispatch({
                     selection: { anchor: from, head: to },
                     effects: EditorView.scrollIntoView(from, { y: 'center', x: 'start' }),
@@ -701,82 +815,14 @@ export function createPublishing(
         }
         return row;
     };
-    // The errors Problems lists: a document with any is exported only when the user says so.
-    function errors() {
-        return (ports.current?.problems ?? []).filter((p) => p.code < 4000);
-    }
-    function problemCount() {
-        return errors().length;
-    }
-    function exportOrAsk(request: Exclude<ProofRequest, { kind: 'preflight' }>) {
-        const listed = errors(),
-            problems = listed.length;
-        if (!problems) return void proof(request);
-        asked = request;
-        text(
-            'publishing-proof-problems-text',
-            problems === 1
-                ? say('publishing.export-problem')
-                : say('publishing.export-problems', { count: problems }),
-        );
-        const key = sourceKey();
-        $('publishing-proof-problem-list').replaceChildren(
-            ...problemItems(listed, problemName, {
-                view: ports.view,
-                asked: () => sourceKey() === key,
-                show() {
-                    $<HTMLDialogElement>('export-dialog').close();
-                    ports.showSource(true);
-                    ports.activePane = 'source';
-                },
-            }),
-        );
-        sync();
-        $<HTMLButtonElement>('publishing-proof-show-problems').focus();
-    }
-    $('publishing-proof-show-problems').addEventListener('click', () => {
-        asked = null;
-        sync();
-        $<HTMLDialogElement>('export-dialog').close();
-        void ports.commands.run('view.workspace-review');
-    });
-    $('publishing-proof-anyway').addEventListener('click', () => {
-        const request = asked;
-        asked = null;
-        sync();
-        if (request) void proof({ ...request, problems: true });
-    });
     async function proof(request: ProofRequest) {
+        const current = ports.current,
+            captured = sourceKey(),
+            activeGraph = graph;
         if (proofBusy) return;
         const mine = ++proofAttempt;
         text('publishing-proof-error', '');
-        try {
-            // Output reads every page: pages left pending are completed first (PUBLISHING), and
-            // the proof waits, on the session's own transitions, for that publication to be shown
-            // with the session idle and its graph read, the reads its showing starts included:
-            // it never refuses for the completion it asked for. A change it did not make refuses.
-            await ports.completePages();
-            const completed = sourceKey();
-            for (let reads = 0, turns = 0; ; ) {
-                await ports.settled();
-                if (sourceKey() !== completed) throw changed();
-                if (pendingInput() || ++turns > 64) throw busy();
-                if (readingGraph) await readingGraph;
-                else if (key !== completed || readPublication !== publicationKey()) {
-                    if (++reads > 3) throw busy();
-                    await read();
-                } else if (idle()) break;
-            }
-        } catch (error) {
-            if (mine === proofAttempt) text('publishing-proof-error', shown(error));
-            return;
-        }
-        // Nothing awaited since the loop's last check: the proof is asked in the same turn.
-        if (mine !== proofAttempt) return;
-        const current = ports.current,
-            captured = sourceKey(),
-            activeGraph = graph,
-            publication = current?.artifact?.publication;
+        const publication = current?.artifact?.publication;
         try {
             if (
                 !current ||
@@ -788,7 +834,9 @@ export function createPublishing(
                 !activeGraph ||
                 activeGraph.outcome !== 0
             )
-                throw busy();
+                throw Error(
+                    'Wait for current source and publication, and finish pending input first.',
+                );
             proofBusy = true;
             sync();
             const result = await ports.queryProof(
@@ -803,7 +851,7 @@ export function createPublishing(
                 !ports.upToDate() ||
                 pendingInput()
             )
-                throw refusal('publishing.export-changed');
+                throw Error('Publication or input changed; no output downloaded.');
             proofKey = `${captured}:${publication}`;
             const list = $('publishing-preflight-stories');
             if (request.kind === 'preflight') {
@@ -813,16 +861,13 @@ export function createPublishing(
                     report.flags.length !==
                         activeGraph.stories.length + activeGraph.instances.length
                 )
-                    throw refusal('publishing.export-changed');
+                    throw Error('Preflight does not match current source declarations.');
                 list.replaceChildren();
                 text(
                     'publishing-proof-result',
                     report.pages
-                        ? say('publishing.preflight', {
-                              pages: report.pages,
-                              blocked: report.blocked,
-                          })
-                        : say('publishing.preflight-no-pages', { blocked: report.blocked }),
+                        ? `${report.pages} pages · ${report.blocked} blocking stories · current native preflight.`
+                        : `No pages: this document places nothing, so PDF and SVG have nothing to hold · ${report.blocked} blocking stories.`,
                 );
                 for (const [index, flags] of report.flags.entries()) {
                     if (!flags) continue;
@@ -853,13 +898,16 @@ export function createPublishing(
                             pendingInput() ||
                             !ports.upToDate()
                         ) {
-                            text('publishing-proof-error', say('publishing.preflight-stale'));
+                            text(
+                                'publishing-proof-error',
+                                'Preflight is no longer current; refresh before navigating.',
+                            );
                             return;
                         }
                         if (story) {
                             choice.value = story.id;
                             frameChoices();
-                            void storyComposer();
+                            composer.value = story.composer;
                             choice.focus();
                         } else {
                             // Repeated text is its artwork's: a declared page's or a flow's.
@@ -871,24 +919,14 @@ export function createPublishing(
                     row.append(button);
                     list.append(row);
                 }
-            } else if (result.proofRefusal?.length) {
-                // What the output cannot take, each reason with its place (a face's licence too).
-                const refused = result.proofRefusal;
-                const kind = request.kind === 'pdfx' ? 'PDF/X-4' : request.kind.toUpperCase();
-                list.replaceChildren(...refused.map((reason) => reasonRow(reason, '')));
-                // A font whose licence forbids embedding: the person may hold one that allows it.
-                if (refused.some((reason) => reason.code === 3360))
-                    void embeddingOffers(
-                        { ...ports, confirm: (question) => confirm(question) },
-                        () => void proof(request),
-                        (message) => text('publishing-proof-error', message),
-                    ).then((rows) => list.append(...rows));
+            } else if (request.kind === 'pdfx' && result.pdfxRefusal?.length) {
+                // What PDF/X-4 cannot take, each reason with its place (LIVE_PUBLISHING "PDF/X-4").
+                list.replaceChildren();
                 text(
                     'publishing-proof-result',
-                    refused.length === 1
-                        ? say('publishing.proof-refused-one', { kind })
-                        : say('publishing.proof-refused', { kind, count: refused.length }),
+                    `PDF/X-4 refused: ${result.pdfxRefusal.length} ${result.pdfxRefusal.length === 1 ? 'reason' : 'reasons'}; no output downloaded.`,
                 );
+                for (const reason of result.pdfxRefusal) list.append(pdfxRow(reason, ''));
             } else {
                 const bytes = ports.bytes(result.proof!);
                 const prefix = new TextDecoder().decode(bytes.subarray(0, 8));
@@ -902,35 +940,53 @@ export function createPublishing(
                 )
                     throw Error('Unexpected native proof format; no output downloaded.');
                 const stem = current.name.replace(/\.litryn$/, '');
-                const file =
+                ports.download(
+                    bytes,
                     request.kind === 'svg'
                         ? `${stem}-${request.page + 1}.svg`
                         : request.kind === 'pdfx'
                           ? `${stem}-x4.pdf`
-                          : `${stem}.pdf`;
-                ports.download(bytes, file);
+                          : `${stem}.pdf`,
+                );
                 list.replaceChildren();
                 // What PDF/X-4 wrote with a warning, which never refuses: each with its place.
                 const warned = (request.kind === 'pdfx' && result.pdfxWarnings) || [];
                 for (const warning of warned)
-                    list.append(reasonRow(warning, ` (ICC version ${warning.version})`));
+                    list.append(pdfxRow(warning, ` (ICC version ${warning.version})`));
                 text(
                     'publishing-proof-result',
-                    warned.length === 0
-                        ? say('publishing.exported', { file })
-                        : warned.length === 1
-                          ? say('publishing.exported-warning', { file })
-                          : say('publishing.exported-warnings', { file, count: warned.length }),
+                    `${request.kind === 'pdfx' ? 'PDF/X-4' : `${request.kind.toUpperCase()} proof`} download requested for revision ${current.revision}, publication ${publication}${warned.length ? ` with ${warned.length} ${warned.length === 1 ? 'warning' : 'warnings'}` : ''}. Durable storage is not confirmed.`,
                 );
             }
         } catch (error) {
             if (mine === proofAttempt && captured === sourceKey())
-                text('publishing-proof-error', shown(error));
+                text('publishing-proof-error', String(error));
         } finally {
             proofBusy = false;
             sync();
         }
     }
+    // The document's identity (LANGUAGE_12 §7), shown from the graph and written into \document.
+    const identityFields = ['title', 'author', 'description', 'keywords'] as const;
+    const identityInput = (field: (typeof identityFields)[number]) =>
+        document.getElementById(`document-${field}`) as HTMLInputElement;
+    // The baseline grid (LANGUAGE_12 §4) in exact points, `12` or `12.5`; empty without one.
+    const gridPoints = (value: ExactInches | undefined) => {
+        if (!value || value.numerator === '0') return '';
+        const n = BigInt(value.numerator) * 72n,
+            d = BigInt(value.denominator);
+        if (n % d === 0n) return String(n / d);
+        for (let places = 1n, scale = 10n; places <= 6n; ++places, scale *= 10n)
+            if ((n * scale) % d === 0n) {
+                const whole = (n * scale) / d;
+                return `${whole / scale}.${String(whole % scale).padStart(Number(places), '0')}`;
+            }
+        return `${n}/${d}`;
+    };
+    const gridFields = [
+        ['baseline-grid', 'increment'],
+        ['baseline-grid-start', 'start'],
+    ] as const;
     // A form's Apply ends its drafts: the next render writes what the publication then holds.
     document.addEventListener(
         'submit',
@@ -939,16 +995,173 @@ export function createPublishing(
         },
         true,
     );
-    // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
-    onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
+    function gridValues() {
+        for (const [field, part] of gridFields)
+            writeField(
+                $<HTMLInputElement>(field),
+                'document',
+                gridPoints(graph?.baselineGrid?.[part]),
+            );
+    }
+    // View → Baseline grid lines: screen-only, redrawn with every publication while checked.
+    const gridLines = $<HTMLInputElement>('view-baseline-grid');
+    gridLines.addEventListener('change', () => sync());
+    $('baseline-grid-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        text('baseline-grid-error', '');
+        const changes = gridFields
+            .map(([field, part]) => [field, $<HTMLInputElement>(field).value.trim(), part] as const)
+            .filter(([, value, part]) => value !== gridPoints(graph?.baselineGrid?.[part]));
+        void (async () => {
+            for (const [field, value] of changes) {
+                if (!/^\d+(?:\.\d{1,6})?$/.test(value))
+                    throw Error('Enter points, to six decimals.');
+                const live = ports.current!;
+                await ports.changePublishing(
+                    { kind: 'document-identity', field, value },
+                    live.document,
+                    live.revision,
+                );
+            }
+        })().catch(() =>
+            text(
+                'baseline-grid-error',
+                'Baseline grid refused: the grid is a positive number of points and its start zero or more, to six decimals. Source is unchanged.',
+            ),
+        );
+    });
+    function identityValues() {
+        gridValues();
+        const identity = graph?.identity;
+        for (const field of identityFields)
+            writeField(identityInput(field), 'document', identity?.[field] ?? '');
+        text('document-cmyk-profile', identity?.cmykProfile || 'Device CMYK');
+    }
+    // The CMYK profile (LANGUAGE_12 §5): its file is supplied as the project's `profiles/NAME`,
+    // then \document(cmyk-profile:) names it, one Undo step; the PDF embeds it.
+    const profileFile = $<HTMLInputElement>('document-cmyk-profile-file');
+    $('document-cmyk-profile-choose').addEventListener('click', () => profileFile.click());
+    profileFile.addEventListener('change', () => {
+        const file = profileFile.files?.[0];
+        profileFile.value = '';
+        const live = ports.current;
+        if (!file || !live) return;
+        const name = file.name.replace(/[^A-Za-z0-9._-]/g, '-');
+        const path = `profiles/${name}`;
+        text('document-identity-error', '');
+        void (async () => {
+            if (!/\.(?:icc|icm)$/i.test(name)) throw Error('A CMYK profile ends in .icc or .icm.');
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            let binary = '';
+            for (const byte of bytes) binary += String.fromCharCode(byte);
+            await ports.supplyLibrary(path, btoa(binary));
+            const current = ports.current!;
+            await ports.changePublishing(
+                { kind: 'document-identity', field: 'cmyk-profile', value: path },
+                current.document,
+                current.revision,
+            );
+            text('document-cmyk-profile', path);
+        })().catch((error) =>
+            text(
+                'document-identity-error',
+                `Colour profile refused: ${String(error)}. A CMYK profile is an ICC file of colour space CMYK. Source is unchanged.`,
+            ),
+        );
+    });
+    $('document-identity-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const identity = graph?.identity;
+        const changes = identityFields
+            .map((field) => [field, identityInput(field).value] as const)
+            .filter(([field, value]) => value !== (identity?.[field] ?? ''));
+        text('document-identity-error', '');
+        void (async () => {
+            // One field per Undo step; each write is its own checked source edit.
+            for (const [field, value] of changes) {
+                const live = ports.current!;
+                await ports.changePublishing(
+                    { kind: 'document-identity', field, value },
+                    live.document,
+                    live.revision,
+                );
+            }
+        })().catch((error: Error) =>
+            text(
+                'document-identity-error',
+                // A book's settings in another file (LANGUAGE_12 §7): say so rather than blame the value.
+                /In a book/.test(error.message)
+                    ? error.message
+                    : 'Document identity refused: a value is at most 256 characters of text without control characters. Source is unchanged.',
+            ),
+        );
+    });
+    $('export-open').addEventListener('click', () => identityValues());
+    // Page numbering (LANGUAGE_12 §7) of the chosen page's producer: its own \page, or the
+    // paginate a generated page comes from.
+    const numberingStyle = $<HTMLSelectElement>('page-numbering-style'),
+        numberingFormat = $<HTMLInputElement>('page-numbering-format'),
+        numberingStart = $<HTMLInputElement>('page-numbering-start');
+    function numberingOwner() {
+        const page = graph?.pages.find((p) => p.id === selectedPage);
+        if (!page) return null;
+        return { page, owner: page.flow === null ? page.id : graph!.flows[page.flow].id };
+    }
+    function numberingValues() {
+        const chosen = numberingOwner();
+        ($('page-numbering-controls') as HTMLFieldSetElement).disabled = !chosen;
+        text('page-numbering-owner', chosen ? `of ${producerName(graph!, chosen.owner)}` : '');
+        const written = chosen?.page.numbering ?? null;
+        const format = written?.includes('{') ?? false;
+        const owner = chosen?.owner ?? '';
+        writeField(numberingStyle, owner, format ? 'format' : (written ?? ''));
+        writeField(numberingFormat, owner, format ? written! : '');
+        $('page-numbering-format-label').hidden = numberingStyle.value !== 'format';
+        writeField(numberingStart, owner, chosen?.page.start ? String(chosen.page.start) : '');
+    }
+    numberingStyle.addEventListener('change', () => {
+        $('page-numbering-format-label').hidden = numberingStyle.value !== 'format';
+    });
+    $('page-numbering-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const chosen = numberingOwner();
+        if (!chosen) return;
+        const style =
+            numberingStyle.value === 'format' ? numberingFormat.value : numberingStyle.value;
+        const changes: ['numbering' | 'start', string][] = [];
+        if (style && style !== (chosen.page.numbering ?? '')) changes.push(['numbering', style]);
+        const start = numberingStart.value.trim();
+        if (start && start !== String(chosen.page.start ?? '')) changes.push(['start', start]);
+        text('page-numbering-error', '');
+        void (async () => {
+            // One setting per Undo step; each write is its own checked source edit.
+            for (const [field, value] of changes) {
+                const live = ports.current!;
+                await ports.changePublishing(
+                    { kind: 'page-numbering', owner: chosen.owner, field, value },
+                    live.document,
+                    live.revision,
+                );
+            }
+        })().catch((error: Error) =>
+            text(
+                'page-numbering-error',
+                // Another file's paginate or page in a book (LANGUAGE_12 §7): say so.
+                /In a book/.test(error.message)
+                    ? error.message
+                    : 'Page numbering refused: a format has text only before {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), and Start at is a whole number from 1. Source is unchanged.',
+            ),
+        );
+    });
     $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
-    $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
-    // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
-    $('publishing-proof-pdfx').addEventListener('click', () =>
-        exportOrAsk({ kind: 'pdfx', time: Math.floor(Date.now() / 1000) }),
+    $('publishing-proof-pdf').addEventListener('click', () => void proof({ kind: 'pdf' }));
+    // PDF/X-4 for a press, dated now (LIVE_PUBLISHING "PDF/X-4"): a tool setting, not source.
+    $('publishing-proof-pdfx').addEventListener(
+        'click',
+        () => void proof({ kind: 'pdfx', time: Math.floor(Date.now() / 1000) }),
     );
     $('publishing-proof-svg').addEventListener('click', () => {
-        exportOrAsk({ kind: 'svg', page: Number(input('proof-page').value) - 1 });
+        void proof({ kind: 'svg', page: Number(input('proof-page').value) - 1 });
     });
     // Display numbers follow resolved page order. Generated pages also name their
     // flow occurrence (`@flow/N`), which is their identity.
@@ -987,22 +1200,63 @@ export function createPublishing(
         const flow = ports.current?.flow;
         if (!flow) return '';
         if (flow.outcome === 'ready')
-            return !flow.unplaced
-                ? ''
-                : flow.unplaced === 1
-                  ? say('publishing.unplaced-one')
-                  : say('publishing.unplaced-many', { count: flow.unplaced });
-        if (flow.failed === null)
-            return say(
-                flow.outcome === 'unplaceable'
-                    ? 'publishing.flow-unplaceable'
-                    : 'publishing.flow-limit',
+            return flow.unplaced
+                ? `${flow.unplaced} unplaced ${flow.unplaced === 1 ? 'story' : 'stories'}: the text is kept but has no page. Add a paginate or a frame; export is blocked until then.`
+                : '';
+        const failed =
+            flow.failed === null ? '' : ` on paginate ${graph?.flows[flow.failed]?.id ?? ''}`;
+        if (flow.outcome === 'search')
+            return `Continuation stopped${failed}: composing the story exceeded the paragraph search allowance (a very long paragraph, or regions of differing measure). Split long paragraphs or use equal measures. Source and Save remain available; no text is dropped.`;
+        return flow.outcome === 'unplaceable'
+            ? `Continuation stopped${failed}: a line does not fit the text area of its pages. The rest of the story is overset; no text is dropped.`
+            : `Continuation stopped${failed} at the most pages a page number can count. The rest of the story is overset; no text is dropped.`;
+    }
+    function flowValues() {
+        const flow = graph?.flows.find((item) => item.id === flowChoice.value);
+        const field = FLOW_FIELDS.indexOf(flowField.value as FlowField);
+        const paper = flowField.value === 'paper',
+            slug = flowField.value === 'slug',
+            size = flowField.value === 'size';
+        $('publishing-flow-length-label').hidden = paper || size || (field >= 7 && field <= 8);
+        $('publishing-flow-size-label').hidden = !size;
+        $('publishing-flow-columns-label').hidden = field !== 7;
+        $('publishing-flow-balance-label').hidden = field !== 8;
+        $('publishing-flow-paper-label').hidden = !paper;
+        writeField(input('flow-paper'), 'paper', graph?.paper?.name ?? '');
+        if (!flow || !graph) {
+            text(
+                'publishing-flow-current',
+                'No flows. Choose “Continue on generated pages” to add one.',
             );
-        return say(
-            flow.outcome === 'unplaceable'
-                ? 'publishing.flow-unplaceable-in'
-                : 'publishing.flow-limit-in',
-            { paginate: graph?.flows[flow.failed]?.id ?? '' },
+            return;
+        }
+        if (field >= 0 && field < 7)
+            writeField(input('flow-length'), `${flow.id}:${field}`, exactText(flow.lengths[field]));
+        if (field >= 9 && field <= 12)
+            writeField(
+                input('flow-length'),
+                `${flow.id}:${field}`,
+                exactText(flow.bleed[field - 9]!),
+            );
+        const page = flow.firstPage === null ? undefined : graph.pages[flow.firstPage];
+        if (slug) writeField(input('flow-length'), 'slug', page ? exactText(page.slug[0]!) : '0');
+        writeField(input('flow-columns'), flow.id, String(flow.columns));
+        writeChecked(input('flow-balance'), flow.id, flow.columnBalance);
+        // The named paper whose exact size the pages have, else none (LANGUAGE_12 §7).
+        writeField(
+            $<HTMLSelectElement>('publishing-flow-size'),
+            flow.id,
+            String(paperIndex(flow.lengths[0]!, flow.lengths[1]!)),
+        );
+        const [width, height, top, right, bottom, left, gutter] = flow.lengths.map(exactText);
+        text(
+            'publishing-flow-current',
+            `${width} × ${height} in; margins ${top}, ${right}, ${bottom}, ${left} in; ` +
+                `${flow.columns} column${flow.columns === 1 ? '' : 's'}${flow.columnBalance ? ' balanced on the last page' : ''}, gutter ${gutter} in. ` +
+                `${flow.occurrences} generated page${flow.occurrences === 1 ? '' : 's'}, continues ${graph.stories[flow.story].id}. ` +
+                `Bleed ${flow.bleed.map(exactText).join(', ')} in` +
+                (page ? `; slug ${page.slug.map(exactText).join(', ')} in` : '') +
+                `; paper ${graph.paper ? graph.paper.name || '#' + graph.paper.rgb.toString(16).padStart(6, '0') : 'white'}.`,
         );
     }
     function frameValues() {
@@ -1017,7 +1271,7 @@ export function createPublishing(
         // An auto-size frame's height is derived from its text (`grow`): shown, never written.
         input('height').readOnly = !!frame?.grow;
         input('height').title = frame?.grow
-            ? say('publishing.height-grows', { direction: frame.grow })
+            ? `Fits its text, growing ${frame.grow} from Y: derived each time it composes`
             : '';
         writeField(input('columns'), owner, String(frame?.columns ?? 1));
         writeChecked(input('column-balance'), owner, frame?.columnBalance ?? false);
@@ -1026,7 +1280,7 @@ export function createPublishing(
         frameBoxValues(frame && frame.node !== null ? graph?.nodes[frame.node]?.box : undefined);
         frameShapeValues(frame);
     }
-    // A frame's shape (LANGUAGE §5): a rectangle by its box, an ellipse of its box, or a
+    // A frame's shape (LANGUAGE_12 §5): a rectangle by its box, an ellipse of its box, or a
     // declared outline by name; one Undo step. Its size is then its shape's, so the width and
     // height fields are not its to change.
     const frameShape = $<HTMLSelectElement>('publishing-frame-shape');
@@ -1047,7 +1301,7 @@ export function createPublishing(
             option('ellipse', 'Ellipse');
             const declared = (graph?.shapes ?? []).filter((s) => s.id);
             for (const s of declared) option(s.id, s.id);
-            // Text on a path: one line along a declared outline.
+            // Text on a path (T1): one line along a declared outline.
             for (const s of declared) option('along:' + s.id, 'Along ' + s.id);
             if (
                 shape?.kind === 'other' ||
@@ -1100,30 +1354,30 @@ export function createPublishing(
         if (frameShape.value === 'other') return;
         boxEdit(frameChoice.value, 'shape', frameShape.value);
     });
-    // A path frame's side: top, or bottom reading the path backwards; one Undo step.
+    // A path frame's side (T1): top, or bottom reading the path backwards; one Undo step.
     const pathSide = $<HTMLSelectElement>('publishing-frame-path-side');
     pathSide.addEventListener('change', () =>
         boxEdit(frameChoice.value, 'path-side', pathSide.value),
     );
-    // Which line of its text stands on the path: baseline (the default), center, ascender
+    // Which line of its text stands on the path (T2b): baseline (the default), center, ascender
     // or descender; one Undo step.
     const pathAlign = $<HTMLSelectElement>('publishing-frame-path-align');
     pathAlign.addEventListener('change', () =>
         boxEdit(frameChoice.value, 'path-align', pathAlign.value),
     );
-    // How each letter stands at its place: rainbow (the default), skew, ribbon, stair or
+    // How each letter stands at its place (T2c): rainbow (the default), skew, ribbon, stair or
     // gravity; one Undo step.
     const pathEffect = $<HTMLSelectElement>('publishing-frame-path-effect');
     pathEffect.addEventListener('change', () =>
         boxEdit(frameChoice.value, 'path-effect', pathEffect.value),
     );
-    // Where the frame's composed text stands in its box (LANGUAGE §5): top (the default),
+    // Where the frame's composed text stands in its box (LANGUAGE_12 §5): top (the default),
     // center, bottom or justify; one Undo step.
     const verticalAlign = $<HTMLSelectElement>('publishing-frame-vertical-align');
     verticalAlign.addEventListener('change', () =>
         boxEdit(frameChoice.value, 'vertical-align', verticalAlign.value),
     );
-    // Where each column's first baseline stands (LANGUAGE §5): ascent (the default), the cap
+    // Where each column's first baseline stands (LANGUAGE_12 §5): ascent (the default), the cap
     // height, the x-height, the leading, or Fixed at the length in points beside it; one Undo step.
     const firstBaseline = $<HTMLSelectElement>('publishing-frame-first-baseline');
     const firstBaselineLength = $<HTMLInputElement>('publishing-frame-first-baseline-length');
@@ -1137,18 +1391,18 @@ export function createPublishing(
     firstBaselineLength.addEventListener('change', () =>
         boxEdit(frameChoice.value, 'first-baseline', firstBaselineLength.value),
     );
-    // A frame's own paint and corners (LANGUAGE §5): each control writes one option of the
+    // A frame's own paint and corners (LANGUAGE_12 §5): each control writes one option of the
     // chosen frame, one Undo step. A stroke written as a line's name is edited at its \let.
     function frameBoxValues(box: BoxValues | undefined) {
         const fill = $<HTMLSelectElement>('publishing-frame-fill'),
             stroke = $<HTMLSelectElement>('publishing-frame-stroke'),
             width = input('frame-stroke-width');
-        paintChoices(fill, graph, box?.fill);
-        paintChoices(stroke, graph, box?.stroke);
-        // A column rule (LANGUAGE §5): a paint's name writes `column-rule: name` in place of
+        paintChoices(fill, graph, box?.fill, true);
+        paintChoices(stroke, graph, box?.stroke, true);
+        // A column rule (LANGUAGE_12 §5): a colour's name writes `column-rule: name` in place of
         // the line written there, None removes it; it shows no current value.
         const rule = $<HTMLSelectElement>('publishing-frame-column-rule');
-        paintChoices(rule, graph, undefined, 'Choose…');
+        paintChoices(rule, graph, undefined, false, 'Choose…');
         rule.value = '';
         rule.disabled = !box;
         // A stroke by edge is edited edge by edge.
@@ -1157,13 +1411,15 @@ export function createPublishing(
         writeField(width, frameChoice.value, box?.strokeWidth ? pointsText(box.strokeWidth) : '1');
         width.disabled = !box || box.stroke.kind === 'none' || box.strokeForm === 'named' || edged;
         cornerValues('frame', frameChoice.value, box);
-        // What it takes from its object style (LANGUAGE §6): a change here is the frame's own.
+        // What it takes from its object style (LANGUAGE_12 §6): a change here is the frame's own.
         const styled = box
             ? (['fill', 'stroke', 'corner'] as const).filter((k) => box.styled[k])
             : [];
         text(
             'publishing-frame-styled',
-            styled.length ? say('publishing.frame-styled', { fields: styled.join(', ') }) : '',
+            styled.length
+                ? `From its style: ${styled.join(', ')}. A change here is written on this frame, the style's value with that change.`
+                : '',
         );
         edgeValues('frame', true, box, {
             painted: box ? box.stroke.kind !== 'none' : false,
@@ -1172,11 +1428,11 @@ export function createPublishing(
             named: box?.strokeForm === 'named',
         });
     }
-    // A box's stroke by edge (LANGUAGE §12): the chosen edge's paint and width, from its edge
+    // A box's stroke by edge (LANGUAGE_12 §12): the chosen edge's paint and width, from its edge
     // record, or the box's one line when it is stroked whole (changing an edge then writes the
     // line out as its four edges). A line's name is edited at its \let; on a rounded box each
     // edge's line runs along its corners' arcs.
-    // A box's Corner field (LANGUAGE §5): with All, its one radius, or empty when written per
+    // A box's Corner field (LANGUAGE_12 §5): with All, its one radius, or empty when written per
     // corner; with one corner chosen, that corner's radius, 0 when square.
     function cornerValues(panel: 'frame' | 'graphic', owner: string, box: BoxValues | undefined) {
         shownCorner[panel] = [owner, box];
@@ -1220,7 +1476,7 @@ export function createPublishing(
                     named: whole.named,
                 }
               : { paint: undefined, width: null, named: false };
-        paintChoices(paint, graph, shown.paint);
+        paintChoices(paint, graph, shown.paint, false);
         const selected = panel === 'frame' ? frameChoice.value : graphicChoice.value;
         writeField(
             width,
@@ -1236,6 +1492,9 @@ export function createPublishing(
         const remembered = frameChoice.value;
         const rememberedPage = followUnit ?? pageOrder.value;
         followUnit = null;
+        const named = declaration.value;
+        declaration.replaceChildren();
+        style.replaceChildren();
         frameChoice.replaceChildren();
         pageChoice.replaceChildren();
         pageOrder.replaceChildren();
@@ -1247,25 +1506,40 @@ export function createPublishing(
             select.append(option);
         };
         add(afterChoice, '', 'Start of story');
+        add(style, '', 'Document defaults');
         const objectStyle = $<HTMLSelectElement>('object-style');
         const objectNamed = objectStyle.value;
         objectStyle.replaceChildren();
         add(objectStyle, '', 'None');
         for (const named of graph?.outcome === 0 ? graph.styles : [])
-            if (nameableStyle(named.id)) add(objectStyle, named.id);
+            if (!unnamedStyle(named.id)) add(objectStyle, named.id);
         objectStyle.value = objectNamed;
         if (objectStyle.selectedIndex < 0) objectStyle.value = '';
-        // The mask tool's artworks (LANGUAGE §10); None takes a mask away.
+        // The mask tool's artworks (LANGUAGE_12 §9); None takes a mask away.
         const mask = $<HTMLSelectElement>('object-mask');
         const masked = mask.value;
         mask.replaceChildren();
         add(mask, '', 'None');
         for (const owner of graph?.outcome === 0 ? graph.owners : [])
-            if (owner.kind === 'artwork' && declaredArtwork(owner.id)) add(mask, owner.id);
+            if (owner.kind === 'artwork') add(mask, owner.id);
         mask.value = masked;
         if (mask.selectedIndex < 0) mask.value = '';
         if (!graph || graph.outcome !== 0) return;
         const story = graph.stories.findIndex((story) => story.id === choice.value);
+        const firstLine = $<HTMLSelectElement>('publishing-declaration-first-line');
+        const firstLineNamed = firstLine.value;
+        firstLine.replaceChildren();
+        for (const named of graph.styles) {
+            // A `for:` style with no name cannot be named by a story; it is edited by its selector.
+            if (!unnamedStyle(named.id)) add(style, named.id);
+            if (!unnamedStyle(named.id)) add(firstLine, named.id);
+            add(declaration, named.id, styleLabel(named));
+        }
+        if (graph.styles.some((item) => item.id === firstLineNamed))
+            firstLine.value = firstLineNamed;
+        if (graph.styles.some((item) => item.id === named)) declaration.value = named;
+        const selectedStyle = graph.stories[story]?.style;
+        style.value = selectedStyle == null ? '' : graph.styles[selectedStyle].id;
         // Generated body frames belong to their flow; they are not editable frames.
         const frames = graph.frames.filter((frame) => frame.story === story && !frame.generated);
         for (const frame of frames) {
@@ -1283,6 +1557,12 @@ export function createPublishing(
         const units = pageUnits(graph);
         for (const unit of units) add(pageOrder, unit.id, unit.label);
         if (units.some((unit) => unit.id === rememberedPage)) pageOrder.value = rememberedPage;
+        const rememberedFlow = flowChoice.value;
+        flowChoice.replaceChildren();
+        for (const flow of graph.flows) add(flowChoice, flow.id, producerName(graph, flow.id));
+        if (graph.flows.some((flow) => flow.id === rememberedFlow))
+            flowChoice.value = rememberedFlow;
+        flowValues();
         if (frames.some((frame) => frame.id === remembered)) frameChoice.value = remembered;
         const order: string[] = [];
         let at = graph.stories[story]?.firstFrame ?? null;
@@ -1298,29 +1578,6 @@ export function createPublishing(
         imageChoices();
         sync();
     }
-    // Properties' Composition section reads the document's settings while it shows. Both
-    // readings take the session's one query slot: the graph's goes first, since the canvas and
-    // Layers act on it, the composition's waits for the slot, and a reading of a new revision is
-    // followed by the graph's. Neither starts while source or a render is in flight.
-    function readComposition() {
-        if (
-            panel.hidden ||
-            ports.busy ||
-            ports.pending.length ||
-            ports.disconnected ||
-            ports.sourceComposition ||
-            ports.store.get().selection.subject.kind !== 'nothing'
-        )
-            return;
-        const at = () => {
-            const reading = ports.store.get().model.composition;
-            return reading && `${reading.document}:${reading.revision}`;
-        };
-        const before = at();
-        void ports.readComposition().then(() => {
-            if (at() !== before) void read();
-        });
-    }
     async function read() {
         sync();
         if (
@@ -1329,17 +1586,13 @@ export function createPublishing(
             !idle() ||
             (key === sourceKey() && readPublication === publicationKey())
         )
-            return readComposition();
+            return;
         const captured = sourceKey(),
             capturedPublication = publicationKey();
-        let leaveStory = false;
         reading = true;
-        let readDone = () => {};
-        readingGraph = new Promise<void>((resolve) => (readDone = resolve));
+        choice.disabled = submit.disabled = true;
         try {
-            const query = ports.readPublishing();
-            readComposition();
-            const result = await query;
+            const result = await ports.queryPublishing();
             if (captured !== sourceKey() || ports.pending.length) return;
             key = captured;
             readPublication = capturedPublication;
@@ -1371,36 +1624,29 @@ export function createPublishing(
                 if (selectedObject.startsWith('#')) selectedObject = keep(selectedObject);
             }
             selectedShape = shape;
-            // An id-less frame, page or paginate is `@frameN`, `@pageN` or `@paginateN` (its text
-            // `@@frameN`, `@@paginateN`) of one revision likewise: once an id-less one is written
-            // before it, N names another, so a held choice of one is dropped, and a story view of
-            // such a text returns to the publication.
-            const numbered = ordinalShape(graph);
-            if (numbered !== selectedOrdinals) {
-                if (ordinalKey(selectedObject)) selectedObject = '';
-                if (ordinalKey(selectedPage)) selectedPage = '';
-                for (const held of [choice, frameChoice, pageOrder])
-                    if (ordinalKey(held.value)) held.value = '';
-                leaveStory = ordinalKey(ports.current?.selectedStory ?? '');
-            }
-            selectedOrdinals = numbered;
-            if (result.status || !graph) throw refusal('editor.not-current');
+            if (result.status || !graph)
+                throw Error('Native publication query refused. Repair source or refresh.');
+            identityValues();
             const remembered = choice.value;
-            keepOptions(
-                choice,
-                graph.outcome === 0
-                    ? graph.stories.map((story) => [
-                          story.id,
-                          `${storyName(story.id)}${story.firstFrame === null ? ' · unplaced' : ''}`,
-                      ])
-                    : [],
-            );
+            choice.replaceChildren();
             if (graph.outcome === 0) {
+                for (const story of graph.stories) {
+                    const option = document.createElement('option');
+                    option.value = story.id;
+                    option.textContent = `${storyName(story.id)} · ${story.composer}${story.firstFrame === null ? ' · unplaced' : ''}`;
+                    choice.append(option);
+                }
                 const selected = ports.current?.selectedStory ?? remembered;
                 if (graph.stories.some((story) => story.id === selected)) choice.value = selected;
+                composer.value =
+                    graph.stories.find((story) => story.id === choice.value)?.composer ??
+                    'paragraph';
+                text(
+                    'publishing-summary',
+                    `${graph.pages.length} pages (${graph.pages.filter((page) => page.flow !== null).length} generated) · ${graph.stories.length} stories · ${graph.frames.length} frames · ${graph.instances.length} repeated texts · ${graph.graphics.length} graphics · ${graph.images.length} images`,
+                );
                 text('publishing-query-error', '');
                 frameChoices();
-                await storyComposer();
             } else {
                 // Every nonzero outcome is a source-located refusal of the whole graph.
                 const reason =
@@ -1413,21 +1659,21 @@ export function createPublishing(
                         'geometry',
                         'library dependency',
                     ][graph.outcome - 1] ?? `outcome ${graph.outcome}`;
-                text('publishing-query-error', say('publishing.graph-refused', { reason }));
+                text('publishing-summary', 'Publication declarations are refused.');
+                text(
+                    'publishing-query-error',
+                    `Native graph refusal (${reason}) at source byte ${graph.origin.start}. Repair source or Undo.`,
+                );
             }
         } catch (error) {
             if (captured !== sourceKey() || ports.pending.length) return;
             key = captured;
             readPublication = capturedPublication;
             graph = null;
-            text('publishing-query-error', shown(error));
+            text('publishing-query-error', String(error));
         } finally {
             reading = false;
-            readingGraph = null;
-            readDone();
             sync();
-            readComposition();
-            if (leaveStory) show(null);
             // A status refresh while this query was pending could not start another
             // read. Hand it back to the current document or publication; never replay
             // an action.
@@ -1435,38 +1681,29 @@ export function createPublishing(
                 queueMicrotask(() => void read());
         }
     }
-    /** The key of the publication and source the canvas stands on, idle or not: a read in
-     * flight changes neither, so a gesture on it goes on and its change waits the read out. */
-    function canvasKey() {
+    function canvasContext(): CanvasContext | null {
         const state = ports.current;
-        return !state ||
+        if (
+            !state ||
             key !== sourceKey() ||
             graph?.outcome !== 0 ||
-            ports.pending.length ||
-            ports.disconnected ||
-            ports.sourceComposition ||
+            !idle() ||
             pendingInput() ||
             !ports.upToDate() ||
             state.selectedStory ||
             state.compositionView !== 'Publication' ||
             !ports.frame.contentDocument
-            ? ''
-            : `${sourceKey()}:${state.artifact?.publication}`;
-    }
-    function canvasContext(): CanvasContext | null {
-        const state = ports.current,
-            held = canvasKey();
-        const root = ports.frame.contentDocument;
-        if (!state || !held || !idle() || !graph || !root) return null;
+        )
+            return null;
         return {
-            key: held,
+            key: `${sourceKey()}:${state.artifact?.publication}`,
             document: state.document,
             revision: state.revision,
             graph,
-            root,
+            root: ports.frame.contentDocument,
             tool,
             guidesOnly: !frameMode,
-            gridLines: ports.store.get().workspace.baselineGrid,
+            gridLines: gridLines.checked,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
         };
@@ -1475,10 +1712,19 @@ export function createPublishing(
     function textStates() {
         return graph && graph.outcome === 0 ? frameTextStates(graph) : [];
     }
+    function revealOffer(node: number | null) {
+        const reveal = $<HTMLButtonElement>('publishing-canvas-reveal');
+        reveal.hidden = node === null;
+        revealNode = node;
+    }
     function textRefused(frame?: PublishingState['frames'][number]) {
         const state = textStates().find((s) => s.id === frame?.id);
-        text('publishing-canvas-error', state?.reason || say('publishing.frame-no-caret'));
-        revealNode = frame ? frame.node : null;
+        text(
+            'publishing-canvas-error',
+            state?.reason ||
+                'This frame cannot take a caret here. Its text stays editable in Source: use Reveal source.',
+        );
+        revealOffer(frame ? frame.node : null);
     }
     function syncTextRefusals() {
         const preview = ports.frame.contentWindow?.litrynPreview;
@@ -1490,15 +1736,13 @@ export function createPublishing(
             (id) => textRefused(graph?.frames.find((frame) => frame.id === id)),
         );
     }
-    const canvas = createCanvasOverlay({
+    const canvas = createPublishingCanvas({
         context: canvasContext,
-        held: canvasKey,
         layerBlocked: (id) => layers.blocked(id),
         select(frame) {
             if (!graph) return;
             $<HTMLDetailsElement>('publication-advanced').open = false;
             selectedObject = objectKey(frame);
-            ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
             selectedPage = graph.pages[frame.page].id;
             panel.hidden = false;
             panel.dataset.open = 'true';
@@ -1523,7 +1767,27 @@ export function createPublishing(
             frameValues();
             workspace();
         },
-        edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
+        edit(frame) {
+            if (!graph || !('story' in frame) || !ports.upToDate() || pendingInput()) return;
+            const preview = ports.frame.contentWindow?.litrynPreview;
+            if (!preview) return;
+            frameMode = false;
+            tool = 'select';
+            canvas.sync(null);
+            const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
+            if (
+                refused ||
+                !preview.focusStory(preview.publication, graph.stories[frame.story].id, frame.id)
+            ) {
+                if (refused) textRefused(frame);
+                else
+                    text(
+                        'publishing-canvas-error',
+                        'This frame has no admitted native text position.',
+                    );
+            }
+            sync();
+        },
         create: (page, bounds, context) => {
             void createObject(page, bounds, context);
         },
@@ -1546,22 +1810,20 @@ export function createPublishing(
             const action = ++attempt;
             text('publishing-canvas-error', '');
             try {
-                if (canvasKey() !== captured.key) throw refusal('publishing.select-again');
+                if (canvasContext()?.key !== captured.key)
+                    throw Error('Publication changed; select the frame again.');
                 followWrap(intention);
                 await ports.changePublishing(intention, captured.document, captured.revision);
             } catch (error) {
                 follow = null;
                 if (ports.current?.document === captured.document && action === attempt)
-                    text('publishing-canvas-error', shown(error));
+                    text('publishing-canvas-error', String(error));
             } finally {
                 sync();
                 void read();
             }
         },
     });
-    gesturing = canvas.gesturing;
-    // Completion starts after a gesture, a waiting press or a field in use; installs after a drag.
-    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.moving);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -1572,14 +1834,20 @@ export function createPublishing(
                 if (pendingInput()) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    text('publishing-canvas-error', busy().message);
+                    text(
+                        'publishing-canvas-error',
+                        'Finish composition or pending visual input before changing tools.',
+                    );
                 }
             },
             true,
         );
         $(id).addEventListener('click', () => {
             if (pendingInput()) {
-                text('publishing-canvas-error', busy().message);
+                text(
+                    'publishing-canvas-error',
+                    'Finish composition or pending visual input before changing tools.',
+                );
                 return;
             }
             frameMode = value;
@@ -1592,32 +1860,26 @@ export function createPublishing(
         sync();
         queueMicrotask(() => void read());
     }
-    // File › Document Settings: nothing is selected, on the canvas or in the text, so Properties
-    // shows the page and the document.
-    ports.events.on('show-document', () => {
-        selectedObject = '';
-        frameMode = false;
-        tool = 'select';
-        ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
-        displayedSelection = null;
-        ports.showPage(selectedPage, true);
-        panel.hidden = false;
-        panel.dataset.open = 'true';
+    function close() {
+        panel.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+        panel.dataset.open = 'false';
+        toggle.focus();
+    }
+    toggle.addEventListener('click', () => {
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-expanded', String(!panel.hidden));
+        panel.dataset.open = String(!panel.hidden);
         refreshPublishing();
     });
-    // Window › Properties and Window › Pages show or hide their panels.
-    ports.events.on('toggle-panel', (name) => {
-        if (name === 'properties') {
-            panel.hidden = !panel.hidden;
-            panel.dataset.open = String(!panel.hidden);
-            refreshPublishing();
-        } else if (name === 'pages') {
-            const p = $('pages-panel');
-            p.hidden = false;
-            p.dataset.open = String(p.dataset.open !== 'true');
+    $('publishing-close').addEventListener('click', close);
+    $('publication-advanced').addEventListener('toggle', () => sync());
+    panel.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
         }
     });
-    $('publication-advanced').addEventListener('toggle', () => sync());
     $('publishing-refresh').addEventListener('click', () => {
         key = '';
         refreshPublishing();
@@ -1631,17 +1893,19 @@ export function createPublishing(
                 event.stopImmediatePropagation();
                 sync();
                 attempt++;
-                text('publishing-action-error', busy().message);
+                text(
+                    'publishing-action-error',
+                    'Finish composition or pending visual input before using publication controls.',
+                );
             }
         },
         true,
     );
     choice.addEventListener('change', () => {
         frameChoices();
-        sync();
-        void storyComposer();
+        composer.value =
+            graph?.stories.find((story) => story.id === choice.value)?.composer ?? 'paragraph';
     });
-    choice.addEventListener('blur', () => void storyComposer());
     composer.addEventListener('change', () =>
         $<HTMLFormElement>('publishing-composer-form').requestSubmit(),
     );
@@ -1655,34 +1919,287 @@ export function createPublishing(
         text('publishing-action-error', '');
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing the composer.',
+                    );
                 if (
                     key !== sourceKey() ||
                     !graph?.stories.some((item) => item.id === story) ||
                     (value !== 'paragraph' && value !== 'line')
                 )
-                    throw changed();
+                    throw Error('Publication changed; refresh before changing the composer.');
                 await ports.changePublishing(
-                    {
-                        kind: 'story-composition',
-                        story,
-                        field: 'composer',
-                        inherit: false,
-                        value: value === 'line' ? 1 : 0,
-                    },
+                    { kind: 'story-composer', story, composer: value },
                     captured.document,
                     captured.revision,
                 );
             } catch (error) {
                 sync();
                 if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
+                    text('publishing-action-error', String(error));
             } finally {
-                // A refused change leaves the revision: the shown composer is read again.
-                composerShown = '';
                 sync();
                 void read();
-                void storyComposer();
+            }
+        })();
+    });
+    $('publishing-declaration-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        sync();
+        const captured = ports.current,
+            style = declaration.value,
+            field = declarationField.value,
+            inherit = (event as SubmitEvent).submitter?.id === 'publishing-declaration-inherit',
+            length = $<HTMLInputElement>('publishing-declaration-length').value,
+            suppliedText = $<HTMLInputElement>('publishing-declaration-text').value,
+            boolean = $<HTMLInputElement>('publishing-declaration-boolean').checked,
+            numeric = $<HTMLInputElement>('publishing-declaration-number').value,
+            composer = $<HTMLSelectElement>('publishing-declaration-composer').value,
+            alignment = $<HTMLSelectElement>('publishing-declaration-alignment').value,
+            breakBefore = $<HTMLSelectElement>('publishing-declaration-break').value,
+            firstLineName = $<HTMLSelectElement>('publishing-declaration-first-line').value,
+            action = ++attempt;
+        text('publishing-action-error', '');
+        void (async () => {
+            try {
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing the declaration.',
+                    );
+                if (key !== sourceKey() || !graph?.styles.some((item) => item.id === style))
+                    throw Error('Publication changed; refresh before changing the declaration.');
+                let change: PublishingChange;
+                const composition = compositionField(field);
+                if (composition) {
+                    change = { kind: 'style-composition', style, field: composition, inherit };
+                    if (!inherit) {
+                        const part = isRangePart(composition) ? composition : null;
+                        const value =
+                            composition === 'align'
+                                ? alignment === 'start'
+                                    ? 0
+                                    : alignment === 'justify'
+                                      ? 1
+                                      : alignment === 'center'
+                                        ? 2
+                                        : alignment === 'end'
+                                          ? 3
+                                          : null
+                                : compositionToggle(composition)
+                                  ? Number(boolean)
+                                  : part
+                                    ? rangeEntry(numeric, part)
+                                    : null;
+                        if (value === null)
+                            throw Error(
+                                part
+                                    ? `Enter a percentage from ${rangeHelp(part)}${RANGE_PARTS[part].decimals ? `, to at most ${RANGE_PARTS[part].decimals} decimals` : ', whole'}.`
+                                    : 'Choose a value.',
+                            );
+                        change.value = value;
+                    }
+                } else if (isTextField(field)) {
+                    change = { kind: 'style-property', style, field, inherit };
+                    if (!inherit) {
+                        if (field === 'font-size') {
+                            change.value = inches(length, 72n, 'points');
+                            if (change.value.numerator === '0')
+                                throw Error('Font size must be positive.');
+                        } else if (field === 'color') {
+                            // A color travels as 0xRRGGBB over one; source spells the record. A
+                            // colour's or a gradient's name travels as its spelling.
+                            const hex = /^#?([0-9a-f]{6})$/i.exec(suppliedText.trim());
+                            if (hex)
+                                change.value = {
+                                    numerator: String(parseInt(hex[1]!, 16)),
+                                    denominator: '1',
+                                };
+                            else if (/^[a-z][a-z0-9-]*$/i.test(suppliedText.trim()))
+                                change.text = suppliedText.trim();
+                            else
+                                throw Error(
+                                    'Enter a color as #rrggbb, or a colour’s or gradient’s name.',
+                                );
+                        } else if (
+                            field === 'font-weight' ||
+                            field === 'italic' ||
+                            field === 'underline' ||
+                            field === 'overline'
+                        )
+                            change.boolean = boolean;
+                        else change.text = suppliedText;
+                    }
+                } else {
+                    if (
+                        field !== 'leading' &&
+                        field !== 'space-before' &&
+                        field !== 'space-after' &&
+                        field !== 'composer' &&
+                        field !== 'break-before' &&
+                        field !== 'keep-with-next' &&
+                        field !== 'orphans' &&
+                        field !== 'widows' &&
+                        field !== 'drop-cap' &&
+                        field !== 'start-indent' &&
+                        field !== 'first-indent' &&
+                        field !== 'end-indent' &&
+                        field !== 'split' &&
+                        field !== 'split-gutter' &&
+                        field !== 'span' &&
+                        field !== 'first-line-style' &&
+                        field !== 'baseline-grid-align'
+                    )
+                        throw Error('Choose a style property.');
+                    change = { kind: 'style-paragraph', style, field, inherit };
+                    if (!inherit) {
+                        if (field === 'keep-with-next') {
+                            change.keepWithNext = boolean;
+                        } else if (field === 'baseline-grid-align') {
+                            // On the document's baseline grid (LANGUAGE_12 §4), or not.
+                            change.count = boolean ? 1 : 0;
+                        } else if (field === 'orphans' || field === 'widows') {
+                            if (!/^[0-8]$/.test(numeric))
+                                throw Error('Enter a whole line count from 0 to 8.');
+                            change.count = Number(numeric);
+                        } else if (field === 'drop-cap') {
+                            // A drop cap (LANGUAGE_12 §4): its first letter that many lines deep.
+                            if (!/^(?:[1-9]|10)$/.test(numeric))
+                                throw Error('Enter a drop cap of 1 to 10 lines.');
+                            change.count = Number(numeric);
+                        } else if (field === 'span') {
+                            // A span (LANGUAGE_12 §4): `all` its frame's columns, or 2 to 16.
+                            const span = suppliedText.trim();
+                            if (span !== 'all' && !/^(?:[2-9]|1[0-6])$/.test(span))
+                                throw Error('Enter all, or a span of 2 to 16 columns.');
+                            change.count = span === 'all' ? 0 : Number(span);
+                        } else if (field === 'split') {
+                            // Lanes (LANGUAGE_12 §4): the paragraph side by side in its column.
+                            if (!/^(?:[2-9]|1[0-6])$/.test(numeric))
+                                throw Error('Enter a split of 2 to 16 lanes.');
+                            change.count = Number(numeric);
+                        } else if (field === 'first-line-style') {
+                            // A first line's style (LANGUAGE_12 §4) names a declared style.
+                            if (!firstLineName) throw Error('Choose the first line style.');
+                            change.name = firstLineName;
+                        } else if (field === 'break-before') {
+                            if (
+                                breakBefore !== 'none' &&
+                                breakBefore !== 'column' &&
+                                breakBefore !== 'frame' &&
+                                breakBefore !== 'page' &&
+                                breakBefore !== 'left' &&
+                                breakBefore !== 'right'
+                            )
+                                throw Error('Choose a break.');
+                            change.breakBefore = breakBefore;
+                        } else if (field === 'composer') {
+                            if (composer !== 'line' && composer !== 'paragraph')
+                                throw Error('Choose a composer.');
+                            change.composer = composer;
+                        } else if (field === 'first-indent' && length.trim().startsWith('-')) {
+                            // A hanging first line (LANGUAGE_12 §4): back toward the start edge.
+                            change.value = inches(length.trim().slice(1), 72n, 'points');
+                            if (change.value.numerator === '0')
+                                throw Error('A hanging indent is more than zero points.');
+                            change.negative = true;
+                        } else {
+                            change.value = inches(length, 72n, 'points');
+                            if (field === 'leading' && change.value.numerator === '0')
+                                throw Error('Leading must be positive.');
+                        }
+                    }
+                }
+                await ports.changePublishing(change, captured.document, captured.revision);
+            } catch (error) {
+                sync();
+                if (captured?.document === documentId && action === attempt)
+                    text('publishing-action-error', String(error));
+            } finally {
+                sync();
+                void read();
+            }
+        })();
+    });
+    $('publishing-style-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        sync();
+        const button = (event as SubmitEvent).submitter?.id;
+        if (button === 'publishing-style-element') {
+            // A heading's, list's or item's own `style:`, written in source at the caret like the
+            // H buttons: one change, one Undo step.
+            text('publishing-action-error', '');
+            try {
+                if (
+                    ports.activePane !== 'source' ||
+                    ports.busy ||
+                    ports.pending.length ||
+                    !ports.current
+                )
+                    throw Error(
+                        'Put the source caret in a heading, list or item header and finish pending work before choosing its style.',
+                    );
+                if (style.value && !graph?.styles.some((item) => item.id === style.value))
+                    throw Error('Publication changed; refresh before changing the element style.');
+                const selection = ports.view.state.selection.main;
+                const changes = elementStyleChanges(
+                    ports.view.state.doc.toString(),
+                    selection.from,
+                    selection.to,
+                    style.value,
+                );
+                if (changes.length) ports.view.dispatch({ changes, userEvent: 'input.heading' });
+            } catch (error) {
+                text('publishing-action-error', String(error));
+            }
+            return;
+        }
+        const paragraph = button === 'publishing-style-paragraph';
+        const visual = paragraph || button === 'publishing-style-selection';
+        const captured = ports.current,
+            story = choice.value,
+            value = style.value,
+            action = ++attempt;
+        text('publishing-action-error', '');
+        void (async () => {
+            try {
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing the text style.',
+                    );
+                if (
+                    key !== sourceKey() ||
+                    !graph?.stories.some((item) => item.id === story) ||
+                    (value !== '' && !graph.styles.some((item) => item.id === value))
+                )
+                    throw Error('Publication changed; refresh before changing the text style.');
+                const preview = ports.frame.contentWindow?.litrynPreview;
+                const target =
+                    visual && ports.upToDate()
+                        ? preview?.commandSelection(preview.publication)
+                        : null;
+                if (visual && (!value || !target || (!paragraph && target[8] === target[9])))
+                    throw Error(
+                        'Choose a named style and select current native text before applying it.',
+                    );
+                await ports.changePublishing(
+                    visual
+                        ? {
+                              kind: paragraph ? 'paragraph-style' : 'text-style',
+                              target: [...target!],
+                              style: value,
+                          }
+                        : { kind: 'story-style', story, style: value },
+                    captured.document,
+                    captured.revision,
+                );
+            } catch (error) {
+                sync();
+                if (captured?.document === documentId && action === attempt)
+                    text('publishing-action-error', String(error));
+            } finally {
+                sync();
+                void read();
             }
         })();
     });
@@ -1713,23 +2230,23 @@ export function createPublishing(
         option.textContent = label;
         select.append(option);
     };
-    // A shape's stroke (LANGUAGE §5): each control writes one part into its `stroke:`, one
+    // A shape's stroke (LANGUAGE_12 §5): each control writes one part into its `stroke:`, one
     // Undo step; a part the shape does not take, a stroke that paints nothing, and a line's name
     // (edited at its \let) leave the controls off.
-    const strokeParts = ['width', 'dash', 'cap', 'join', 'position', 'start', 'end'] as const;
+    const strokeParts = ['width', 'dash', 'cap', 'join', 'align', 'start', 'end'] as const;
     // What each control shows with no stroke written: the line record's own defaults.
     const strokeDefaults: Record<(typeof strokeParts)[number], string> = {
         width: '1',
         dash: 'solid',
         cap: 'butt',
         join: 'miter',
-        position: 'center',
+        align: 'center',
         start: 'none',
         end: 'none',
     };
     const strokeControl = (part: (typeof strokeParts)[number]) =>
         $(`publishing-graphic-line-${part}`) as HTMLInputElement | HTMLSelectElement;
-    // Print colour (LANGUAGE §5): the shape's fill, or a line's stroke, written as CMYK, and
+    // Print colour (LANGUAGE_12 §5): the shape's fill, or a line's stroke, written as CMYK, and
     // which of its paints overprint. Each is one checked edit of the shape.
     const inkInputs = ['c', 'm', 'y-ink', 'k'].map((id) => input('graphic-' + id));
     const overprintChoice = $<HTMLSelectElement>('publishing-graphic-overprint');
@@ -1746,20 +2263,20 @@ export function createPublishing(
         $<HTMLButtonElement>('publishing-graphic-cmyk').disabled = inkInputs[0]!.disabled;
         writeField(overprintChoice, owner, g?.overprint ?? 'none');
         overprintChoice.disabled = !g;
-        // Text wrap (LANGUAGE §5): a rectangle or ellipse on a page wraps the text beside it.
+        // Text wrap (LANGUAGE_12 §5): a rectangle or ellipse on a page wraps the text beside it.
         writeField(wrapChoice, owner, g?.wrap ?? 'none');
         // Its gap as written: points, none, or by edge (shown in Source only).
         const gap = g?.wrapGap ?? '';
         writeField(wrapGap, owner, gap === 'edges' ? '' : gap);
         wrapGap.placeholder = gap === 'edges' ? 'by edge' : '0';
-        // Any drawn shape on a page wraps, in groups too, what shows of it under a clip;
+        // Any drawn shape on a page wraps, in groups too (W2), what shows of it under a clip;
         // one drawn from an artwork is refused when written.
         wrapChoice.disabled = wrapGap.disabled = !g;
-        // Its side: both sets the text on both sides of it.
+        // Its side: both sets the text on both sides of it (STATUS "Text wrap").
         writeField(wrapSide, owner, g?.wrapSide ?? 'largest');
         wrapSide.disabled =
             wrapChoice.disabled || !g || (g.wrap !== 'bounds' && g.wrap !== 'outline');
-        // Around its outline: a line has none to follow.
+        // Around its outline (W3): a line has none to follow.
         for (const option of wrapChoice.querySelectorAll('option'))
             if (option.value === 'outline') option.disabled = g?.shape === 'line';
         // A line has a stroke only.
@@ -1770,12 +2287,7 @@ export function createPublishing(
     function printEdit(
         part: 'cmyk' | 'overprint' | 'wrap' | 'wrap-gap' | 'wrap-side',
         value: string,
-        refused:
-            | 'publishing.cmyk-refused'
-            | 'publishing.overprint-refused'
-            | 'publishing.wrap-refused'
-            | 'publishing.wrap-side-refused'
-            | 'publishing.wrap-gap-refused',
+        refused: string,
     ) {
         const live = ports.current,
             graphicId = graphicChoice.value;
@@ -1787,34 +2299,57 @@ export function createPublishing(
                 live.document,
                 live.revision,
             )
-            .catch(() => text('publishing-action-error', say(refused)));
+            .catch(() => text('publishing-action-error', refused));
     }
     $('publishing-graphic-cmyk').addEventListener('click', () => {
         const shares = inkInputs.map((control) => control.value.trim());
         if (shares.some((v) => !/^\d{1,3}(?:\.\d{1,2})?$/.test(v) || Number(v) > 100)) {
-            text('publishing-action-error', say('publishing.cmyk-values'));
+            text(
+                'publishing-action-error',
+                'Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.',
+            );
             return;
         }
         // As source writes a number: no trailing zero after the point.
         const spelled = shares.map((v) => String(Number(v)));
-        printEdit('cmyk', spelled.join(' '), 'publishing.cmyk-refused');
+        printEdit(
+            'cmyk',
+            spelled.join(' '),
+            'CMYK refused: this shape is drawn from an artwork, or its stroke is a line written as a name. Source is unchanged.',
+        );
     });
     overprintChoice.addEventListener('change', () =>
-        printEdit('overprint', overprintChoice.value, 'publishing.overprint-refused'),
+        printEdit(
+            'overprint',
+            overprintChoice.value,
+            'Overprint refused: a line overprints its stroke only, and a shape drawn from an artwork is changed there. Source is unchanged.',
+        ),
     );
     wrapChoice.addEventListener('change', () =>
-        printEdit('wrap', wrapChoice.value, 'publishing.wrap-refused'),
+        printEdit(
+            'wrap',
+            wrapChoice.value,
+            'Wrap refused: a shape on a page wraps text, in a group too, but not one drawn from an artwork yet. Source is unchanged.',
+        ),
     );
     wrapSide.addEventListener('change', () =>
-        printEdit('wrap-side', wrapSide.value, 'publishing.wrap-side-refused'),
+        printEdit(
+            'wrap-side',
+            wrapSide.value,
+            'Wrap side refused: set a wrap around its box first; towards and away from the spine need a binding. Source is unchanged.',
+        ),
     );
     wrapGap.addEventListener('change', () => {
         const gap = wrapGap.value.trim();
         if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(gap)) {
-            text('publishing-action-error', say('publishing.wrap-gap-value'));
+            text('publishing-action-error', 'Enter the wrap gap in points, such as 6 or 4.5.');
             return;
         }
-        printEdit('wrap-gap', String(Number(gap)), 'publishing.wrap-gap-refused');
+        printEdit(
+            'wrap-gap',
+            String(Number(gap)),
+            'Wrap gap refused: set a wrap first; the gap is a length in points. Source is unchanged.',
+        );
     });
     function strokeValues(g: PublishingState['graphics'][number] | null) {
         const stroke = g?.stroke;
@@ -1827,6 +2362,7 @@ export function createPublishing(
             paint,
             graph,
             stroke?.painted && stroke.form !== 'none' ? { kind: 'written' } : { kind: 'none' },
+            true,
         );
         paint.disabled =
             !g ||
@@ -1837,7 +2373,7 @@ export function createPublishing(
         for (const part of strokeParts) {
             const control = strokeControl(part);
             const taken =
-                part === 'position'
+                part === 'align'
                     ? kind !== 'line'
                     : part === 'start' || part === 'end'
                       ? heads
@@ -1892,10 +2428,15 @@ export function createPublishing(
                     live.document,
                     live.revision,
                 )
-                .catch(() => text('publishing-action-error', say('publishing.stroke-refused')));
+                .catch(() =>
+                    text(
+                        'publishing-action-error',
+                        'Stroke refused: write a width in points (up to four decimals), or choose a part this shape and its outline can draw. A stroke written as a line name is edited at its \\let. Source is unchanged.',
+                    ),
+                );
         });
     }
-    // One option of a box (LANGUAGE §5): a frame by its id, a rectangle by its #N.
+    // One option of a box (LANGUAGE_12 §5): a frame by its id, a rectangle by its #N.
     function boxEdit(
         box: string,
         field: BoxField,
@@ -1924,29 +2465,27 @@ export function createPublishing(
             .catch(() =>
                 text(
                     'publishing-action-error',
-                    say(
-                        field === 'column-rule'
-                            ? 'publishing.column-rule-refused'
-                            : field === 'first-baseline'
-                              ? 'publishing.first-baseline-refused'
-                              : field === 'vertical-align'
-                                ? 'publishing.vertical-align-refused'
-                                : field === 'path-side' ||
-                                    field === 'path-align' ||
-                                    field === 'path-effect'
-                                  ? 'publishing.path-option-refused'
-                                  : field === 'shape'
-                                    ? 'publishing.shape-refused'
-                                    : field === 'inset' || field === 'box-width'
-                                      ? 'publishing.box-refused'
-                                      : field === 'fill' || field === 'stroke'
-                                        ? 'publishing.paint-refused'
-                                        : field === 'stroke-width'
-                                          ? 'publishing.stroke-width-refused'
-                                          : field === 'edge-paint' || field === 'edge-width'
-                                            ? 'publishing.edge-refused'
-                                            : 'publishing.corner-refused',
-                    ),
+                    field === 'column-rule'
+                        ? 'Column rule refused: choose a colour by its name, or None where a rule is written. Source is unchanged.'
+                        : field === 'first-baseline'
+                          ? 'First baseline refused: a frame on a path has no column top, a length is written in points (up to four decimals), a value reading a shared value is changed there, and a comment in what changes stays. Source is unchanged.'
+                          : field === 'vertical-align'
+                            ? 'Vertical align refused: a frame on a path has no box to align in, a value reading a shared value is changed there, and a comment in what changes stays. Source is unchanged.'
+                            : field === 'path-side' ||
+                                field === 'path-align' ||
+                                field === 'path-effect'
+                              ? 'Path option refused: only a frame on a path takes a side, an alignment or an effect, and a comment in what changes stays. Source is unchanged.'
+                              : field === 'shape'
+                                ? 'Shape refused: a frame in a page’s tree or its groups takes a shape, written in place of its width and height; one with area: keeps its box, and a comment in what changes (the path options a frame leaving its path loses among it) stays. Source is unchanged.'
+                                : field === 'inset' || field === 'box-width'
+                                  ? 'Box refused: write an inset in points (0 removes it), and a box width as Column, Text or a positive length in points; a value reading a shared value is changed there. Source is unchanged.'
+                                  : field === 'fill' || field === 'stroke'
+                                    ? 'Paint refused: a stroke written as a line name is edited at its \\let, and a stroke by edge is changed edge by edge. Source is unchanged.'
+                                    : field === 'stroke-width'
+                                      ? 'Stroke width refused: give the frame a stroke first, and write a width in points (up to four decimals). Source is unchanged.'
+                                      : field === 'edge-paint' || field === 'edge-width'
+                                        ? 'Edge refused: an edge needs a paint before a width, and a line written as a name is edited at its \\let. Source is unchanged.'
+                                        : 'Corner refused: write a radius in points (up to four decimals), or 0 for square corners, and a corner reading a shared value is changed there. Source is unchanged.',
                 ),
             );
     }
@@ -2009,13 +2548,15 @@ export function createPublishing(
             ),
         );
     }
-    for (const panel of ['frame', 'graphic'] as const) {
-        const which = $<HTMLSelectElement>(`publishing-${panel}-corner-which`);
+    for (const panel of ['frame', 'graphic', 'style'] as const) {
+        const which = $<HTMLSelectElement>(
+            `publishing-${panel === 'style' ? 'style-box' : panel}-corner-which`,
+        );
         which.addEventListener('change', () => {
             const chosen = which.value === 'all' ? 'all' : CORNERS.find((c) => c === which.value);
             if (!chosen) return;
             chosenCorner[panel] = chosen;
-            cornerValues(panel, ...shownCorner[panel]);
+            if (panel !== 'style') cornerValues(panel, ...shownCorner[panel]);
         });
     }
     function graphicChoices() {
@@ -2050,13 +2591,13 @@ export function createPublishing(
         swatches(g ? objectKey(g) : null);
         strokeValues(g ?? null);
         printValues(g ?? null);
-        // A rectangle's corners (LANGUAGE §5): one radius for all four, or one corner's.
+        // A rectangle's corners (LANGUAGE_12 §5): one radius for all four, or one corner's.
         const box = g ? graph?.nodes[g.node]?.box : undefined;
         const corner = input('graphic-corner');
         corner.disabled = !g || g.shape !== 'rectangle';
         $<HTMLSelectElement>('publishing-graphic-corner-which').disabled = corner.disabled;
         cornerValues('graphic', owner, box);
-        // A rectangle's stroke by edge (LANGUAGE §12).
+        // A rectangle's stroke by edge (LANGUAGE_12 §12).
         const rectangle = !!g && g.shape === 'rectangle';
         edgeValues('graphic', rectangle, rectangle ? box : undefined, {
             painted: rectangle && !!g.stroke?.painted && g.stroke.form !== 'none',
@@ -2065,7 +2606,7 @@ export function createPublishing(
         });
         sync();
     }
-    // The document's colour values and the built-in ones (LANGUAGE §5): one press writes
+    // The document's colour values and the built-in ones (LANGUAGE_12 §5): one press writes
     // `fill: name` on the chosen shape, or a line's `stroke`, one Undo step.
     function swatches(graphicId: string | null) {
         const named = (graph?.values ?? []).flatMap((v) => {
@@ -2083,7 +2624,6 @@ export function createPublishing(
                 button.type = 'button';
                 button.className = 'swatch';
                 button.dataset.swatch = id;
-                button.dataset.test = 'graphic.swatch';
                 button.disabled = !graphicId;
                 button.title = `Color ${id}`;
                 button.setAttribute('aria-label', `Use the colour ${id}`);
@@ -2103,7 +2643,10 @@ export function createPublishing(
                             live.revision,
                         )
                         .catch(() =>
-                            text('publishing-action-error', say('publishing.colour-refused')),
+                            text(
+                                'publishing-action-error',
+                                'Colour refused: this shape is drawn from an artwork, or its paint is written as a value. Source is unchanged.',
+                            ),
                         );
                 });
                 return button;
@@ -2119,8 +2662,12 @@ export function createPublishing(
         text('publishing-action-error', '');
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
-                if (key !== sourceKey() || graph?.outcome !== 0) throw changed();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing graphics.',
+                    );
+                if (key !== sourceKey() || graph?.outcome !== 0)
+                    throw Error('Publication changed; refresh before changing graphics.');
                 const button = (event as SubmitEvent).submitter?.id;
                 const operation =
                     button === 'publishing-graphic-create'
@@ -2130,30 +2677,32 @@ export function createPublishing(
                           : button === 'publishing-graphic-delete'
                             ? 'delete'
                             : null;
-                if (!operation) throw Error('Unknown graphic action');
+                if (!operation) throw Error('Choose a graphic action.');
                 // A drawn shape has no id: a new one is created with none, an existing one is its
                 // `#N`.
                 const graphicId = operation === 'create' ? '' : graphicChoice.value;
                 const existing = graph.graphics.find((g) => objectKey(g) === graphicId);
-                if (operation !== 'create' && !existing) throw refusal('publishing.choose-graphic');
+                if (operation !== 'create' && !existing) throw Error('Choose a current graphic.');
                 let intention: PublishingChange;
                 if (operation === 'delete')
                     intention = { kind: 'page-tree', action: 'delete', ids: [graphicId] };
                 else {
                     const shape = graphicShape.value;
                     if (shape !== 'rectangle' && shape !== 'ellipse' && shape !== 'line')
-                        throw refusal('publishing.choose-shape');
+                        throw Error('Choose rectangle, ellipse or line.');
                     if (operation === 'update' && existing?.shape !== shape)
-                        throw refusal('publishing.shape-kept');
+                        throw Error(
+                            'An existing graphic keeps its shape; create a new graphic to change it.',
+                        );
                     if (!graph.pages.some((p) => p.id === graphicPage.value))
-                        throw refusal('publishing.choose-page');
+                        throw Error('Choose a current page.');
                     const lengths = ['x', 'y', 'width', 'height', 'stroke'].map((field, i) => {
                         if (i === 4 && shape !== 'line')
                             return { numerator: '0', denominator: '1', negative: false };
                         const spelling = input('graphic-' + field).value.trim(),
                             negative = spelling.startsWith('-');
                         if (negative && !(shape === 'line' && (i === 2 || i === 3)))
-                            throw refusal('publishing.negative-line');
+                            throw Error('Only line deltas may be negative.');
                         const value = inches(negative ? spelling.slice(1) : spelling);
                         return { ...value, negative: negative && value.numerator !== '0' };
                     });
@@ -2166,10 +2715,7 @@ export function createPublishing(
                             value < 0 ||
                             value > max
                         )
-                            throw refusal('publishing.rgb-value', {
-                                channel: field.toUpperCase(),
-                                max,
-                            });
+                            throw Error(`Use an integer ${field} from 0 to ${max}.`);
                         return value;
                     };
                     intention = {
@@ -2186,7 +2732,7 @@ export function createPublishing(
             } catch (error) {
                 sync();
                 if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
+                    text('publishing-action-error', String(error));
             } finally {
                 sync();
                 void read();
@@ -2273,8 +2819,12 @@ export function createPublishing(
         text('publishing-action-error', '');
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
-                if (key !== sourceKey() || graph?.outcome !== 0) throw changed();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing images.',
+                    );
+                if (key !== sourceKey() || graph?.outcome !== 0)
+                    throw Error('Publication changed; refresh before changing images.');
                 const button = (event as SubmitEvent).submitter?.id;
                 const operation =
                     button === 'publishing-image-create'
@@ -2284,11 +2834,11 @@ export function createPublishing(
                           : button === 'publishing-image-delete'
                             ? 'delete'
                             : null;
-                if (!operation) throw Error('Unknown image action');
+                if (!operation) throw Error('Choose an image action.');
                 // An image has no id: a new one is asked for with none, an existing one by `#N`.
                 const imageId = operation === 'create' ? '' : imageChoice.value;
                 const existing = graph.images.find((image) => objectKey(image) === imageId);
-                if (operation !== 'create' && !existing) throw refusal('publishing.choose-image');
+                if (operation !== 'create' && !existing) throw Error('Choose a current image.');
                 let intention: PublishingChange;
                 const file = input('image-file').files?.[0];
                 if (operation === 'delete')
@@ -2296,39 +2846,40 @@ export function createPublishing(
                 else {
                     const pageId = imagePage.value;
                     if (!graph.pages.some((page) => page.id === pageId))
-                        throw refusal('publishing.choose-page');
+                        throw Error('Choose a current page.');
                     const lengths = ['x', 'y', 'width', 'height'].map((field, i) => {
                         const spelling = input('image-' + field).value.trim();
                         if (i >= 2 && spelling === '') return null;
                         const negative = spelling.startsWith('-');
-                        if (negative && i >= 2) throw refusal('publishing.size-positive');
+                        if (negative && i >= 2) throw Error('A size must be positive.');
                         const exact = inches(negative ? spelling.slice(1) : spelling);
                         if (i >= 2 && exact.numerator === '0')
-                            throw refusal('publishing.size-positive');
+                            throw Error('A size must be positive.');
                         return { ...exact, negative: negative && exact.numerator !== '0' };
                     });
-                    if (lengths[2] && lengths[3]) throw refusal('publishing.image-one-size');
+                    if (lengths[2] && lengths[3])
+                        throw Error(
+                            'An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit, or write \\group(width:, height:, fit:){…}.',
+                        );
                     let digest = input('image-digest').value,
                         png: string | undefined;
                     // Capture all controls and this immutable File before either await.
                     // Native admission still verifies exact bytes, profile, dimensions and geometry.
                     if (file) {
-                        if (!file.size) throw refusal('publishing.choose-image-file');
-                        let bytes = new Uint8Array(await file.arrayBuffer());
-                        if (bytes.length !== file.size) throw refusal('publishing.file-changed');
-                        // A WebP, GIF, BMP or AVIF becomes a PNG copy as Place makes one
-                        // (convertOnPlace); cancelling its dialog changes nothing.
-                        if (convertibleType(bytes)) {
-                            const made = await convertOnPlace(file);
-                            if (!made) return;
-                            bytes = new Uint8Array(await made.arrayBuffer());
-                        }
+                        if (!file.size) throw Error('Choose a PNG, JPEG, TIFF, PDF or SVG.');
+                        const bytes = new Uint8Array(await file.arrayBuffer());
+                        if (bytes.length !== file.size)
+                            throw Error('Image size changed while reading.');
                         digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
                             .map((n) => n.toString(16).padStart(2, '0'))
                             .join('');
-                        png = base64Encode(bytes);
+                        let binary = '';
+                        for (const byte of bytes) binary += String.fromCharCode(byte);
+                        png = btoa(binary);
                     } else if (!/^[0-9a-f]{64}$/.test(digest))
-                        throw refusal('publishing.choose-image-file-or-copy');
+                        throw Error(
+                            'Choose a PNG, JPEG, TIFF, PDF or SVG, or select an existing image to duplicate.',
+                        );
                     intention = {
                         kind: 'image-edit',
                         operation,
@@ -2340,7 +2891,8 @@ export function createPublishing(
                     };
                 }
                 sync();
-                if (captured.document !== documentId || action !== attempt) throw changed();
+                if (captured.document !== documentId || action !== attempt)
+                    throw Error('Image action superseded; submit again in the current document.');
                 await ports.changePublishing(intention, captured.document, captured.revision);
                 if (
                     captured.document === documentId &&
@@ -2351,7 +2903,7 @@ export function createPublishing(
             } catch (error) {
                 sync();
                 if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
+                    text('publishing-action-error', String(error));
             } finally {
                 sync();
                 void read();
@@ -2386,8 +2938,7 @@ export function createPublishing(
         decorationArtwork.replaceChildren();
         if (graph?.outcome === 0)
             for (const owner of graph.owners)
-                if (owner.kind === 'artwork' && declaredArtwork(owner.id))
-                    addOption(decorationArtwork, owner.id);
+                if (owner.kind === 'artwork') addOption(decorationArtwork, owner.id);
         if (
             [...decorationArtwork.children].some(
                 (option) => (option as HTMLOptionElement).value === artwork,
@@ -2402,14 +2953,14 @@ export function createPublishing(
         text(
             'publishing-decorations-current',
             !decorationOwner.value
-                ? say('publishing.decorations-no-owner')
+                ? 'No page or flow.'
                 : from
-                  ? say('publishing.decorations-inherited', { paginate: from })
+                  ? `Paints the decorations of paginate ${from}, having none of its own. Adding one here gives this page its own list instead.`
                   : !current
-                    ? say('publishing.decorations-by-page')
+                    ? 'Decorations by page (first:, rest:): edit them in Source.'
                     : current.length
-                      ? say('publishing.decorations-list', { artworks: current.join(', ') })
-                      : say('publishing.decorations-none'),
+                      ? `Paints ${current.join(', ')} before its content.`
+                      : 'No decorations.',
         );
     }
     decorationOwner.addEventListener('change', () => {
@@ -2448,22 +2999,27 @@ export function createPublishing(
         text('publishing-action-error', '');
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing decorations.',
+                    );
                 const operation = (event as SubmitEvent).submitter?.id;
                 if (
                     operation === 'publishing-decorations-head' ||
                     operation === 'publishing-decorations-count'
                 ) {
-                    // A field at the end of the artwork frame's text (LANGUAGE §8).
+                    // A field at the end of the artwork frame's text (LANGUAGE_12 §8).
                     if (key !== sourceKey() || graph?.outcome !== 0 || !decorationFrame.value)
-                        throw changed();
+                        throw Error('Publication changed; refresh before inserting a field.');
                     const head = operation === 'publishing-decorations-head';
                     const which = $<HTMLSelectElement>('publishing-decorations-which').value as
                         | ''
                         | 'first'
                         | 'last';
-                    const show = $<HTMLSelectElement>('publishing-decorations-show')
-                        .value as HeadShow;
+                    const show = $<HTMLSelectElement>('publishing-decorations-show').value as
+                        | 'label'
+                        | 'number'
+                        | 'title';
                     await ports.changePublishing(
                         head
                             ? {
@@ -2489,11 +3045,14 @@ export function createPublishing(
                     return;
                 }
                 const owner = decorationOwner.value;
-                if (key !== sourceKey() || graph?.outcome !== 0 || !owner) throw changed();
+                if (key !== sourceKey() || graph?.outcome !== 0 || !owner)
+                    throw Error('Publication changed; refresh before changing decorations.');
                 if (operation === 'publishing-decorations-detach') {
-                    // A copy of the artwork on this page, where it painted (LANGUAGE §7).
+                    // A copy of the artwork on this page, where it painted (LANGUAGE_12 §7).
                     if (!graph.pages.some((page) => page.id === owner && page.flow === null))
-                        throw refusal('publishing.detach-designed');
+                        throw Error(
+                            'Detach works on a designed page: a generated page has no source of its own.',
+                        );
                     await ports.changePublishing(
                         {
                             kind: 'page-tree',
@@ -2508,7 +3067,8 @@ export function createPublishing(
                     return;
                 }
                 const current = decorationsOf(graph, owner);
-                if (!current) throw refusal('publishing.decorations-by-page');
+                if (!current)
+                    throw Error('Decorations by page are edited in Source; nothing changed.');
                 let decorations: string[];
                 if (operation === 'publishing-decorations-add') {
                     if (
@@ -2516,12 +3076,12 @@ export function createPublishing(
                             (o) => o.kind === 'artwork' && o.id === decorationArtwork.value,
                         )
                     )
-                        throw refusal('publishing.choose-artwork');
+                        throw Error('Select a current artwork.');
                     decorations = [...current, decorationArtwork.value];
                 } else if (operation === 'publishing-decorations-remove') {
-                    if (!current.length) throw refusal('publishing.decorations-none');
+                    if (!current.length) throw Error('This page or flow has no decorations.');
                     decorations = current.slice(0, -1);
-                } else throw Error('Unknown decorations action');
+                } else throw Error('Choose a decorations action.');
                 await ports.changePublishing(
                     { kind: 'owner-decorations', owner, decorations },
                     captured.document,
@@ -2530,7 +3090,86 @@ export function createPublishing(
             } catch (error) {
                 sync();
                 if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
+                    text('publishing-action-error', String(error));
+            } finally {
+                sync();
+                void read();
+            }
+        })();
+    });
+    flowChoice.addEventListener('change', flowValues);
+    flowField.addEventListener('change', flowValues);
+    $('publishing-flow-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        sync();
+        const captured = ports.current,
+            action = ++attempt;
+        text('publishing-action-error', '');
+        void (async () => {
+            try {
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before editing a flow.',
+                    );
+                if (
+                    key !== sourceKey() ||
+                    graph?.outcome !== 0 ||
+                    !graph.flows.some((flow) => flow.id === flowChoice.value)
+                )
+                    throw Error('Publication changed; refresh before editing the flow.');
+                if (flowField.value === 'paper' || flowField.value === 'slug') {
+                    // The document's paper colour or slug, written into \document; empty
+                    // removes it.
+                    const slug = flowField.value === 'slug';
+                    const value = (slug ? input('flow-length') : input('flow-paper')).value.trim();
+                    if (slug && value && !/^[0-9]{1,12}(?:\.[0-9]{1,6})?$/.test(value))
+                        throw Error('Use decimal inches, such as 0.5, or empty for none.');
+                    if (!slug && value && !/^[A-Za-z][A-Za-z0-9.-]{0,62}$/.test(value))
+                        throw Error('Name a declared colour or a built-in one, such as white.');
+                    await ports.changePublishing(
+                        { kind: 'document-identity', field: slug ? 'slug' : 'paper', value },
+                        captured.document,
+                        captured.revision,
+                    );
+                    return;
+                }
+                const field = flowField.value as FlowField;
+                if (!FLOW_FIELDS.includes(field)) throw Error('Choose a flow property.');
+                let change: PublishingChange;
+                if (field === 'size') {
+                    const paper = Number($<HTMLSelectElement>('publishing-flow-size').value);
+                    if (!Number.isInteger(paper) || paper < 0 || paper >= PAPER_SIZES.length + 1)
+                        throw Error('Choose a named paper.');
+                    change = { kind: 'flow-set', flow: flowChoice.value, field, columns: paper };
+                } else if (field === 'columns') {
+                    const columns = Number(input('flow-columns').value);
+                    if (!Number.isInteger(columns) || columns < 1 || columns > 16)
+                        throw Error('Use 1 to 16 columns.');
+                    change = {
+                        kind: 'flow-set',
+                        flow: flowChoice.value,
+                        field,
+                        columns,
+                    };
+                } else if (field === 'column-balance')
+                    change = {
+                        kind: 'flow-set',
+                        flow: flowChoice.value,
+                        field,
+                        balance: input('flow-balance').checked,
+                    };
+                else
+                    change = {
+                        kind: 'flow-set',
+                        flow: flowChoice.value,
+                        field,
+                        value: inches(input('flow-length').value),
+                    };
+                await ports.changePublishing(change, captured.document, captured.revision);
+            } catch (error) {
+                sync();
+                if (captured?.document === documentId && action === attempt)
+                    text('publishing-action-error', String(error));
             } finally {
                 sync();
                 void read();
@@ -2541,47 +3180,47 @@ export function createPublishing(
         movedUnit = null;
         sync();
     });
-    /** Moves a page or a paginate's pages one place, as one checked edit; '' or why not. */
-    async function movePage(unit: string, direction: string) {
+    $('publishing-page-form').addEventListener('submit', (event) => {
+        event.preventDefault();
         sync();
         const captured = ports.current,
             action = ++attempt;
         text('publishing-action-error', '');
-        try {
-            if (!captured || pendingInput()) throw busy();
-            if (key !== sourceKey() || graph?.outcome !== 0) throw changed();
-            if (direction !== 'earlier' && direction !== 'later') throw Error('Unknown page move');
-            if (graph.flows.some((flow) => !flow.occurrences))
-                throw refusal('publishing.page-move-empty-paginate');
-            const order = pageUnits(graph).map((unit) => unit.id);
-            const at = order.indexOf(unit),
-                next = at + (direction === 'earlier' ? -1 : 1);
-            if (at < 0 || next < 0 || next >= order.length)
-                throw refusal('publishing.page-no-neighbour');
-            [order[at], order[next]] = [order[next], order[at]];
-            const from = sourceKey();
-            await ports.changePublishing(
-                { kind: 'page-order', order },
-                captured.document,
-                captured.revision,
-            );
-            movedUnit = { index: next, from };
-            return '';
-        } catch (error) {
-            sync();
-            const said = shown(error);
-            if (captured?.document === documentId && action === attempt)
-                text('publishing-action-error', said);
-            return said;
-        } finally {
-            sync();
-            void read();
-        }
-    }
-    $('publishing-page-form').addEventListener('submit', (event) => {
-        event.preventDefault();
-        const direction = (event as SubmitEvent).submitter?.getAttribute('value') ?? '';
-        void movePage(pageOrder.value, direction);
+        void (async () => {
+            try {
+                if (!captured || pendingInput())
+                    throw Error('Finish composition or pending visual input before moving pages.');
+                if (key !== sourceKey() || graph?.outcome !== 0)
+                    throw Error('Publication changed; refresh before moving pages.');
+                const direction = (event as SubmitEvent).submitter?.getAttribute('value');
+                if (direction !== 'earlier' && direction !== 'later')
+                    throw Error('Choose a page move.');
+                if (graph.flows.some((flow) => !flow.occurrences))
+                    throw Error(
+                        'A flow without generated pages has no position here; move its declaration in Source.',
+                    );
+                const order = pageUnits(graph).map((unit) => unit.id);
+                const at = order.indexOf(pageOrder.value),
+                    next = at + (direction === 'earlier' ? -1 : 1);
+                if (at < 0 || next < 0 || next >= order.length)
+                    throw Error('Page has no neighbor there.');
+                [order[at], order[next]] = [order[next], order[at]];
+                const from = sourceKey();
+                await ports.changePublishing(
+                    { kind: 'page-order', order },
+                    captured.document,
+                    captured.revision,
+                );
+                movedUnit = { index: next, from };
+            } catch (error) {
+                sync();
+                if (captured?.document === documentId && action === attempt)
+                    text('publishing-action-error', String(error));
+            } finally {
+                sync();
+                void read();
+            }
+        })();
     });
     frameChoice.addEventListener('change', frameValues);
     // Snapshot actions: one explicit measurement and plain source. Nothing reruns them.
@@ -2598,16 +3237,12 @@ export function createPublishing(
                     text(
                         'publishing-fit-status',
                         fit?.outcome === 'unchanged'
-                            ? say(
-                                  action === 'fit'
-                                      ? 'publishing.fit-unchanged'
-                                      : 'publishing.extend-unchanged',
-                              )
+                            ? action === 'fit'
+                                ? 'Already the height that just fits. Source unchanged.'
+                                : 'This thread has no overset. Source unchanged.'
                             : action === 'fit'
-                              ? say('publishing.fit-done')
-                              : fit?.added === 1
-                                ? say('publishing.extend-done-one')
-                                : say('publishing.extend-done', { count: fit?.added ?? 0 }),
+                              ? 'Wrote a fixed height on the last frame of this thread. Undo restores it.'
+                              : `Added ${fit?.added} page${fit?.added === 1 ? '' : 's'} and linked frames. Undo removes them.`,
                     );
                 }
             })();
@@ -2620,22 +3255,27 @@ export function createPublishing(
         text('publishing-action-error', '');
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
-                if (key !== sourceKey() || graph?.outcome !== 0) throw changed();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing frames.',
+                    );
+                if (key !== sourceKey() || graph?.outcome !== 0)
+                    throw Error('Publication changed; refresh before changing frames.');
                 const operation =
                     (event as SubmitEvent).submitter?.getAttribute('value') ?? 'geometry';
                 const frame = frameChoice.value,
                     story = choice.value;
                 const validId = (id: string) =>
                     /^(?=.{1,63}$)[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/.test(id);
-                if (!validId(story)) throw refusal('publishing.choose-story');
+                if (!validId(story)) throw Error('Select a current story.');
                 if (operation !== 'thread' && operation !== 'create' && !validId(frame))
-                    throw refusal('publishing.choose-frame');
+                    throw Error('Select a current frame.');
                 let intention: PublishingChange;
                 if (operation === 'thread') {
                     const spelling = input('order').value.trim();
                     const order = spelling ? spelling.split(',').map((id) => id.trim()) : [];
-                    if (order.some((id) => !validId(id))) throw refusal('publishing.thread-order');
+                    if (order.some((id) => !validId(id)))
+                        throw Error('Use comma-separated frame IDs.');
                     intention = { kind: 'frame-thread', story, order };
                 } else if (operation === 'delete') {
                     intention = { kind: 'page-tree', action: 'delete', ids: [frame] };
@@ -2658,9 +3298,9 @@ export function createPublishing(
                             input('columns').value.trim() === '' ||
                             !Number.isInteger(columns) ||
                             columns < 1 ||
-                            columns > MOST_COLUMNS
+                            columns > 16
                         )
-                            throw refusal('publishing.new-frame');
+                            throw Error('Use a valid new ID, page and columns (1–16).');
                         intention = {
                             kind: 'frame-create',
                             frame: input('new-id').value,
@@ -2669,17 +3309,16 @@ export function createPublishing(
                             after: afterChoice.value,
                             values,
                             columns: Number(input('columns').value),
-                            unit: 'in',
                         };
                     } else if (operation === 'geometry')
-                        intention = { kind: 'frame-geometry', frame, values, unit: 'in' };
-                    else throw Error('Unknown frame operation');
+                        intention = { kind: 'frame-geometry', frame, values };
+                    else throw Error('Unknown frame operation.');
                 }
                 await ports.changePublishing(intention, captured.document, captured.revision);
             } catch (error) {
                 sync();
                 if (captured?.document === documentId && action === attempt)
-                    text('publishing-action-error', shown(error));
+                    text('publishing-action-error', String(error));
             } finally {
                 sync();
                 void read();
@@ -2688,10 +3327,31 @@ export function createPublishing(
     });
     let objectStyleOf = '';
     function selected() {
-        return graph && selectedObject ? objectByKey(graph, selectedObject) : undefined;
+        return (
+            graph &&
+            [...graph.frames, ...graph.images, ...graph.graphics].find(
+                (o) => selectedObject !== '' && objectKey(o) === selectedObject,
+            )
+        );
     }
     const decimal = (q: ExactInches) => Number(q.numerator) / Number(q.denominator);
     // Exact display: integral inches need no "/1"; nothing is rounded.
+    // A named paper's index, 1 to 8 in PAPER_SIZES' order, whose exact width and height (reduced
+    // inches, as the graph sends them) these are; 0 for none.
+    function paperIndex(width: ExactInches, height: ExactInches) {
+        const papers = [
+            ['1485/127', '2100/127'],
+            ['1050/127', '1485/127'],
+            ['740/127', '1050/127'],
+            ['525/127', '740/127'],
+            ['880/127', '1250/127'],
+            ['17/2', '11'],
+            ['17/2', '14'],
+            ['11', '17'],
+        ];
+        const at = papers.findIndex(([w, h]) => exactText(width) === w && exactText(height) === h);
+        return at + 1;
+    }
     function exactText(q: { numerator: string; denominator: string; negative?: boolean }) {
         return `${q.negative ? '-' : ''}${q.numerator}${q.denominator === '1' ? '' : '/' + q.denominator}`;
     }
@@ -2712,7 +3372,7 @@ export function createPublishing(
             await ports.changePublishing(change, state.document, state.revision);
         } catch (error) {
             if (ports.current?.document === state.document)
-                text('relationship-error', shown(error));
+                text('relationship-error', String(error));
             throw error;
         }
     }
@@ -2735,7 +3395,21 @@ export function createPublishing(
             void read();
         }
     }
+    // The families this document can select: what it declares, else the host's bundled one.
+    function fontFamiliesRender() {
+        const families = graph?.fonts.length
+            ? [...new Set(graph.fonts.map((font) => font.family))]
+            : ['Tinos'];
+        $('font-families').replaceChildren(
+            ...families.map((family) => {
+                const option = document.createElement('option');
+                option.value = family;
+                return option;
+            }),
+        );
+    }
     function relationshipsRender() {
+        fontFamiliesRender();
         const section = $('relationships');
         const fields = $('relationship-fields');
         const values = $('shared-values');
@@ -2782,15 +3456,13 @@ export function createPublishing(
             ...(graph?.values ?? []).map((v) => {
                 const row = document.createElement('li');
                 row.dataset.sharedValue = v.id;
-                row.dataset.test = 'shared-value.row';
                 const label = document.createElement('label');
                 label.textContent = `${v.id} = ${v.spelled} · ${v.readers} ${v.readers === 1 ? 'reader' : 'readers'}`;
-                // A colour value shows its colour (LANGUAGE §5).
+                // A colour value shows its colour (LANGUAGE_12 §5).
                 const paint = paintOf(v.spelled);
                 if (paint) {
                     const chip = document.createElement('span');
                     chip.className = 'swatch-chip';
-                    chip.dataset.test = 'shared-value.swatch';
                     chip.setAttribute('aria-hidden', 'true');
                     chip.style.background = paint;
                     label.prepend(chip);
@@ -2799,9 +3471,7 @@ export function createPublishing(
                 if (!v.expression) {
                     // A library's, or too long to edit in a line.
                     const owner = document.createElement('span');
-                    owner.textContent = say(
-                        v.length ? 'publishing.edit-in-source' : 'publishing.edit-in-library',
-                    );
+                    owner.textContent = v.length ? 'Edit in Source' : 'Edit in its library';
                     row.append(owner);
                     return row;
                 }
@@ -2833,23 +3503,18 @@ export function createPublishing(
         if (pending)
             text(
                 'relationship-prompt-text',
-                say('publishing.shared-prompt', {
-                    fields: pending.bound
-                        .map((b) =>
-                            say('publishing.shared-field', {
-                                field: b.field,
-                                value: nameOf(b.value),
-                                spelled: b.spelled,
-                            }),
-                        )
-                        .join(' and '),
-                }),
+                `This would replace ${pending.bound
+                    .map((b) => `${b.field}, which reads ${nameOf(b.value)} (${b.spelled})`)
+                    .join(
+                        ' and ',
+                    )}. Nothing moved. Change the shared value below for every reader, or use fixed values for this object.`,
             );
     }
     $('relationship-fix').addEventListener('click', () => void relationshipResolve(true));
     $('relationship-keep').addEventListener('click', () => void relationshipResolve(false));
     function workspace() {
         relationshipsRender();
+        paragraphControls.sync(graph, frameMode);
         outlinePanel.sync();
         layers.render();
         const root = ports.frame.contentDocument ?? null;
@@ -2892,6 +3557,10 @@ export function createPublishing(
                 if (preview?.focusStory(preview.publication, added[0].id)) {
                     choice.value = added[0].id;
                     frameChoices();
+                    text(
+                        'publishing-canvas-help',
+                        'New frame ready for native typing. Escape cancels an active drawing gesture.',
+                    );
                 }
             }
         }
@@ -2902,21 +3571,15 @@ export function createPublishing(
         if (ports.upToDate())
             displayedSelection = ports.frame.contentWindow?.litrynPreview?.selectionState() ?? null;
         const nativeSelection = frameMode ? null : displayedSelection;
-        // The story list follows the caret into another story; a story chosen from the list
-        // stays chosen while the caret stays where it is.
-        const caret = nativeSelection?.story ?? '';
-        const caretStory =
-            caret && graph?.stories.some((s) => s.id === caret)
-                ? `${ports.current?.document ?? ''}:${caret}`
-                : '';
-        if (caretStory && caretStory !== followedStory) {
-            followedStory = caretStory;
-            if (choice.value !== caret) {
-                choice.value = caret;
-                frameChoices();
-            }
+        if (
+            nativeSelection?.story &&
+            graph?.stories.some((s) => s.id === nativeSelection.story) &&
+            choice.value !== nativeSelection.story
+        ) {
+            choice.value = nativeSelection.story;
+            frameChoices();
+            composer.value = graph.stories.find((s) => s.id === nativeSelection.story)!.composer;
         }
-        void storyComposer();
         const scope =
             object && frameMode
                 ? 'story' in object
@@ -2927,7 +3590,6 @@ export function createPublishing(
                 : nativeSelection?.nativeSelection
                   ? 'text'
                   : 'page';
-        ports.showCaret(!!nativeSelection?.nativeSelection);
         // Advanced publication is an explicit inventory. Selecting a canvas object
         // leaves that inventory and restores its contextual properties.
         const advanced = $<HTMLDetailsElement>('publication-advanced').open;
@@ -2965,55 +3627,173 @@ export function createPublishing(
                 `Placed on page ${object.page + 1}; it moves only with its page.`,
             );
         }
+        text(
+            'properties-title',
+            {
+                page: 'Page properties',
+                text: 'Text properties',
+                frame: 'Text frame',
+                image: 'Image',
+                graphic: 'Shape',
+            }[scope],
+        );
+        text(
+            'text-scope',
+            nativeSelection?.nativeSelection?.collapsed
+                ? 'Caret: paragraph settings apply to this paragraph. Select text for character formatting.'
+                : 'Selected native text. Apply a character style or the supported whole-paragraph style.',
+        );
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
             $('tool-' + name).setAttribute('aria-pressed', String(frameMode && tool === name));
         if (!available || !graph) return;
         if (!graph.pages.some((p) => p.id === selectedPage))
             selectedPage = graph.pages[0]?.id ?? '';
-        ports.showPage(selectedPage);
         const signature = `${key}:${readPublication}:${selectedPage}:${selectedObject}:${frameMode}`;
         if (workspaceKey === signature) return;
         workspaceKey = signature;
         const captured = sourceKey();
         const list = $('page-list');
         list.replaceChildren();
+        numberingValues();
         masterValues();
         for (const [index, page] of graph.pages.entries()) {
-            const { li, button } = pageRow(graph, index, decorationsOf);
+            const li = document.createElement('li'),
+                button = document.createElement('button'),
+                miniature = document.createElement('span');
+            miniature.className = 'page-miniature';
+            miniature.setAttribute('aria-hidden', 'true');
+            miniature.style.height = `${Math.min(90, (52 * decimal(page.height)) / decimal(page.width))}px`;
+            for (const o of [...graph.frames, ...graph.images, ...graph.graphics].filter(
+                (o) => o.page === index,
+            )) {
+                const mark = document.createElement('i');
+                const [x, y, w, h] = o.lengths.map((q, i, all) =>
+                    decimal(q ?? all[i === 2 ? 3 : 2] ?? { numerator: '1', denominator: '1' }),
+                );
+                Object.assign(mark.style, {
+                    left: `${(100 * x) / decimal(page.width)}%`,
+                    top: `${(100 * y) / decimal(page.height)}%`,
+                    width: `${(100 * Math.abs(w)) / decimal(page.width)}%`,
+                    height: `${(100 * Math.abs(h)) / decimal(page.height)}%`,
+                });
+                miniature.append(mark);
+            }
+            // With a binding a page has a side (LANGUAGE_12 §7).
+            // Its label when it is not its place (LANGUAGE_12 §7): ii, A-1, or no number.
+            const label = page.label === String(index + 1) ? '' : ` · ${page.label || 'no number'}`;
+            button.append(
+                miniature,
+                document.createTextNode(
+                    `Page ${index + 1}${label}${page.side ? ` · ${page.side}` : ''}`,
+                ),
+            );
+            const flow = page.flow === null ? null : graph.flows[page.flow];
+            if (flow) {
+                // Generated pages are derived from their flow and stay read-only.
+                const mark = document.createElement('small');
+                mark.className = 'page-generated';
+                mark.textContent = `${producerName(graph, flow.id)} · ${page.occurrence}`;
+                button.append(mark);
+                button.dataset.generated = 'true';
+                button.title = `Generated from ${/^@/.test(flow.id) ? producerName(graph, flow.id) : `paginate ${flow.id}`}; read-only. Use Edit pages.`;
+            }
+            // What a break made of it (LANGUAGE_12 §7): a blank page carries nothing and is never
+            // source; an opened page takes the first: decorations.
+            if (page.opening) {
+                const mark = document.createElement('small');
+                mark.className = 'page-generated';
+                mark.textContent = page.opening === 'blank' ? 'blank' : 'opens';
+                button.append(mark);
+            }
+            if (page.spread) {
+                const mark = document.createElement('small');
+                mark.className = 'page-generated';
+                mark.textContent = page.spread === 'first' ? 'spread' : 'beside';
+                button.append(mark);
+            }
+            if (page.opening === 'blank') {
+                button.dataset.generated = 'true';
+                button.title =
+                    page.flow === null
+                        ? 'A blank page so that the spread after it starts on a left page; read-only.'
+                        : 'A blank page a side break (break-before: left or right) inserted; read-only.';
+            }
+            button.setAttribute(
+                'aria-label',
+                `Page ${index + 1}${label ? `, numbered ${page.label || 'nothing'}` : ''}${page.side ? `, ${page.side} page` : ''}${flow ? `, generated page ${page.occurrence} of ${producerName(graph, flow.id)}, read-only` : ''}${page.opening === 'blank' ? ', blank page, read-only' : page.opening === 'opened' ? ', opened by a page break' : ''}${page.spread === 'first' ? ', first page of a spread' : page.spread ? ', in a spread' : ''}${(() => {
+                    const decorations = decorationsOf(graph, flow ? flow.id : page.id);
+                    return decorations?.length ? ', decorations ' + decorations.join(', ') : '';
+                })()}`,
+            );
             if (page.id === selectedPage) button.setAttribute('aria-current', 'page');
+            // The blank page before a root spread is no source: it has no actions.
+            if (page.opening === 'blank' && page.flow === null) button.disabled = true;
             button.addEventListener('click', () => {
                 if (captured !== sourceKey() || pendingInput()) {
-                    text('publishing-canvas-error', busy().message);
+                    text(
+                        'publishing-canvas-error',
+                        'Finish pending input before navigating pages.',
+                    );
                     return;
                 }
                 selectedPage = page.id;
                 movedUnit = null;
                 selectedObject = '';
-                // The page is the subject: no object, no text selection.
-                ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
-                displayedSelection = null;
-                ports.showPage(page.id, true);
                 pageOrder.value = pageUnit(graph!, page.id);
                 decorationOwner.value = decorationOwnerOf(graph!, page.id);
                 decorationValues();
+                numberingValues();
                 ports.frame.contentDocument
                     ?.querySelectorAll('svg.page')
                     [index]?.scrollIntoView({ block: 'start' });
-                // Properties shows the chosen page; page actions (order, parent) act on it.
-                panel.hidden = false;
-                panel.dataset.open = 'true';
+                // Page actions (order, parent) depend on the chosen page.
                 sync();
             });
-            // Its menu acts on it as the Page menu does on the page chosen: choosing it first.
-            pageRowMenu(button, index, page, (action) => {
-                button.click();
-                if (selectedPage === page.id)
-                    void pageAction(action).then(
-                        (said) => said && text('publishing-canvas-error', said),
-                    );
-            });
             li.append(button);
+            if (flow) {
+                const edit = document.createElement('button');
+                edit.textContent = 'Edit pages';
+                edit.className = 'page-flow-edit';
+                edit.setAttribute('aria-label', `Edit pages of ${producerName(graph, flow.id)}`);
+                edit.addEventListener('click', () => {
+                    if (captured !== sourceKey() || pendingInput()) {
+                        text(
+                            'publishing-canvas-error',
+                            'Finish pending input before editing the flow.',
+                        );
+                        return;
+                    }
+                    selectedPage = page.id;
+                    movedUnit = null;
+                    selectedObject = '';
+                    flowChoice.value = flow.id;
+                    flowValues();
+                    panel.hidden = false;
+                    panel.dataset.open = 'true';
+                    toggle.setAttribute('aria-expanded', 'true');
+                    sync();
+                    flowChoice.focus();
+                });
+                li.append(edit);
+            }
             list.append(li);
+        }
+        const styles = $('style-list');
+        styles.replaceChildren();
+        for (const named of graph.styles) {
+            const button = document.createElement('button');
+            button.textContent = styleLabel(named);
+            button.dataset.style = named.id;
+            button.title =
+                named.base === null
+                    ? 'Inherits document defaults'
+                    : `Inherits ${graph.styles[named.base].id}`;
+            button.addEventListener('click', () => {
+                if (captured !== sourceKey()) return;
+                style.value = declaration.value = named.id;
+                declarationStatus();
+            });
+            styles.append(button);
         }
         const threads = $('thread-list');
         threads.replaceChildren();
@@ -3056,72 +3836,29 @@ export function createPublishing(
             }
         }
     }
-    /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
-     * read or a publication on its way to the page is waited for, not lost to; a source changed
-     * since the handle stood is said. */
-    async function editFrame(frame: CanvasObject, captured: string) {
-        if (!('story' in frame)) return;
-        try {
-            for (let turns = 0; !idle() || !ports.upToDate() || pendingInput(); ) {
-                if (++turns > 64 || pendingInput()) throw busy();
-                await ports.settled();
-            }
-            if (sourceKey() !== captured) throw changed();
-            await graphOf(captured);
-        } catch (error) {
-            text('publishing-canvas-error', shown(error));
-            return;
-        }
-        const story = graph?.stories[frame.story]?.id;
-        if (story === undefined) return;
-        const preview = ports.frame.contentWindow?.litrynPreview;
-        if (!preview) return;
-        frameMode = false;
-        tool = 'select';
-        canvas.sync(null);
-        const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
-        if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
-            if (refused) textRefused(frame);
-            else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
-        }
-        sync();
-    }
-    /** Waits, on the session's own transitions, until the graph is this source's: a change asked
-     * while that read is on its way is not refused for it. A source change meanwhile refuses. */
-    async function graphOf(captured: string) {
-        for (let turns = 0; key !== captured || readingGraph; ) {
-            if (++turns > 64) throw busy();
-            if (readingGraph) await readingGraph;
-            else if (!idle()) await ports.settled();
-            else await read();
-            if (sourceKey() !== captured) throw changed();
-        }
-    }
     async function workspaceChange(change: PublishingChange, context?: CanvasContext) {
         const current = ports.current,
             captured = sourceKey();
         try {
-            // changePublishing waits out a background query behind its source barrier; a
-            // control's change waits for the graph of the source it was asked on.
+            // changePublishing waits out a background query behind its source barrier.
             if (
                 !current ||
                 ports.disconnected ||
                 ports.sourceComposition ||
                 ports.pending.length ||
                 pendingInput() ||
-                (context && canvasKey() !== context.key)
+                key !== captured ||
+                graph?.outcome !== 0 ||
+                (context && canvasContext()?.key !== context.key)
             )
-                throw busy();
-            if (!context) await graphOf(captured);
-            if (key !== captured || graph?.outcome !== 0 || ports.pending.length || pendingInput())
-                throw busy();
+                throw Error('Finish pending input and wait for current pages before this action.');
             text('publishing-action-error', '');
             text('publishing-canvas-error', '');
             await ports.changePublishing(change, current.document, current.revision);
             return true;
         } catch (error) {
             if (current?.document === ports.current?.document)
-                text('publishing-canvas-error', shown(error));
+                text('publishing-canvas-error', String(error));
             return false;
         } finally {
             sync();
@@ -3130,12 +3867,20 @@ export function createPublishing(
     }
     function setTool(next: CanvasTool) {
         if (pendingInput()) {
-            text('publishing-canvas-error', busy().message);
+            text('publishing-canvas-error', 'Finish pending input before changing tools.');
             return;
         }
         tool = next;
         frameMode = true;
         refreshPublishing();
+        text(
+            'publishing-canvas-help',
+            next === 'crop'
+                ? 'Drag inside the window to move the image behind it. Drag an edge to change the window. Drag a corner to scale both. Escape cancels.'
+                : next === 'select'
+                  ? 'Drag to move. Corner to resize. Arrows adjust; Delete removes; Ctrl/Cmd+D duplicates.'
+                  : `Drag on a designed page to ${next === 'frame' ? (threadAfter ? 'continue this story' : 'create an editable text frame') : next === 'image' ? 'place the selected PNG, JPEG, TIFF, PDF (its first page) or SVG: click for its natural size, or drag its width' : next === 'ellipse' ? 'draw an ellipse' : 'draw a ' + next}. Pages a paginate generates hold only its text and decorations: add a page, or write \\page(...){...} in the text. Escape cancels.`,
+        );
     }
     function beginThread(object: CanvasObject) {
         if (!('story' in object)) return;
@@ -3171,20 +3916,22 @@ export function createPublishing(
                     columns: 1,
                 };
             } else if (activeTool === 'image') {
-                if (!file || !file.size) throw refusal('publishing.choose-image-file');
+                if (!file || !file.size) throw Error('Select a PNG, JPEG, TIFF, PDF or SVG.');
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
                     .map((n) => n.toString(16).padStart(2, '0'))
                     .join('');
                 if (canvasContext()?.key !== context.key || tool !== activeTool || placing !== file)
-                    throw refusal('publishing.place-cancelled');
+                    throw Error('Image placement cancelled: document or tool changed.');
+                let binary = '';
+                for (const b of bytes) binary += String.fromCharCode(b);
                 change = {
                     kind: 'image-edit',
                     operation: 'create',
                     imageId: '',
                     pageId,
                     digest,
-                    png: base64Encode(bytes),
+                    png: btoa(binary),
                     // A drag gives the width and the height follows; a click, its natural size.
                     lengths: [
                         { ...q[0], negative: false },
@@ -3198,7 +3945,7 @@ export function createPublishing(
                 activeTool === 'ellipse' ||
                 activeTool === 'line'
             ) {
-                // `\rectangle` and `\ellipse` filled, a `\line` stroked 1pt (LANGUAGE §5).
+                // `\rectangle` and `\ellipse` filled, a `\line` stroked 1pt (LANGUAGE_12 §5).
                 change = {
                     kind: 'graphic-edit',
                     operation: 'create',
@@ -3231,11 +3978,17 @@ export function createPublishing(
                 // never manufactures a text target from its rectangle or source name.
                 frameMode = activeTool !== 'frame';
                 tool = 'select';
+                text(
+                    'publishing-canvas-help',
+                    activeTool === 'frame'
+                        ? 'Frame created. Click its native text start to type; shared Undo restores both story and frame.'
+                        : 'Object placed. Select it to move, crop or arrange.',
+                );
                 refreshPublishing();
             }
         } catch (error) {
             if (context.document === ports.current?.document)
-                text('publishing-canvas-error', shown(error));
+                text('publishing-canvas-error', String(error));
         }
     }
     async function objectAction(action: 'duplicate' | 'delete' | 'front' | 'back') {
@@ -3263,7 +4016,10 @@ export function createPublishing(
                 // A copy of the image itself, a quarter inch on: a group fitting or clipping it
                 // stays with the original.
                 if (ownlyTransformed(graph, object.node)) {
-                    text('publishing-canvas-error', say('publishing.duplicate-transformed'));
+                    text(
+                        'publishing-canvas-error',
+                        'This image turns or scales on its own, so a copy cannot be offset here. Duplicate it in Source.',
+                    );
                     return;
                 }
                 const offset = (q: SignedInches) => inchesOf(add(rational(q), grid(16)));
@@ -3295,7 +4051,10 @@ export function createPublishing(
             } else {
                 const moved = objectChange(object, graph, 16, 16, false);
                 if (moved.kind === 'page-tree') {
-                    text('publishing-canvas-error', say('publishing.duplicate-tree'));
+                    text(
+                        'publishing-canvas-error',
+                        'This object moves as a page tree member, so a copy cannot be offset here. Duplicate it in Source.',
+                    );
                     return;
                 } else if (moved.kind === 'graphic-edit')
                     change = { ...moved, operation: 'create', graphicId: '' };
@@ -3346,24 +4105,22 @@ export function createPublishing(
             if (!done) follow = null;
         });
     });
-    // Show in Source beyond text: the frame that refused a caret, or the subject's declaration.
-    function revealSubject() {
-        const object = ports.store.get().selection.subject.kind === 'object' && selected();
-        const at = revealNode ?? (object ? object.node : null);
-        const node = at === null ? null : graph?.nodes[at];
-        revealNode = null;
-        if (!node) return false;
-        ports.showSource(true, 'source');
-        ports.view.dispatch({
-            selection: {
-                anchor: node.reveal.start,
-                head: node.reveal.start + node.reveal.length,
-            },
-            effects: EditorView.scrollIntoView(node.reveal.start, { y: 'center', x: 'start' }),
-        });
-        ports.view.focus();
-        return true;
-    }
+    $('publishing-canvas-reveal').addEventListener('click', () => {
+        const node = revealNode === null ? null : graph?.nodes[revealNode];
+        if (node) {
+            ports.mode('split');
+            ports.view.dispatch({
+                selection: {
+                    anchor: node.reveal.start,
+                    head: node.reveal.start + node.reveal.length,
+                },
+                effects: EditorView.scrollIntoView(node.reveal.start, { y: 'center', x: 'start' }),
+            });
+            ports.activePane = 'source';
+            ports.view.focus();
+        }
+        revealOffer(null);
+    });
     const inputFile = $<HTMLInputElement>('place-image-file');
     inputFile.addEventListener('change', () => {
         const chosen = inputFile.files?.[0] ?? null;
@@ -3375,7 +4132,7 @@ export function createPublishing(
                 placing = file;
                 if (placing) setTool('image');
             })
-            .catch((error) => text('publishing-canvas-error', shown(error)));
+            .catch((error) => text('publishing-canvas-error', String(error)));
     });
     $('thread-draw').addEventListener('click', () => {
         const object = selected();
@@ -3393,52 +4150,13 @@ export function createPublishing(
                 columnBalance: input('column-balance').checked,
             });
     });
-    // A designed page, after the last declaration, on the selected page's paper: '' or why not.
-    /** What the canvas said when a page verb changed nothing, else `key`'s message. */
-    const refusedWith = (key: 'publishing.page-not-added' | 'publishing.page-not-deleted') =>
-        $('publishing-canvas-error').textContent || say(key);
-    async function addPage() {
-        if (!selectedPage) return say('editor.no-document');
-        return (await workspaceChange({ kind: 'page-create', pageId: selectedPage }))
-            ? ''
-            : refusedWith('publishing.page-not-added');
-    }
     for (const id of ['page-add', 'pages-add'])
-        $(id).addEventListener('click', () => void addPage());
-    /** Deletes the selected designed page with all it holds, one Undo step; '' or why not. */
-    async function deletePage() {
-        const page = graph?.pages.find((p) => p.id === selectedPage);
-        if (!graph || !page) return say('editor.still-updating');
-        // A paginate's page is its text's; the blank before a spread is none of the source's.
-        if (page.flow !== null || page.opening === 'blank')
-            return say('publishing.page-delete-made');
-        return (await workspaceChange({
-            kind: 'page-tree',
-            action: 'page-delete',
-            ids: [],
-            target: page.id,
-        }))
-            ? ''
-            : refusedWith('publishing.page-not-deleted');
-    }
-    /** A Page menu verb on the selected page; '' or why not. */
-    function pageAction(action: PageAction): Promise<string> {
-        if (action === 'add') return addPage();
-        if (action === 'delete') return deletePage();
-        if (action === 'earlier' || action === 'later')
-            return graph
-                ? movePage(pageUnit(graph, selectedPage), action)
-                : Promise.resolve(say('editor.still-updating'));
-        if (action === 'decorations') openDecorations();
-        else {
-            const pages = $('pages-panel');
-            pages.hidden = false;
-            pages.dataset.open = 'true';
-            $('pages-master').focus();
-        }
-        return Promise.resolve('');
-    }
-    /** Master pages (LANGUAGE §4, the GUI's): any other designed page, copied once. */
+        $(id).addEventListener('click', () => {
+            if (!selectedPage) return;
+            // A designed page, after the last declaration, on the selected page's paper.
+            void workspaceChange({ kind: 'page-create', pageId: selectedPage });
+        });
+    /** Master pages (LANGUAGE_12 §4, the GUI's): any other designed page, copied once. */
     function masterValues() {
         const master = $<HTMLSelectElement>('pages-master');
         const chosen = master.value;
@@ -3469,10 +4187,7 @@ export function createPublishing(
                 workspace();
         })();
     });
-    // The Page menu: the page the selection is about, as the Pages panel's own controls act.
-    ports.events.on('page-action', ({ action, done }) => void pageAction(action).then(done));
-    $('decorations-open').addEventListener('click', () => openDecorations());
-    function openDecorations() {
+    $('decorations-open').addEventListener('click', () => {
         selectedObject = '';
         frameMode = true;
         tool = 'select';
@@ -3482,40 +4197,44 @@ export function createPublishing(
         panel.hidden = false;
         panel.dataset.open = 'true';
         workspace();
-    }
+    });
+    $('pages-toggle').addEventListener('click', () => {
+        const p = $('pages-panel');
+        p.hidden = false;
+        p.dataset.open = String(p.dataset.open !== 'true');
+    });
     $('pages-close').addEventListener('click', () => {
         const p = $('pages-panel');
         p.hidden = true;
         p.dataset.open = 'false';
     });
-    {
-        // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
-        const dialog = $<HTMLDialogElement>('export-dialog');
-        trapFocus(dialog);
-        // File › Export… (Ctrl+P) asks for its dialog through the events.
-        ports.events.on('open-dialog', (wanted) => {
-            if (wanted !== 'export') return;
+    for (const name of ['styles', 'export'] as const) {
+        const dialog = $<HTMLDialogElement>(name + '-dialog');
+        $(name + '-open').addEventListener('click', () => {
             if (pendingInput()) {
-                text('publishing-canvas-error', busy().message);
+                text(
+                    'publishing-canvas-error',
+                    'Finish pending input before opening ' + name + '.',
+                );
                 return;
             }
-            if (!dialog.open) dialog.showModal();
+            dialog.showModal();
             refreshPublishing();
         });
-        $('export-close').addEventListener('click', () => dialog.close());
+        $(name + '-close').addEventListener('click', () => dialog.close());
     }
-    // The selected object's own `style:` (LANGUAGE §6), written in its call as one Source
-    // change and one Undo step; Edit Style shows that style.
+    $('text-styles-open').addEventListener('click', () => $('styles-open').click());
+    // The selected object's own `style:` (LANGUAGE_12 §6), written in its call as one Source
+    // change and one Undo step; Edit style opens that style's declaration.
     $('object-style-apply').addEventListener('click', () => {
         text('publishing-action-error', '');
         try {
             const object = selected();
             const value = $<HTMLSelectElement>('object-style').value;
-            if (!graph || !object || object.node === null)
-                throw refusal('publishing.choose-object');
-            if (ports.busy || ports.pending.length) throw busy();
+            if (!graph || !object || object.node === null || ports.busy || ports.pending.length)
+                throw Error('Select an object and finish pending work before choosing its style.');
             if (key !== sourceKey() || (value && !graph.styles.some((s) => s.id === value)))
-                throw changed();
+                throw Error('Publication changed; refresh before changing the object style.');
             const reveal = graph.nodes[object.node].reveal;
             const changes = objectStyleChanges(
                 ports.view.state.doc.toString(),
@@ -3524,11 +4243,11 @@ export function createPublishing(
             );
             if (changes.length) ports.view.dispatch({ changes, userEvent: 'input.style' });
         } catch (error) {
-            text('publishing-action-error', shown(error));
+            text('publishing-action-error', String(error));
         }
     });
     $('object-mask-apply').addEventListener('click', () => {
-        // The mask tool (LANGUAGE §10): one page tree action, one Undo step.
+        // The mask tool (LANGUAGE_12 §9): one page tree action, one Undo step.
         const object = selected();
         const artwork = $<HTMLSelectElement>('object-mask').value;
         if (!object || !graph) return;
@@ -3546,7 +4265,11 @@ export function createPublishing(
     });
     $('object-style-edit').addEventListener('click', () => {
         const value = $<HTMLSelectElement>('object-style').value;
-        void ports.commands.run('style.edit', value);
+        $('styles-open').click();
+        if (!value) return;
+        $<HTMLDetailsElement>('style-edit').open = true;
+        declaration.value = value;
+        declaration.dispatchEvent(new Event('change'));
     });
 
     function show(story: string | null) {
@@ -3561,16 +4284,19 @@ export function createPublishing(
         };
         void (async () => {
             try {
-                if (!captured || pendingInput()) throw busy();
+                if (!captured || pendingInput())
+                    throw Error(
+                        'Finish composition or pending visual input before changing stories.',
+                    );
                 if (
                     key !== sourceKey() ||
                     graph?.outcome !== 0 ||
                     (story !== null && !graph.stories.some((item) => item.id === story))
                 )
-                    throw changed();
+                    throw Error('Publication changed; refresh before selecting a story.');
                 await ports.selectStory(story, captured.document, captured.revision);
             } catch (error) {
-                report(shown(error));
+                report(String(error));
             } finally {
                 sync();
             }
@@ -3581,5 +4307,5 @@ export function createPublishing(
         show(choice.value);
     });
     $('publishing-canvas').addEventListener('click', () => show(null));
-    return { refreshPublishing, revealSubject };
+    return { refreshPublishing };
 }

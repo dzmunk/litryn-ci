@@ -3,16 +3,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Litryn publishing SDK host</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>body{font:16px system-ui;max-width:70rem;margin:2rem auto;padding:0 1rem}button,input,select{font:inherit;margin:.3rem}textarea{box-sizing:border-box;width:100%;min-height:24rem;font:14px monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere}fieldset{margin:1rem 0}#error{color:#a00}</style>
 <h1>Litryn publishing SDK host</h1>
-<p>This independent source-and-frame client uses the same native Wasm engine. A file holding Lua composes only after explicit evaluation trust. Source downloads preserve exact acknowledged bytes.</p>
+<p>This independent source-and-frame client uses the same native Wasm engine. Opened files require explicit evaluation trust. Source downloads preserve exact acknowledged bytes.</p>
 <div><button disabled id="new">New</button><label>Open source or project <input disabled id="open" type="file" accept=".litryn,.litryn-project"></label><button disabled id="trust">Trust evaluation</button><button disabled id="undo">Undo</button><button disabled id="redo">Redo</button></div>
 <p id="error" role="alert"></p><p id="status" role="status">Starting engine…</p>
 <label for="source">Current source projection</label><textarea disabled id="source" spellcheck="false"></textarea>
 <div><button disabled id="apply">Apply source edit</button><button disabled id="source-save">Download exact source</button><button disabled id="project-save">Download project</button><button disabled id="facts">Compare-ready layout facts</button></div>
 <fieldset><legend>Checked native frame geometry</legend><label>Frame <select disabled id="frame"></select></label><label>Width in inches <input disabled id="width" value="5" inputmode="numeric"></label><button disabled id="resize">Set width</button></fieldset>
-<fieldset><legend>Proof of the current pages</legend><button disabled id="preflight">Preflight</button><button disabled id="pdf">Download PDF proof</button><label>SVG page <input disabled id="proof-page" type="number" min="1" value="1"></label><button disabled id="svg">Download SVG page</button><p>Overset, unplaced or overfull stories block export.</p></fieldset>
+<fieldset><legend>Current native proof</legend><button disabled id="preflight">Preflight</button><button disabled id="pdf">Download PDF proof</button><label>SVG page <input disabled id="proof-page" type="number" min="1" max="32" value="1"></label><button disabled id="svg">Download SVG page</button><p>Overset, unplaced or overfull stories block export. Vector-outline RGB proof: no searchable text, accessibility tagging or commercial-print certification.</p></fieldset>
 <pre id="graph" aria-label="Current publication graph"></pre><pre id="result" aria-label="Canonical layout identity"></pre>
 <script type="module" src="publishing-host.js"></script>
 </html>

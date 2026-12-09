@@ -6,10 +6,9 @@
 #include "litryn/source.h"
 #include "quantity.h"
 #include "semantic_flow.h"
-#include "stop_table.h"
 
-/* Colour values (LANGUAGE §5 "Visual composition"): what each prints as, its ink, and the sRGB that
- * previews it (OUTPUT, Print colour). `(r:, g:, b:)` in sRGB, whole numbers 0 to 255; CMYK
+/* Colour values (LANGUAGE_12 §5 "Paint"): what each prints as, its ink, and the sRGB that previews
+ * it (LIVE_PUBLISHING, Print colour). `(r:, g:, b:)` in sRGB, whole numbers 0 to 255; CMYK
  * `(c:, m:, y:, k:)` and grey `(gray: 40%)`, shares from 0% to 100%; Lab `(l:, a:, b:)`, L from 0
  * to 100 and a and b from -128 to 127 (D50); a spot ink `(spot: "Name", fallback: <CMYK>)`; the
  * built-in `black` (K100), `white` and `paper` (no ink) and `registration` (every ink); a colour
@@ -62,25 +61,23 @@ litryn_result litryn_spot_evaluate(litryn_allocator allocator, const litryn_sour
 typedef struct litryn_gradient_names
 {
     void *user;
-    /* A name's gradient, its stops held in `stops`; *found false when no gradient has that
-     * name. */
-    litryn_result (*resolve)(void *user, litryn_authored_handle symbol, litryn_stop_table *stops,
-                             litryn_gradient *out, bool *found);
+    /* A name's gradient; *found false when no gradient has that name. */
+    litryn_result (*resolve)(void *user, litryn_authored_handle symbol, litryn_gradient *out,
+                             bool *found);
 } litryn_gradient_names;
 
 /* A gradient value, or LITRYN_COLOR_NOT_COLOR (`out->outcome`) when it is written as no gradient;
- * colours and numbers in it read their names. Its stops, a named gradient's too, are held in
- * `stops`, `out->rgb` and `out->ink` the first's. */
+ * colours and numbers in it read their names. */
 litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_source *source,
                                        litryn_source_id id, const litryn_authored_result *authored,
                                        litryn_authored_handle value,
                                        const litryn_gradient_names *gradients,
                                        const litryn_color_names *colors,
                                        const litryn_quantity_names *numbers,
-                                       litryn_flow_budget *budget, litryn_stop_table *stops,
-                                       litryn_gradient *gradient, litryn_color_evaluation *out);
+                                       litryn_flow_budget *budget, litryn_gradient *gradient,
+                                       litryn_color_evaluation *out);
 
-/* Whether `name` is a built-in colour, a word every paint takes; its preview and ink. */
+/* Whether `name` is a built-in colour, which no `\let` may take; its preview and ink. */
 bool litryn_color_builtin(const char *name, litryn_u32 *rgb, litryn_ink *ink);
 
 litryn_result litryn_color_evaluate(litryn_allocator allocator, const litryn_source *source,
@@ -89,7 +86,7 @@ litryn_result litryn_color_evaluate(litryn_allocator allocator, const litryn_sou
                                     const litryn_quantity_names *numbers,
                                     litryn_flow_budget *budget, litryn_color_evaluation *out);
 
-/* Line values (LANGUAGE §5, §12): every line-like option takes a paint, or a line record of
+/* Line values (LANGUAGE_12 §5, §12): every line-like option takes a paint, or a line record of
  * the parts it accepts, merging by part with the option's default, or a `\let` line's name. The
  * parts, in this order, and the bits that say which are written or accepted: */
 enum
@@ -102,11 +99,12 @@ enum
     LITRYN_LINE_ALIGN = 32u,
     LITRYN_LINE_START = 64u,
     LITRYN_LINE_END = 128u,
-    LITRYN_LINE_OFFSET = 256u,
-    LITRYN_LINE_SKIP = 512u
+    LITRYN_LINE_OFFSET = 256u
 };
 
-#define LITRYN_LINE_PARTS 10u
+#define LITRYN_LINE_PARTS 9u
+/* A dash pattern's most lengths, on and off alternately. */
+#define LITRYN_LINE_DASHES 8u
 
 typedef enum litryn_line_cap
 {
@@ -141,12 +139,8 @@ typedef enum litryn_line_head
 
 /* The parts a line value writes (`written`); the others are the option's default. `painted`, `rgb`
  * and `ink` are the paint, which a record's reader leaves to the caller (a paint has its own
- * reader): false for `none`; a gradient paint (LANGUAGE §5) is `gradient` (count zero for
- * none), `rgb` and `ink` its first stop. `width` is positive, `offset` signed, both absolute;
- * `dash` names `dash_count` positive lengths in its reader's table (litryn_stop_table), or none,
- * handle zero, written as `[]` (solid). `skip`
- * (a text line's: an underline or overline cut round the ink it crosses) is written true or false.
- */
+ * reader): false for `none`. `width` is positive, `offset` signed, both absolute; `dash` holds 1 to
+ * LITRYN_LINE_DASHES positive lengths, or none written as `[]` (solid). */
 typedef struct litryn_line_value
 {
     unsigned written;
@@ -155,34 +149,16 @@ typedef struct litryn_line_value
     litryn_ink ink;
     litryn_quantity_length width, offset;
     unsigned char cap, join, align, start, end;
-    bool skip;
-    size_t dash_count, dash;
-    litryn_gradient gradient;
+    size_t dash_count;
+    litryn_quantity_length dash[LITRYN_LINE_DASHES];
 } litryn_line_value;
 
 typedef struct litryn_line_names
 {
     void *user;
-    /* A name's line, its dash and gradient held in `stops`; *found false when no line has that
-     * name. */
-    litryn_result (*resolve)(void *user, litryn_authored_handle symbol, litryn_stop_table *stops,
-                             litryn_line_value *out, bool *found);
-    /* A name's list, `dash: pattern` or a record's field, `dash: kit.dash` (LANGUAGE §12): its
-     * written sequence in the same authored result; *found false when no such list is there.
-     * NULL leaves a named dash invalid. */
-    litryn_result (*list)(void *user, litryn_authored_handle symbol, litryn_authored_handle *out,
-                          bool *found);
-    /* A name `list` does not find that is a library's list, `dash: house.beat`: its lengths read
-     * in the library's own bytes and names (litryn_line_dash_read) into line->dash, held in
-     * `stops`, *valid as a written dash's. NULL leaves it invalid. */
-    litryn_result (*library_dash)(void *user, litryn_authored_handle symbol,
-                                  litryn_stop_table *stops, litryn_line_value *line, bool *valid);
-    /* A name standing for the word of part `part` (LITRYN_LINE_CAP, _JOIN, _ALIGN, _START or
-     * _END), an artwork's choice input (LANGUAGE §3): the word it holds here, into `word`;
-     * *found false when the name is no such input, and it is read as a word. NULL reads words
-     * only. */
-    litryn_result (*word)(void *user, litryn_authored_handle symbol, unsigned part, char word[64],
-                          bool *found);
+    /* A name's line; *found false when no line has that name. */
+    litryn_result (*resolve)(void *user, litryn_authored_handle symbol, litryn_line_value *out,
+                             bool *found);
 } litryn_line_names;
 
 typedef enum litryn_line_outcome
@@ -207,23 +183,13 @@ typedef struct litryn_line_evaluation
 /* The name of part `index` (0 to LITRYN_LINE_PARTS - 1) as written. */
 const char *litryn_line_part_name(size_t index);
 
-/* A written dash, `[3pt, 2pt]` at `sequence` of `authored`: positive lengths, any number of
- * them, read with `numbers` and held in `stops` (line->dash); *valid false otherwise. */
-litryn_result litryn_line_dash_read(litryn_allocator allocator, const litryn_source *source,
-                                    litryn_source_id id, const litryn_authored_result *authored,
-                                    litryn_authored_handle sequence,
-                                    const litryn_quantity_names *numbers,
-                                    litryn_flow_budget *budget, litryn_stop_table *stops,
-                                    litryn_line_value *line, bool *valid);
 /* Whether `value` is a line record, whose first part names a part of a line, or a name `lines`
  * knows; anything else is LITRYN_LINE_NOT_LINE. A record's parts must be among `accepted`. Its
- * paint is not read: its value is `out->values[0]`, and `line->painted` stays false. Its dash,
- * a named line's too, is held in `stops`. */
+ * paint is not read: its value is `out->values[0]`, and `line->painted` stays false. */
 litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_source *source,
                                    litryn_source_id id, const litryn_authored_result *authored,
                                    litryn_authored_handle value, unsigned accepted,
                                    const litryn_line_names *lines,
                                    const litryn_quantity_names *numbers, litryn_flow_budget *budget,
-                                   litryn_stop_table *stops, litryn_line_value *line,
-                                   litryn_line_evaluation *out);
+                                   litryn_line_value *line, litryn_line_evaluation *out);
 #endif

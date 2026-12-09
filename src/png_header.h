@@ -92,16 +92,4 @@ litryn_result litryn_png_data_each(const unsigned char *bytes, size_t count,
 
 litryn_result litryn_png_look_read(const unsigned char *bytes, size_t count, litryn_png_look *out);
 
-/* The CRC-32 (ISO 3309) a chunk's type and data close with, for the PNGs core and the raster
- * provider write: `crc` continued over the bytes, 0 to begin. */
-uint32_t litryn_png_crc(uint32_t crc, const unsigned char *bytes, size_t count);
-
-/* PNG's five row filters (PNG 9.2) on `row`, `length` bytes, against the row above (zeros for the
- * first), `bpp` bytes a pixel: the one whose bytes, read as signed, sum smallest in magnitude
- * (PNG's own heuristic; the lowest type on a tie), written to out[0, length + 1) after its type
- * byte. `trial` holds length + 1 bytes of scratch. Every PNG and predicted PDF plane core and the
- * raster provider write filters its rows here. */
-void litryn_png_filter_row(const unsigned char *row, const unsigned char *above, size_t length,
-                           size_t bpp, unsigned char *trial, unsigned char *out);
-
 #endif

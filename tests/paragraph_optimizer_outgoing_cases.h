@@ -40,85 +40,125 @@ static bool outgoing_matrix(void)
     size_t reused = 0;
     size_t verified = 0;
     for (unsigned scenario = 0; scenario < 9; ++scenario)
-    {
-        setup s = {0};
-        backend b = {.concat = true,
-                     .identity_patch = true,
-                     .patch_advance = 12,
-                     .unsafe_spaces = true,
-                     .concat_spaces = true,
-                     .retry_width = scenario == 6 ? 4 : 0,
-                     .backtracking_scalar = scenario == 7 ? 'b' : 0};
-        CHECK(prepare(&s, texts[scenario], 0, &b, LITRYN_TYPESETTING_AUTO));
-        language l = {0};
-        if (scenario == 4)
-            l = (language){.words = {3, 3}, .lengths = {16, 16}, .boundaries = {8, 14}, .count = 2};
-        litryn_hyphenation_result *h;
-        CHECK(hyphenate(&s, &l, &h));
-        outgoing_policy p = {.space = {.stretch = 5, .shrink = 3}, .withhold = scenario == 8};
-        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p.space, 65);
-        q.spacing_policy = outgoing_space;
-        q.spacing_user = &p;
-        litryn_paragraph_interactive_options options = {.spacing_intrinsic = outgoing_intrinsic,
-                                                        .spacing_intrinsic_user = &p,
-                                                        .reconstructed_spacing_intrinsic =
-                                                            outgoing_intrinsic,
-                                                        .reconstructed_spacing_intrinsic_user = &p,
-                                                        .discretionary_intrinsic = certify_bounded,
-                                                        .discretionary_intrinsic_user = &b};
-        litryn_paragraph_optimizer_report exact;
-        litryn_paragraph_optimizer_view ev;
-        CHECK(optimize(&q, &exact, &ev));
-        test_allocator_state a = {0};
-        litryn_paragraph_optimizer_report fast;
-        CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q, &options,
-                                                           &fast) == LITRYN_OK &&
-              fast.result);
-        litryn_paragraph_optimizer_view fv;
-        CHECK(litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
-        CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-        CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
-        reused += fast.interactive.reconstruction_reuse_queries;
-        verified += fast.interactive.reconstruction_verifications;
-        printf("outgoing scenario=%u queries=%zu verifications=%zu\n", scenario,
-               fast.interactive.reconstruction_reuse_queries,
-               fast.interactive.reconstruction_verifications);
-        size_t attempts = a.attempts;
-        litryn_paragraph_optimizer_destroy(fast.result);
-        litryn_paragraph_optimizer_destroy(exact.result);
-        if (!scenario)
+        for (unsigned mode = 0; mode < 2; ++mode)
         {
-            for (size_t fail = 1; fail <= attempts; ++fail)
+            setup s = {0};
+            backend b = {.concat = true,
+                         .identity_patch = true,
+                         .patch_advance = 12,
+                         .unsafe_spaces = true,
+                         .concat_spaces = true,
+                         .retry_width = scenario == 6 ? 4 : 0,
+                         .backtracking_scalar = scenario == 7 ? 'b' : 0};
+            CHECK(prepare(&s, texts[scenario], 0, &b, LITRYN_TYPESETTING_AUTO));
+            language l = {0};
+            if (scenario == 4)
+                l = (language){
+                    .words = {3, 3}, .lengths = {16, 16}, .boundaries = {8, 14}, .count = 2};
+            litryn_hyphenation_result *h;
+            CHECK(hyphenate(&s, &l, &h));
+            outgoing_policy p = {.space = {.stretch = 5, .shrink = 3}, .withhold = scenario == 8};
+            litryn_paragraph_optimizer_request q = request(&s, h, &b, &p.space, 65);
+            q.spacing_policy = outgoing_space;
+            q.spacing_user = &p;
+            q.selection =
+                mode ? LITRYN_PARAGRAPH_SELECTION_FIT_FIRST : LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY;
+            litryn_paragraph_interactive_options options = {
+                .spacing_intrinsic = outgoing_intrinsic,
+                .spacing_intrinsic_user = &p,
+                .reconstructed_spacing_intrinsic = outgoing_intrinsic,
+                .reconstructed_spacing_intrinsic_user = &p,
+                .discretionary_intrinsic = certify_bounded,
+                .discretionary_intrinsic_user = &b};
+            litryn_paragraph_optimizer_report exact;
+            litryn_paragraph_optimizer_view ev;
+            CHECK(optimize(&q, &exact, &ev));
+            test_allocator_state a = {0};
+            litryn_paragraph_optimizer_report fast;
+            CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
+                                                               &options, &fast) == LITRYN_OK &&
+                  fast.result);
+            litryn_paragraph_optimizer_view fv;
+            CHECK(litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
+            CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
+            CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+            reused += fast.interactive.reconstruction_reuse_queries;
+            verified += fast.interactive.reconstruction_verifications;
+            printf("outgoing scenario=%u mode=%u queries=%zu verifications=%zu\n", scenario, mode,
+                   fast.interactive.reconstruction_reuse_queries,
+                   fast.interactive.reconstruction_verifications);
+            size_t attempts = a.attempts;
+            litryn_paragraph_optimizer_destroy(fast.result);
+            litryn_paragraph_optimizer_destroy(exact.result);
+            if (!scenario && mode)
             {
-                a = (test_allocator_state){.fail_on_attempt = fail};
+                for (size_t fail = 1; fail <= attempts; ++fail)
+                {
+                    a = (test_allocator_state){.fail_on_attempt = fail};
+                    litryn_paragraph_optimizer_report sentinel;
+                    memset(&sentinel, 0xa5, sizeof(sentinel));
+                    fast = sentinel;
+                    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
+                                                                       &options, &fast) ==
+                          LITRYN_ERROR_OUT_OF_MEMORY);
+                    CHECK(!memcmp(&fast, &sentinel, sizeof(fast)) && !a.live_count &&
+                          !a.metadata_error);
+                }
+                a = (test_allocator_state){0};
+                litryn_paragraph_work_budget budget = {.exhausted = LITRYN_PARAGRAPH_WORK_COUNT};
+                for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
+                    budget.remaining[k] = SIZE_MAX;
+                q.work_budget = &budget;
+                CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
+                                                                   &options, &fast) == LITRYN_OK &&
+                      fast.result);
+                litryn_paragraph_optimizer_destroy(fast.result);
+                size_t needed[LITRYN_PARAGRAPH_WORK_COUNT];
+                for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
+                    needed[k] = SIZE_MAX - budget.remaining[k];
+                for (size_t missing = 0; missing <= LITRYN_PARAGRAPH_WORK_COUNT; ++missing)
+                {
+                    for (size_t k = 0; k < LITRYN_PARAGRAPH_WORK_COUNT; ++k)
+                        budget.remaining[k] = needed[k] - (missing == k);
+                    budget.exhausted = LITRYN_PARAGRAPH_WORK_COUNT;
+                    litryn_paragraph_optimizer_report sentinel;
+                    memset(&sentinel, 0xa5, sizeof(sentinel));
+                    fast = sentinel;
+                    litryn_result status = litryn_paragraph_optimizer_build_interactive(
+                        test_allocator_make(&a), &q, &options, &fast);
+                    if (missing == LITRYN_PARAGRAPH_WORK_COUNT)
+                    {
+                        CHECK(status == LITRYN_OK && fast.result);
+                        litryn_paragraph_optimizer_destroy(fast.result);
+                    }
+                    else
+                    {
+                        CHECK(status == LITRYN_ERROR_LIMIT && budget.exhausted == missing &&
+                              !memcmp(&fast, &sentinel, sizeof(fast)));
+                    }
+                    CHECK(!a.live_count && !a.metadata_error);
+                }
+                q.work_budget = NULL;
+            }
+            CHECK(!a.live_count && !a.metadata_error);
+            if (!scenario)
+            {
+                p.fail = true;
                 litryn_paragraph_optimizer_report sentinel;
                 memset(&sentinel, 0xa5, sizeof(sentinel));
-                fast = sentinel;
+                exact = fast = sentinel;
+                CHECK(litryn_paragraph_optimizer_build(test_allocator_make(&a), &q, &exact) ==
+                      LITRYN_ERROR_OUT_OF_MEMORY);
                 CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
                                                                    &options, &fast) ==
                       LITRYN_ERROR_OUT_OF_MEMORY);
-                CHECK(!memcmp(&fast, &sentinel, sizeof(fast)) && !a.live_count &&
+                CHECK(!memcmp(&exact, &sentinel, sizeof(exact)) &&
+                      !memcmp(&fast, &sentinel, sizeof(fast)) && !a.live_count &&
                       !a.metadata_error);
             }
-            a = (test_allocator_state){0};
+            litryn_hyphenation_destroy(h);
+            cleanup(&s);
         }
-        CHECK(!a.live_count && !a.metadata_error);
-        if (!scenario)
-        {
-            p.fail = true;
-            litryn_paragraph_optimizer_report sentinel;
-            memset(&sentinel, 0xa5, sizeof(sentinel));
-            exact = fast = sentinel;
-            CHECK(litryn_paragraph_optimizer_build(test_allocator_make(&a), &q, &exact) ==
-                  LITRYN_ERROR_OUT_OF_MEMORY);
-            CHECK(litryn_paragraph_optimizer_build_interactive(
-                      test_allocator_make(&a), &q, &options, &fast) == LITRYN_ERROR_OUT_OF_MEMORY);
-            CHECK(!memcmp(&exact, &sentinel, sizeof(exact)) &&
-                  !memcmp(&fast, &sentinel, sizeof(fast)) && !a.live_count && !a.metadata_error);
-        }
-        litryn_hyphenation_destroy(h);
-        cleanup(&s);
-    }
     CHECK(reused > 0 && verified > 0);
     return true;
 }

@@ -12,12 +12,13 @@
   shallow: \tint(sea-ink, amount: 30%),
   clay: (l: 58, a: 28, b: 36))
 
-\document(font-size: 10pt, leading: 13pt)
+\style(basic, font-size: 10pt, leading: 13pt)
+\document(style: basic)
 \style(lead, font-size: 13pt, color: harbour)
 \style(stamp, color: sea-ink, overprint: fill)
 
 \page(chart, size: a6, bleed: 3mm){
-  \rectangle(width: 105mm, height: 38mm, fill: shallow)
+  \rectangle(x: 0mm, y: 0mm, width: 105mm, height: 38mm, fill: shallow)
   \rectangle(x: 8mm, y: 8mm, width: 26mm, height: 22mm, fill: sea-ink, corner: 2mm)
   \ellipse(x: 40mm, y: 8mm, width: 22mm, height: 22mm, fill: clay)
   \rectangle(x: 68mm, y: 8mm, width: 26mm, height: 22mm, fill: harbour,

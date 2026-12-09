@@ -5,9 +5,10 @@ import path from 'node:path';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 const make = () =>
     new EditorWorker(path.resolve(process.argv[2]), [
+        '--evaluate',
         'Tinos',
         ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
-            path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
+            path.resolve(`tests/fonts/tinos/Tinos-${n}.ttf`),
         ),
     ]);
 const root = (composition) =>
@@ -15,19 +16,20 @@ const root = (composition) =>
 \\document(style:basic)\n`;
 const text = '\\paginate(text,width:2.5in,margin:(top:0in,bottom:0in))';
 const inStory = (body) => `${text}{${body}}\n`;
-const defaults = 'align:justify,hyphenate:true';
+const defaults = 'objective:fit-first,align:justify,hyphenate:true';
 const rows = [
     { text: 'Some hyphenation', scope: '', resolved: defaults },
     {
         text: 'Some hyphenation',
         scope: 'Off',
-        resolved: 'align:justify,hyphenate:false',
+        resolved: 'objective:fit-first,align:justify,hyphenate:false',
     },
     {
         text: 'Some hyphenation',
         scope: 'Fewer',
-        resolved: defaults + ',scoring:(auto-hyphen-penalty:100000)',
+        resolved: defaults + ',scoring:(auto-hyphen-penalty:20000)',
     },
+    { text: 'Some hyphenation', scope: 'Off', inline: true, resolved: defaults },
     {
         text: 'Some hyphenation',
         scope: 'Fewer,scoring:(auto-hyphen-penalty:0)',
@@ -36,7 +38,7 @@ const rows = [
     {
         text: 'Some hyphenation',
         scope: 'hyphenate:false,align:start',
-        resolved: 'align:start,hyphenate:false',
+        resolved: 'objective:fit-first,align:start,hyphenate:false',
     },
     {
         text: '“Hello.” Some hyphenation',
@@ -46,7 +48,7 @@ const rows = [
             ',glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,max:0.8%),protrusion:true',
     },
     { text: 'Some hyphenation', scope: '', resolved: defaults },
-    // Desired spacing (LANGUAGE §6) merges by part, justified and ragged.
+    // Desired spacing (LANGUAGE_12 §6) merges by part, justified and ragged.
     {
         text: 'Some hyphenation in a loose paragraph',
         scope: 'Loose',
@@ -56,7 +58,7 @@ const rows = [
     {
         text: 'Some hyphenation in a ragged paragraph',
         scope: 'hyphenate:false,align:start,word-spacing:(desired:85%)',
-        resolved: 'align:start,hyphenate:false,word-spacing:(desired:85%)',
+        resolved: 'objective:fit-first,align:start,hyphenate:false,word-spacing:(desired:85%)',
     },
     {
         text: 'Some hyphenation in a loose paragraph',
@@ -74,7 +76,7 @@ const rows = [
     },
 ];
 const declarations = String.raw`\style(Off,hyphenate:false)
-\style(Fewer,scoring:(auto-hyphen-penalty:100000))
+\style(Fewer,scoring:(auto-hyphen-penalty:20000))
 \style(Adjust,glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,max:0.8%),protrusion:true)
 \style(Loose,word-spacing:(desired:120%,max:150%),letter-spacing:(desired:1%,max:2%))
 `;
@@ -117,7 +119,11 @@ for (let start = 0; start < rows.length; start += 4) {
         const scoped = await compose(
             root(defaults) +
                 declarations +
-                inStory(row.scope ? `\\block(${row.scope}){${row.text}}` : row.text),
+                inStory(
+                    row.scope
+                        ? `\\${row.inline ? 'format' : 'block'}(${row.scope}){${row.text}}`
+                        : row.text,
+                ),
         );
         assert.deepEqual(facts(scoped), facts(r));
         expected.push(...facts(r));
@@ -131,7 +137,11 @@ for (let start = 0; start < rows.length; start += 4) {
         root(defaults) +
         declarations +
         inStory(
-            group.map((r) => (r.scope ? `\\block(${r.scope}){${r.text}}` : r.text)).join('\n\n'),
+            group
+                .map((r) =>
+                    r.scope ? `\\${r.inline ? 'format' : 'block'}(${r.scope}){${r.text}}` : r.text,
+                )
+                .join('\n\n'),
         );
     const actual = await compose(source);
     assert(expected.length <= 16);
@@ -165,7 +175,7 @@ for (const body of ['doc.forward(body)', 'doc.text("Some hyphenation")']) {
         `\\command(styled, takes: inline, returns: blocks){ return doc.block({style='Fewer', body=${body}}) }\n${text}{\\styled{Some hyphenation}}\n`;
     const actual = await compose(source);
     const expected = await compose(
-        root(defaults + ',scoring:(auto-hyphen-penalty:100000)') + inStory('Some hyphenation'),
+        root(defaults + ',scoring:(auto-hyphen-penalty:20000)') + inStory('Some hyphenation'),
     );
     assert.deepEqual(facts(actual), facts(expected));
     assert.equal(actual.automaticBreaks, 0);
@@ -207,62 +217,6 @@ for (const generated of [false, true]) {
         }
     } finally {
         worker.close();
-    }
-}
-// A paragraph set with lines beyond its tolerance is a Problem (4040), a warning that never
-// blocks the render, over its first such line's text; set wide, its one line is its last, within
-// tolerance, and none is listed.
-for (const width of ['2.5in', '9in']) {
-    const source = `\\style(basic,font-family:"Tinos",font-size:10pt,align:justify)
-\\document(style:basic)
-\\paginate(text,width:${width},margin:(top:0in,bottom:0in)){A paragraph with incomprehensibilities and characteristically extraordinary words.}
-`;
-    const w = make();
-    try {
-        await w.request(1, 1, 0, 0, Buffer.from(source));
-        await w.request(8, 1, 1, 1);
-        const r = await w.request(6, 1, 0, 1);
-        assert.equal(
-            r.renderStatus,
-            0,
-            JSON.stringify([r.diagnostic, r.problems, r.documentOutcome, r.phase]),
-        );
-        const warned = r.problems.filter((p) => p.code === 4040);
-        if (width === '2.5in') {
-            assert.equal(warned.length, 1, JSON.stringify(r.problems));
-            // Its first line is within twice its ranges; the line the long word starts is not.
-            assert.equal(warned[0].from, source.indexOf('incomprehensibilities'));
-            assert(warned[0].to > warned[0].from);
-        } else {
-            assert.equal(warned.length, 0, JSON.stringify(r.problems));
-        }
-    } finally {
-        w.close();
-    }
-}
-// Text in a language with no hyphenation patterns, in a paragraph that hyphenates, is a Problem
-// (4041) over its run, a warning that never blocks; with hyphenation off nothing is listed.
-for (const hyphenate of [true, false]) {
-    const source = `\\style(basic,font-family:"Tinos",hyphenate:${hyphenate})
-\\document(style:basic)
-\\paginate(text){Patterned, \\format(language: ja){comme il se doit}.}
-`;
-    const w = make();
-    try {
-        await w.request(1, 1, 0, 0, Buffer.from(source));
-        await w.request(8, 1, 1, 1);
-        const r = await w.request(6, 1, 0, 1);
-        assert.equal(r.renderStatus, 0, JSON.stringify([r.diagnostic, r.problems, r.phase]));
-        const warned = r.problems.filter((p) => p.code === 4041);
-        if (hyphenate) {
-            assert.equal(warned.length, 1, JSON.stringify(r.problems));
-            assert.equal(warned[0].from, source.indexOf('comme'));
-            assert.equal(warned[0].to, source.indexOf('}.}'));
-        } else {
-            assert.equal(warned.length, 0, JSON.stringify(r.problems));
-        }
-    } finally {
-        w.close();
     }
 }
 console.log(

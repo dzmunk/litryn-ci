@@ -5,11 +5,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const worker = path.resolve(process.argv[2]),
     assets = process.env.LITRYN_EDITOR_ASSETS;
-const root = temporaryDirectory('litryn-batch-');
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-batch-'));
 const exact = (numerator, denominator = 1) => ({
     numerator: String(numerator),
     denominator: String(denominator),
@@ -75,7 +74,7 @@ async function run(input, commands, { committed = commands.length, status = 0 } 
             '--assets',
             assets,
             '--fonts',
-            'dependencies/fonts/tinos',
+            'tests/fonts/tinos',
             '--input',
             file,
             '--output',
@@ -110,8 +109,7 @@ try {
         ),
         output,
     );
-    // A new page's paper is worked out, so it is written in points.
-    assert(output.includes('\\page(width: 432pt, height: 648pt)'), output);
+    assert(output.includes('\\page(width: 6in, height: 9in)'));
     assert.equal(result.history.steps, 2);
     // Move and resize change exactly the owned values.
     ({ output } = await run(source, [
@@ -121,7 +119,7 @@ try {
         output,
         replaced(
             'x:1in,y:1in,width:4in,height:1in)\n  \\frame(g',
-            'x:144pt,y:1in,width:4in,height:108pt)\n  \\frame(g',
+            'x:2in,y:1in,width:4in,height:1.5in)\n  \\frame(g',
         ),
     );
     // Duplicate is a create with copied values and a new ID; delete keeps the story.
@@ -157,11 +155,11 @@ try {
     // Style application, on one story and back to document defaults.
     ({ output } = await run(source, [{ kind: 'story-style', story: 's', style: 'loud' }]));
     assert(
-        output.includes('\\story(s,text-style:loud,through:[f,g]){Short text in a frame.}'),
+        output.includes('\\story(s,through:[f,g]){\\block(loud){Short text in a frame.}}'),
         output,
     );
     ({ output } = await run(
-        source.replace('\\story(s,through:', '\\story(s,text-style:loud,through:'),
+        source.replace('{Short text in a frame.}', '{\\block(loud){Short text in a frame.}}'),
         [{ kind: 'story-style', story: 's', style: '' }],
     ));
     assert(output.includes('\\story(s,through:[f,g]){Short text in a frame.}'), output);
@@ -231,13 +229,13 @@ try {
     assert.equal(output, related);
     assert.match(result.automation.failure, /relationship/);
     ({ output, result } = await run(overset, [{ kind: 'frame-fit', frame: 'f', action: 'fit' }]));
-    assert.match(output, /x:1in,y:1in,width:4in,height:[0-9.]+pt\)/);
+    assert.match(output, /x:1in,y:1in,width:4in,height:[0-9.]+in\)/);
     assert.deepEqual(result.preflight.flags, [0]);
     assert.equal(result.automation.results[0].fit.outcome, 'ready');
     ({ output, result } = await run(overset, [
         { kind: 'frame-fit', frame: 'f', action: 'extend' },
     ]));
-    assert(output.includes('\\page(width: 432pt, height: 648pt)'), output);
+    assert(output.includes('\\page(width: 6in, height: 9in)'), output);
     assert.deepEqual(result.preflight.flags, [0]);
     ({ output, result } = await run(
         overset,

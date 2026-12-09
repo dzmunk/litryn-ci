@@ -225,14 +225,15 @@ typedef struct type_name
     bool integer;
 } type_name;
 
-/* The closed set of LANGUAGE §12 "Inputs". */
+/* The closed set of LANGUAGE_12 §12 "Inputs". */
 static const type_name type_names[] = {
     {"length", LITRYN_COMMAND_LENGTH, false},     {"percentage", LITRYN_COMMAND_RATIO, false},
     {"angle", LITRYN_COMMAND_ANGLE, false},       {"number", LITRYN_COMMAND_SCALAR, false},
     {"integer", LITRYN_COMMAND_SCALAR, true},     {"string", LITRYN_COMMAND_STRING, false},
     {"boolean", LITRYN_COMMAND_BOOLEAN, false},   {"symbol", LITRYN_COMMAND_SYMBOL, false},
     {"color", LITRYN_COMMAND_COLOR, false},       {"paint", LITRYN_COMMAND_PAINT, false},
-    {"geometry", LITRYN_COMMAND_GEOMETRY, false}, {"list", LITRYN_COMMAND_LIST, false},
+    {"geometry", LITRYN_COMMAND_GEOMETRY, false}, {"content", LITRYN_COMMAND_CONTENT, false},
+    {"list", LITRYN_COMMAND_LIST, false},
 };
 
 static const char input_message[] =
@@ -308,6 +309,10 @@ static litryn_result read_choice(reader *r, litryn_authored_handle h, litryn_com
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_VALUE, h, message);
     }
+    if (list.entry_count > LITRYN_COMMAND_MAX_CHOICES)
+    {
+        return refuse(r, LITRYN_COMMAND_MANIFEST_SCHEMA, h, "\\choice admits at most 64 names");
+    }
     const litryn_authored_handle values = e.target;
     for (size_t i = 0; i < list.entry_count; ++i)
     {
@@ -325,7 +330,6 @@ static litryn_result read_choice(reader *r, litryn_authored_handle h, litryn_com
             f->default_value.as.string = choice;
         }
     }
-    TRY(whole_origin(r->authored, h, &f->choice_at));
     f->type = LITRYN_COMMAND_SYMBOL;
     f->choice_count = list.entry_count;
     f->has_default = true;
@@ -334,7 +338,7 @@ static litryn_result read_choice(reader *r, litryn_authored_handle h, litryn_com
 }
 
 /* A list default, `dash: [3pt, 2pt]`: numbers, quantities, strings, booleans and names, written
- * out (LANGUAGE §12: a default is literal data). */
+ * out (LANGUAGE_12 §12: a default is literal data). */
 static litryn_result read_list_default(reader *r, litryn_authored_handle h, litryn_command_field *f)
 {
     static const char message[] =
@@ -344,6 +348,10 @@ static litryn_result read_list_default(reader *r, litryn_authored_handle h, litr
     if (n.flags != 0 || n.issue_count != 0 || n.child_count != 0)
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_VALUE, h, message);
+    }
+    if (n.entry_count > LITRYN_COMMAND_MAX_LIST_ITEMS)
+    {
+        return refuse(r, LITRYN_COMMAND_MANIFEST_LIMIT, h, "A list default has at most 256 items");
     }
     const size_t start = r->lists.length;
     for (size_t i = 0; i < n.entry_count; ++i)
@@ -635,7 +643,7 @@ static litryn_result read_declaration(reader *r, litryn_authored_handle h,
         return refuse(r, LITRYN_COMMAND_MANIFEST_LIMIT, h, "The declaration exceeds schema bytes");
     }
     /* The schema limits bound each declaration's reading, not the document's: a document holds
-     * any number of declarations (DEVELOPMENT "No artificial limits"). */
+     * any number of declarations (ROADMAP D11). */
     r->report.work.visits = r->report.work.bytes = r->report.work.records = 0;
     r->report.work.logical = 0;
     /* Names read below go through a fixed reservation; see read_string. */
@@ -655,7 +663,14 @@ static litryn_result read_declaration(reader *r, litryn_authored_handle h,
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_NAME, h, "The name is not a valid command name");
     }
-    if (litryn_command_reserved(id.data, id.length))
+    /* Built-in names, \\choice of inputs, and names set aside for planned commands. */
+    static const char *const planned[] = {"choice", "index", "cite", "bibliography", "glossary"};
+    bool reserved = litryn_command_reserved(id.data, id.length);
+    for (size_t i = 0; i < sizeof(planned) / sizeof(planned[0]); ++i)
+    {
+        reserved |= bytes_is(id, planned[i]);
+    }
+    if (reserved)
     {
         return refuse(r, LITRYN_COMMAND_MANIFEST_NAME, h,
                       "The name is a built-in command or reserved for one");
@@ -754,7 +769,7 @@ static litryn_result read_declaration(reader *r, litryn_authored_handle h,
     bool result_integer = false;
     if (!REFUSED(r) && litryn_authored_handle_is_valid(returns))
     {
-        /* inline, blocks, visual, or a value's type name. */
+        /* inline, blocks, visual, or a value's type name; `content` is what inline returns. */
         static const char message[] =
             "returns is inline, blocks, visual or a value type such as length or color";
         litryn_command_bytes spelled;
@@ -769,7 +784,8 @@ static litryn_result read_declaration(reader *r, litryn_authored_handle h,
              !REFUSED(r) && returned == SIZE_MAX && i < sizeof(type_names) / sizeof(type_names[0]);
              ++i)
         {
-            if (bytes_is(spelled, type_names[i].name))
+            if (bytes_is(spelled, type_names[i].name) &&
+                type_names[i].type != LITRYN_COMMAND_CONTENT)
             {
                 returned = LITRYN_COMMAND_RETURNS_VALUE;
                 result = type_names[i].type;
@@ -907,7 +923,7 @@ static void publish_views(litryn_command_manifest *m)
     }
 }
 
-static bool litryn_command_manifest_limits_valid(litryn_command_manifest_limits l)
+bool litryn_command_manifest_limits_valid(litryn_command_manifest_limits l)
 {
     return l.commands && l.schema.fields && l.schema.bytes && l.schema.visits && l.schema.depth &&
            l.schema.storage_bytes;
@@ -1251,7 +1267,7 @@ static void json_list(json_writer *w, litryn_command_bytes list)
         }
         else if (item.type == LITRYN_COMMAND_STRING)
         {
-            /* A string as source spells it (LANGUAGE §12), then escaped for JSON. */
+            /* A string as source spells it (LANGUAGE_12 §12), then escaped for JSON. */
             json_text(w, "\\\"");
             for (size_t i = 0; i < item.as.string.length; ++i)
             {
@@ -1397,6 +1413,12 @@ static void json_entry(json_writer *w, litryn_command_manifest_entry e, const ch
         }
     }
     json_text(w, "]}");
+}
+
+litryn_result litryn_command_manifest_json(const litryn_command_manifest_report *report,
+                                           size_t capacity, litryn_vector *out)
+{
+    return litryn_command_manifest_json_libraries(report, NULL, 0, capacity, out);
 }
 
 litryn_result litryn_command_manifest_json_libraries(const litryn_command_manifest_report *report,

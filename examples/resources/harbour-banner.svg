@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1.5in" height="0.75in" viewBox="0 0 150 75">
-  <!-- An original Litryn drawing: a harbour banner whose letters take their own places, outlined above. -->
-  <rect x="1.5" y="1.5" width="147" height="72" rx="4" fill="#f4efe2" stroke="#1f3f5c" stroke-width="3"/>
-  <g font-family="'Tinos', serif" fill="#1f3f5c">
-    <text x="16 34 52 70 88 106 124" y="30" font-size="19" fill="#ffffff" stroke="#1f3f5c" stroke-width="0.8" stroke-linejoin="round" rotate="-6 6 -6 6 -6 6 -6">HARBOUR</text>
-    <text x="75" y="49" font-size="11" text-anchor="middle" dy="0 -1.5 -1.5 1.5 1.5 1.5 1.5 -1.5 -1.5 -1.5 -1.5 1.5 1.5 1.5 1.5 -1.5 -1.5 -1.5">swell from the west</text>
-    <text x="75" y="65" font-size="9" text-anchor="middle">Pilot <tspan fill="#7a1f1f" font-style="italic">on station</tspan> at dawn</text>
-  </g>
-</svg>

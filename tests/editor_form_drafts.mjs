@@ -7,8 +7,6 @@ const built = buildSync({
     platform: 'node',
     format: 'esm',
     write: false,
-    // The app's stylesheets are the browser's; a module test bundles none.
-    loader: { '.css': 'empty' },
 });
 const drafts = await import(
     'data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64')

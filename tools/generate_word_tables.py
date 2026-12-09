@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate dependency-free Unicode 18 word and sentence properties from audited local UCD inputs."""
+"""Generate dependency-free Unicode 18 word properties from audited local UCD inputs."""
 
 import hashlib
 import json
@@ -30,31 +30,11 @@ names = [
     "ExtendNumLet",
     "WSegSpace",
 ]
-# Sentence_Break values, stored at bit 7 and up beside the word property and its flags.
-sentence_names = [
-    "Other",
-    "CR",
-    "LF",
-    "Extend",
-    "Sep",
-    "Format",
-    "Sp",
-    "Lower",
-    "Upper",
-    "OLetter",
-    "Numeric",
-    "ATerm",
-    "SContinue",
-    "STerm",
-    "Close",
-]
-SENTENCE_SHIFT = 7
 values = [0] * 0x110000
 inputs = [
     ("WordBreakProperty.txt", None, 0),
     ("emoji-data.txt", "Extended_Pictographic", 32),
     ("PropList.txt", "White_Space", 64),
-    ("SentenceBreakProperty.txt", None, -1),
 ]
 for name, wanted, flag in inputs:
     record = next(r for r in manifest["files"] if r["path"] == "data/" + name)
@@ -69,10 +49,7 @@ for name, wanted, flag in inputs:
             continue
         bounds = extent.split("..")
         first, last = int(bounds[0], 16), int(bounds[-1], 16)
-        if flag < 0:
-            value = sentence_names.index(prop) << SENTENCE_SHIFT
-        else:
-            value = flag or names.index(prop)
+        value = flag or names.index(prop)
         for scalar in range(first, last + 1):
             values[scalar] |= value
 rows = []
@@ -98,4 +75,4 @@ if "--check" in sys.argv:
     assert path.read_text() == text
 else:
     path.write_text(text)
-print(f"Unicode word and sentence table: {len(rows)} disjoint ranges")
+print(f"Unicode word table: {len(rows)} disjoint ranges")

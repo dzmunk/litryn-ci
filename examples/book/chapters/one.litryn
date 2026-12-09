@@ -2,7 +2,7 @@
 -- heading takes the book's numbering and its pages follow the opening pages. It is longer than
 -- the main file: each file's text is read in its own bytes, wherever its offsets fall.
 \paginate(river){
-\heading(weir){The weir}
+\heading(weir, level: 1){The weir}
 
 Below the weir the river widens and slows. The banks are soft, the water brown with the silt of
 the fields above, and the path keeps to the higher ground on the left bank for most of a mile.
@@ -10,7 +10,7 @@ the fields above, and the path keeps to the higher ground on the left bank for m
 The weir itself is older than the mill it once fed. Its stones were laid without mortar, and in a
 dry summer the gaps between them show as dark lines across the falling water.
 
-\heading(ford){The ford}
+\heading(ford, level: 1){The ford}
 
 Where the path drops to the water there is a ford, used by cattle and by nobody else. On the far
 side the alders begin, and the river runs between them in long reaches with little to break the
