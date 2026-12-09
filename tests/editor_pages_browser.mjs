@@ -22,6 +22,7 @@ import {
 } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
 const [width, height] = (process.env.LITRYN_AUTHORING_VIEWPORT || '1280x800')
@@ -526,10 +527,12 @@ try {
                     .catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
                 return !!bytes && bytes.subarray(-32).toString().trimEnd().endsWith('%%EOF');
             });
-            const titled = await fs.readFile(
-                path.join(
-                    b.downloadDir,
-                    (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf')),
+            const titled = pdfText(
+                await fs.readFile(
+                    path.join(
+                        b.downloadDir,
+                        (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf')),
+                    ),
                 ),
             );
             const hex = [...'Lower Reach']
