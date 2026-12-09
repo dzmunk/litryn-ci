@@ -281,7 +281,7 @@ static bool object_edge_joins(void)
     {
         /* As the editor sends it: Enter before a field in its paragraph's middle, then Backspace
          * at the caret the split left (with the range to its adjacent stop, where the host finds
-         * one), joins them back without the space Enter replaced. */
+         * one), gives back the bytes, the space staying where it is written. */
         static const char source[] = "\\paginate(s){Page \\page-number}\n";
         litryn_live_policy policy = session_policy();
         policy.editable = true;
@@ -305,7 +305,7 @@ static bool object_edge_joins(void)
                                    .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed &&
-              bytes_are(session, "\\paginate(s){Page\n\n\\page-number}\n"));
+              bytes_are(session, "\\paginate(s){Page \n\n\\page-number}\n"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
         litryn_live_edit_target caret;
@@ -328,7 +328,7 @@ static bool object_edge_joins(void)
                                     .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
         CHECK(receipt.status == LITRYN_OK && receipt.update.committed &&
-              bytes_are(session, "\\paginate(s){Page\\page-number}\n"));
+              bytes_are(session, "\\paginate(s){Page \\page-number}\n"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         litryn_editor_session_destroy(session);
@@ -1933,8 +1933,9 @@ static bool closure_asked_once(void)
 
 /* Backspace and Delete across what Enter's split of a heading or a list item left (EDITING
  * "Enter in a heading or a list item"): Backspace at the start of the text after a split heading,
- * or Delete at the heading's end, joins it back; an item joins the item before it; Backspace at a
- * heading's start removes the empty paragraph Enter left before it; Backspace on an empty item's
+ * or Delete at the heading's end, joins it back, as it does a heading split in two; an item joins
+ * the item before it; Backspace at a heading's start removes the empty paragraph Enter left before
+ * it, and after other text makes the heading a plain paragraph; Backspace on an empty item's
  * caret line removes the item (the only one: the list becomes an empty paragraph, as Enter there).
  * Each equal to cold, one Undo step, Undo and Redo exact, the caret where the next key types; as
  * the session's default and as the worker runs it. */
@@ -1979,6 +1980,9 @@ static bool join_after_split(void)
          EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n\\item{\\list{\\item{x}\n\\item{y}}}}\n\nef}\n", 14, false, false,
          EJ "\\list{\\item{A}\n\\item{\\list{\\item{xy}}}}\n\nef}\n", 11},
+        /* Text on the line before the heading: the heading still ends that paragraph. */
+        {EJ "Zero.\n\\heading{Title}\n\nOne.}\n", 10, false, false,
+         EJ "Zero.\n\\heading{TitleOne.}}\n", 10},
         /* A heading in a \\block, CRLF, and spans in the heading. */
         {EJ "\\block{\n  \\heading(level: 2){He}\n\n  llo\n\n  ab}}\n", 2, false, false,
          EJ "\\block{\n  \\heading(level: 2){Hello}\n\n  ab}}\n", 2},
@@ -1986,10 +1990,25 @@ static bool join_after_split(void)
          EJ "\\heading{Hello}\r\n\r\nab}\r\n", 3},
         {EJ "\\heading{He\\strong{l}}\n\n\\strong{lo} x\n\nab}\n", 3, true, true,
          EJ "\\heading{He\\strong{l}\\strong{lo} x}\n\nab}\n", 3},
-        /* Nothing to join: the last item's end, the first item's start, a heading after a heading,
-         * a list after a heading. */
+        /* A heading Enter split in the middle joins back, Backspace at the second's start or
+         * Delete at the first's end; Delete takes in a heading of another kind too, the first's
+         * options kept. */
+        {EJ "\\heading{Hel}\n\n\\heading{lo}\n\nab}\n", 3, false, false,
+         EJ "\\heading{Hello}\n\nab}\n", 3},
+        {EJ "\\heading(level: 2){Hel}\n\n\\heading(level: 2){lo}\n\nab}\n", 3, true, true,
+         EJ "\\heading(level: 2){Hello}\n\nab}\n", 3},
+        {EJ "\\heading(id: h, level: 2){Hel}\n\n\\heading(level: 2){lo}\n\nab}\n", 3, false, false,
+         EJ "\\heading(id: h, level: 2){Hello}\n\nab}\n", 3},
+        {EJ "\\heading{Hel}\n\n\\heading(level: 3){lo}\n\nab}\n", 3, true, true,
+         EJ "\\heading{Hello}\n\nab}\n", 3},
+        /* Backspace at a heading's start after anything else makes it a plain paragraph, set apart
+         * from text written beside it. "ab" 0-1, "Hello" 2-6; "Zero." 0-4, "Title" 5-9. */
+        {EJ "ab\n\n\\heading{Hello}}\n", 2, false, false, EJ "ab\n\nHello}\n", 2},
+        {EJ "\\heading{Hel}\n\n\\heading(level: 3){lo}\n\nab}\n", 3, false, false,
+         EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3},
+        {EJ "Zero.\n\\heading{Title}\nOne.}\n", 5, false, false, EJ "Zero.\n\nTitle\n\nOne.}\n", 5},
+        /* Nothing to join: the last item's end, the first item's start, a list after a heading. */
         {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 10, true, true, NULL, 0},
-        {EJ "\\heading{Hel}\n\n\\heading{lo}\n\nab}\n", 3, false, false, NULL, 0},
         {EJ "\\heading{Hel}\n\n\\list{\\item{lo}}\n\nab}\n", 3, true, true, NULL, 0},
     };
 
@@ -2205,7 +2224,7 @@ static bool arrows_cross_containers(void)
 
 /* Enter over a selection holding a note's whole mark, in an ordinary paragraph (EDITING
  * "Enter in a heading or a list item"): the selection goes, the mark with its note, and the
- * paragraph breaks where it stood; a space starting the rest stays, written `\\space{}`; at the
+ * paragraph breaks where it stood; spaces starting the rest stay as written; at the
  * paragraph's start an empty paragraph stands before the rest. Equal to cold, the caret at the
  * rest's start, one Undo step, Undo and Redo exact; as the session's default and as the worker
  * runs it. "ab" 0-1, the mark 2, " cd" 3-5; a range from its first stop to its last. */
@@ -2229,8 +2248,8 @@ static bool enter_over_note_mark(void)
     } rows[] = {
         {EN, 1, false, 4, true, EO("a\n\ncd"), 1},
         {EN, 1, false, 5, true, EO("a\n\nd"), 1},
-        {EN, 2, true, 3, false, EO("ab\n\n\\space{}cd"), 2},
-        {EN, 0, false, 3, false, EO("\\blankline{}\n\n\\space{}cd"), 0},
+        {EN, 2, true, 3, false, EO("ab\n\n cd"), 2},
+        {EN, 0, false, 3, false, EO("\\blankline{}\n\n cd"), 0},
         {EN, 2, true, 6, true, EO("ab\n\n\\blankline{}"), 2},
         /* An inline picture, one object of its line. */
         {EP EO("ab" EG " cd"), 1, false, 6, true, EP EO("a\n\ncd"), 1}, /* Its stops 2 and 5. */
@@ -2242,22 +2261,22 @@ static bool enter_over_note_mark(void)
          * end is a text's stop, so a rest cannot start at a mark; two marks selected go
          * together. */
         {EO("ab\\footnote{N}\\strong{cd} ef"), 1, false, 3, false, NULL, 0},
-        {EO("ab\\footnote{N}\\footnote{M} cd"), 1, false, 4, false, EO("a\n\n\\space{}cd"), 1},
+        {EO("ab\\footnote{N}\\footnote{M} cd"), 1, false, 4, false, EO("a\n\n cd"), 1},
         /* Both ends in a paragraph's \strong: no paragraph is broken inside one. */
         {EO("\\strong{ab\\footnote{N} cd}"), 1, false, 4, true, NULL, 0},
         /* A heading's text: the range goes, then the heading's rule (EDITING "Enter in a
-         * heading or a list item"): the rest the next paragraph, an empty one after the heading
+         * heading or a list item"): the rest the next heading, an empty paragraph after the heading
          * at its end and before it at its start; all of its text refuses. */
-        {EH(""), 1, false, 4, true, EO("\\heading{a}\n\ncd"), 1},
-        {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\space{}cd"), 2},
+        {EH(""), 1, false, 4, true, EO("\\heading{a}\n\n\\heading{cd}"), 1},
+        {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\heading{ cd}"), 2},
         {EH(""), 0, false, 4, true, EO("\\blankline{}\n\n\\heading{cd}"), 0},
         {EH(""), 2, true, 6, true, EO("\\heading{ab}\n\n\\blankline{}"), 2},
         {EH(""), 0, false, 6, true, NULL, 0},
         {"\\paginate(text){\\heading{ab\\footnote{N} cd}\r\n\r\nef}\r\n", 1, false, 4, true,
-         "\\paginate(text){\\heading{a}\r\n\r\ncd\r\n\r\nef}\r\n", 1},
+         "\\paginate(text){\\heading{a}\r\n\r\n\\heading{cd}\r\n\r\nef}\r\n", 1},
         /* Within one span the span closes and reopens; ends in two scopes refuse. */
         {EO("\\heading{\\strong{ab\\footnote{N} cd}}"), 1, false, 4, true,
-         EO("\\heading{\\strong{a}}\n\n\\strong{cd}"), 1},
+         EO("\\heading{\\strong{a}}\n\n\\heading{\\strong{cd}}"), 1},
         {EO("\\heading{ab\\footnote{N}\\strong{cd}}"), 1, false, 3, false, NULL, 0},
         /* An item's text: the rest the next item (the item's marker stands at 0 to 2). */
         {EO("\\list{\\item{ab\\footnote{N} cd}}"), 4, false, 7, true,
@@ -2333,8 +2352,8 @@ static bool enter_over_note_mark(void)
 }
 
 /* Enter in a heading's or a list item's own text (EDITING "Enter in a heading or a list
- * item", Outstanding 8): in a heading the text after the caret becomes the next ordinary paragraph,
- * its fixed scopes and spans closed and reopened, a space it starts with written `\space{}`; at
+ * item"): in a heading the text after the caret becomes the next heading of its level and style,
+ * its fixed scopes and spans closed and reopened, spaces it starts with kept as written; at
  * the heading's end an empty paragraph follows, at its start one precedes; in an item the text
  * after the caret becomes the next item, an empty item at its end or start; Enter in an empty item
  * ends the list there. Over a selection, the selection goes first. Each equal to cold, one Undo
@@ -2354,19 +2373,20 @@ static bool enter_in_container(void)
         size_t caret;
     } rows[] = {
         /* "Hello" 0-4, "ab" 5-6. */
-        {EC "\\heading{Hello}\n\nab}\n", 3, 3, false, EC "\\heading{Hel}\n\nlo\n\nab}\n", 3},
+        {EC "\\heading{Hello}\n\nab}\n", 3, 3, false, EC "\\heading{Hel}\n\n\\heading{lo}\n\nab}\n",
+         3},
         {EC "\\heading{Hello}\n\nab}\n", 5, 5, true,
          EC "\\heading{Hello}\n\n\\blankline{}\n\nab}\n", 5},
         {EC "\\heading{Hello}\n\nab}\n", 0, 0, false,
          EC "\\blankline{}\n\n\\heading{Hello}\n\nab}\n", 0}, /* The heading's start. */
         {EC "\\heading{Hello}\n\nab cd\n\nef}\n", 1, 3, false,
-         EC "\\heading{H}\n\nlo\n\nab cd\n\nef}\n", 1},
+         EC "\\heading{H}\n\n\\heading{lo}\n\nab cd\n\nef}\n", 1},
         {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 3, 3, false,
-         EC "\\heading{He\\strong{l}}\n\n\\strong{lo} x\n\nab}\n", 3},
-        {EC "\\heading{Hel lo}\n\nab}\n", 3, 3, false, EC "\\heading{Hel}\n\n\\space{}lo\n\nab}\n",
-         3},
+         EC "\\heading{He\\strong{l}}\n\n\\heading{\\strong{lo} x}\n\nab}\n", 3},
+        {EC "\\heading{Hel lo}\n\nab}\n", 3, 3, false,
+         EC "\\heading{Hel}\n\n\\heading{ lo}\n\nab}\n", 3},
         {EC "\\block{\n  \\heading(level: 2){Hello}\n\n  ab}}\n", 2, 2, false,
-         EC "\\block{\n  \\heading(level: 2){He}\n\n  llo\n\n  ab}}\n", 2},
+         EC "\\block{\n  \\heading(level: 2){He}\n\n  \\heading(level: 2){llo}\n\n  ab}}\n", 2},
         /* A selection from the heading's text into a span: refused. */
         {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 1, 3, false, NULL, 0},
         /* The item's marker and "Abcd" 0-?, probed. */
@@ -2382,13 +2402,13 @@ static bool enter_in_container(void)
         /* The rest starting at a scope: the caret goes into its text; a caret at a scope's edge
          * cuts outside it, the scope going whole to the rest (or staying, at its end). */
         {EC "\\list{\\item{One. \\strong{Two}}}\n\nef}\n", 7, 7, true,
-         EC "\\list{\\item{One.}\n\\item{\\space{}\\strong{Two}}}\n\nef}\n", 10},
+         EC "\\list{\\item{One.}\n\\item{ \\strong{Two}}}\n\nef}\n", 10},
         {EC "\\list{\\item{One. \\strong{Two}}}\n\nef}\n", 8, 8, false,
          EC "\\list{\\item{One. }\n\\item{\\strong{Two}}}\n\nef}\n", 10},
         {EC "\\heading{He \\emph{\\strong{llo}} x}\n\nab}\n", 3, 3, false,
-         EC "\\heading{He }\n\n\\emph{\\strong{llo}} x\n\nab}\n", 2},
+         EC "\\heading{He }\n\n\\heading{\\emph{\\strong{llo}} x}\n\nab}\n", 2},
         {EC "\\heading{He \\strong{llo} x}\n\nab}\n", 6, 6, true,
-         EC "\\heading{He \\strong{llo}}\n\n\\space{}x\n\nab}\n", 6},
+         EC "\\heading{He \\strong{llo}}\n\n\\heading{ x}\n\nab}\n", 6},
         /* The rest starting at a call holding no text: refused, the caret having no text to stand
          * in (pending). */
         {EC "\\list{\\item{One\\footnote{N} two}}\n\nef}\n", 6, 6, true, NULL, 0},
@@ -2529,11 +2549,140 @@ static bool enter_in_container(void)
     return true;
 }
 
+/* A heading ends the paragraph before it and starts the one after it wherever it is written
+ * (LANGUAGE "Blocks inside a paragraph"), so text on the line after a heading, or before one, with
+ * no blank line between, is a paragraph of its own. Enter at every stop of such a document
+ * commits, at every heading level, the heading first or last in its text: in the heading's text
+ * the rest becomes a heading of its own, its closing where it was; at the text's edge beside the
+ * heading an empty paragraph goes between. Each equal to cold, Undo restoring the exact bytes. */
+static bool enter_beside_heading_lines(void)
+{
+#define EH "\\paginate(text){"
+
+    static const struct
+    {
+        const char *source;
+        size_t at; /* Logical, the stop's before side; SIZE_MAX: no exact row. */
+        const char *expected;
+    } rows[] = {
+        /* "Title" 0-4, "One two." 5-12. */
+        {EH "\\heading{Title}\nOne two.\n}\n", 2,
+         EH "\\heading{Ti}\n\n\\heading{tle}\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 5,
+         EH "\\heading{Title}\n\\blankline{}\n\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 0,
+         EH "\\blankline{}\n\n\\heading{Title}\nOne two.\n}\n"},
+        /* "One two." 0-7, "Title" 8-12. */
+        {EH "One two.\n\\heading{Title}\n}\n", 10,
+         EH "One two.\n\\heading{Ti}\n\n\\heading{tle}\n}\n"},
+        {EH "One two.\n\\heading{Title}\n}\n", 8,
+         EH "One two.\n\n\\blankline{}\n\n\\heading{Title}\n}\n"},
+        /* The heading on the same line as the text after it. */
+        {EH "\\heading{Title} One two.\n}\n", 2,
+         EH "\\heading{Ti}\n\n\\heading{tle} One two.\n}\n"},
+        /* Text on the lines both sides. "Zero." 0-4, "Title" 5-9, "One." 10-13. */
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 7,
+         EH "Zero.\n\\heading{Ti}\n\n\\heading{tle}\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
+         EH "Zero.\n\n\\blankline{}\n\n\\heading{Title}\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
+         EH "Zero.\n\\heading{Title}\n\\blankline{}\n\nOne.\n}\n"},
+        {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"
+            "\\heading(level: 6){Last}\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 1){Head}\n  Indented text.\n  \\heading(level: 2){Next}\n}\n",
+         SIZE_MAX, NULL},
+    };
+
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+        {
+            case_line = (int)row;
+            litryn_live_native_policy worker = worker_policy(false);
+            test_allocator_state memory = {0};
+            litryn_live_policy policy = session_policy();
+            policy.editable = true;
+            if (mode)
+            {
+                policy.native = &worker;
+            }
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(
+                      test_allocator_make(&memory), 2037, &policy, rows[row].source,
+                      strlen(rows[row].source), NULL, 0, NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            litryn_live_snapshot snap;
+            litryn_native_edit_view geometry;
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+            const size_t stops = geometry.count * 2;
+            litryn_u64 sequence = 1;
+            size_t entered = 0, exact = 0;
+            for (size_t i = 0; i < stops; ++i)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY);
+                litryn_native_edit_stop stop;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+                if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
+                    LITRYN_OK)
+                {
+                    continue;
+                }
+                litryn_live_edit_target at;
+                CHECK(stop_target(session, stop.logical, stop.after, &at));
+                if (at.anchor != i)
+                {
+                    continue; /* Another stop at that place and side: entered there. */
+                }
+                litryn_editor_command c = {.sequence = sequence++,
+                                           .revision =
+                                               litryn_editor_session_state(session).revision,
+                                           .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                           .target = at,
+                                           .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+                if (receipt.status != LITRYN_OK || !receipt.update.committed)
+                {
+                    fprintf(stderr, "enter beside heading lines: row %zu stop %zu refused\n", row,
+                            i);
+                }
+                CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+                if (!stop.after && stop.logical == rows[row].at)
+                {
+                    CHECK(bytes_are(session, rows[row].expected));
+                    ++exact;
+                }
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                CHECK(undo_step(session, sequence++, false, &report) &&
+                      bytes_are(session, rows[row].source));
+                ++entered;
+            }
+            CHECK(entered > 0 && exact == (rows[row].expected != NULL));
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+#undef EH
+    puts("PASS Enter at every stop beside a heading written with text on its next or previous "
+         "line, at every level and first or last in its text, equal to cold, Undo exact");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
     SESSION_CASE(enter_over_selection_in_block());
     SESSION_CASE(enter_in_container());
+    SESSION_CASE(enter_beside_heading_lines());
     SESSION_CASE(enter_over_note_mark());
     SESSION_CASE(arrows_cross_containers());
     SESSION_CASE(typing_undo_steps());

@@ -2430,8 +2430,8 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\\emph{  B}}";
         expected = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                    "\n"
-                   "\\x{\\strong{A}\\emph{B}}";
-        visible = "AB";
+                   "\\x{\\strong{A  }\\emph{B}}";
+        visible = "A B";
     }
     if (blank)
     {
