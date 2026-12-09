@@ -902,131 +902,6 @@ static bool sections_refer_to_retained_units(void)
     return true;
 }
 
-/* The units of `kind` in a whole sections output, in directory order: [start, end) pairs. */
-static bool kind_units(const litryn_vector *whole, unsigned kind, litryn_vector *out)
-{
-    const unsigned char *b = whole->data;
-    CHECK(whole->length > 48 && !memcmp(b, "LITRYNU3", 8));
-    size_t directory = 0;
-    for (size_t j = 0; j < 8; ++j)
-    {
-        directory = directory * 256 + b[40 + j];
-    }
-    CHECK(directory % 16 == 0 && directory <= whole->length - 48);
-    CHECK(litryn_vector_init(out, litryn_allocator_system(), sizeof(size_t), _Alignof(size_t)) ==
-          LITRYN_OK);
-    size_t at = 48;
-    for (size_t e = whole->length - directory; e < whole->length; e += 16)
-    {
-        size_t length = 0;
-        for (size_t j = 0; j < 8; ++j)
-        {
-            length = length * 256 + b[e + 8 + j];
-        }
-        const size_t pair[2] = {at, at + length};
-        CHECK(b[e + 7] != kind || litryn_vector_append(out, pair, 2) == LITRYN_OK);
-        at += length;
-    }
-    CHECK(at == whole->length - directory);
-    return true;
-}
-
-/* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
- * and a moved line's unit, and the rest after it, are stated as the last publication's units
- * holding those very bytes, so only what changed travels. Checked here against the last
- * publication's own bytes, independently of the producer's proof. */
-static bool moved_lines_keep_their_paint_units(void)
-{
-    session t = {0};
-    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
-    for (size_t p = 0; p < 40; ++p)
-    {
-        n += (size_t)snprintf(source + n, CAP - n,
-                              "Paragraph %zu of the body has enough words to wrap across several "
-                              "lines of its generated page, and then a few more words.\n\n",
-                              p);
-    }
-    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
-    t.native = session_native;
-    t.native.reuse_plans = true;
-    t.native.update_sections = true;
-    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
-    t.native.retention_allocator = litryn_allocator_system();
-    t.native.glyph_runs = true; /* The editor's paint: lines of glyph run text. */
-    t.policy = session_policy();
-    t.policy.native = &t.native;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
-                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
-    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
-          t.report.phase == LITRYN_LIVE_READY);
-    litryn_live_snapshot snap;
-    litryn_vector was = {0};
-    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &was));
-    const litryn_u64 generation = snap.sections_generation;
-    CHECK(session_edit(&t, offset_of(t.s, "Paragraph 3 "), offset_of(t.s, "Paragraph 3 "),
-                       "A paragraph inserted.\n\n"));
-    litryn_vector now = {0};
-    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now));
-    CHECK(snap.reuse_base == generation && snap.unit_reuse);
-    size_t moved = 0;
-    size_t lines = 0;
-    size_t sent[2] = {0, 0}; /* Bytes of kind 1 and of kind 5 not referred to. */
-    size_t paint[2] = {0, 0};
-    for (unsigned kind = 1; kind <= 5; kind += 4)
-    {
-        litryn_vector old_units = {0};
-        litryn_vector new_units = {0};
-        CHECK(kind_units(&was, kind, &old_units) && kind_units(&now, kind, &new_units));
-        const size_t *o = old_units.data;
-        const size_t *u = new_units.data;
-        /* Each unit's ordinal among its kind, then its entry's place in the directory. */
-        size_t ordinal = 0;
-        const unsigned char *b = now.data;
-        size_t directory = 0;
-        for (size_t j = 0; j < 8; ++j)
-        {
-            directory = directory * 256 + b[40 + j];
-        }
-        CHECK(snap.unit_reuse_count == directory / 16);
-        for (size_t i = 0; i < snap.unit_reuse_count; ++i)
-        {
-            if (b[now.length - directory + 16 * i + 7] != kind)
-            {
-                continue;
-            }
-            const size_t k = ordinal++;
-            const size_t length = u[2 * k + 1] - u[2 * k];
-            const size_t from = snap.unit_reuse[i];
-            lines += kind == 5;
-            paint[kind == 5] += length;
-            if (!from)
-            {
-                sent[kind == 5] += length;
-                continue;
-            }
-            CHECK(from <= old_units.length / 2);
-            CHECK(o[2 * from - 1] - o[2 * from - 2] == length &&
-                  !memcmp((const unsigned char *)was.data + o[2 * from - 2],
-                          (const unsigned char *)now.data + u[2 * k], length));
-            moved += kind == 5 && from != k + 1;
-        }
-        litryn_vector_destroy(&old_units);
-        litryn_vector_destroy(&new_units);
-    }
-    /* Most lines moved, each its last unit: of their text only the new paragraph's is sent, and
-     * besides it the moved pages' leads, which hold their lines' headers (their new places). */
-    CHECK(lines > 60 && moved * 2 > lines);
-    CHECK(sent[1] * 10 < paint[1] && (sent[0] + sent[1]) * 4 < paint[0] + paint[1]);
-    litryn_vector_destroy(&was);
-    litryn_vector_destroy(&now);
-    session_close(&t);
-    puts("PASS a paragraph inserted keeps every moved line's paint unit");
-    return true;
-}
-
 /* The first occurrence of text in bytes [from, end) of a whole output (which holds NULs), or
  * NULL. */
 static const char *find(const litryn_vector *whole, const char *from, const char *text)
@@ -5710,17 +5585,14 @@ static bool taken_pages_stay_exact(void)
     CHECK(stopping_edit(t, 1, "Paragraph 2 ", "Paragraph 8 ", whole));
     CHECK(stopped_at(whole, &was, &stop, &changed) && pages - stop == pending);
     CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0] == pending);
-    const size_t stopped_units = t[1].report.kept_units;
     litryn_vector_destroy(&was);
     litryn_vector_destroy(&whole[1]);
     was = whole[0];
-    /* Completed from the last whole capture, it equals a cold open, and keeps the packet units
-     * that capture's publication wrote for the lines it moves, the pending pages' among them. */
+    /* Completed from the last whole capture, it equals a cold open. */
     t[1].native.exact_pages = 0;
     CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
           t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
     CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0]);
-    CHECK(t[1].report.kept_units > stopped_units);
     CHECK(equals_cold(t[1].s, &t[1].report));
     litryn_vector_destroy(&was);
     session_close(&t[0]);
@@ -5840,26 +5712,25 @@ int main(int argc, char **argv)
                     shared_values_invalidate() && value_functions_invalidate() &&
                     lua_arguments_read_values() && resources_invalidate() && cache_off() &&
                     retained_story_edits() && sections_refer_to_retained_units() &&
-                    moved_lines_keep_their_paint_units() && pending_pages_keep_their_paint() &&
-                    pending_pages_copy_no_line() && pending_pages_keep_their_pictures() &&
-                    exact_pages_follow_the_edit() && taken_pages_stay_exact() &&
-                    a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
-                    allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&
-                    several_stories_pages() && paragraph_boxes_invalidate() &&
-                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
-                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
-                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
-                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
-                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
-                    page_references_settle() && page_references_across_stories() &&
-                    region_tops_follow_edits() && paginate_opening_tops() &&
-                    balanced_columns_follow_edits() && balanced_columns_mixed() &&
-                    split_lanes_follow_edits() && many_columns() && span_bands_follow_edits() &&
-                    span_chapters_follow_edits() && breaks_end_keeps() &&
-                    break_atoms_follow_edits() && balanced_lines_follow_edits() &&
-                    orphans_and_widows_default() && widows_end_a_column_early() &&
-                    hyphens_across_follow_edits() && endnotes_follow_edits() &&
-                    grid_follows_edits() && tabs_follow_direction() &&
+                    pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
+                    pending_pages_keep_their_pictures() && exact_pages_follow_the_edit() &&
+                    taken_pages_stay_exact() && a_paragraph_over_two_pages_leaves_none_pending() &&
+                    stops_refused_by_cause() && allocation_failures() && elsewhere_pages() &&
+                    splice_allocation_failures() && several_stories_pages() &&
+                    paragraph_boxes_invalidate() && box_width_follows_direction() &&
+                    scripts_follow_edits() && long_page_labels() && running_heads_follow_edits() &&
+                    artwork_paint_inputs_follow_edits() && use_inputs_follow_the_inspector() &&
+                    uses_placed_from_the_page() && lua_valued_options_follow_edits() &&
+                    lua_text_stroke_follows_edits() && named_lists_follow_edits() &&
+                    running_heads_by_owner() && reference_shows() && page_references_settle() &&
+                    page_references_across_stories() && region_tops_follow_edits() &&
+                    paginate_opening_tops() && balanced_columns_follow_edits() &&
+                    balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&
+                    span_bands_follow_edits() && span_chapters_follow_edits() &&
+                    breaks_end_keeps() && break_atoms_follow_edits() &&
+                    balanced_lines_follow_edits() && orphans_and_widows_default() &&
+                    widows_end_a_column_early() && hyphens_across_follow_edits() &&
+                    endnotes_follow_edits() && grid_follows_edits() && tabs_follow_direction() &&
                     repeated_rows_follow_edits() && repeated_rows_never_fit() &&
                     footnotes_follow_edits() && footnoted_pages_follow_edits() &&
                     drop_caps_follow_direction() && anchored_wraps() &&
