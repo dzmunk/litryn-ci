@@ -16,54 +16,8 @@ import { flatPacket, flatSnapshot } from './native_packet_oracle.mjs';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { readerModule } from './inspection_reader.mjs';
 import vm from 'node:vm';
-import { temporaryDirectory } from './temporary_directory.mjs';
-// A name on the wire: its u64 byte length, then its bytes zero padded to a multiple of eight.
-const nameBytes = (name) => {
-    const bytes = Buffer.from(name);
-    const b = Buffer.alloc(8 + Math.ceil(bytes.length / 8) * 8);
-    b.writeBigUInt64BE(BigInt(bytes.length));
-    bytes.copy(b, 8);
-    return b;
-};
 const snapshotWindow = {};
 vm.runInNewContext(fs.readFileSync('cli/native_snapshot.js', 'utf8'), { window: snapshotWindow });
-const paintWindow = {};
-vm.runInNewContext(fs.readFileSync('cli/native_presentation_reuse.js', 'utf8'), {
-    window: paintWindow,
-});
-// The page reader's partition from the body's units (litrynPaintUnits) equals its partition of
-// the whole body (litrynPaintParts): the same definitions, pages and text around them, and each
-// page keyed by its paint unit.
-function paintFromUnits(sectionsBytes) {
-    const bytes = Buffer.from(sectionsBytes),
-        body = sections(bytes).body.toString(),
-        end = 48 + sections(bytes).body.length;
-    const units = sectionUnits(sectionsBytes)
-        .filter((u) => u.end > u.start && u.end <= end)
-        .map((u) => {
-            const text = bytes.subarray(u.start, u.end).toString();
-            return { key: createHash('sha256').update(text).digest('hex'), text };
-        });
-    const fromUnits = paintWindow.litrynPaintUnits(units);
-    assert(fromUnits, 'Body units have the page layout');
-    const begin = body.indexOf('<article id="document"'),
-        content = body.indexOf('>', begin) + 1,
-        close = body.indexOf('</article>', content);
-    const whole = paintWindow.litrynPaintParts(body.slice(content, close));
-    assert.equal(fromUnits.head, body.slice(0, content));
-    assert.equal(fromUnits.tail, body.slice(close));
-    assert.equal(fromUnits.definitions, whole.definitions);
-    // Compared as text: the partitions are the script's own objects, of another realm.
-    assert.equal(
-        JSON.stringify(fromUnits.pages.map(({ before, paint, after }) => [before, paint, after])),
-        JSON.stringify(whole.pages.map(({ before, paint, after }) => [before, paint, after])),
-    );
-    const pageUnits = units.filter((u) => u.text.startsWith('<svg class="page" '));
-    assert.equal(
-        JSON.stringify(fromUnits.pages.map((p) => p.key)),
-        JSON.stringify(pageUnits.map((u) => u.key)),
-    );
-}
 // The editor's snapshot from its units (litrynSnapshotParts): the parsed head, then complete,
 // equals the whole snapshot parsed at once, and so does what litrynSnapshot admits from it.
 function snapshotFromParts(sectionsBytes) {
@@ -92,7 +46,7 @@ function snapshotFromParts(sectionsBytes) {
 const executable = path.resolve(process.argv[2]),
     inspection = path.resolve(process.argv[3]);
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
 );
 const worker = (reuse, plans, snapshot) => {
     const names = {
@@ -102,7 +56,7 @@ const worker = (reuse, plans, snapshot) => {
     };
     const saved = Object.keys(names).map((name) => [name, process.env[name]]);
     Object.assign(process.env, names);
-    const w = new EditorWorker(executable, ['Tinos', ...fonts]);
+    const w = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
     for (const [name, value] of saved)
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
@@ -118,7 +72,6 @@ function snapshotFacts(bytes) {
     delete data.planReuse;
     delete data.storyReuse;
     delete data.pageReuse;
-    delete data.paragraphEdits;
     delete data.optimizerCpu;
     return data;
 }
@@ -206,14 +159,6 @@ function pointerAnswers(module, generation) {
     }
     return answers;
 }
-// The frame's own matching of lines to the base's (cli/native_geometry.js).
-const geometry = {};
-{
-    const source = fs.readFileSync('cli/native_geometry.js', 'utf8');
-    vm.runInNewContext(source.slice(0, source.indexOf('// Geometry adapter')), {
-        window: geometry,
-    });
-}
 // One reader module across a scenario's publications, as the editor keeps it: each publication
 // loads completely and by its changed pages from the last one, and both must hold the same records.
 function changedPageReader(module) {
@@ -248,7 +193,11 @@ function changedPageReader(module) {
             base = { generation: complete, keys };
             return keys.length;
         }
-        const reused = geometry.litrynReusedLines(keys, base.keys);
+        const seen = new Map();
+        base.keys.forEach((key, i) => seen.has(key) || seen.set(key, i));
+        const reused = keys.map((key, i) =>
+            base.keys[i] === key ? i : (seen.get(key) ?? 0xffffffff),
+        );
         const sent = [decoded[0], decoded[1]];
         let line = 0;
         for (const page of layout) {
@@ -293,6 +242,7 @@ function changedPageReader(module) {
 // `files` are the project paths its images name, read beside the example.
 async function scenario(file, edits, files = []) {
     const source = fs.readFileSync(file, 'utf8');
+    assert(/^[\x00-\x7f]*$/.test(source), 'String offsets are byte offsets');
     const workers = [
         worker('off', 'off', 'off'),
         worker('on', 'on', 'on'),
@@ -369,7 +319,6 @@ async function scenario(file, edits, files = []) {
                 assert.deepEqual({ ...r.flow, passes: 0 }, { ...cold.flow, passes: 0 });
             }
             snapshotFromParts(warm.sections);
-            paintFromUnits(warm.sections);
             const wire = sections(warm.sections).packet,
                 flat = Buffer.from(flatPacket(wire));
             await pointQueries(wire, flat);
@@ -464,7 +413,7 @@ const fieldNotes = await scenario(
     ],
     ['resources/river.png'],
 );
-// A file's picture travels once (PUBLISHING "Update transport"): placed on three pages it
+// A file's picture travels once (LIVE_PUBLISHING, Sections transport): placed on three pages it
 // is one definition, before the pages, that each placement refers to by its digest, and a
 // keystroke sends it on neither wire, worker to host nor host to browser.
 {
@@ -495,7 +444,7 @@ const fieldNotes = await scenario(
         chunk('IDAT', zlib.deflateSync(rows, { level: 0 })),
         chunk('IEND', Buffer.alloc(0)),
     ]);
-    const directory = temporaryDirectory('litryn-image-transport-');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'litryn-image-transport-'));
     const file = path.join(directory, 'transport.litryn');
     const place = (name) =>
         `\\page(${name}, width: 6in, height: 8in){\n \\image("noise.png", x: 1in, y: 1in, width: 4in)\n${
@@ -538,7 +487,7 @@ const fieldNotes = await scenario(
         assert(browser < png.length / 4, `${label}: the browser receives ${browser} bytes`);
     }
 }
-// The page box Properties writes (LANGUAGE §5, §7): the paper's colour, which only the
+// The page box from Pages Edit pages (LANGUAGE_12 §5, §7): the paper's colour, which only the
 // preview paints, the slug and one bleed edge of a paginate, each a command, warm equal to cold.
 const identity = (field, value) => {
     const head = Buffer.alloc(8);
@@ -546,11 +495,13 @@ const identity = (field, value) => {
     return { op: OP.document_identity, payload: Buffer.concat([head, Buffer.from(value)]) };
 };
 const bleedEdge = (flow, edge, numerator, denominator) => {
-    const tail = Buffer.alloc(32);
+    const id = Buffer.alloc(64),
+        tail = Buffer.alloc(32);
+    id.write(flow, 'ascii');
     tail.writeBigUInt64BE(BigInt(9 + edge));
     tail.writeBigUInt64BE(BigInt(numerator), 8);
     tail.writeBigUInt64BE(BigInt(denominator), 16);
-    return { op: OP.flow_set, payload: Buffer.concat([nameBytes(flow), tail]) };
+    return { op: OP.flow_set, payload: Buffer.concat([id, tail]) };
 };
 await scenario('examples/page-settings.litryn', [
     { label: 'paper', command: identity(7, 'white') },
@@ -561,9 +512,9 @@ await scenario('examples/page-settings.litryn', [
     { label: 'bleed-edge', command: bleedEdge('essay', 1, 1, 8) },
     { label: 'undo-bleed', undo: true },
 ]);
-// A side break (LANGUAGE §7): removing the second chapter's heading removes the blank page
+// A side break (LANGUAGE_12 §7): removing the second chapter's heading removes the blank page
 // before it, and undo brings it back; the pages a break opens take first:. Warm equals cold.
-const heading = '\\heading{Spreads}\n\n';
+const heading = '\\heading(level: 1){Spreads}\n\n';
 await scenario('examples/facing-pages.litryn', [
     { label: 'one-character', at: start('Inside and outside'), text: 'Z' },
     { label: 'undo', undo: true },
@@ -603,32 +554,6 @@ await scenario('tests/fixtures/idless-producers.litryn', [
     { label: 'undo-character', undo: true },
     { label: 'undo-paginate', undo: true },
 ]);
-// Any number of stories: 4100 in one publication, each placed in a frame of the one page, its
-// snapshot read from units equal to the whole and admitted.
-{
-    const w = worker('on', 'on', 'on');
-    try {
-        const count = 4100;
-        let frames = '',
-            stories = '';
-        for (let k = 0; k < count; ++k) {
-            frames += `\\frame(f${k}, x: 1pt, y: 1pt, width: 20pt, height: 20pt)`;
-            stories += `\\story(s${k}, through: [f${k}]){x}\n`;
-        }
-        const bytes = Buffer.from(`\\page(p, size: a6){${frames}}\n${stories}`);
-        assert.equal((await w.request(OP.open, 1, 0, 0, bytes)).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        const r = await w.request(19, 1, 0, 1);
-        assert.equal(r.renderStatus, 0, r.diagnostic);
-        const head = snapshotWindow.litrynSnapshotHead(
-            JSON.parse(sections(r.sections).snapshot.toString()),
-        );
-        assert.equal(head.stories.length, count);
-        snapshotFromParts(r.sections);
-    } finally {
-        w.close();
-    }
-}
 // The article's pages also paint furniture from other stories. Tuples are relative to each
 // frame's own draws, so an edit that moves no page break changes only the edited page.
 for (const [rows, labels] of [

@@ -10,9 +10,10 @@ import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
 
 const executable = path.resolve(process.argv[2]);
 const worker = new EditorWorker(executable, [
+    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -152,62 +153,6 @@ try {
     assert.notEqual(none.status, 0);
 
     console.log('PASS the graph explains relationships, and a planner keeps them until chosen');
-
-    // A text property written as an expression gives a value, which Replace with Fixed Value
-    // writes in its place: in a style and on a paragraph, a value read by name or computed; a
-    // literal gives none, nor does a byte where no field's value starts.
-    const prose = [
-        '\\let(body:12pt)',
-        '\\style(basic,font-family:"Tinos",font-size:body * 1.1,space-after:body / 2)',
-        '\\document(style:basic)',
-        '\\paginate(text,width:6in,height:4in){',
-        '\\block(space-before:body,leading:14pt,hyphenate-before:body / 6pt + 1){Alpha.}',
-        '}',
-        '',
-    ].join('\n');
-    current = await post('open', {
-        sequence: sequence(),
-        bytes: base64(prose),
-        name: 'prose.litryn',
-    });
-    current = await post('render', { sections: true });
-    assert.equal(current.renderStatus, 0, current.diagnostic);
-    const at = (text) => Buffer.from(prose.slice(0, prose.indexOf(text))).length;
-    const utf16 = (text) => [prose.indexOf(text), prose.indexOf(text) + text.length];
-    const starts = [
-        at('body * 1.1'),
-        at('body / 2'),
-        at('body,leading'),
-        at('body / 6pt'),
-        at('14pt'),
-        1,
-    ];
-    const { given } = await post('value-given', { starts });
-    assert.deepEqual(given, [
-        ['13.2pt', ...utf16('body * 1.1')],
-        ['6pt', ...utf16('body / 2')],
-        ['12pt', prose.indexOf('body,leading'), prose.indexOf('body,leading') + 4],
-        ['3', ...utf16('body / 6pt + 1')],
-        null,
-        null,
-    ]);
-    // Any number of starts, here 300, each answered in order.
-    const many = Array.from({ length: 300 }, (_, k) => starts[k % starts.length]);
-    const answered = (await post('value-given', { starts: many })).given;
-    assert.equal(answered.length, 300);
-    assert.deepEqual(answered.slice(294), given);
-    const unfixed = current.revision;
-    await command('value-fix', { starts: [at('body * 1.1')] });
-    assert.notEqual(current.revision, unfixed);
-    assert(
-        current.projection.includes('font-size:13.2pt,space-after:body / 2'),
-        current.projection,
-    );
-    current = await post('command', { kind: 'undo', sequence: sequence() });
-    assert.equal(current.projection, prose, 'one Undo step restores the expression');
-    console.log(
-        'PASS a text property written as an expression gives its value, and takes it fixed',
-    );
 } finally {
     await worker.close?.();
     worker.terminate?.();

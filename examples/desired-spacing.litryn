@@ -1,7 +1,7 @@
--- Desired spacing (LANGUAGE §6): every line is set at the desired word and letter spacing,
+-- Desired spacing (LANGUAGE_12 §6): every line is set at the desired word and letter spacing,
 -- justified or not; a justified line then adjusts between min and max, measured from desired.
-\document(font-size: 11pt, leading: 14pt, align: justify,
-  word-spacing: (min: 80%, desired: 90%, max: 133%))
+\style(basic, font-size: 11pt, leading: 14pt, align: justify, word-spacing: (min: 80%, desired: 90%, max: 133%), hyphenate: true)
+\document(style: basic)
 \style(ragged, align: start)
 \style(airy, align: start, word-spacing: (desired: 130%, max: 150%), letter-spacing: (desired: 2%, max: 3%))
 \style(close, letter-spacing: (min: -1%, desired: -0.5%, max: 1%))

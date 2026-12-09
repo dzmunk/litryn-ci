@@ -4,7 +4,7 @@
 -- columns stay level across the gutter although the headings are larger, the quote is set in
 -- another size and the spaces round them are no multiple of the grid. Balanced, the columns end
 -- on the grid.
-\style(body, font-size: 9.5pt, leading: 12pt, space-before: 0pt,
+\style(body, font-family: "Tinos", font-size: 9.5pt, leading: 12pt, space-before: 0pt,
   space-after: 0pt, baseline-grid-align: true)
 \style(for: \heading, font-size: 15pt, leading: 18pt, space-before: 7pt, space-after: 5pt)
 \style(quote, base: body, font-size: 10pt, leading: 12pt, italic: true, space-before: 5pt,

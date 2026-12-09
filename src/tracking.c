@@ -97,19 +97,17 @@ static litryn_result index_line(builder *b, size_t li, size_t *suppressed_first,
         }
     }
     b->scales.length = 0;
-    b->first_cluster =
-        l->run_count ? litryn_line_compose_run_at(&b->composed, l->first_run).first_cluster : 0;
+    b->first_cluster = l->run_count ? b->composed.runs[l->first_run].first_cluster : 0;
     size_t count = 0;
     for (size_t ri = 0; ri < l->run_count; ++ri)
     {
-        const litryn_line_compose_run_ref r =
-            litryn_line_compose_run_at(&b->composed, l->first_run + ri);
-        if (count > SIZE_MAX - b->first_cluster || r.record->cluster_count > SIZE_MAX - count ||
-            r.first_cluster != b->first_cluster + count)
+        const litryn_line_compose_run *r = &b->composed.runs[l->first_run + ri];
+        if (count > SIZE_MAX - b->first_cluster || r->cluster_count > SIZE_MAX - count ||
+            r->first_cluster != b->first_cluster + count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        count += r.record->cluster_count;
+        count += r->cluster_count;
     }
     if (b->first_cluster > b->composed.cluster_count ||
         count > b->composed.cluster_count - b->first_cluster)
@@ -157,14 +155,13 @@ static litryn_result describe(builder *b, size_t ci, litryn_tracking_cluster *ou
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_line_compose_view *v = &b->composed;
-    const litryn_line_compose_cluster cv = litryn_line_compose_cluster_at(v, ci);
-    const litryn_line_compose_cluster *c = &cv;
-    const litryn_line_compose_run *r = litryn_line_compose_run_at(v, c->run).record;
+    const litryn_line_compose_cluster *c = &v->clusters[ci];
+    const litryn_line_compose_run *r = &v->runs[c->run];
     const scale *s = &((const scale *)b->scales.data)[ci - b->first_cluster];
     litryn_fragment_measurement m;
     TRY(litryn_fragment_measure(v, r, ci, 1, 1, &m));
     b->report.work.glyphs_inspected += m.glyphs_inspected;
-    litryn_tracking_cluster d = {.display_utf8 = litryn_line_compose_text(v, c->display_start),
+    litryn_tracking_cluster d = {.display_utf8 = v->display_utf8 + c->display_start,
                                  .display_length = c->display_length,
                                  .logical_start = c->logical_start,
                                  .logical_length = c->logical_length,
@@ -191,9 +188,7 @@ static litryn_result describe(builder *b, size_t ci, litryn_tracking_cluster *ou
     d.expanded_advance = (int64_t)quotient;
     for (size_t i = 0; i < c->mapping_count; ++i)
     {
-        const litryn_line_compose_mapping mv =
-            litryn_line_compose_mapping_at(v, c->first_mapping + i);
-        const litryn_line_compose_mapping *map = &mv;
+        const litryn_line_compose_mapping *map = &v->mappings[c->first_mapping + i];
         ++b->report.work.mappings_inspected;
         if (map->display_length && map->display_start < c->display_start + c->display_length &&
             map->display_start + map->display_length > c->display_start)
@@ -220,14 +215,14 @@ static litryn_result discover(builder *b, litryn_tracking_line *line)
     litryn_tracking_cluster left = {0};
     for (size_t vi = 0; vi < l->visual_cluster_count; ++vi)
     {
-        size_t ci = litryn_line_compose_visual_at(&b->composed, l->first_visual_cluster + vi);
+        size_t ci = b->composed.visual_clusters[l->first_visual_cluster + vi].cluster;
         ++b->report.work.visual_clusters_examined;
         if (ci >= b->composed.cluster_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         bool suppressed = ci >= first && ci < end;
-        if (suppressed || !litryn_line_compose_cluster_at(&b->composed, ci).display_length)
+        if (suppressed || !b->composed.clusters[ci].display_length)
         {
             b->report.work.suppressed_clusters_skipped += suppressed;
             previous = SIZE_MAX;
@@ -342,17 +337,14 @@ static litryn_result build(builder *b)
                                   .requested_residual = e->residual,
                                   .first_opportunity = b->result->opportunities.length,
                                   .first_adjustment = b->result->adjustments.length};
-        const litryn_justification_line spaced =
-            litryn_justification_line_at(&b->spacing_reader, li);
-        litryn_layout_unit target = spaced.target_advance;
+        litryn_layout_unit target =
+            litryn_justification_line_at(&b->spacing_reader, li).target_advance;
         if (target <= 0 || e->final_advance < 0 || e->residual == INT64_MIN)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        /* A justified last or forced line (`full-justify`) is spaced as a soft line is. */
-        bool eligible =
-            (b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP || spaced.justified) &&
-            b->composed.lines[li].display_length;
+        bool eligible = b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP &&
+                        b->composed.lines[li].display_length;
         if (eligible)
         {
             if (e->residual != target - e->final_advance)

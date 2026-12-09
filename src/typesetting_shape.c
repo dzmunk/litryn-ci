@@ -39,44 +39,6 @@ static bool metric_valid(int64_t value)
     return value >= INT32_MIN && value <= INT32_MAX;
 }
 
-/* value * scale, the nearest whole design unit, a half away from zero. */
-static litryn_result scaled_metric(int64_t value, litryn_quantity_rational scale, int64_t *out)
-{
-    const litryn_u64 magnitude = (litryn_u64)(value < 0 ? -value : value);
-    if (magnitude > UINT64_MAX / scale.numerator || scale.denominator > UINT64_MAX / 2)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const litryn_u64 product = magnitude * scale.numerator;
-    litryn_u64 quotient = product / scale.denominator;
-    quotient += 2 * (product % scale.denominator) >= scale.denominator;
-    if (quotient > (litryn_u64)INT32_MAX)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    *out = value < 0 ? -(int64_t)quotient : (int64_t)quotient;
-    return LITRYN_OK;
-}
-
-/* `horizontal-scale` (LANGUAGE §6): every x advance and offset a shaper gives, scaled once here,
- * where every shaping of a run is collected (initial shaping, hyphen patches, reconstruction), so
- * composition, its oracles and glyph geometry read scaled advances alone; paint scales the
- * outlines by the exact ratio (glyph geometry's horizontal scale). y stays as shaped. */
-static litryn_result horizontally_scaled(litryn_typesetting_shaper_glyph *glyphs, size_t count,
-                                         litryn_quantity_rational scale)
-{
-    if (!scale.denominator || scale.negative)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    for (size_t i = 0; i < count; ++i)
-    {
-        TRY(scaled_metric(glyphs[i].x_advance, scale, &glyphs[i].x_advance));
-        TRY(scaled_metric(glyphs[i].x_offset, scale, &glyphs[i].x_offset));
-    }
-    return LITRYN_OK;
-}
-
 static litryn_result emit(void *user, const litryn_typesetting_shaper_glyph *glyphs, size_t count,
                           litryn_u32 upem, litryn_u32 capabilities)
 {
@@ -146,14 +108,7 @@ static litryn_result emit(void *user, const litryn_typesetting_shaper_glyph *gly
         sink->invalid = true;
         return LITRYN_OK;
     }
-    const size_t first = sink->output->wire.length;
     sink->status = litryn_vector_append(&sink->output->wire, glyphs, count);
-    if (sink->status == LITRYN_OK && q->key.horizontal_scale.numerator)
-    {
-        sink->status =
-            horizontally_scaled((litryn_typesetting_shaper_glyph *)sink->output->wire.data + first,
-                                count, q->key.horizontal_scale);
-    }
     return sink->status;
 }
 
@@ -264,7 +219,7 @@ litryn_result litryn_shape_publish(const litryn_typesetting_shaper_glyph *wire, 
                                                 .x_offset = (int32_t)wire[i].x_offset,
                                                 .y_offset = (int32_t)wire[i].y_offset,
                                                 .flags = wire[i].flags};
-        TRY(litryn_vector_push(glyphs, &glyph, sizeof(glyph)));
+        TRY(litryn_vector_append(glyphs, &glyph, 1));
     }
     const bool rtl = run->direction == LITRYN_TYPESETTING_RTL;
     size_t cursor = rtl ? count : 0;
@@ -294,79 +249,8 @@ litryn_result litryn_shape_publish(const litryn_typesetting_shaper_glyph *wire, 
             g->cluster = (litryn_u32)clusters->length;
             cluster.flags |= g->flags;
         }
-        TRY(litryn_vector_push(clusters, &cluster, sizeof(cluster)));
+        TRY(litryn_vector_append(clusters, &cluster, 1));
     } while (count != 0 && (rtl ? cursor != 0 : cursor != count));
     run->cluster_count = clusters->length - run->first_cluster;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_shape_joined_init(litryn_shape_joined *joined, litryn_allocator allocator)
-{
-    *joined = (litryn_shape_joined){0};
-    TRY(litryn_vector_init(&joined->bytes, allocator, 1, 1));
-    return litryn_vector_init(&joined->starts, allocator, sizeof(litryn_u32), _Alignof(litryn_u32));
-}
-
-void litryn_shape_joined_destroy(litryn_shape_joined *joined)
-{
-    litryn_vector_destroy(&joined->bytes);
-    litryn_vector_destroy(&joined->starts);
-}
-
-litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
-                                          const litryn_typesetting_scalar *scalars,
-                                          size_t scalar_count, size_t lo, size_t hi,
-                                          litryn_typesetting_shape_request *q)
-{
-    static const unsigned char joiner[3] = {0xE2, 0x81, 0xA0};
-    const size_t start = q->logical_start, end = q->logical_start + q->logical_length;
-    if (!q->utf8 || q->pre_context_count || q->post_context_count || lo > start || end > hi ||
-        lo < q->context_start || hi > q->context_start + q->context_length || hi - lo > UINT32_MAX)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_vector_clear(&joined->bytes);
-    litryn_vector_clear(&joined->starts);
-    TRY(litryn_vector_append(&joined->bytes, q->utf8 + lo, hi - lo));
-    unsigned char *bytes = joined->bytes.data;
-    size_t covered = lo;
-    for (size_t i = 0; i < scalar_count; ++i)
-    {
-        const litryn_typesetting_scalar *s = &scalars[i];
-        if (s->logical_start != covered || s->logical_length > hi - covered)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        covered += s->logical_length;
-        if (s->kind == LITRYN_TEXT_ITEM_OBJECT)
-        {
-            if (s->logical_length != sizeof(joiner))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            memcpy(bytes + (s->logical_start - lo), joiner, sizeof(joiner));
-        }
-        if (s->logical_start >= start && s->logical_start < end)
-        {
-            const litryn_u32 at = (litryn_u32)(s->logical_start - lo);
-            TRY(litryn_vector_push(&joined->starts, &at, sizeof(at)));
-        }
-    }
-    if (covered != hi || !joined->starts.length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    joined->pre =
-        (litryn_typesetting_text_slice){q->utf8 + q->context_start, lo - q->context_start};
-    joined->post =
-        (litryn_typesetting_text_slice){q->utf8 + hi, q->context_start + q->context_length - hi};
-    q->utf8 = bytes;
-    q->logical_start = start - lo;
-    q->context_start = 0;
-    q->context_length = hi - lo;
-    q->pre_context = &joined->pre;
-    q->pre_context_count = 1;
-    q->post_context = &joined->post;
-    q->post_context_count = 1;
     return LITRYN_OK;
 }

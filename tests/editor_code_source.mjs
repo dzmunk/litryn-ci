@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { codeChanges } from '../apps/editor/src/edits/code_source.ts';
+import { codeChanges } from '../apps/editor/src/code_source.ts';
 const apply = (text, changes) =>
     changes
         .slice()

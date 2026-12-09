@@ -87,7 +87,7 @@ static int frame_queries(const char *packet_path)
                                         .page_boxes = pages,
                                         .framed = true,
                                         .line_boxes = boxes};
-    const litryn_inspection_limits il = {1000, 1000000, 10, 10000, 100, 100, false, false, 0};
+    const litryn_inspection_limits il = {1000, 1000000, 10, 10000, 100, 100, false, false};
     const litryn_native_edit_limits el = {100,    1000, 1000, 1000000, 10000, 100,
                                           100000, 100,  100,  100,     false, false};
     test_allocator_state memory = {0};
@@ -101,7 +101,7 @@ static int frame_queries(const char *packet_path)
     CHECK(litryn_native_inspection_encode(a, inspection, edit, 100000, &packet) == LITRYN_OK);
     CHECK(packet.length == 136 + 2 * 64 + 4 * 56 + 4 * 104 + 4 * 96);
     const unsigned char *bytes = packet.data;
-    CHECK(!memcmp(bytes, "LNI\020LE\0\0", 8) && bytes[128] == 1);
+    CHECK(!memcmp(bytes, "LNI\017LE\0\0", 8) && bytes[128] == 1);
     for (size_t i = 129; i < 136; ++i)
         CHECK(!bytes[i]);
     /* Independent scalar positions, without calling the production encoder. */
@@ -138,8 +138,7 @@ static int frame_queries(const char *packet_path)
         CHECK(litryn_native_edit_move(owners[i], id, 1, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) ==
                   LITRYN_OK &&
               h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 2);
-        CHECK(litryn_native_edit_frame_point(owners[i], id, 1, SIZE_MAX, 0, 70, 25, &h) ==
-                  LITRYN_OK &&
+        CHECK(litryn_native_edit_point(owners[i], id, 1, 0, 70, 25, &h) == LITRYN_OK &&
               h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.x == 50);
         size_t scratch[4], out[4], count = 0, work = 0;
         CHECK(litryn_native_edit_range(owners[i], id, 4, 1, (litryn_inspection_scratch){scratch, 4},
@@ -241,59 +240,6 @@ static int frame_queries(const char *packet_path)
     return 0;
 }
 
-/* Two frames whose local boxes coincide but paint apart: a point in one frame's local
- * coordinates answers with that frame's text alone, while the same point page-wide, where both
- * lines hold it, is ambiguous. */
-static int coinciding_frames(void)
-{
-    const litryn_inspection_identity id = {3, 4, 5, 6, 7, 2};
-    const litryn_page_box page = {100, 100, 10, 10, 90, 90, 30, true, false, false};
-    litryn_line_box boxes[] = {{50, 10, 75, 20, 0, 0, 0}, {50, 10, 75, 20, 0, 1, 1}};
-    litryn_native_edit_cell cells[2];
-    for (size_t i = 0; i < 2; ++i)
-        cells[i] = (litryn_native_edit_cell){.target = i,
-                                             .line = (litryn_u32)i,
-                                             .cluster = i,
-                                             .length = 1,
-                                             .left = 50,
-                                             .top = 10,
-                                             .right = 60,
-                                             .bottom = 20};
-    const litryn_native_edit_descriptors e = {.identity = id,
-                                              .targets = 2,
-                                              .pages = 1,
-                                              .lines = 2,
-                                              .clusters = 2,
-                                              .cells = cells,
-                                              .count = 2,
-                                              .page_boxes = &page,
-                                              .framed = true,
-                                              .line_boxes = boxes};
-    const litryn_native_edit_limits el = {100,    1000, 1000, 1000000, 10000, 100,
-                                          100000, 100,  100,  100,     false, false};
-    test_allocator_state memory = {0};
-    litryn_native_edit *edit = NULL;
-    CHECK(litryn_native_edit_create(test_allocator_make(&memory), &e, el, &edit) == LITRYN_OK);
-    for (size_t frame = 0; frame < 2; ++frame)
-    {
-        litryn_native_edit_hit h;
-        CHECK(litryn_native_edit_frame_point(edit, id, frame, frame, 0, 57, 15, &h) == LITRYN_OK &&
-              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.target == frame &&
-              h.stop.line == frame && h.stop.after);
-        /* The other frame's target, asked in this frame, meets this frame's text there. */
-        CHECK(litryn_native_edit_frame_point(edit, id, 1 - frame, frame, 0, 57, 15, &h) ==
-                  LITRYN_OK &&
-              h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS);
-    }
-    litryn_native_edit_hit h;
-    CHECK(litryn_native_edit_frame_point(edit, id, 1, SIZE_MAX, 0, 57, 15, &h) == LITRYN_OK &&
-          h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS);
-    litryn_native_edit_destroy(edit);
-    CHECK(!memory.live_count && !memory.metadata_error);
-    puts("PASS a frame's point is answered by its own lines where another frame's coincide");
-    return 0;
-}
-
 /* Independent A + LF + LF geometry: two empty composed lines are Text stops,
  * not persistent Paragraph markers or fabricated glyph clusters. */
 static int hardline_queries(void)
@@ -381,7 +327,7 @@ static int hardline_queries(void)
                                               .cells = cells,
                                               .count = 5,
                                               .page_boxes = &page};
-    const litryn_inspection_limits il = {1000, 1000000, 10, 10000, 100, 100, false, false, 0};
+    const litryn_inspection_limits il = {1000, 1000000, 10, 10000, 100, 100, false, false};
     const litryn_native_edit_limits el = {100,    1000, 1000, 1000000, 10000, 100,
                                           100000, 100,  100,  100,     false, false};
     test_allocator_state memory = {0};
@@ -395,7 +341,7 @@ static int hardline_queries(void)
     CHECK(litryn_native_inspection_encode(a, inspection, edit, 100000, &packet) == LITRYN_OK);
     unsigned char *wire = packet.data;
     const size_t base = 136 + 64 + 3 * 104;
-    CHECK(wire[3] == 16 && packet.length == base + 5 * 96 && wire[base + 2 * 96 + 80] == 0 &&
+    CHECK(wire[3] == 15 && packet.length == base + 5 * 96 && wire[base + 2 * 96 + 80] == 0 &&
           wire[base + 2 * 96 + 81] == 2);
     CHECK(litryn_native_inspection_decode(a, wire, packet.length, 100000, il, &detached, &reader) ==
           LITRYN_OK);
@@ -403,8 +349,7 @@ static int hardline_queries(void)
     for (size_t owner = 0; owner < 2; ++owner)
     {
         litryn_native_edit_hit hit;
-        CHECK(litryn_native_edit_frame_point(owners[owner], id, 0, SIZE_MAX, 0, 80, 25, &hit) ==
-                  LITRYN_OK &&
+        CHECK(litryn_native_edit_point(owners[owner], id, 0, 0, 80, 25, &hit) == LITRYN_OK &&
               hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 4 &&
               hit.stop.logical == 2 && hit.stop.x == 10 && !hit.stop.after);
         CHECK(litryn_native_edit_move(owners[owner], id, 1, LITRYN_NATIVE_EDIT_RIGHT, 20, &hit) ==

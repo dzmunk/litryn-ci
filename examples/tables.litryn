@@ -17,23 +17,15 @@
 -- \group, in a body row), is drawn turned with its letters. Cell
 -- text is typed into, deleted in and made bold, italic or struck in place; Enter in a cell writes
 -- \newline{}, and a bare cell emptied is written \cell{}, which keeps its caret. Backspace at a
--- cell's start, or a selection across a |, is refused, since cells are joined in Source. A cell
--- holds any block content: the Heron's notice is a \block with a paragraph box, standing inside
--- the cell's inset, its row as deep as the box, and the keepers' duties are split into two lanes
--- of the cell's width, its row as deep as their band. A \style(for: \cell) styles every cell,
--- written as \cell or bare between |: here all cell text is set in ink.
+-- cell's start, or a selection across a |, is refused, since cells are joined in Source.
 \let(ink: (r: 32, g: 40, b: 52), hairline: (paint: ink, width: 0.5pt),
-  sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), chalk: (r: 255, g: 255, b: 255),
-  flare: (r: 250, g: 214, b: 160))
-\document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5,
-  margin: 18mm)
+  sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), chalk: (r: 255, g: 255, b: 255))
+\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 5pt)
+\document(style: basic, size: a5, margin: 18mm)
 \style(table-head, font-weight: 700, stroke: (top: (paint: ink, width: 1pt), bottom: hairline))
-\style(notice, fill: flare, stroke: (paint: rust, width: 0.5pt), inset: 1mm, space-after: 0pt)
-\style(duties, split: 2, split-gutter: 4mm, space-after: 0pt)
-\style(for: \cell, color: ink)
 
 \paginate(story){
-\heading{Tide readings}
+\heading(level: 1){Tide readings}
 
 The readings in \ref(tides) were taken at the outer wall on the morning of the survey. The
 table is set in booktabs style: no vertical rules, a heavy line above and below, and a hairline
@@ -52,14 +44,13 @@ Cells can take their own fill, stroke, inset and vertical alignment. The table i
 is a fixed 80 millimetres wide and centred in the column; its rows have a least height, and its
 second column's cells sit at the bottom of their rows.
 
-\table(boats, width: 80mm, column-widths: [40%, 1fr], cell-inset: 2mm,
+\table(boats, width: 80mm, align: center, column-widths: [40%, 1fr], cell-inset: 2mm,
     stroke: (paint: rust, width: 0.75pt), row-rule: hairline, column-rule: hairline){
   \caption{Boats at the quay.}
   \row(fill: sand, min-height: 9mm){\cell(vertical-align: center){\strong{Boat}} |
     \cell(vertical-align: bottom){\strong{Moored}}}
   \row(min-height: 9mm){Curlew | \cell(vertical-align: bottom){North quay}}
   \row(min-height: 9mm){Grey Lady | \cell(vertical-align: bottom, fill: sand){South quay}}
-  \row{Heron | \cell{\block(notice){Laid up for repairs}}}
 }
 
 After the tables the text goes on as before.
@@ -123,11 +114,11 @@ After the table the text goes back to the page's two columns.
 }
 
 \artwork(barrier){
-  \rectangle(width: 4mm, height: 2mm, fill: rust)
-  \rectangle(width: 1mm, height: 2mm, fill: chalk)
+  \rectangle(x: 0mm, y: 0mm, width: 4mm, height: 2mm, fill: rust)
+  \rectangle(x: 0mm, y: 0mm, width: 1mm, height: 2mm, fill: chalk)
 }
 
-\paginate(gauge-pages){
+\paginate(gauges){
 \heading(level: 2){Turned cells}
 
 The gauges along the wall are read at every change of watch. In \ref(gauges) each gauge's name is
@@ -145,18 +136,6 @@ all. Turned text is typed into where it stands, its caret turned with it.
   \row{Middle | 1.6 m | \cell(rotation: 90deg, row-span: 2){repairs \group(width: 4mm, height: 2mm, alt: "Barrier"){\barrier}} | \cell(rotation: 180deg){\link("https://example.org/gauges/inner-basin"){\underline{off}}}}
   \row{Morning | 0.9 m | 0.7 m}
   \caption{Gauges along the wall.}
-}
-
-Each gauge has a keeper, whose duties are listed beside the gauge in \ref(keepers). A cell holds
-any block content, lanes among them: each keeper's duties are split in two lanes of the cell's
-width, filled down the first and then the second, and the row is as deep as the longer lane.
-
-\table(keepers, column-widths: [24mm, 1fr], cell-inset: 1.5mm, row-rule: hairline){
-  \row{North pier | \cell{\block(duties){Reads the gauge at the change of every watch, writes the
-    height in the log, and rings the bell at high water so the boats in the creek know to sail.}}}
-  \row{Outer wall | \cell{\block(duties){Keeps the steps\newline{}Lights the lamp\newline{}Clears
-    the weed\newline{}Mends the rail\newline{}Paints the marks}}}
-  \caption{The keepers' duties.}
 }
 }
 

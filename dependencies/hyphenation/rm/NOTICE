@@ -1,9 +1,0 @@
-Hyphenation patterns for Romansh (rm), version 2.0 2024-10-29.
-Copyright (C) 2012 Claudio Beccari, 2024 far.ch
-Authors: Claudio Beccari, Martin Cantieni, far.ch.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-rm.tex is the original source, and upstream/hyph-rm.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/rm.hyph is generated from hyph-rm.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.

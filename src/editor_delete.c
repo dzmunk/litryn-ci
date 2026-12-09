@@ -377,6 +377,44 @@ static litryn_result stream_projection(const litryn_source *source, litryn_u64 r
     return LITRYN_OK;
 }
 
+/* A Paragraph join retains both scalar streams. Only their synthetic Paragraph
+ * boundary disappears; decoding and stateful segmentation continue across it. */
+litryn_result litryn_editor_boundary_validate_join(
+    const litryn_source *source, litryn_u64 revision,
+    const litryn_authored_profile_projection *left, size_t left_start, size_t left_end,
+    const litryn_authored_profile_projection *right, size_t right_start, size_t right_end,
+    bool *out_valid, litryn_editor_delete_pass_measurement *out_measurement)
+{
+    if (source == NULL || left == NULL || right == NULL || out_valid == NULL ||
+        out_measurement == NULL || revision != litryn_source_revision(source) ||
+        left_start >= left_end || left_end >= right_start || right_start >= right_end ||
+        right_end > litryn_source_length(source))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    delete_scan scan = {.decoder = {.valid = true},
+                        .range = true,
+                        .validating = true,
+                        .caret = left_end,
+                        .range_end = right_start,
+                        .visible_start = left_start,
+                        .visible_end = right_end,
+                        .defer_projection_end = true};
+    litryn_result status = stream_projection(source, revision, left, &scan);
+    if (status == LITRYN_OK && scan.decoder.valid)
+    {
+        scan.defer_projection_end = false;
+        status = stream_projection(source, revision, right, &scan);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    *out_valid = scan.decoder.valid && scan.selected;
+    *out_measurement = scan.measurement;
+    return LITRYN_OK;
+}
+
 litryn_result
 litryn_editor_boundary_validate_range(const litryn_source *source, litryn_u64 revision,
                                       const litryn_authored_profile_projection *projection,

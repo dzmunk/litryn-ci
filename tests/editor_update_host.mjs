@@ -3,20 +3,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { launchEditor } from '../tools/editor.mjs';
 import { sectionRootInput, sections, sectionUnits } from '../apps/editor/host/sections.mjs';
-import {
-    applySectionsDelta,
-    sectionBytes,
-    sectionSlice,
-} from '../apps/editor/src/section_bytes.ts';
+import { applySectionsDelta, sectionBytes, sectionSlice } from '../apps/editor/src/publication.ts';
 import { fixtures } from './editor_prose_fixtures.mjs';
-import { EXCHANGE_TYPE, PART, exchangeParts, timedReply } from '../apps/editor/src/exchange.ts';
 const app = await launchEditor({
     worker: process.argv[2],
     editorAssets: process.env.LITRYN_EDITOR_ASSETS,
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+        (f) => `tests/fonts/tinos/Tinos-${f}.ttf`,
     ),
 });
 // The artifact digest, independently computed from every byte of the sections.
@@ -197,205 +192,12 @@ try {
     const unknown = await fetch(updateUrl(state), { headers: { 'X-Litryn-Base': '999999' } });
     assert.equal(unknown.headers.get('Content-Type'), 'application/vnd.litryn.sections-v1');
     assert(Buffer.from(await unknown.arrayBuffer()).equals(complete));
-    // A reply names its source; a command naming it gets that source's replacement, which
-    // rebuilds the whole reply's source and projection.
-    {
-        const held = state;
-        assert.equal(typeof held.sourceName, 'string');
-        const body = {
-            document: held.document,
-            revision: held.revision,
-            sequence: String(BigInt(held.highWater) + 1n),
-            kind: 'source',
-            changes: [{ from: 3, to: 3, text: 'é' }],
-        };
-        const named = await (
-            await fetch(new URL('command', app.url), {
-                method: 'POST',
-                headers: {
-                    Origin: origin,
-                    'Content-Type': 'application/json',
-                    'X-Litryn-Source': held.sourceName,
-                },
-                body: JSON.stringify({ writer, page, ...body }),
-            })
-        ).json();
-        const d = named.sourceDelta;
-        assert(d && named.source === undefined && named.projection === undefined);
-        const was = Buffer.from(held.source, 'base64'),
-            bytes = Buffer.concat([
-                was.subarray(0, d.from),
-                Buffer.from(d.bytes, 'base64'),
-                was.subarray(d.to),
-            ]);
-        const whole = await (await fetch(new URL('state', app.url))).json();
-        assert.equal(whole.revision, named.revision);
-        assert.equal(bytes.toString('base64'), whole.source);
-        assert.equal(
-            held.projection.slice(0, d.projectionFrom) +
-                d.projection +
-                held.projection.slice(d.projectionTo),
-            whole.projection,
-        );
-        assert.equal(d.bytes, Buffer.from('é').toString('base64'));
-        state = whole;
-    }
     const current = await fetch(new URL(state.artifact.url, app.url));
     assert.equal(current.status, 200);
     assert((await current.text()).includes('<script type="application/json" id="snapshot">'));
     console.log(
-        'PASS native update host: exact uncompressed bytes/digest/identity, page-reference deltas against a named base, bounded concurrent transfers, cancellation, same-revision Retry, old capability and Origin refusal, full reconstruction, source deltas against a named source',
+        'PASS native update host: exact uncompressed bytes/digest/identity, page-reference deltas against a named base, bounded concurrent transfers, cancellation, same-revision Retry, old capability and Origin refusal, full reconstruction',
     );
 } finally {
     await app.close();
-}
-
-// Rendering ahead (EDITOR_APP "Rendering ahead"): a typed command asking for it has its revision
-// composed and sent in its own exchange, after its reply, and then that publication's update
-// against the named base, with the headers `update.bin` gives it. The same edits on a host that
-// renders only on request (`LITRYN_RENDER_AHEAD=off`), whose exchange holds the reply alone, then a
-// render request and `update.bin`, give the same publications, sections and deltas byte for byte.
-async function typedRenders(mode) {
-    process.env.LITRYN_RENDER_AHEAD = mode;
-    const host = await launchEditor({
-        worker: process.argv[2],
-        editorAssets: process.env.LITRYN_EDITOR_ASSETS,
-        inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
-        family: 'Tinos',
-        fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    });
-    delete process.env.LITRYN_RENDER_AHEAD;
-    const at = (route) => new URL(route, host.url),
-        send = (route, body) =>
-            fetch(at(route), {
-                method: 'POST',
-                headers: { Origin: at('').origin, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ writer, page, ...body }),
-            });
-    const records = [];
-    try {
-        let s = await (await send('lease', {})).json();
-        s = await (
-            await send('open', {
-                document: s.document,
-                revision: s.revision,
-                sequence: String(BigInt(s.highWater) + 1n),
-                bytes: Buffer.from(
-                    fixtures().find((r) => r.name === 'varied-prose-100-tracking').source,
-                ).toString('base64'),
-                name: 'ahead.litryn',
-            })
-        ).json();
-        s = await (
-            await send('command', {
-                document: s.document,
-                revision: s.revision,
-                sequence: String(BigInt(s.highWater) + 1n),
-                kind: 'trust',
-            })
-        ).json();
-        s = await (
-            await send('render', { document: s.document, revision: s.revision, sections: true })
-        ).json();
-        const update = (state, base) =>
-            fetch(at(state.artifact.url.replace('index.html', 'update.bin')), {
-                headers: base ? { 'X-Litryn-Base': base } : {},
-            });
-        await (await update(s)).arrayBuffer();
-        let base = s.artifact.publication,
-            projection = s.projection;
-        for (let k = 0; k < 3; k++) {
-            // Typed into the first paragraph.
-            // The render in the exchange carries its source as a delta against the reply's.
-            const word = projection.indexOf('Composition') + 11;
-            const exchanged = await send('command', {
-                document: s.document,
-                revision: s.revision,
-                sequence: String(BigInt(s.highWater) + 1n),
-                kind: 'source',
-                changes: [{ from: word, to: word, text: 'x' }],
-                render: { sections: true, base },
-            });
-            assert.equal(exchanged.headers.get('Content-Type'), EXCHANGE_TYPE);
-            const parts = [];
-            for await (const p of exchangeParts(exchanged.body))
-                parts.push({ kind: p.kind, bytes: Buffer.from(p.bytes) });
-            assert.equal(parts[0].kind, PART.reply);
-            s = timedReply(parts[0].bytes).reply;
-            projection = s.projection;
-            let carried = null;
-            if (mode === 'on') {
-                assert.deepEqual(
-                    parts.map((p) => p.kind),
-                    [PART.reply, PART.render, PART.update],
-                );
-                s = timedReply(parts[1].bytes).reply;
-                const line = parts[2].bytes.indexOf(10);
-                carried = {
-                    headers: JSON.parse(parts[2].bytes.subarray(0, line).toString()),
-                    bytes: parts[2].bytes.subarray(line + 1),
-                };
-            } else {
-                assert.equal(parts.length, 1, 'The exchange holds the reply alone');
-                s = await (
-                    await send('render', {
-                        document: s.document,
-                        revision: s.revision,
-                        sections: true,
-                    })
-                ).json();
-            }
-            const response = await update(s, base),
-                deltaType = response.headers.get('Content-Type'),
-                delta = Buffer.from(await response.arrayBuffer());
-            if (carried) {
-                assert(carried.bytes.equals(delta), 'The carried update is the one served');
-                for (const name of [
-                    'Content-Type',
-                    'X-Litryn-Document',
-                    'X-Litryn-Revision',
-                    'X-Litryn-Publication',
-                    'X-Litryn-Generation',
-                    'X-Litryn-Artifact-Length',
-                    'X-Litryn-Artifact-Sha256',
-                    'X-Litryn-Transfer-Length',
-                ])
-                    assert.equal(
-                        carried.headers[name],
-                        response.headers.get(name) ?? undefined,
-                        name,
-                    );
-            }
-            records.push({
-                publication: s.artifact.publication,
-                deltaType,
-                delta,
-                complete: Buffer.from(await (await update(s)).arrayBuffer()),
-            });
-            base = s.artifact.publication;
-        }
-    } finally {
-        await host.close();
-    }
-    return records;
-}
-{
-    const ahead = await typedRenders('on'),
-        onRequest = await typedRenders('off');
-    for (const [k, r] of ahead.entries()) {
-        const o = onRequest[k];
-        assert.equal(r.publication, o.publication);
-        assert.equal(r.deltaType, 'application/vnd.litryn.sections-delta-v1');
-        assert.equal(o.deltaType, r.deltaType);
-        assert(
-            r.delta.equals(o.delta),
-            'The update in the exchange equals the one made on request',
-        );
-        assert(r.complete.equals(o.complete));
-    }
-    console.log(
-        'PASS rendering ahead: a typed command carries the render of its revision and its update in its exchange, equal to those made on request, byte for byte',
-    );
 }

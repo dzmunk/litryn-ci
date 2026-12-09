@@ -65,7 +65,7 @@ static bool edit_finalization_structural(void)
               work.source_bytes_copied == 0 && work.source_bytes_compared == 0 &&
               litryn_authored_text_edit_plan_edit_count(plan) == 0);
         litryn_authored_edit_caret caret = {.position = SIZE_MAX};
-        CHECK(test_plan_caret(plan, &caret) ==
+        CHECK(litryn_authored_text_edit_plan_caret(plan, &caret) ==
                   (cases[i].caret ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT) &&
               caret.position == (cases[i].caret ? cases[i].position : SIZE_MAX));
         litryn_authored_edit_post_selection post;
@@ -214,9 +214,7 @@ static bool edit_finalization_bytes(void)
                       (edit.insert_length == 0 || memcmp(edit.insert, rows[row].edits[index].insert,
                                                          edit.insert_length) == 0));
                 litryn_text_transition transition;
-                litryn_text_change changes[4];
-                CHECK(test_plan_transition(plan, request.expected_revision, request.expected_length,
-                                           changes, 4, &transition) == LITRYN_OK &&
+                CHECK(litryn_authored_text_edit_plan_transition(plan, &transition) == LITRYN_OK &&
                       transition.count == 1 && transition.old_length == rows[row].before.length &&
                       transition.new_length == rows[row].after.length &&
                       transition.changes[0].old_start == edit.start &&
@@ -303,9 +301,7 @@ static bool edit_finalization_variable_batch(void)
               work.allocation_calls == (count > 4 ? 2u : 1u) &&
               work.source_bytes_compared == count);
         litryn_text_transition transition;
-        litryn_text_change changes[128];
-        CHECK(test_plan_transition(plan, request.expected_revision, request.expected_length,
-                                   changes, 128, &transition) == LITRYN_OK &&
+        CHECK(litryn_authored_text_edit_plan_transition(plan, &transition) == LITRYN_OK &&
               transition.count == count &&
               litryn_text_transition_validate(&transition) == LITRYN_OK);
         memset(edits, 0, sizeof(edits));
@@ -351,8 +347,9 @@ static bool edit_finalization_literal_planner(void)
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work;
-        CHECK(test_text_plan_create(litryn_allocator_system(), &request, &plan, &disposition,
-                                    &capability, &work) == LITRYN_OK &&
+        CHECK(litryn_authored_text_edit_plan_create(litryn_allocator_system(), &request, &plan,
+                                                    &disposition, &capability,
+                                                    &work) == LITRYN_OK &&
               disposition ==
                   (rows[i].noop ? LITRYN_AUTHORED_EDIT_NOOP : LITRYN_AUTHORED_EDIT_PREPARED) &&
               /* Two are the byte before the edit, read by the `\\-` and comment checks. */

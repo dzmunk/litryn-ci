@@ -15,7 +15,7 @@ const executable = path.resolve(
     process.argv[2] || 'build-editor-prose-plans-native/litryn_editor_worker',
 );
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
 );
 function partition(html) {
     const begin = html.indexOf('<article id="document"'),
@@ -27,7 +27,7 @@ function partition(html) {
     return parts.pages.map((page) => {
         const metadata = [],
             references = [];
-        // Each glyph run's records made complete and absolute (OUTPUT, Glyph runs), with
+        // Each glyph run's records made complete and absolute (TEXT_DISPLAY, Glyph runs), with
         // the run-relative line, cluster and logical start blanked.
         const indexed = page.paint.replace(
             /<g data-lines="[^"]*" data-glyphs="[^"]*"\/>/g,
@@ -63,7 +63,7 @@ const selected = fixtures().filter(
 );
 assert(selected.length);
 for (const row of selected) {
-    const w = new EditorWorker(executable, ['Tinos', ...fonts]);
+    const w = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
     try {
         assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
         assert.equal((await w.request(8, 1, 1, 1)).status, 0);
@@ -143,7 +143,7 @@ for (const row of selected) {
 // closed grammar, draws decode inside scopes, a page with scopes offers no splice, and the
 // non-printing notes layer shows in the editor's paint.
 {
-    const w = new EditorWorker(executable, ['Tinos', ...fonts]);
+    const w = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
     try {
         const source = await fs.readFile('examples/composition.litryn');
         const opened = await w.request(OP.open, 1, 0, 0, source);

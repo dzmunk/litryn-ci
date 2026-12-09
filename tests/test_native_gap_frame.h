@@ -54,7 +54,6 @@ static bool vacant_frames(void)
         litryn_font_opentype *fonts = NULL;
         CHECK(open_fonts(&fm, &fonts, cases[k].font));
         litryn_live_native_policy policy = {.fonts = fonts,
-                                            .hyphenation = TEST_HYPHENATION,
                                             .measure = LITRYN_LAYOUT_ONE_INCH * 3,
                                             .page_extent = LITRYN_LAYOUT_ONE_INCH};
         if (k == 17)
@@ -73,7 +72,8 @@ static bool vacant_frames(void)
         litryn_native_presentation frame = {0};
         litryn_native_presentation readonly = {0};
         litryn_native_report report;
-        const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
+        const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
+                                                64000000, 1000000, 1000};
         CHECK(litryn_native_presentation_create(test_allocator_make(&memory), document.result,
                                                 f.source, f.syntax, f.authored, 1, &policy, limits,
                                                 16000000, NULL, &frame, &report) == LITRYN_OK);

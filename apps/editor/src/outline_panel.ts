@@ -1,15 +1,15 @@
 import { EditorView } from '@codemirror/view';
 import { $ } from './dom';
 import { writeField } from './form_draft';
-import type { ListOption, ReferenceTarget } from './commands/outline_commands';
-import { elementTarget, storyName } from './protocol';
+import { listMarkerChanges, listNumberingChanges } from './heading_source';
+import { targetReferenceChanges } from './vocabulary_source';
+import { storyName } from './protocol';
 import type { EditorPorts } from './editor_ports';
-import { Refusal, say } from './messages/say';
 
 // Read-only navigation over the native semantic index. Ranges are revision-bound
 // reveal positions: they grant no edit authority and nothing here inverts generated
 // text. Every change goes through a checked native planner.
-type OutlineEntry = {
+export type OutlineEntry = {
     kind: 'heading' | 'figure' | 'table';
     level: number;
     number: string;
@@ -29,7 +29,7 @@ type OutlineEntry = {
     align?: string;
     span?: string;
 };
-type OutlineReference = {
+export type OutlineReference = {
     kind: 'ref' | 'link';
     label: string;
     url: boolean;
@@ -43,7 +43,7 @@ type Ports = Pick<
     | 'upToDate'
     | 'pending'
     | 'view'
-    | 'showSource'
+    | 'mode'
     | 'activePane'
     | 'querying'
     | 'continuation'
@@ -55,37 +55,57 @@ type Ports = Pick<
     | 'selectionKey'
     | 'changePublishing'
     | 'sourceComposition'
-    | 'commands'
-    | 'events'
 >;
 const within = (range: [number, number], at: number) => range[0] <= at && at <= range[1];
 export function createOutlinePanel(ports: Ports) {
-    // A page, frame, story or paginate a reference or link names (LANGUAGE §12).
-    const elementOf = (label: string) => elementTarget(ports.current?.publishing, label);
-    // A list's own numbering (LANGUAGE §8), written in the list round the caret, on the page or
-    // in Source: one source change, one Undo step; "As its styles say" removes it.
+    // A list's own numbering (LANGUAGE_12 §8), written in the header at the source caret: one
+    // Source change, one Undo step; "As its styles say" removes it.
     const listChoice = $<HTMLSelectElement>('list-numbering'),
         listFormat = $<HTMLInputElement>('list-numbering-format');
     listChoice.addEventListener('change', () => {
         $('list-numbering-format-label').hidden = listChoice.value !== 'format';
     });
-    const listOption = async (option: ListOption) => {
-        $('list-numbering-error').textContent = '';
-        const outcome = await ports.commands.run('outline.list-option', option);
-        if (outcome.kind === 'refused') $('list-numbering-error').textContent = outcome.reason;
-    };
-    // A bulleted list's own marker and marker gap (LANGUAGE §6), likewise; empty removes it.
+    // A bulleted list's own marker and marker gap (LANGUAGE_12 §6), likewise; empty removes it.
     for (const [button, input, key] of [
         ['list-marker-apply', 'list-marker', 'marker'],
         ['list-marker-gap-apply', 'list-marker-gap', 'marker-gap'],
     ] as const)
         $(button).addEventListener('click', () => {
-            void listOption({ key, value: $<HTMLInputElement>(input).value });
+            $('list-numbering-error').textContent = '';
+            try {
+                if (!ports.current || ports.activePane !== 'source')
+                    throw Error('Put the source caret in a list header to set its options.');
+                const selection = ports.view.state.selection.main;
+                const changes = listMarkerChanges(
+                    ports.view.state.doc.toString(),
+                    selection.from,
+                    selection.to,
+                    key,
+                    $<HTMLInputElement>(input).value,
+                );
+                if (changes.length) ports.view.dispatch({ changes, userEvent: 'input.list' });
+            } catch (error) {
+                $('list-numbering-error').textContent = String(error);
+            }
         });
     $('list-numbering-form').addEventListener('submit', (event) => {
         event.preventDefault();
-        const value = listChoice.value === 'format' ? listFormat.value : listChoice.value;
-        void listOption({ key: 'numbering', value });
+        $('list-numbering-error').textContent = '';
+        try {
+            if (!ports.current || ports.activePane !== 'source')
+                throw Error('Put the source caret in a list header to choose its numbering.');
+            const selection = ports.view.state.selection.main;
+            const value = listChoice.value === 'format' ? listFormat.value : listChoice.value;
+            const changes = listNumberingChanges(
+                ports.view.state.doc.toString(),
+                selection.from,
+                selection.to,
+                value,
+            );
+            if (changes.length) ports.view.dispatch({ changes, userEvent: 'input.numbering' });
+        } catch (error) {
+            $('list-numbering-error').textContent = String(error);
+        }
     });
     const list = $('outline-list'),
         note = $('outline-note'),
@@ -117,74 +137,64 @@ export function createOutlinePanel(ports: Ports) {
         numberingTarget: { element: 'heading' | 'figure'; level: number } | null = null,
         nativeKey = '',
         nativeAt: number | null = null,
-        locating = false,
-        located = 0; // entries selected on the page: a caret's reading begun before is stale
-    // A revision's generated entries are known once its pages are composed (after trust, too):
-    // the publication is part of what was read.
+        locating = false;
     const currentKey = () =>
-        ports.current
-            ? ports.current.document +
-              ':' +
-              ports.current.revision +
-              ':' +
-              (ports.frame.contentWindow?.litrynPreview?.identity?.publication ?? '')
-            : '';
-    // The entry selected where the person works: on the page when it has the keyboard and a
-    // place for it, else in Source. Source's selection follows either way: the entry's forms
-    // below read it.
+        ports.current ? ports.current.document + ':' + ports.current.revision : '';
     function reveal(entry: OutlineEntry, kind: 'target' | 'select' = 'select') {
         if (!ports.current || !ports.upToDate()) {
-            error.textContent = say('editor.still-updating');
+            error.textContent = 'Wait for current source before navigating.';
             return;
         }
         error.textContent = kind === 'target' ? '' : error.textContent;
-        select(entry.reveal);
-        if (ports.activePane === 'document') {
-            // The entry is the subject, not the caret the same click left in the page's text.
-            located++;
-            nativeKey = currentKey() + ':' + ports.selectionKey();
-            nativeAt = entry.reveal[0];
-            void ports.commands
-                .run('outline.show', { from: entry.reveal[0], to: entry.reveal[1] })
-                .then((outcome) => outcome.kind === 'refused' && inSource());
-        } else inSource();
+        ports.mode('split');
+        ports.view.dispatch({
+            selection: { anchor: entry.reveal[0], head: entry.reveal[1] },
+            effects: EditorView.scrollIntoView(entry.reveal[0], { y: 'center', x: 'start' }),
+        });
+        ports.activePane = 'source';
+        ports.view.focus();
         describe();
     }
-    const select = (range: readonly [number, number]) =>
-        ports.view.dispatch({
-            selection: { anchor: range[0], head: range[1] },
-            effects: EditorView.scrollIntoView(range[0], { y: 'center', x: 'start' }),
-        });
-    // Source takes the keyboard (at `range`), unless the person moved to a field meanwhile.
-    function inSource(range?: readonly [number, number]) {
-        ports.showSource(true, false);
-        if (range) select(range);
-        ports.activePane = 'source';
-        ports.events.emit('focus-source');
-    }
-    // What the forms describe: the page's caret while the page has the keyboard, else Source's.
-    const subjectAt = () =>
-        ports.activePane === 'document' && nativeAt !== null
-            ? nativeAt
-            : ports.view.state.selection.main.from;
-    // A reference to the entry at the caret, on the page or in Source; it gets an id first if
-    // it has none.
-    async function referTo(entry: OutlineEntry) {
-        const target: ReferenceTarget = {
-            source: entry.source,
-            label: entry.label,
-            title: entry.title || entry.kind,
-            taken: outline.entries.map((e) => e.label).filter(Boolean),
-        };
-        error.textContent = '';
-        const outcome = await ports.commands.run('outline.reference', target);
-        if (outcome.kind === 'refused') error.textContent = outcome.reason;
+    function referTo(entry: OutlineEntry) {
+        if (!ports.current || !ports.upToDate() || ports.pending.length) {
+            error.textContent = 'Wait for current source before inserting a reference.';
+            return;
+        }
+        const state = ports.view.state,
+            caret = state.selection.main;
+        try {
+            if (!caret.empty) throw Error('Put the source caret where the reference belongs.');
+            const taken = new Set(outline.entries.map((e) => e.label).filter(Boolean));
+            const changes = targetReferenceChanges(
+                state.doc.toString(),
+                caret.head,
+                entry.source,
+                entry.label,
+                entry.title || entry.kind,
+                taken,
+            );
+            error.textContent = '';
+            ports.view.dispatch({ changes, userEvent: 'input.vocabulary' });
+            ports.activePane = 'source';
+            ports.view.focus();
+        } catch (failure) {
+            error.textContent = `Reference refused: ${(failure as Error).message} Source is unchanged.`;
+        }
     }
     function entryLabel(e: OutlineEntry) {
         // Its label as its numbering writes it: "1.2", "Figure 3", "Plate IV".
-        const kind =
-            e.kind === 'figure' ? e.alt || 'Figure' : e.kind === 'table' ? 'Table' : 'Untitled';
-        return [e.number, e.title || kind].filter(Boolean).join(' ');
+        const number = e.number;
+        return [
+            number,
+            e.title ||
+                (e.kind === 'figure'
+                    ? e.alt || 'Figure'
+                    : e.kind === 'table'
+                      ? 'Table'
+                      : 'Untitled'),
+        ]
+            .filter(Boolean)
+            .join(' ');
     }
     function render() {
         list.replaceChildren();
@@ -199,29 +209,27 @@ export function createOutlinePanel(ports: Ports) {
             button.addEventListener('click', () => reveal(e));
             li.append(button);
             if (!e.generated) {
-                // A reference to it at the caret; it gets an id first if it has none.
+                // A reference to it at the source caret; it gets an id first if it has none.
                 const ref = document.createElement('button');
                 ref.className = 'outline-ref';
-                ref.dataset.test = 'outline.reference';
                 ref.textContent = 'Ref';
                 ref.title = e.label
-                    ? `Insert \\ref(${e.label}) at the caret`
-                    : 'Insert a reference at the caret, writing an id on this first';
+                    ? `Insert \\ref(${e.label}) at the source caret`
+                    : 'Insert a reference at the source caret, writing an id on this first';
                 ref.setAttribute('aria-label', `Reference ${entryLabel(e)}`);
-                ref.addEventListener('click', () => void referTo(e));
+                ref.addEventListener('click', () => referTo(e));
                 li.append(ref);
             }
             list.append(li);
         }
         note.textContent = !outline.available
-            ? say('outline.unavailable')
+            ? 'Outline unavailable until the document declarations are valid.'
             : outline.entries.length
               ? ''
-              : say('outline.empty');
+              : 'No headings or figures yet.';
     }
     /** A figure clicked on the page, by the story and index its paint names. */
-    let figureFrame: Document | null = null,
-        clicked = '';
+    let figureFrame: Document | null = null;
     function followFigures(frame: Document | null) {
         if (frame === figureFrame || !frame) return;
         figureFrame = frame;
@@ -232,20 +240,19 @@ export function createOutlinePanel(ports: Ports) {
                 const { clientX: x, clientY: y } = event as MouseEvent;
                 return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
             });
-            // One clicked before the outline of the revision shown is read is shown once it is.
-            clicked = painted?.getAttribute('data-figure') ?? '';
-            if (key === currentKey()) showClicked();
+            const [id, index] = (painted?.getAttribute('data-figure') ?? '').split(' ');
+            const entry = outline.entries.filter((e) => e.kind === 'figure' && e.story === id)[
+                Number(index)
+            ];
+            if (entry) reveal(entry);
         });
-    }
-    function showClicked() {
-        const [id, index] = clicked.split(' ');
-        clicked = '';
-        const figures = outline.entries.filter((e) => e.kind === 'figure' && e.story === id);
-        if (figures[Number(index)]) reveal(figures[Number(index)]);
     }
     /** The innermost semantic owner under the current source selection. */
     function describe() {
-        const at = subjectAt();
+        const at =
+            ports.activePane === 'document' && nativeAt !== null
+                ? nativeAt
+                : ports.view.state.selection.main.from;
         const reference = outline.references.find((r) => within(r.source, at));
         const owner = outline.entries
             .filter((e) => within(e.source, at))
@@ -260,7 +267,7 @@ export function createOutlinePanel(ports: Ports) {
                 ? `Link to ${ports.view.state.sliceDoc(...reference.target)}. External; opened from output only.`
                 : target
                   ? `${reference.kind === 'ref' ? 'Reference' : 'Link'} to ${entryLabel(target)}`
-                  : `${reference.kind === 'ref' ? 'Reference' : 'Link'} to ${elementOf(reference.label) ?? `missing id ${reference.label}`}`
+                  : `${reference.kind === 'ref' ? 'Reference' : 'Link'} to missing id ${reference.label}`
             : owner
               ? `${owner.kind === 'figure' ? 'Figure' : owner.kind === 'table' ? 'Table' : `Heading level ${owner.level}`}: ${entryLabel(owner)}`
               : '';
@@ -287,13 +294,13 @@ export function createOutlinePanel(ports: Ports) {
             writeField(figureWidth, key, owner?.width ?? '');
             writeField(figureHeight, key, owner?.height ?? '');
             writeField(figureAlt, key, owner?.alt ? JSON.parse(owner.alt) : '');
-            // Unwritten, a figure stands above, at its column's start (LANGUAGE §5).
+            // Unwritten, a figure stands above, at its column's start (LANGUAGE_12 §5).
             writeField(figureAnchor, key, owner?.anchor ?? 'above');
-            writeField(figureAlign, key, owner?.align ?? 'center');
-            // Unwritten, a figure spans no columns: its own column (LANGUAGE §5).
+            writeField(figureAlign, key, owner?.align ?? 'start');
+            // Unwritten, a figure spans no columns: its own column (LANGUAGE_12 §5).
             writeField(figureSpan, key, owner?.span ?? '');
         }
-        // Numbering applies to every heading of the owner's level, or every figure (LANGUAGE §8).
+        // Numbering applies to every heading of the owner's level, or every figure (LANGUAGE_12 §8).
         // Tables number by `numbering:` on the table itself; no `for: \table` style yet.
         const counted =
             owner && !owner.generated && owner.kind !== 'table'
@@ -333,7 +340,8 @@ export function createOutlinePanel(ports: Ports) {
                 current.revision,
             )
             .catch(() => {
-                error.textContent = say('outline.numbering-refused', { n: '{n}' });
+                error.textContent =
+                    'Numbering refused: a format uses {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), {1} to {6} for the heading numbers, and no other braces. Source is unchanged.';
             });
     });
     form.addEventListener('submit', (event) => {
@@ -354,13 +362,11 @@ export function createOutlinePanel(ports: Ports) {
                 current.document,
                 current.revision,
             )
-            .catch((reason: unknown) => {
-                // Another file's label in a book (LANGUAGE §7): say so rather than blame the name.
-                const book = say('refusals.tree-included');
-                error.textContent =
-                    reason instanceof Refusal && reason.message === book
-                        ? book
-                        : say('outline.rename-refused');
+            .catch((reason: Error) => {
+                // Another file's label in a book (LANGUAGE_12 §7): say so rather than blame the name.
+                error.textContent = /In a book/.test(reason.message)
+                    ? reason.message
+                    : 'Rename refused: the new label must be a valid name not already declared or referenced. Source is unchanged.';
             });
     });
     figureForm.addEventListener('submit', (event) => {
@@ -368,13 +374,14 @@ export function createOutlinePanel(ports: Ports) {
         const current = ports.current;
         if (!current || selectedFigure < 0) return;
         const owner = outline.entries.filter((e) => e.kind === 'figure')[selectedFigure];
+        const alt = owner.alt ? JSON.parse(owner.alt) : '';
         const changes = (
             [
                 ['width', figureWidth.value, owner.width ?? ''],
                 ['height', figureHeight.value, owner.height ?? ''],
-                ['alt', figureAlt.value, owner.alt ? JSON.parse(owner.alt) : ''],
+                ['alt', figureAlt.value, alt],
                 ['anchor', figureAnchor.value, owner.anchor ?? 'above'],
-                ['align', figureAlign.value, owner.align ?? 'center'],
+                ['align', figureAlign.value, owner.align ?? 'start'],
                 ['span', figureSpan.value, owner.span ?? ''],
             ] as const
         ).filter(([, value, was]) => value !== was);
@@ -390,14 +397,14 @@ export function createOutlinePanel(ports: Ports) {
                 );
             }
         })().catch(() => {
-            error.textContent = say('outline.figure-refused');
+            error.textContent =
+                'Figure change refused: a size is one exact positive length such as 3in or 72pt (a bare image takes width or height, not both, and an artwork written directly takes none: it is its natural size); a figure is anchored above, at the top or bottom of its column, or in a margin, and aligned at the start, center or end (a margin note takes no align, span or caption); a span is all columns or 2 to 16 of them, and a written span is removed in Source. Source is unchanged.';
         });
     });
     const reasons: Record<string, string> = {
         'keep-with-next': 'moved so it stays with the next paragraph (keep-with-next)',
         orphans: 'moved so at least that many lines start the paragraph together (orphans)',
         widows: 'moved so at least that many lines end the paragraph together (widows)',
-        'keep-together': 'moved so its lines stand together in one column (keep-together)',
         'next-column': 'starts a new column because break-before says so',
         'next-frame': 'starts a new frame because break-before says so',
         'next-page': 'starts a new page because break-before says so',
@@ -407,12 +414,21 @@ export function createOutlinePanel(ports: Ports) {
         'region-ran-out': 'overset: the story ran past its last frame',
         'line-taller-than-region': 'overset: a line is taller than any text area of its pages',
         'flow-limit': 'overset: the paginate reached the most pages a page number can count',
+        'search-exhausted': 'overset: the bounded paragraph search was exhausted',
     };
     /** Reveal a real source range; a link in an explanation grants nothing else. */
     function link(label: string, range: [number, number]) {
         const button = document.createElement('button');
         button.textContent = label;
-        button.addEventListener('click', () => inSource(range));
+        button.addEventListener('click', () => {
+            ports.mode('split');
+            ports.view.dispatch({
+                selection: { anchor: range[0], head: range[1] },
+                effects: EditorView.scrollIntoView(range[0], { y: 'center', x: 'start' }),
+            });
+            ports.activePane = 'source';
+            ports.view.focus();
+        });
         return button;
     }
     function explain(state: {
@@ -435,7 +451,10 @@ export function createOutlinePanel(ports: Ports) {
             placement: { field: string; supplier: string; source?: [number, number] }[];
         };
     }) {
-        const at = subjectAt();
+        const at =
+            ports.activePane === 'document' && nativeAt !== null
+                ? nativeAt
+                : ports.view.state.selection.main.from;
         const events = state.events.filter((e) => within(e.source, at));
         whyResult.replaceChildren();
         const line = (text: string, ...links: HTMLElement[]) => {
@@ -474,7 +493,7 @@ export function createOutlinePanel(ports: Ports) {
         const current = ports.current;
         error.textContent = '';
         if (!current || !ports.upToDate() || !preview) {
-            error.textContent = say('editor.still-updating');
+            error.textContent = 'Wait for current pages before asking why.';
             return;
         }
         const target = preview.commandSelection(preview.publication);
@@ -490,7 +509,7 @@ export function createOutlinePanel(ports: Ports) {
                 explain(JSON.parse(reply.explanation));
             })
             .catch(() => {
-                error.textContent = say('outline.why-refused');
+                error.textContent = 'No current publication can answer this yet.';
             });
     });
     /** Native carets answer through the checked reveal mapping, never from geometry. */
@@ -507,23 +526,22 @@ export function createOutlinePanel(ports: Ports) {
             return;
         }
         locating = true;
-        const { document, revision } = ports.current,
-            turn = located;
+        const { document, revision } = ports.current;
         void ports
             .querySourceAt(target, !edit, document, revision)
-            .catch(() => null)
             .then((reply) => {
-                if (turn !== located) return;
-                nativeAt = reply?.status || !reply?.postSelection ? null : reply.postSelection.from;
+                nativeAt = reply.status || !reply.postSelection ? null : reply.postSelection.from;
                 describe();
+            })
+            .catch(() => {
+                nativeAt = null;
             })
             .finally(() => {
                 locating = false;
             });
     }
     return {
-        /** Reads the index once per source revision and publication; never during pending
-         * input. */
+        /** Reads the index once per source revision; never during pending input. */
         sync() {
             followFigures(
                 globalThis.document?.querySelector?.<HTMLIFrameElement>('#native-frame')
@@ -562,7 +580,6 @@ export function createOutlinePanel(ports: Ports) {
                     key = wanted;
                     render();
                     describe();
-                    showClicked();
                 })
                 .catch(() => {
                     refused = wanted;

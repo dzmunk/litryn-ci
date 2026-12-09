@@ -310,7 +310,7 @@ static bool literal_group_edits(void)
     return true;
 }
 
-/* A row's `|` separators (LANGUAGE §8) reparse as a full parse does: added, removed, escaped,
+/* A row's `|` separators (LANGUAGE_12 §8) reparse as a full parse does: added, removed, escaped,
  * and the row's name changed so that its body is no longer a row's. */
 static bool table_cell_edits(void)
 {
@@ -498,20 +498,20 @@ static bool lexical_metadata_lifecycle(void)
     CHECK(litryn_source_apply(source, 1, edits, 2) == LITRYN_OK);
     {
         litryn_token_stream old_tokens = *tokens;
-        tokens->test_retain_failure = 1;
+        litryn_token_stream_test_fail_retain(tokens, 1);
         old_tokens.test_retain_failure = 1;
         CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_ERROR_LIMIT);
         CHECK(memcmp(&old_tokens, tokens, sizeof(old_tokens)) == 0);
-        tokens->test_retain_failure = 0;
+        litryn_token_stream_test_fail_retain(tokens, 0);
         CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_OK);
     }
     {
         litryn_syntax_tree old_tree = *tree;
-        tree->test_ledger_retain_failure = 1;
+        litryn_syntax_tree_test_fail_ledger_retain(tree, 1);
         old_tree.test_ledger_retain_failure = 1;
         CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_ERROR_LIMIT);
         CHECK(memcmp(&old_tree, tree, sizeof(old_tree)) == 0);
-        tree->test_ledger_retain_failure = 0;
+        litryn_syntax_tree_test_fail_ledger_retain(tree, 0);
         CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_OK);
     }
     litryn_token_stream_destroy(tokens);
@@ -623,21 +623,6 @@ static bool inline_transitions(void)
     return true;
 }
 
-/* The trials randomized() checks at the sanitizer size: with the other tests here they reach every
- * line and branch of src/ that all 40 do (docs/VALIDATION.md "Sanitizer sizes"). The others still
- * draw their edits, so each listed trial is the one the full size checks. */
-static const size_t sanitizer_trials[] = {0, 2, 7, 10, 13, 14, 15, 21, 27, 33, 36};
-
-static bool sanitizer_trial(size_t trial)
-{
-    for (size_t k = 0; k < sizeof(sanitizer_trials) / sizeof(*sanitizer_trials); ++k)
-    {
-        if (sanitizer_trials[k] == trial)
-            return true;
-    }
-    return false;
-}
-
 static bool randomized(void)
 {
     litryn_u32 random = UINT32_C(0x6d2b79f5);
@@ -651,34 +636,30 @@ static bool randomized(void)
         "\\x(x: \\lua{local a = (1 +\n 2)\n return a})\r\n-- [note]\n \\later{x}",
         "\\a   \\b\r\n{{{{{{ \\vendor.call(x: (), y: [one], z: 1e3) }}}}}}",
         "\\card(kind: notice){\nText\n\n\\call(value: one)\n}\n\\card{Text}\n"};
-    const bool reduced = test_size_reduced();
     for (size_t trial = 0; trial < 40; ++trial)
     {
-        const bool checked = !reduced || sanitizer_trial(trial);
         pipeline p;
         unsigned char raw[128];
         for (size_t i = 0; i < sizeof(raw); ++i)
         {
             raw[i] = (unsigned char)next_random(&random);
         }
-        const char *seed = seeds[trial % (sizeof(seeds) / sizeof(seeds[0]))];
-        /* The source's length, which is all a trial's draws depend on. */
-        size_t length = trial % 4 == 0 ? sizeof(raw) : strlen(seed);
-        if (checked && trial % 4 == 0)
+        if (trial % 4 == 0)
         {
             CHECK(initialize(&p, raw, sizeof(raw), true));
         }
-        else if (checked)
+        else
         {
-            CHECK(initialize(&p, seed, length, trial % 3 == 0));
+            CHECK(initialize(&p, seeds[trial % (sizeof(seeds) / sizeof(seeds[0]))],
+                             strlen(seeds[trial % (sizeof(seeds) / sizeof(seeds[0]))]),
+                             trial % 3 == 0));
         }
         for (size_t step = 0; step < 100; ++step)
         {
             litryn_source_edit edits[3];
             unsigned char insertion[3][8];
-            CHECK(!checked || length == litryn_source_length(p.source));
+            const size_t length = litryn_source_length(p.source);
             const size_t count = length >= 9 && step % 4 == 0 ? 3u : 1u;
-            size_t next_length = length;
             for (size_t i = 0; i < count; ++i)
             {
                 const size_t low = i * length / count;
@@ -693,19 +674,14 @@ static bool randomized(void)
                     insertion[i][j] = alphabet[next_random(&random) % (sizeof(alphabet) - 1)];
                 }
                 edits[i] = (litryn_source_edit){start, deleted, insertion[i], added};
-                next_length = next_length - deleted + added;
             }
-            length = next_length;
-            if (checked && !update(&p, edits, count))
+            if (!update(&p, edits, count))
             {
                 fprintf(stderr, "incremental seed 0x6d2b79f5 trial %zu step %zu\n", trial, step);
                 return false;
             }
         }
-        if (checked)
-        {
-            destroy(&p);
-        }
+        destroy(&p);
     }
     return true;
 }
@@ -891,11 +867,7 @@ static bool block_reuse(void)
                            "Second physical line alpha beta gamma.\n"
                            "Third physical line with more ordinary words.\n\n";
     const size_t pattern_length = sizeof(pattern) - 1;
-    /* 2 MiB; at the sanitizer size, whose full parses for the oracle are most of this test's time,
-     * 256 KiB, which reaches the same lines and branches across as many blocks as the edits need
-     * (docs/VALIDATION.md "Sanitizer sizes"). */
-    const size_t size = test_size_reduced() ? 256u * 1024u : 2u * 1024u * 1024u;
-    const size_t repetitions = size / pattern_length + 1u;
+    const size_t repetitions = (2u * 1024u * 1024u) / pattern_length + 1u;
     const size_t length = repetitions * pattern_length;
     const litryn_allocator allocator = litryn_allocator_system();
     void *memory = NULL;

@@ -2,14 +2,15 @@
 -- the stops, tab-stops: [18mm, 55mm]; past the last one, stops fall every tab-size. Spaces
 -- beside a \tab merge into it, so the source can stay readable. A stop with a leader fills the
 -- gap before it with that text repeated, as the timetable's dots.
-\document(font-size: 11pt, size: a5, margin: 20mm)
+\style(basic, font-family: "Tinos", font-size: 11pt)
+\document(style: basic, size: a5, margin: 20mm)
 \style(programme, tab-stops: [18mm, 55mm])
 \style(steps, tab-size: 10mm)
 \style(costs, tab-stops: [(at: 60mm, align: center), (at: 95mm, align: decimal)])
 \style(timetable, tab-stops: [(at: end, align: end, leader: ". ")])
 
 \paginate(guide){
-\heading{Saturday on the river}
+\heading(level: 1){Saturday on the river}
 
 \block(programme){
 9:00 \tab The weir \tab Meet at the footbridge

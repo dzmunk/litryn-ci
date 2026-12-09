@@ -11,7 +11,6 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -23,7 +22,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/placed-pdf.litryn', 'utf8');
@@ -38,7 +37,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         await b.viewport(1280, 800);
@@ -46,16 +45,14 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
-        );
+        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
         await ready();
         const click = async (selector) => {
             await b.reveal(selector);
@@ -68,9 +65,9 @@ try {
         };
 
         stage = 'the Placed PDF pages example opens with its two files';
-        await click(hook('menu.file'));
-        await click(hook('file.examples'));
-        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
+        await click('details.app-menu:first-of-type summary');
+        await click('[data-command=examples]');
+        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
         await clickExample(b, 'Placed PDF pages');
         await b.wait(async () => (await source()) === example);
         await ready();
@@ -79,7 +76,7 @@ try {
 
         stage = "each placed page is its box, the preview's own markup, drawn by the browser";
         const pages = await b.evaluate(
-            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document,out=[];for(const e of d.querySelectorAll('svg[data-image] image')){const href=e.getAttribute('href'),box=e.getBoundingClientRect(),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=200;c.height=Math.round(200*box.height/box.width);const x=c.getContext('2d');x.drawImage(i,0,0,c.width,c.height);out.push({prefix:href.slice(0,26),text:w.atob(href.slice(26)),ratio:box.width/box.height,ground:[...x.getImageData(50,Math.round(c.height*0.08),1,1).data]});}return out;})()`,
+            `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document,out=[];for(const e of d.querySelectorAll('svg[data-image] image')){const href=e.getAttribute('href'),box=e.getBoundingClientRect(),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=200;c.height=Math.round(200*box.height/box.width);const x=c.getContext('2d');x.drawImage(i,0,0,c.width,c.height);out.push({prefix:href.slice(0,26),text:w.atob(href.slice(26)),ratio:box.width/box.height,ground:[...x.getImageData(50,Math.round(c.height*0.08),1,1).data]});}return out;})()`,
         );
         assert.equal(pages.length, 3);
         const named = pages.map((p) => /<text [^>]*>([^<]*)<\/text>/.exec(p.text)[1]).sort();

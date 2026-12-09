@@ -3,26 +3,18 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { launchEditor } from '../tools/editor.mjs';
-import {
-    withEditorBrowser,
-    check,
-    pause,
-    openSourcePane,
-    closeSourcePane,
-} from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, pause, chooseSplit } from './editor_browser_driver.mjs';
 import { atStoryEnd, caretToStoryEnd, storySource } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
-const fixture = temporaryDirectory('litryn-repeat-');
+const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-repeat-'));
 const app = await launchEditor({
     worker,
     editorAssets: process.env.LITRYN_EDITOR_ASSETS || 'build-editor-app',
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -30,7 +22,7 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await openSourcePane(b);
+        await chooseSplit(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -45,8 +37,8 @@ try {
         const mode = process.env.LITRYN_REPEAT_COMPOSITION || 'default';
         const policies = {
             default: '',
-            justify: ', align:justify',
-            all: ', align:justify,hyphenate:true,glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,max:0.8%),protrusion:true',
+            justify: ', objective:score-only,align:justify',
+            all: ', objective:score-only,align:justify,hyphenate:true,glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,max:0.8%),protrusion:true',
         };
         check(Object.hasOwn(policies, mode), 'Known configured repeat mode');
         const fixtureMode = process.env.LITRYN_REPEAT_FIXTURE || 'short';
@@ -76,16 +68,15 @@ try {
             const input = path.join(fixture, 'repeat.litryn');
             await fs.writeFile(input, source);
             const download = await b.evaluate(
-                `!document.querySelector(${jsHook('file.download-source')}).hidden`,
+                '!document.querySelector("[data-command=download]").hidden',
             );
-            await click(download ? hook('file.download-source') : hook('file.save-source'));
+            await click(download ? '[data-command=download]' : '[data-command=save]');
             await b.wait(() => app.snapshot().exported);
-            await b.files(hook('file.open-input'), [input]);
+            await b.files('#open-file', [input]);
             await b.wait(() => app.snapshot().projection === source);
-            await closeSourcePane(b);
+            await click('[data-mode=document]');
             try {
-                if (!app.snapshot().authorized) await click(hook('scripts.trust'));
-                await b.wait(() => app.snapshot().authorized);
+                if (!app.snapshot().authorized) await click('[data-command=trust]');
             } catch (error) {
                 const s = app.snapshot();
                 console.error(
@@ -97,24 +88,22 @@ try {
                         phase: s.phase,
                         status: s.renderStatus,
                         button: await b.evaluate(
-                            `document.querySelector(${jsHook('scripts.trust')}).outerHTML`,
+                            'document.querySelector("[data-command=trust]").outerHTML',
                         ),
-                        notice: await b.evaluate(
-                            `document.querySelector(${jsHook('status.notice')}).textContent`,
-                        ),
+                        notice: await b.evaluate('document.querySelector("#notice").textContent'),
                     }),
                 );
                 throw error;
             }
         } else {
-            await click(hook('source.editor'));
+            await click('#source-editor');
             await b.key('a', ['Control']);
             await b.type(source);
         }
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
+                    '!!document.querySelector("#native-frame")?.contentWindow?.litrynPreview?.isActive()',
                 ),
             );
         try {
@@ -132,24 +121,22 @@ try {
                     phase: s.phase,
                     status: s.renderStatus,
                     diagnostic: s.diagnostic,
-                    notice: await b.evaluate(
-                        `document.querySelector(${jsHook('status.notice')}).textContent`,
-                    ),
+                    notice: await b.evaluate('document.querySelector("#notice").textContent'),
                 }),
             );
             throw error;
         }
-        if (imported) await openSourcePane(b);
-        await click(hook('source.editor'));
+        if (imported) await click('[data-mode=source]');
+        await click('#source-editor');
         await caretToStoryEnd(b, source);
-        await click(hook('selection.reveal-document'));
+        await click('[data-command=reveal-document]');
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
             ),
         );
         await b.evaluate(
-            `(()=>{window.__inputWork=[];window.litrynExchangeObservations=window.__inputWork;window.__adoptions=[];let last=null;const sample=()=>{const f=document.querySelector(${jsHook('preview.frame')});if(f!==last&&f?.contentWindow?.litrynPreview?.isActive()){last=f;window.__adoptions.push({at:performance.now(),marks:f.contentWindow.performance.getEntriesByType('mark').map(m=>({name:m.name,at:m.startTime})),navigation:f.contentWindow.performance.getEntriesByType('navigation').map(n=>({responseEnd:n.responseEnd,domInteractive:n.domInteractive}))});}requestAnimationFrame(sample);};sample();})()`,
+            `(()=>{window.__inputWork=[];window.__adoptions=[];const fetch=window.fetch.bind(window);window.fetch=async(...args)=>{const start=performance.now();const result=await fetch(...args);const end=performance.now();const reply=await result.clone().json().catch(()=>null);window.__inputWork.push({route:String(args[0]),start,end,nativeCommandCpuUs:reply?.commandCpuUs,nativeRenderCpuUs:reply?.usage?.cpuUs});return result;};let last=null;const sample=()=>{const f=document.querySelector('#native-frame');if(f!==last&&f?.contentWindow?.litrynPreview?.isActive()){last=f;window.__adoptions.push({at:performance.now(),marks:f.contentWindow.performance.getEntriesByType('mark').map(m=>({name:m.name,at:m.startTime})),navigation:f.contentWindow.performance.getEntriesByType('navigation').map(n=>({responseEnd:n.responseEnd,domInteractive:n.domInteractive}))});}requestAnimationFrame(sample);};sample();})()`,
         );
         const start = Date.now();
         for (let i = 0; i < 40; i++) {
@@ -169,14 +156,11 @@ try {
         await ready();
         const settled = Date.now();
         check(
-            !(await b.evaluate(
-                `document.querySelector(${jsHook('status.notice')}).textContent.includes("could not be placed")`,
-            )),
+            !(await b.evaluate('document.querySelector("#notice").textContent.includes("Unsent")')),
             'All repeated input was consumed, not dropped into recovery',
         );
-        // The page's own record of each answer it read, a command's carried render among them.
         const work = await b.evaluate(
-            '({requests:window.__inputWork.map(r=>({route:r.route,start:r.start,end:r.end,nativeCommandCpuUs:r.commandCpuUs,nativeRenderCpuUs:r.usage?.cpuUs})),adoptions:window.__adoptions})',
+            '({requests:window.__inputWork,adoptions:window.__adoptions})',
         );
         const summarize = (route) => {
             const times = work.requests

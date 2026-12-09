@@ -3,25 +3,13 @@
 // bytes and recomposition restores the page count, a flow edit applies to every
 // generated page, and the selected frame offers the one Continuation control. Facing pages
 // shows the blank page a side break inserts, and the chapter style's Break before removes it.
-// Delete Page, from a page's context menu in Pages and from the Page menu, removes a designed page
-// with its frames in one Undo step.
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import {
-    clickExample,
-    closeEditStyle,
-    openEditStyle,
-    queriesQuiet,
-    setStyleField,
-    styleField,
-    withEditorBrowser,
-} from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
+import { clickExample, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
 const [width, height] = (process.env.LITRYN_AUTHORING_VIEWPORT || '1280x800')
@@ -36,11 +24,11 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/continuation.litryn', 'utf8');
-const directory = temporaryDirectory('litryn-pages-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-pages-'));
 const file = path.join(directory, 'Continuation.litryn');
 await fs.writeFile(file, example);
 const facing = await fs.readFile('examples/facing-pages.litryn', 'utf8');
@@ -68,7 +56,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         const shot = async (name) => {
@@ -85,7 +73,7 @@ try {
         // is shown; wait until the panel lists exactly the rendered pages.
         const listing = () =>
             b.evaluate(
-                `({rendered:document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page').length,listed:document.querySelectorAll(${jsHook('pages.list', ' li')}).length,generated:[...document.querySelectorAll(${jsHook('pages.list', ' button[data-generated=true]')})].map(e=>e.querySelector(${jsHook('pages.generated')}).textContent)})`,
+                `({rendered:document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page').length,listed:document.querySelectorAll('#page-list li').length,generated:[...document.querySelectorAll('#page-list button[data-generated=true]')].map(e=>e.querySelector('.page-generated').textContent)})`,
             );
         const pages = async () => {
             await b.wait(async () => {
@@ -96,38 +84,32 @@ try {
         };
         const pagePoint = async (page, x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}];s.scrollIntoView({block:'start'});const p=s.createSVGPoint();p.x=${x};p.y=${y};const q=p.matrixTransform(s.getScreenCTM()),r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelectorAll('svg.page')[${page}];s.scrollIntoView({block:'start'});const p=s.createSVGPoint();p.x=${x};p.y=${y};const q=p.matrixTransform(s.getScreenCTM()),r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
             );
         const objectPoint = async (id) => {
             await b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${id}"] rect')`,
+                    `!!document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-object="${id}"] rect')`,
                 ),
             );
             return b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),fr=f.getBoundingClientRect();return{x:fr.x+r.x+r.width/2,y:fr.y+r.y+r.height/2};})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),fr=f.getBoundingClientRect();return{x:fr.x+r.x+r.width/2,y:fr.y+r.y+r.height/2};})()`,
             );
         };
         // Narrow windows collapse Pages into an overlay opened from View → Pages.
         const pagesShown = () =>
-            b.evaluate(
-                `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
-            );
+            b.evaluate(`getComputedStyle(document.querySelector('#pages-panel')).display!=='none'`);
         const showPages = async () => {
             if (await pagesShown()) return false;
-            await click(hook('menu.view'));
-            await click(hook('pages.toggle'));
+            await click('.app-menu:nth-of-type(3) summary');
+            await click('#pages-toggle');
             await b.wait(pagesShown);
-            if (
-                await b.evaluate(
-                    `document.querySelector(${jsHook('menu.view')}).getAttribute('aria-expanded')==='true'`,
-                )
-            )
-                await click(hook('menu.view'));
+            if (await b.evaluate(`document.querySelector('.app-menu:nth-of-type(3)').open`))
+                await click('.app-menu:nth-of-type(3) summary');
             return true;
         };
         const hidePages = async (opened) => {
-            if (opened) await click(hook('pages.close'));
+            if (opened) await click('#pages-close');
         };
         const choose = async (selector, value) => {
             await b.reveal(selector);
@@ -151,11 +133,11 @@ try {
         // Each listed page's own button: its text and whether it is read-only.
         const pageButtons = () =>
             b.evaluate(
-                `[...document.querySelectorAll(${jsHook('pages.list', ' li')})].map(li=>li.querySelector('button')).map(e=>({text:e.textContent,readOnly:e.dataset.generated==='true'}))`,
+                `[...document.querySelectorAll('#page-list li')].map(li=>li.querySelector('button')).map(e=>({text:e.textContent,readOnly:e.dataset.generated==='true'}))`,
             );
         const undoTo = async (cursor) => {
             for (let now = (await state()).cursor; now > cursor; now--) {
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await b.wait(async () => (await state()).cursor === now - 1);
                 // Drain acknowledged history without waiting for every publication.
                 // The final current publication must still agree with exact source.
@@ -168,7 +150,7 @@ try {
             await b.wait(async () => {
                 try {
                     return await b.evaluate(
-                        `!!document.querySelector(".cm-content")&&!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
+                        '!!document.querySelector(".cm-content")&&!!document.querySelector("#native-frame").contentWindow.litrynPreview',
                     );
                 } catch {
                     return false;
@@ -179,11 +161,11 @@ try {
             stage = 'open-example';
             const start = await state();
             await b.evaluate('window.confirm=()=>true');
-            await b.files(hook('file.open-input'), [file]);
+            await b.files('#open-file', [file]);
             await b.wait(async () => (await state()).document !== start.document);
             assert.equal(await source(), example);
             assert(!(await state()).trusted, 'Open never grants evaluation trust');
-            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            if (!(await state()).authorized) await click('[data-command=trust]');
             await b.wait(async () => (await state()).authorized);
             await ready();
             const opened = await state();
@@ -199,7 +181,7 @@ try {
             );
             assert.equal(
                 await b.evaluate(
-                    `[...document.querySelectorAll(${jsHook('pages.list', ' li')})].map(e=>!!e.querySelector('button[data-generated=true]')).join()`,
+                    `[...document.querySelectorAll('#page-list li')].map(e=>!!e.querySelector('button[data-generated=true]')).join()`,
                 ),
                 [false, ...initial.generated.map(() => true), false].join(),
             );
@@ -219,7 +201,7 @@ try {
             }
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===true`,
+                    `document.querySelector('#native-frame').contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===true`,
                 ),
             );
             let grown = initial;
@@ -267,31 +249,33 @@ try {
             assert.deepEqual(await pages(), initial);
 
             stage = 'edit-flow';
-            // A generated page chosen in Pages: Properties shows its paginate's page box.
             const narrow = await showPages();
-            await click(`${hook('pages.list')} button[data-generated=true]`);
+            await click('#page-list button[data-generated=true]');
             await hidePages(narrow);
-            const paginateShown = () =>
-                b.wait(() =>
-                    b.evaluate(
-                        `(()=>{const s=document.querySelector(${jsHook('properties.paginate')});return !s.hidden&&document.querySelector(${jsHook('properties.page')}).dataset.owner==='guide'})()`,
-                    ),
-                );
-            await paginateShown();
-            // A length typed with its unit commits on Enter, one Undo step.
-            const length = async (field, value) => {
-                await click(hookKey('paginate.length', field) + ' input');
-                await b.key('a', ['Control']);
-                await b.type(value);
-                await b.key('Enter');
-            };
-            await length('margin.top', '4in');
+            await b.wait(() =>
+                b.evaluate('!document.querySelector("#publishing-flow-controls").disabled'),
+            );
+            assert.equal(
+                await b.evaluate('document.querySelector("#publishing-flow-choice").value'),
+                'guide',
+            );
+            await b.evaluate('document.querySelector("#publishing-flow-field").focus()');
+            // Width, height, then the top margin: keyboard selection of the property.
+            await b.key('ArrowDown');
+            await b.key('ArrowDown');
+            assert.equal(
+                await b.evaluate('document.querySelector("#publishing-flow-field").value'),
+                'margin.top',
+            );
+            await click('#publishing-flow-length');
+            await b.key('a', ['Control']);
+            await b.type('4');
+            await click('#publishing-flow-apply');
             // An omitted default becomes one new field; every other byte stays.
             const edited = example.replace(
-                '\\paginate(guide, width: 6in,',
-                '\\paginate(guide,margin:(top:4in), width: 6in,',
+                '\\paginate(guide,decorations:[folios])',
+                '\\paginate(guide,margin:(top:4in),decorations:[folios])',
             );
-            assert.notEqual(edited, example);
             await b.wait(async () => (await source()) === edited);
             await ready();
             const taller = await pages();
@@ -299,114 +283,138 @@ try {
             assert.equal((await state()).cursor, opened.cursor + 1);
             console.log(JSON.stringify({ stage, pages: taller }));
             await shot('flow-edited');
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(async () => (await source()) === example);
             await ready();
             assert.deepEqual(await pages(), initial);
 
-            // The page box in Properties (LANGUAGE §5, §7): one bleed edge of the paginate, then
-            // the document's paper colour, which the preview paints under every page; each one
-            // Undo step.
+            // The page box from Edit pages (LANGUAGE_12 §5, §7): one bleed edge of the
+            // paginate, then the document's paper colour, which the preview paints under every
+            // page; each one Undo step.
             stage = 'page-box';
-            await length('bleed.right', '0.125in');
+            const property = (value) =>
+                b.evaluate(
+                    `(()=>{const f=document.querySelector("#publishing-flow-field");f.value=${JSON.stringify(value)};f.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+                );
+            await property('bleed.right');
+            await click('#publishing-flow-length');
+            await b.key('a', ['Control']);
+            await b.type('0.125');
+            await click('#publishing-flow-apply');
             const bled = example.replace(
-                '\\paginate(guide, width: 6in,',
-                '\\paginate(guide,bleed:(right:0.125in), width: 6in,',
+                '\\paginate(guide,decorations:[folios])',
+                '\\paginate(guide,bleed:(right:0.125in),decorations:[folios])',
             );
             await b.wait(async () => (await source()) === bled);
             await ready();
-            await click(hook('identity.paper') + ' input');
+            await property('paper');
+            assert(
+                await b.evaluate('!document.querySelector("#publishing-flow-paper-label").hidden'),
+            );
+            await click('#publishing-flow-paper');
             await b.key('a', ['Control']);
             await b.type('black');
-            await b.key('Enter');
+            await click('#publishing-flow-apply');
             const papered = bled.replace(
-                '\\document(font-size: 11pt)',
-                '\\document(paper:black,font-size: 11pt)',
+                '\\document(style:basic)',
+                '\\document(paper:black,style:basic)',
             );
             await b.wait(async () => (await source()) === papered);
             await ready();
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;const p=[...d.querySelectorAll('rect.paper')];return p.length>0&&p.every((r)=>r.getAttribute('fill')==='#000000');})()`,
+                    `(()=>{const d=document.querySelector('#native-frame').contentDocument;const p=[...d.querySelectorAll('rect.paper')];return p.length>0&&p.every((r)=>r.getAttribute('fill')==='#000000');})()`,
                 ),
             );
-            await b.wait(
-                async () =>
-                    (await b.evaluate(
-                        `document.querySelector(${jsHook('identity.paper', ' input')}).value`,
-                    )) === 'black',
+            assert.match(
+                await b.evaluate('document.querySelector("#publishing-flow-current").textContent'),
+                /paper black/,
             );
             await shot('page-box');
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(async () => (await source()) === bled);
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await b.wait(async () => (await source()) === example);
             await ready();
             assert.deepEqual(await pages(), initial);
             console.log(JSON.stringify({ stage }));
 
-            // A named paper in Properties (LANGUAGE §7) replaces the `width:` and `height:` the
-            // paginate writes with `size:`, in one edit and one Undo step; a width typed before it
-            // is written in the unit typed.
+            // A named paper from Edit pages (LANGUAGE_12 §7): `size:` on the paginate, its pages
+            // that paper exactly, and None removes it again; each one Undo step.
             stage = 'named-paper';
-            const paper = (value) =>
-                b.evaluate(
-                    `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' select')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
-                );
-            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: [folios])';
-            await length('width', '6.5in');
-            const wide = example.replace(
-                written,
-                '\\paginate(guide, width: 6.5in, height: 9in, decorations: [folios])',
+            await property('size');
+            assert(
+                await b.evaluate('!document.querySelector("#publishing-flow-size-label").hidden'),
             );
-            await b.wait(async () => (await source()) === wide);
-            await ready();
-            await paper('3');
-            await b.wait(
-                async () =>
-                    (await source()) ===
-                    example.replace(written, '\\paginate(guide, size: a5, decorations: [folios])'),
+            await b.evaluate(
+                `(()=>{const s=document.querySelector("#publishing-flow-size");s.value="3";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
             );
+            await click('#publishing-flow-apply');
+            await b.wait(async () => /\\paginate\(guide,\s*size:\s*a5,/.test(await source()));
+            const sized = await source();
+            assert.equal(sized.replace(/size:\s*a5,\s*/, ''), example);
             await ready();
+            await b.wait(async () =>
+                (
+                    await b.evaluate(
+                        'document.querySelector("#publishing-flow-current").textContent',
+                    )
+                ).startsWith('740/127 × 1050/127 in'),
+            );
             assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('paginate.error')}).textContent`),
-                '',
+                await b.evaluate('document.querySelector("#publishing-flow-size").value'),
+                '3',
             );
-            await click(hook('edit.undo'));
-            await b.wait(async () => (await source()) === wide);
-            await click(hook('edit.undo'));
+            await b.evaluate(
+                `(()=>{const s=document.querySelector("#publishing-flow-size");s.value="0";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+            );
+            await click('#publishing-flow-apply');
+            await b.wait(async () => (await source()) === example);
+            await ready();
+            await click('[data-command=undo]');
+            await b.wait(async () => (await source()) === sized);
+            await click('[data-command=undo]');
             await b.wait(async () => (await source()) === example);
             await ready();
             assert.deepEqual(await pages(), initial);
             console.log(JSON.stringify({ stage }));
 
-            // A generated page holds only its paginate's text and decorations (LANGUAGE §4):
+            // A generated page holds only its paginate's text and decorations (LANGUAGE_12 §4):
             // with more of them, a drawing tool offers designed pages and none of them.
             stage = 'generated-page-takes-no-drawing';
             const show = await showPages();
-            await click(`${hook('pages.list')} button[data-generated=true]`);
+            await click('#page-list button[data-generated=true]');
             await hidePages(show);
-            await paginateShown();
-            await length('margin.top', '4in');
+            await b.evaluate(
+                '(()=>{document.querySelector("#publishing-flow-field").value="margin.top";document.querySelector("#publishing-flow-field").dispatchEvent(new Event("change",{bubbles:true}))})()',
+            );
+            await click('#publishing-flow-length');
+            await b.key('a', ['Control']);
+            await b.type('4');
+            await click('#publishing-flow-apply');
             await b.wait(async () => (await source()) === edited);
             await ready();
             const extended = await pages(),
                 occurrence = extended.generated.length;
             assert(occurrence > initial.generated.length);
-            await click(hook('tool.frame'));
+            await click('#tool-rectangle');
             await b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-draw="frame"]')`,
+                    `!!document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-draw="rectangle"]')`,
                 ),
             );
             assert(
                 await b.evaluate(
-                    `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')&&!!page.querySelector('[data-publishing-draw-refused]')===!!document.querySelectorAll(${jsHook('pages.list', ' li')})[i]?.querySelector('button[data-generated=true]'));})()`,
+                    `(()=>{const d=document.querySelector('#native-frame').contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')===!document.querySelectorAll('#page-list li')[i]?.querySelector('button[data-generated=true]'));})()`,
                 ),
-                'a draw surface on each page, refusing a frame on each generated page',
+                'a draw surface on each designed page and on no generated page',
+            );
+            assert.match(
+                await b.evaluate("document.querySelector('#publishing-canvas-help').textContent"),
+                /designed page/,
             );
             await b.key('Escape');
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             await ready();
             const retained = edited;
             assert.equal(await source(), retained, 'choosing a tool writes nothing');
@@ -414,7 +422,7 @@ try {
             // Download/Open keeps the explicit object/flow source, never resolved pages.
             stage = 'retained-project';
             const beforeOpen = await state();
-            await click(hook('file.save-project'));
+            await click('[data-command=save-project]');
             await b.wait(async () =>
                 (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.litryn-project')),
             );
@@ -430,25 +438,24 @@ try {
                 }
             });
             await b.evaluate('window.confirm=()=>true');
-            await b.files(hook('file.open-input'), [saved]);
+            await b.files('#open-file', [saved]);
             await b.wait(async () => (await state()).document !== beforeOpen.document);
             assert.equal(await source(), retained);
             assert(!(await state()).trusted);
             assert.equal((await state()).steps, 0);
-            if (!(await state()).authorized) await click(hook('scripts.trust'));
-            await b.wait(async () => (await state()).authorized);
+            if (!(await state()).authorized) await click('[data-command=trust]');
             await ready();
             assert.equal((await pages()).generated.length, occurrence);
             if (route === 'wasm') {
                 stage = 'retained-recovery';
                 const beforeRestore = await state();
-                await click(`${hook('recovery.panel')} summary`);
-                await click(hook('recovery.enabled'));
+                await click('#local-recovery summary');
+                await click('#recovery-enabled');
                 const complete =
                     'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Continuation.litryn")&&e.textContent.includes("checkpoint with files and matching profile"))?.dataset.recoveryId';
                 await b.wait(() =>
                     b.evaluate(
-                        `document.querySelector(${jsHook('recovery.status')}).textContent.startsWith('Recovery checkpoint kept in this browser. ')&&!!${complete}`,
+                        `document.querySelector('#recovery-status').textContent.startsWith('Recovery checkpoint persisted locally. ')&&!!${complete}`,
                     ),
                 );
                 const record = await b.evaluate(complete);
@@ -457,20 +464,19 @@ try {
                 assert.equal(await source(), retained);
                 assert(!(await state()).trusted);
                 assert.equal((await state()).steps, 0);
-                if (!(await state()).authorized) await click(hook('scripts.trust'));
-                await b.wait(async () => (await state()).authorized);
+                if (!(await state()).authorized) await click('[data-command=trust]');
                 await ready();
                 assert.equal((await pages()).generated.length, occurrence);
             }
             stage = 'retained-proof';
-            await click(hook('export.open'));
-            await click(hook('export.preflight'));
+            await click('#export-open');
+            await click('#publishing-preflight');
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('export.result')}).textContent.length>0`,
+                    'document.querySelector("#publishing-proof-result").textContent.length>0',
                 ),
             );
-            await click(hook('export.pdf-proof'));
+            await click('#publishing-proof-pdf');
             await b.wait(async () => {
                 const names = await fs.readdir(b.downloadDir);
                 const name = names.find((n) => n.endsWith('.pdf'));
@@ -489,33 +495,26 @@ try {
             assert.equal(await source(), retained);
             await shot('retained-proof');
 
-            // The document's identity (LANGUAGE §7): File → Document Settings shows it in
-            // Properties; each field committed with Enter is written into \document, one Undo
-            // step each, and carried into the PDF's Info.
+            // The document's identity (LANGUAGE_12 §7): typed in Export, written into
+            // \document one field per Undo step, and carried into the PDF's Info.
             stage = 'document-identity';
-            await click(hook('export.close'));
-            await click(hook('file.document-settings'));
-            for (const [field, value, written] of [
-                [hook('identity.title'), 'Lower Reach', /title: ?"Lower Reach"/],
-                [hook('identity.keywords'), 'river, survey', /\["river", "survey"\]/],
+            for (const [field, value] of [
+                ['title', 'Lower Reach'],
+                ['keywords', 'river, survey'],
             ]) {
-                // Document Settings shows the page scope's sections: each field is revealed once shown.
-                await b.wait(() =>
-                    b.evaluate(
-                        `document.querySelector(${JSON.stringify(field + ' input')}).getBoundingClientRect().width>0`,
-                    ),
-                );
-                await click(field + ' input');
+                await click(`#document-${field}`);
                 await b.key('a', ['Control']);
                 await b.type(value);
-                await b.key('Enter');
-                await b.wait(async () => written.test(await source()));
             }
+            await click('#document-identity-apply');
+            await b.wait(async () => {
+                const text = await source();
+                return /title: ?"Lower Reach"/.test(text) && text.includes('["river", "survey"]');
+            });
             await ready();
-            await click(hook('export.open'));
             for (const name of await fs.readdir(b.downloadDir))
                 await fs.rm(path.join(b.downloadDir, name));
-            await click(hook('export.pdf-proof'));
+            await click('#publishing-proof-pdf');
             await b.wait(async () => {
                 const names = await fs.readdir(b.downloadDir);
                 const name = names.find((n) => n.endsWith('.pdf'));
@@ -538,48 +537,48 @@ try {
             assert(titled.includes(`/Title <FEFF${hex}>`), 'the PDF carries the title');
             assert(titled.includes('/DisplayDocTitle true'));
             await shot('document-identity');
-            await click(hook('export.close'));
-            await click(hook('edit.undo'));
-            await click(hook('edit.undo'));
+            await click('#export-close');
+            await click('[data-command=undo]');
+            await click('[data-command=undo]');
             await b.wait(async () => (await source()) === retained);
             await ready();
 
-            // Page numbering (LANGUAGE §7) from Pages: a generated page's numbering is its
+            // Page numbering (LANGUAGE_12 §7) from Pages: a generated page's numbering is its
             // paginate's; the list shows each label that is not the page's place.
             stage = 'page-numbering';
             {
                 const opened = await showPages();
-                await click(`${hook('pages.list')} button[data-generated=true]`);
+                await click('#page-list button[data-generated=true]');
                 await b.wait(() =>
                     b.evaluate(
-                        `!document.querySelector(${jsHook('page-numbering.style', ' select')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
+                        "!document.querySelector('#page-numbering-controls').disabled&&document.querySelector('#page-numbering-owner').textContent.length>0",
                     ),
                 );
-                // Choosing a style commits it.
                 await b.evaluate(
-                    `(()=>{const s=document.querySelector(${jsHook('page-numbering.style', ' select')});s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+                    '(()=>{const s=document.querySelector("#page-numbering-style");s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()',
                 );
+                await click('#page-numbering-apply');
                 await b.wait(async () => /numbering: ?roman/.test(await source()));
                 await ready();
                 await b.wait(() =>
                     b.evaluate(
-                        `[...document.querySelectorAll(${jsHook('pages.list', ' button[data-generated=true]')})].every(b=>/ · [ivxl]+/.test(b.textContent))`,
+                        `[...document.querySelectorAll('#page-list button[data-generated=true]')].every(b=>/ · [ivxl]+/.test(b.textContent))`,
                     ),
                 );
                 await shot('page-numbering');
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await b.wait(async () => (await source()) === retained);
                 await ready();
                 await hidePages(opened);
             }
-            // Sides (LANGUAGE §7): Facing pages starts each chapter on a right page, so page 2
+            // Sides (LANGUAGE_12 §7): Facing pages starts each chapter on a right page, so page 2
             // is a blank page and page 3 is opened by the break. The chapter style's Break before
             // offers Left page and Right page under a binding; Next page removes the blank page.
             stage = 'side-break';
             {
-                await b.files(hook('file.open-input'), [facingFile]);
+                await b.files('#open-file', [facingFile]);
                 await b.wait(async () => (await source()) === facing);
-                if (!(await state()).authorized) await click(hook('scripts.trust'));
+                if (!(await state()).authorized) await click('[data-command=trust]');
                 await b.wait(async () => (await state()).authorized);
                 await ready();
                 const opened = await showPages();
@@ -596,43 +595,44 @@ try {
                 );
                 await shot('side-break');
                 const before = (await state()).cursor;
-                await openEditStyle(b, 'chapter');
+                await click('#styles-open');
+                await choose('#publishing-declaration', 'chapter');
+                await choose('#publishing-declaration-field', 'break-before');
                 assert.equal(
                     await b.evaluate(
-                        `[...document.querySelector(${JSON.stringify(styleField('break-before'))}).options].filter(o=>!o.disabled).map(o=>o.value).join()`,
+                        `[...document.querySelector('#publishing-declaration-break').options].filter(o=>!o.disabled).map(o=>o.value).join()`,
                     ),
                     'none,column,frame,page,left,right',
                 );
-                await setStyleField(b, 'break-before', 'page');
+                await choose('#publishing-declaration-break', 'page');
+                await click('#publishing-declaration-apply');
                 await b.wait(async () => /break-before: ?page,/.test(await source()));
                 await ready();
                 await b.wait(async () => (await pages()).listed === 4);
                 assert(!(await pageButtons()).some((p) => /blank/.test(p.text)));
-                await closeEditStyle(b);
+                await click('#styles-close');
                 await undoTo(before);
                 await b.wait(async () => (await source()) === facing);
                 await b.wait(async () => (await pages()).listed === 5);
                 await hidePages(opened);
                 console.log(JSON.stringify({ stage, pages: sided.length }));
             }
-            // Spreads (LANGUAGE §7): the canvas shows a spread's pages side by side, the root
+            // Spreads (LANGUAGE_12 §7): the canvas shows a spread's pages side by side, the root
             // spread and the one written in the notes' text alike; Pages marks them; a document
             // layer hides on every page, in this workspace only.
             stage = 'spread';
             {
-                await click(hook('menu.file'));
-                await click(hook('file.examples'));
-                await b.wait(() =>
-                    b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`),
-                );
+                await click('details.app-menu:first-of-type summary');
+                await click('[data-command=examples]');
+                await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
                 await clickExample(b, 'Spread');
                 await b.wait(async () => (await source()) === spreadExample);
-                if (!(await state()).authorized) await click(hook('scripts.trust'));
+                if (!(await state()).authorized) await click('[data-command=trust]');
                 await b.wait(async () => (await state()).authorized);
                 await ready();
                 const geometry = () =>
                     b.evaluate(
-                        `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')].map(s=>{const r=s.getBoundingClientRect(),v=s.ownerDocument.defaultView;return{x:Math.round(r.x+v.scrollX),y:Math.round(r.y+v.scrollY),w:Math.round(r.width),h:Math.round(r.height),spread:s.parentElement.dataset.spread??null}})`,
+                        `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page')].map(s=>{const r=s.getBoundingClientRect(),v=s.ownerDocument.defaultView;return{x:Math.round(r.x+v.scrollX),y:Math.round(r.y+v.scrollY),w:Math.round(r.width),h:Math.round(r.height),spread:s.parentElement.dataset.spread??null}})`,
                     );
                 // Typing on the notes page (Pages closed, so nothing covers the canvas) repaints
                 // it; the spread pages kept keep their places. The proofs' downloads took the
@@ -647,7 +647,7 @@ try {
                     await b.click(p.x, p.y);
                     await b.wait(() =>
                         b.evaluate(
-                            `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===true`,
+                            `document.querySelector('#native-frame').contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===true`,
                         ),
                     );
                     await queriesQuiet(b);
@@ -655,7 +655,7 @@ try {
                     await b.wait(async () => (await source()).length === spreadExample.length + 1);
                     await ready();
                     assert.deepEqual(await geometry(), shown);
-                    await click(hook('edit.undo'));
+                    await click('[data-command=undo]');
                     await b.wait(async () => (await source()) === spreadExample);
                     await ready();
                     assert.deepEqual(await geometry(), shown);
@@ -696,83 +696,67 @@ try {
                 // stays.
                 const tints = () =>
                     b.evaluate(
-                        `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>['#eee8dc','#dee8f0'].includes(e.getAttribute('fill'))).map(e=>e.style.visibility)`,
+                        `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>['#eee8dc','#dee8f0'].includes(e.getAttribute('fill'))).map(e=>e.style.visibility)`,
                     );
                 await b.wait(async () => (await tints()).length === 4);
                 assert((await tints()).every((v) => v === ''));
-                await click(
-                    `${hook('document-layers.list')} li[data-document-layer=art] ${hook('layers.visibility')}`,
-                );
+                await click('#document-layers li[data-document-layer=art] .layer-eye');
                 await b.wait(async () => (await tints()).every((v) => v === 'hidden'));
                 assert.equal(await source(), spreadExample);
-                await click(
-                    `${hook('document-layers.list')} li[data-document-layer=art] ${hook('layers.visibility')}`,
-                );
+                await click('#document-layers li[data-document-layer=art] .layer-eye');
                 await b.wait(async () => (await tints()).every((v) => v === ''));
                 // Lock it: the art rows of the page shown are locked, and only those.
                 const lockedRows = () =>
-                    b.evaluate(
-                        `document.querySelectorAll(${jsHook('layers.list', ' li[data-locked]')}).length`,
-                    );
-                await click(`${hook('pages.list')} li:first-child button`);
+                    b.evaluate(`document.querySelectorAll('#layers-list li[data-locked]').length`);
+                await click('#page-list li:first-child button');
                 await b.wait(() =>
-                    b.evaluate(
-                        `document.querySelector(${jsHook('layers.page')}).textContent==='page 1'`,
-                    ),
+                    b.evaluate(`document.querySelector('#layers-page').textContent==='page 1'`),
                 );
                 await b.wait(() =>
-                    b.evaluate(
-                        `document.querySelectorAll(${jsHook('layers.list', ' li')}).length>0`,
-                    ),
+                    b.evaluate(`document.querySelectorAll('#layers-list li').length>0`),
                 );
                 assert.equal(await lockedRows(), 0);
-                await click(
-                    `${hook('document-layers.list')} li[data-document-layer=art] ${hook('layers.lock')}`,
-                );
+                await click('#document-layers li[data-document-layer=art] .layer-lock');
                 await b.wait(async () => (await lockedRows()) > 0);
-                await click(
-                    `${hook('document-layers.list')} li[data-document-layer=art] ${hook('layers.lock')}`,
-                );
+                await click('#document-layers li[data-document-layer=art] .layer-lock');
                 await b.wait(async () => (await lockedRows()) === 0);
                 assert.equal(await source(), spreadExample);
                 await hidePages(opened);
                 console.log(JSON.stringify({ stage, pages: boxes.length }));
             }
-            // Copies written once (LANGUAGE §4, §7, §10): a master page applied to page 2, its
+            // Copies written once (LANGUAGE_12 §4, §7, §9): a master page applied to page 2, its
             // decoration detached there, and the mask tool on page 1's picture; each one Undo
             // step, undone back to the example's exact bytes.
             stage = 'master-pages';
             {
-                await click(hook('menu.file'));
-                await click(hook('file.examples'));
-                await b.wait(() =>
-                    b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`),
-                );
+                await click('details.app-menu:first-of-type summary');
+                await click('[data-command=examples]');
+                await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
                 await clickExample(b, 'Master pages');
                 await b.wait(async () => (await source()) === masterExample);
-                if (!(await state()).authorized) await click(hook('scripts.trust'));
+                if (!(await state()).authorized) await click('[data-command=trust]');
                 await b.wait(async () => (await state()).authorized);
                 await ready();
                 const cursor = (await state()).cursor;
                 const opened = await showPages();
                 await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(2) button`);
-                await choose(hook('pages.parent'), 'layout');
-                await click(hook('pages.parent-apply'));
-                await b.wait(async () => (await source()).includes('through: [column, column-2]'));
+                await click('#page-list li:nth-child(2) button');
+                await choose('#pages-master', 'layout');
+                await click('#pages-master-apply');
+                await b.wait(async () => (await source()).includes('through:[column,column-2]'));
                 await ready();
                 assert(
                     (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: [furniture]){',
+                        '\\page(next,width:6in,height:8.5in, decorations: [furniture]){',
                     ),
                 );
-                await click(hook('decoration.open'));
-                await choose(hook('decoration.owner'), 'next');
-                await choose(hook('decoration.artwork'), 'furniture');
-                await click(hook('decoration.detach'));
+                await click('#decorations-open');
+                await choose('#publishing-decorations-owner', 'next');
+                await choose('#publishing-decorations-artwork', 'furniture');
+                await click('#publishing-decorations-detach');
                 await b.wait(async () =>
                     (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: []){\n  \\rectangle(',
+                        '\\page(next,width:6in,height:8.5in, decorations: []){\n  \\rectangle(',
                     ),
                 );
                 await ready();
@@ -782,57 +766,17 @@ try {
                 await b.wait(async () => (await source()) === masterExample);
                 await hidePages(opened);
                 // The picture is node 4: furniture's two, fade's one, then layout's decoration.
-                await click(hook('tool.select'));
+                await click('#publishing-frame-tool');
                 await queriesQuiet(b);
                 const picture = await objectPoint('#4');
                 await b.click(picture.x, picture.y);
-                await choose(hook('object.mask'), 'fade');
-                await click(hook('object.mask-apply'));
+                await choose('#object-mask', 'fade');
+                await click('#object-mask-apply');
                 await b.wait(async () => (await source()).includes('\\group(mask: fade){'));
                 await ready();
                 await undoTo(cursor);
                 await b.wait(async () => (await source()) === masterExample);
                 console.log(JSON.stringify({ stage, copies: 3 }));
-            }
-            // Delete Page: the first page from its context menu in Pages (Shift+F10 on its row),
-            // its frames leaving the story's route and the story keeping its text, then the second
-            // from Page › Delete Page; each one Undo step back to the example's exact bytes.
-            stage = 'delete-page';
-            {
-                const cursor = (await state()).cursor;
-                const opened = await showPages();
-                await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(1) button`);
-                await b.evaluate(
-                    `document.querySelector(${jsHook('pages.list', ' li:nth-child(1) button')}).focus()`,
-                );
-                await b.key('F10', ['Shift']);
-                await click(hook('pages.menu-delete'));
-                await b.wait(async () => !(await source()).includes('\\page(layout'));
-                await ready();
-                await b.wait(async () => (await pages()).listed === 1);
-                const kept = await source();
-                assert(kept.includes('\\story(guide, through: []){The harbour'), kept);
-                assert(kept.includes('\\page(next, width: 6in, height: 8.5in)'), kept);
-                assert.equal((await state()).cursor, cursor + 1, 'one Undo step');
-                await click(hook('edit.undo'));
-                await b.wait(async () => (await source()) === masterExample);
-                await ready();
-                await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(2) button`);
-                await click(hook('menu.page'));
-                await click(hook('page-menu.delete'));
-                await b.wait(
-                    async () =>
-                        (await source()) ===
-                        masterExample.replace('\n\\page(next, width: 6in, height: 8.5in)\n', ''),
-                );
-                await ready();
-                await b.wait(async () => (await pages()).listed === 1);
-                await undoTo(cursor);
-                await b.wait(async () => (await source()) === masterExample);
-                await hidePages(opened);
-                console.log(JSON.stringify({ stage, deleted: 2 }));
             }
             console.log(
                 JSON.stringify({
@@ -850,7 +794,7 @@ try {
                     browser: b.version,
                     route,
                     journey:
-                        'open-trust-generated-pages-type-undo-flow-continuation-no-drawing-project-proof-identity-numbering-side-break-spread-master-pages-delete-page',
+                        'open-trust-generated-pages-type-undo-flow-continuation-no-drawing-project-proof-identity-numbering-side-break-spread-master-pages',
                     passed: true,
                 }),
             );
@@ -860,7 +804,7 @@ try {
                     stage,
                     feedback: await b
                         .evaluate(
-                            `({canvas:document.querySelector(${jsHook('canvas.error')}).textContent,action:document.querySelector(${jsHook('properties.action-error')}).textContent,notice:document.querySelector(${jsHook('status.notice')}).textContent,title:document.querySelector(${jsHook('properties.title')}).textContent})`,
+                            `({canvas:document.querySelector('#publishing-canvas-error').textContent,action:document.querySelector('#publishing-action-error').textContent,notice:document.querySelector('#notice').textContent,title:document.querySelector('#properties-title').textContent})`,
                         )
                         .catch(() => null),
                 }),

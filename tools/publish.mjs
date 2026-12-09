@@ -5,7 +5,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { constants } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { executeBatch } from '../apps/publishing/automation.mjs';
@@ -27,7 +26,7 @@ for (let i = 0; i < args.length; i++) {
         throw Error('Unknown/duplicate/missing option');
     values.set(args[i], args[++i]);
 }
-for (const name of ['--worker', '--assets', '--input', '--output'])
+for (const name of ['--worker', '--assets', '--fonts', '--input', '--output'])
     if (!values.has(name)) throw Error('Required ' + name);
 async function read(file, limit) {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -51,12 +50,7 @@ const engine = await createNativePublishing({
     worker: values.get('--worker'),
     assets: values.get('--assets'),
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.join(
-            // The release's default family unless --fonts names another directory.
-            values.get('--fonts') ??
-                fileURLToPath(new URL('../dependencies/fonts/tinos', import.meta.url)),
-            `Tinos-${f}.ttf`,
-        ),
+        path.join(values.get('--fonts'), `Tinos-${f}.ttf`),
     ),
 });
 try {

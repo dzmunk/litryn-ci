@@ -7,8 +7,6 @@ import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { canonicalSvg, decodeDraw, renderedSvg } from './native_svg_oracle.mjs';
 import { packetOracle, base64Packet, flatPacket } from './native_packet_oracle.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
-import { inspectionAbi } from '../tools/inspection_abi.mjs';
 // Literal independent markup witnesses: script strings are not paint, and a
 // nested clipped image cannot truncate the containing page or its following ink.
 const literalPage =
@@ -68,43 +66,6 @@ vm.runInNewContext(source.slice(0, end), {
     }),
 });
 const decode = window.litrynDecodePacket;
-// The base line each line's unit had: found in step, so a typed character's lines index nothing,
-// lines an edit inserted or removed move the rest alike, and lines moved far are found by key.
-{
-    let maps = 0;
-    const scope = {};
-    vm.runInNewContext(source.slice(0, end), {
-        window: scope,
-        Map: new Proxy(Map, {
-            construct(target, args) {
-                maps++;
-                return new target(...args);
-            },
-        }),
-    });
-    const lines = (n, f = (i) => 'k' + i) => Array.from({ length: n }, (_, i) => f(i)),
-        none = 0xffffffff,
-        base = lines(5000);
-    const typed = base.map((k, i) => (i === 2500 ? 'new' : k));
-    assert.deepEqual(
-        [...scope.litrynReusedLines(typed, base)],
-        lines(5000, (i) => (i === 2500 ? none : i)),
-    );
-    // Two lines inserted after line 10 and one removed at line 3000.
-    const inserted = [...base.slice(0, 11), 'x', 'y', ...base.slice(11, 3000), ...base.slice(3001)];
-    assert.deepEqual(
-        [...scope.litrynReusedLines(inserted, base)],
-        inserted.map((k) => (k === 'x' || k === 'y' ? none : Number(k.slice(1)))),
-    );
-    assert.equal(maps, 0);
-    // The halves swapped: past many lines not found near, every base line is indexed by key.
-    const swapped = [...base.slice(2500), ...base.slice(0, 2500)];
-    assert.deepEqual(
-        [...scope.litrynReusedLines(swapped, base)],
-        swapped.map((k) => Number(k.slice(1))),
-    );
-    assert.equal(maps, 1);
-}
 // A publication's pages are its units' bytes as they arrived, never copied.
 {
     const first = Buffer.from([1, 65, 66]),
@@ -178,7 +139,6 @@ async function geometryCase(kind) {
         events = [],
         seen = [];
     let retired = 0,
-        valueReads = 0,
         mallocs = 0,
         loads = 0,
         oldHeap;
@@ -188,12 +148,7 @@ async function geometryCase(kind) {
         HEAPU8: new Uint8Array(memory.buffer),
         _litryn_edit_pointer: () => 0,
         _litryn_edit_frame_pointer: () => 0,
-        _litryn_edit_range: () => 0,
-        _litryn_edit_cell_field: () => 0n,
-        _litryn_inspection_visits: () => 0,
-        _litryn_inspection_count: () => 250000,
-        _litryn_inspection_value: (i) => (++valueReads, i),
-        _litryn_inspection_abi_version: () => inspectionAbi() - (kind === 'abi' ? 1 : 0),
+        _litryn_inspection_abi_version: () => (kind === 'abi' ? 13 : 14),
         _litryn_inspection_generation: () => 1,
         _malloc(size) {
             mallocs++;
@@ -268,9 +223,7 @@ async function geometryCase(kind) {
             },
         },
         ownerWindow = { parent };
-    // The worker writes the reader's interface version in when it embeds the adapter.
     vm.runInNewContext(source, {
-        LITRYN_INSPECTION_ABI: inspectionAbi(),
         window: ownerWindow,
         document: { documentElement: { dataset: { litrynEditor: 'true' } } },
         performance: { mark: (name) => events.push(name) },
@@ -326,9 +279,6 @@ async function geometryCase(kind) {
             [0.5, 1],
         ])
             assert.equal(owner.firstEditable(...args), null);
-        // A query's output is read whole, however many values: 250,000 cells of one range.
-        assert.throws(() => owner.findRanges([[0, 1]]));
-        assert.equal(valueReads, 250000);
         owner.retire();
         assert.equal(owner.firstEditable(3, 1), null);
         owner.retire();
@@ -357,131 +307,7 @@ for (const kind of [
 console.log(
     'PASS offset bytes, complete preflight and actual geometry growth/allocation/import/retirement',
 );
-// A pending page (PUBLISHING "Update transport"): the real geometry owner over two
-// pages, the second pending, answers a point on it `pending` without a native query, refuses a
-// range with an end on it, and offers no stop on it; the exact page answers as before.
-{
-    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1 }),
-        calls = { point: 0, range: 0 };
-    // Stops 0 and 1 on page 0, stop 2 on page 1; stops 1 and 2 hold target 3, stop 2 first.
-    const stopPages = [0, 0, 1],
-        stopTargets = [9, 3, 3],
-        stopLogical = [0, 8, 0];
-    const engine = {
-        HEAPU8: new Uint8Array(memory.buffer),
-        _litryn_edit_pointer: () => calls.point++,
-        _litryn_edit_frame_pointer: () => calls.point++,
-        _litryn_inspection_point: () => calls.point++,
-        _litryn_inspection_abi_version: () => 14,
-        _litryn_inspection_generation: () => 1,
-        _malloc: () => 32,
-        _free() {},
-        _litryn_inspection_load: () => 0,
-        _litryn_inspection_identity_field: () => 1n,
-        _litryn_inspection_count_field: (generation, field) => (field === 0 ? 2 : 0),
-        _litryn_inspection_page_box_field: (generation, page, field) => (field ? 200n : 100n),
-        _litryn_inspection_page_field: () => 0n,
-        _litryn_edit_stop_count: () => 3,
-        _litryn_edit_stop_field: (generation, id, field) =>
-            BigInt(
-                field === 0
-                    ? stopTargets[id]
-                    : field === 1
-                      ? stopPages[id]
-                      : field === 7
-                        ? stopLogical[id]
-                        : 0,
-            ),
-        _litryn_edit_range: () => (calls.range++, 0),
-        _litryn_inspection_visits: () => 0,
-        _litryn_inspection_retire() {},
-    };
-    const element = () => ({
-        attributes: new Map(),
-        dataset: {},
-        children: [],
-        setAttribute(name, value) {
-            this.attributes.set(name, String(value));
-        },
-        getAttribute(name) {
-            return this.attributes.get(name) ?? null;
-        },
-        append(...nodes) {
-            this.children.push(...nodes);
-        },
-        replaceChildren(...nodes) {
-            this.children = nodes;
-        },
-        querySelector() {
-            return null;
-        },
-    });
-    const svgs = [element(), element()];
-    const sections = svgs.map((svg, i) => {
-        const section = element();
-        for (const [name, value] of [
-            ['data-page', i],
-            ['data-resource', '1'],
-            // The pending page's tag is the shown publication's: another size is not compared.
-            ['data-measure', i ? 300 : 100],
-            ['data-extent', 200],
-        ])
-            section.setAttribute(name, value);
-        section.querySelector = () => svg;
-        svg.closest = () => svg;
-        return section;
-    });
-    const ownerWindow = {
-        parent: { litrynEditorFrame: { createInspectionEngine: async () => engine } },
-    };
-    vm.runInNewContext(source, {
-        LITRYN_INSPECTION_ABI: inspectionAbi(),
-        window: ownerWindow,
-        document: {
-            documentElement: { dataset: { litrynEditor: 'true' } },
-            createElementNS: element,
-        },
-        performance: { mark() {} },
-        atob,
-        Uint8Array,
-    });
-    const owner = await ownerWindow.litrynNativeGeometry(
-        {
-            publication: '1',
-            evaluation: '1',
-            sourceId: '1',
-            revision: '1',
-            sourceLength: '1',
-            components: [],
-            native: { ...valid, resources: '1' },
-        },
-        { querySelectorAll: () => sections },
-        () => {},
-        { retired: false, pendingPages: [false, true] },
-    );
-    assert.deepEqual([owner.pagePending(0), owner.pagePending(1)], [false, true]);
-    assert.deepEqual(JSON.parse(JSON.stringify(owner.point({ target: svgs[1] }))), {
-        ids: [],
-        ordinary: false,
-        pending: 1,
-    });
-    assert.equal(calls.point, 0, 'A pending page asks the reader nothing');
-    for (const [anchor, focus] of [
-        [2, 2],
-        [0, 2],
-        [2, 0],
-    ])
-        assert.throws(() => owner.editRange(anchor, focus), /still being laid out/);
-    assert.equal(calls.range, 0, 'A range ending on a pending page is refused before the reader');
-    assert.equal(owner.editRange(0, 1, false).anchorTarget, 9);
-    assert.equal(calls.range, 1);
-    // Stop 2 would be target 3's first; on a pending page it is not offered.
-    assert.equal(owner.firstEditable(3, 1), 1);
-    assert.equal(owner.firstInPageOrder(), 1);
-    owner.retire();
-}
-console.log('PASS a pending page answers no point, range or stop, its exact neighbour as before');
-const directory = temporaryDirectory('litryn-packet-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-packet-'));
 try {
     const [raw, answers, html] = ['raw', 'answers', 'html'].map((n) => path.join(directory, n));
     execFileSync(
