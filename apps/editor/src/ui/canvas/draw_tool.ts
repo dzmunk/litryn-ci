@@ -2,21 +2,24 @@
 // object's box on the 1/64-inch grid, and the session creates it. On a paginate's generated page a
 // shape goes into the paginate's text, free beside the line under the drag's start (EDITOR_APP
 // "Drawing on a paginate's page"); a frame or an image takes a page of its own, which a press
-// there names.
+// there names. A press while the publication is on its way to the page waits for it
+// (waiting_press.ts).
 import { say, shown } from '../../messages/say';
-import type { Installation } from './installation';
+import type { Gestures, Installation, Press } from './installation';
 import { pagePoint, setAttributes } from './svg';
+import { waitPress, waitingEnded } from './waiting_press';
 
 type Surface = { page: number; svg: SVGSVGElement; surface: SVGRectElement; ghost: SVGRectElement };
+type Point = { x: number; y: number };
 type Drawing = {
-    start: { pointer: number; x: number; y: number } | null;
+    start: ({ pointer: number } & Point) | null;
     bounds: number[] | null;
     reset(): void;
 };
 
 /** Covers every page with a drawing surface; a generated page's refuses a frame or an image,
  * saying why. */
-export function installDrawTool(inst: Installation) {
+export function installDrawTool(inst: Installation, gestures: Gestures) {
     for (const [page, svg] of inst.pages.entries()) {
         const layer = inst.svg('g'),
             surface = inst.svg('rect');
@@ -47,7 +50,7 @@ export function installDrawTool(inst: Installation) {
             'pointer-events': 'none',
         });
         layer.append(ghost);
-        bindDrawing(inst, { page, svg, surface, ghost });
+        bindDrawing(inst, gestures, { page, svg, surface, ghost });
     }
 }
 
@@ -69,7 +72,7 @@ function refuseDrawing(inst: Installation, page: number, surface: SVGRectElement
 }
 
 // The pointer on the page, in sixty-fourths of an inch, kept within the page.
-function gridPoint(svg: SVGSVGElement, event: PointerEvent) {
+function gridPoint(svg: SVGSVGElement, event: { clientX: number; clientY: number }) {
     const q = pagePoint(svg, event);
     const { width, height } = svg.viewBox.baseVal;
     const within = (value: number, extent: number) =>
@@ -77,7 +80,9 @@ function gridPoint(svg: SVGSVGElement, event: PointerEvent) {
     return { x: within(q.x, width), y: within(q.y, height) };
 }
 
-function bindDrawing(inst: Installation, s: Surface) {
+const drawKey = (page: number) => `draw/${page}`;
+
+function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
     const drawing: Drawing = {
         start: null,
         bounds: null,
@@ -89,14 +94,29 @@ function bindDrawing(inst: Installation, s: Surface) {
         },
     };
     const signal = inst.signal;
-    s.surface.addEventListener('pointerdown', (event) => press(inst, s, drawing, event), {
+    gestures.starts.set(drawKey(s.page), (waited) => taken(inst, s, drawing, waited));
+    s.surface.addEventListener('pointerdown', (event) => press(inst, gestures, s, drawing, event), {
         capture: true,
         signal,
     });
     s.surface.addEventListener('pointermove', (event) => move(inst, s, drawing, event), { signal });
-    s.surface.addEventListener('pointerup', (event) => finish(inst, s, drawing, event), { signal });
+    s.surface.addEventListener(
+        'pointerup',
+        (event) => {
+            waitingEnded(gestures, s.surface, event);
+            finish(inst, s, drawing, event);
+        },
+        { signal },
+    );
     for (const type of ['pointercancel', 'lostpointercapture'])
-        s.surface.addEventListener(type, drawing.reset, { signal });
+        s.surface.addEventListener(
+            type,
+            (event) => {
+                waitingEnded(gestures, s.surface, event as PointerEvent);
+                drawing.reset();
+            },
+            { signal },
+        );
     inst.context.root.addEventListener(
         'keydown',
         (event) => {
@@ -106,23 +126,61 @@ function bindDrawing(inst: Installation, s: Surface) {
     );
 }
 
-function press(inst: Installation, s: Surface, drawing: Drawing, event: PointerEvent) {
+function press(
+    inst: Installation,
+    gestures: Gestures,
+    s: Surface,
+    drawing: Drawing,
+    event: PointerEvent,
+) {
     if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
-    if (!inst.kept()) {
-        inst.report(say('editor.still-updating'));
-        return;
-    }
+    // A publication on its way to the page is waited for: its page takes the press.
+    if (!inst.kept()) return waitPress(gestures, inst, s.surface, drawKey(s.page), event);
+    begin(inst, s, drawing, event.pointerId, event);
+}
+
+function begin(
+    inst: Installation,
+    s: Surface,
+    drawing: Drawing,
+    pointer: number,
+    at: { clientX: number; clientY: number },
+) {
     try {
-        drawing.start = { pointer: event.pointerId, ...gridPoint(s.svg, event) };
-        s.surface.setPointerCapture(event.pointerId);
+        drawing.start = { pointer, ...gridPoint(s.svg, at) };
+        s.surface.setPointerCapture(pointer);
+        // A pointer released while the press waited takes no drawing here.
+        if (!s.surface.hasPointerCapture(pointer)) drawing.reset();
     } catch (error) {
         drawing.reset();
         inst.report(shown(error));
     }
 }
+
+// A press that waited, taken by this installation's page: still down, the drawing starts from
+// it; released meanwhile, what the drag drew is placed.
+function taken(inst: Installation, s: Surface, drawing: Drawing, press: Press) {
+    if (press.down)
+        return begin(inst, s, drawing, press.pointer, { clientX: press.x, clientY: press.y });
+    if (!press.to) return;
+    try {
+        const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });
+        const end = gridPoint(s.svg, { clientX: press.to.x, clientY: press.to.y });
+        propose(inst, s, start, boxOf(start, end));
+    } catch (error) {
+        inst.report(shown(error));
+    }
+}
+
+const boxOf = (start: Point, p: Point) => [
+    Math.min(start.x, p.x),
+    Math.min(start.y, p.y),
+    Math.abs(p.x - start.x),
+    Math.abs(p.y - start.y),
+];
 
 function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEvent) {
     const start = drawing.start;
@@ -137,13 +195,7 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
         return;
     }
     try {
-        const p = gridPoint(s.svg, event);
-        const bounds = [
-            Math.min(start.x, p.x),
-            Math.min(start.y, p.y),
-            Math.abs(p.x - start.x),
-            Math.abs(p.y - start.y),
-        ];
+        const bounds = boxOf(start, gridPoint(s.svg, event));
         drawing.bounds = bounds;
         ['x', 'y', 'width', 'height'].forEach((field, i) =>
             s.ghost.setAttribute(field, String(bounds[i]! / 64)),
@@ -161,11 +213,15 @@ function finish(inst: Installation, s: Surface, drawing: Drawing, event: Pointer
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    const image = inst.context.tool === 'image';
-    const proposed = image && (!bounds || bounds[2]! < 4) ? [start.x, start.y, 0, 0] : bounds;
     drawing.reset();
     if (s.surface.hasPointerCapture(event.pointerId))
         s.surface.releasePointerCapture(event.pointerId);
+    propose(inst, s, start, bounds);
+}
+
+function propose(inst: Installation, s: Surface, start: Point, bounds: number[] | null) {
+    const image = inst.context.tool === 'image';
+    const proposed = image && (!bounds || bounds[2]! < 4) ? [start.x, start.y, 0, 0] : bounds;
     if (!proposed || (!image && (proposed[2]! < 4 || proposed[3]! < 4))) {
         inst.report(say('canvas.draw-too-small'));
         return;

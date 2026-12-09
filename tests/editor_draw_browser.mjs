@@ -9,7 +9,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { awaitEditorLoaded, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    awaitEditorLoaded,
+    queriesQuiet,
+    withEditorBrowser,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -37,12 +42,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>

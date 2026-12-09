@@ -158,7 +158,7 @@ section returned.
 | --- | --- |
 | `files_generation` | Changes whenever project files change. |
 | `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
-| `edit_refusal` | 1 `cell-boundary`: a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; the selection words hold the source range Source then selects. |
+| `edit_refusal` | Why a visual edit refused, every refusal of a current target named (EDITING "Planners and admission"): 1 `cell-boundary`, a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; 2 `structure`, 3 `spacing`, 4 `empty`, 5 `selection`, 6 `profile`, 7 `source`, the planner's refusal. The selection words hold the source range Source then selects (a caret's byte for a caret). |
 | `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
 | `refused_file` | One more than the index of the file an Open with files refused. |
 | `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |
@@ -411,14 +411,21 @@ The page has one input field for its window's life, owning the keyboard while th
 keeps focus across every edit and in-place adoption and is never disabled (a phone's keyboard
 closes, and an Android composition ends, when its field loses focus or is disabled). What is typed
 while an edit lands it hands in order to the continuation through the frame bridge, or between
-publications to the window's adapter; the continuation keeps its order, limit, recovery and replay.
+publications to the window's adapter, as it does a key pressed while a page being replaced shows
+no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
+the text and deletions around them: an arrow (by word or paragraph with Ctrl, Option on a Mac),
+Home and End, each extending the selection with Shift, move the caret each edit's page places as
+the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
+it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
+page that shows no caret asks for one.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
 over before the page its last edit brought placed its caret begins a new continuation there.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
-and mobile emulation, and in Firefox.
+and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
+between typing and a deletion, in both browsers.
 
 ### The field's text
 
@@ -928,7 +935,9 @@ caret, for the page to show that revision (`page`). A text command writing sourc
 through `apps/editor/src/commands/text_place.ts`: Source's selection when Source has the keyboard,
 else the exact range the worker maps the page's selection to (generated text has none). A block goes
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
-paragraph. Document commands refuse while a composition or the page's input is unfinished.
+paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
+(`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
+(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.

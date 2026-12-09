@@ -971,9 +971,43 @@ static bool grapheme_across_wrapper(void)
             CHECK(committed && !strcmp(out, "\\paginate(text){\\heading(intro){Intro}\n\nx az}\n"));
         }
     }
+
+    /* A \\verb is one atom of its paragraph: text elsewhere in the paragraph edits as anywhere
+     * (EDITING "Planners and admission"). */
+    static const struct
+    {
+        const char *body;
+        int key;
+        const char *expected;
+    } atoms[] = {
+        {"x ab[] \\verb{y}z", -1, "x a \\verb{y}z"},
+        {"x []ab \\verb{y}z", 1, "x b \\verb{y}z"},
+        {"x \\verb{y} ab[]", -1, "x \\verb{y} a"},
+    };
+
+    for (size_t i = 0; i < sizeof(atoms) / sizeof(*atoms); ++i)
+    {
+        char want[160];
+        snprintf(want, sizeof(want), "\\paginate(text){\\heading(intro){Intro}\n\n%s}\n",
+                 atoms[i].expected);
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            char out[640];
+            bool committed = false;
+            CHECK(link_twin_edit(atoms[i].body, "", atoms[i].key, "", false, false, mode, out,
+                                 sizeof(out), &committed));
+            if (!committed || strcmp(out, want))
+            {
+                fprintf(stderr, "verb row %zu: %s %s\n", i, committed ? "committed" : "refused",
+                        out);
+            }
+            CHECK(committed && !strcmp(out, want));
+        }
+    }
     puts("PASS Backspace and Delete take a grapheme whose mark opens a span whole, the span "
          "emptied going, at a paragraph's edge too; beside a \\verb's, a reference's or a note "
-         "mark's they do not reach across; as the session's default and as the worker runs it");
+         "mark's they do not reach across, and elsewhere in a \\verb's paragraph they edit as "
+         "anywhere; as the session's default and as the worker runs it");
     return true;
 }
 
@@ -2588,11 +2622,8 @@ static bool keys_edit_at_every_stop(void)
         "the papers.}\n\nYou will want it.\n\\block{The second box.}\nAfter it.}\n",
     };
 
-    /* Backspace at the story's start and Delete at its end, which change nothing; a join across a
-     * `\quote`'s or
-     * `\block`'s edge, which are no ordinary siblings (EDITING "Joins"); and Enter at the edge of a
-     * block's text that shares its source paragraph with text, structure the split reaches (EDITING
-     * "Presentation flow"). Enter's refusal refuses its joins too. */
+    /* Backspace at the story's start and Delete at its end, which change nothing. Joins across a
+     * `\quote`'s or `\block`'s edge and Enter at a block's text edge commit (EDITING "Joins"). */
     static const struct
     {
         size_t document;
@@ -2600,14 +2631,16 @@ static bool keys_edit_at_every_stop(void)
         size_t at;
         bool after;
     } refusals[] = {
-        {0, 0, 0, false},  {1, 0, 0, false},  {2, 0, 0, false},  {2, 0, 42, false},
-        {2, 2, 42, false}, {2, 1, 42, true},  {2, 0, 65, false}, {2, 1, 65, true},
-        {2, 2, 65, true},  {3, 0, 0, false},  {3, 0, 21, false}, {3, 1, 21, true},
-        {3, 0, 44, false}, {3, 1, 44, true},  {4, 0, 0, false},  {4, 0, 24, false},
-        {4, 1, 24, true},  {4, 0, 41, false}, {4, 2, 41, false}, {4, 1, 41, true},
-        {4, 0, 56, false}, {4, 1, 56, true},  {4, 2, 56, true},  {1, 1, 84, true},
-        {2, 1, 95, true},  {3, 1, 60, true},  {4, 1, 65, true},  {0, 1, 103, true},
+        {0, 0, 0, false}, {1, 0, 0, false}, {2, 0, 0, false}, {3, 0, 0, false}, {4, 0, 0, false},
+        {1, 1, 84, true}, {2, 1, 95, true}, {3, 1, 60, true}, {4, 1, 65, true}, {0, 1, 103, true},
     };
+
+    /* Backspace joining across a block's edge restores two places, the seam and the block's
+     * closing or header: Undo leaves the caret at the later one's end (EDITING "Undo and Redo"). */
+    static const struct
+    {
+        size_t document, at;
+    } far_undo[] = {{2, 42}, {2, 65}, {3, 21}, {3, 44}, {4, 24}, {4, 41}, {4, 56}};
 
     static const char *const keys[] = {"Backspace", "Delete",           "Enter",
                                        "typing",    "Enter, Backspace", "Enter, Delete"};
@@ -2714,7 +2747,11 @@ static bool keys_edit_at_every_stop(void)
                         }
                     CHECK(bytes_are(session, documents[d]));
                     /* Delete's Undo leaves it past the text it restores. */
-                    if (steps && key != 1 && key != 5 && undone != at)
+                    bool far = false;
+                    for (size_t i = 0; i < sizeof(far_undo) / sizeof(*far_undo); ++i)
+                        far |= key == 0 && far_undo[i].document == d && far_undo[i].at == at &&
+                               undone > at;
+                    if (steps && key != 1 && key != 5 && undone != at && !far)
                     {
                         fprintf(stderr, "keys: document %zu mode %d %s at %zu: Undo caret %zu\n", d,
                                 mode, keys[key], at, undone);

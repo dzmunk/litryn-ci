@@ -535,6 +535,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, complete.cursor + 1);
+            // Not a wait for the current page: the old page has no authority.
             assert.equal(
                 await b.evaluate('window.beforePageMove.isActive()'),
                 false,
@@ -876,6 +877,7 @@ try {
             await closeSurface();
             await ready();
             const blank = await state();
+            // Not a wait for the current page: its caret, after ready().
             await b.wait(() =>
                 b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview,c=f.contentDocument.querySelector('[data-native-edit="caret"]');return p.isActive()&&p.selectionState().nativeSelection&&p.commandSelection(p.publication)&&c?.getBoundingClientRect().height>0;})()`,
@@ -1309,6 +1311,7 @@ try {
                 return s.projection === missingFont && s.renderStatus !== 0;
             });
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
+            // Not a wait for the current page: the retired page.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentWindow?.litrynPreview?.isActive()??false`,
@@ -1590,6 +1593,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, parentOriginal.cursor + 1);
+            // Not a wait for the current page: the old reader is retired.
             assert(!(await b.evaluate('parentOldReader.isActive()')));
             facts = await parentFacts();
             // The band has no text: the same repeated texts, all read-only.
