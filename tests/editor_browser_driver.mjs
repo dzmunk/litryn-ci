@@ -232,7 +232,13 @@ const stableClicker = (evaluate, click, wait) => {
             throw Error('A click inset has only x and y');
         await at(
             `(first)=>{const e=document.querySelector(${JSON.stringify(selector)}),o=${JSON.stringify(inset)};if(!e)return null;if(first)e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();if(!o)return{x:r.x+r.width/2,y:r.y+r.height/2,within:e};let l=Math.max(0,r.left),t=Math.max(0,r.top),R=Math.min(innerWidth,r.right),B=Math.min(innerHeight,r.bottom);for(let n=e;n&&n!==document.body;n=n.parentElement){const s=getComputedStyle(n);if(n!==e&&(s.overflowX!=='visible'||s.overflowY!=='visible')){const c=n.getBoundingClientRect();l=Math.max(l,c.left);t=Math.max(t,c.top);R=Math.min(R,c.right);B=Math.min(B,c.bottom)}if(s.position==='fixed')break}const w=R-l,h=B-t;return w>0&&h>0?{x:l+(o.x==null?w/2:Math.min(o.x,w/2)),y:t+(o.y==null?h/2:Math.min(o.y,h/2)),within:e}:null}`,
-        );
+        ).catch(async (error) => {
+            // What stood at the element's middle instead, and where it was.
+            const seen = await evaluate(
+                `(()=>{const d=(e)=>e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset?.test?'['+e.dataset.test+']':'')+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').join('.'):''):null,e=document.querySelector(${JSON.stringify(selector)});if(!e)return'missing';const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return JSON.stringify({rect:[r.x,r.y,r.width,r.height].map(Math.round),view:[innerWidth,innerHeight],hit:d(document.elementFromPoint(x,y)),disabled:!!e.disabled,hidden:!!e.closest('[hidden]'),active:d(document.activeElement)})})()`,
+            ).catch(() => 'unread');
+            throw Error(`${selector} never stood still to be clicked: ${seen}`, { cause: error });
+        });
     };
 };
 // A Source position by text, for `clickAt`: in the first Source line holding `text`, scrolled to
