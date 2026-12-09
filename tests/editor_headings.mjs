@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {
     headingChanges,
+    headingStepChanges,
     elementStyleChanges,
     objectStyleChanges,
     listNumberingChanges,
     listMarkerChanges,
     enclosingHeader,
 } from '../apps/editor/src/edits/heading_source.ts';
+import { say } from '../apps/editor/src/messages/say.ts';
 const apply = (text, changes) =>
     changes
         .slice()
@@ -208,3 +210,24 @@ assert.equal(
     '\\list(marker-gap: 0.5em){',
 );
 console.log("PASS a list's own marker and marker gap at the header caret");
+
+// Promote and Demote step the heading's level by one, at the caret in its text or header; level 1
+// is unwritten, and the ends, a level that is not a number and a caret off a heading refuse.
+const step = (text, at, by) => apply(text, headingStepChanges(text, at, at, by));
+assert.equal(step('\\heading{Title}', 10, 1), '\\heading(level: 2){Title}');
+assert.equal(step('\\heading(level: 2){Title}', 22, -1), '\\heading{Title}');
+assert.equal(
+    step('Body.\n\\heading(method, level: 3){Title}\n', 33, 1),
+    'Body.\n\\heading(method, level: 4){Title}\n',
+);
+assert.equal(step('\\heading(level: 5, style: a){T}', 2, -1), '\\heading(level: 4, style: a){T}');
+for (const [text, by, id] of [
+    ['\\heading{T}', -1, 'edits.heading-top'],
+    ['\\heading(level: 6){T}', 1, 'edits.heading-bottom'],
+    ['\\heading(level: deep){T}', 1, 'edits.heading-level'],
+    ['Plain text.', 1, 'edits.heading-caret'],
+])
+    assert.throws(() => headingStepChanges(text, text.length - 2, text.length - 2, by), {
+        message: say(id),
+    });
+console.log('PASS Promote and Demote step a heading by one level, within 1 to 6');

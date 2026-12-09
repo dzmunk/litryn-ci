@@ -10,6 +10,11 @@ node tools/editor.mjs --worker build-editor-local/native/litryn_editor_worker \
   --editor-assets build-editor-local/app --inspection-assets build-editor-local/inspection
 ```
 
+On Windows the worker is `litryn_editor_worker.exe` from a MinGW-w64 Clang build
+([DEVELOPMENT](DEVELOPMENT.md#build-profiles)), with the same app and inspection assets (the
+inspection reader is WebAssembly, the same on every system). The `windows` CI lane serves the app
+so and drives its sessions over HTTP; no browser runs there.
+
 [Editor development builds](VALIDATION.md#editor-development-builds) makes that build, the
 browser-owned engine that runs in the tab with no server, and `litryn compile`, which writes the
 same output without the editor. Serving the editor:
@@ -36,7 +41,7 @@ back nor overwrites the file you opened.
    elsewhere it is **Download Source**. **File → Download Project** keeps the document with its
    images, fonts and libraries.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
-   a BOM and line endings included. The status bar names the encoding and line endings.
+   a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.
 
 Rules: [Application and files](EDITOR_APP.md#application-and-files),
@@ -50,16 +55,30 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 - Action bar, below it: what is selected (**Text**, or an object such as **Image** · page 1)
   and its verbs: Strong, Emphasis, Underline, Strike, Superscript, Subscript, Link, Reference,
   Footnote, **Insert** (a menu), Find and **Show in Source**, which selects the selection's source.
+- **Left panel**, three tabs. **Pages**: the pages two a row, each paginate's run under its name
+  and page count and each designed page under its own (a paginate's pages are dashed), then icons
+  for Add Page, Add Paginate, Page Settings, Decorations and Delete Page, and the master page.
+  **Layers**: the chosen page's paint order and document layers, its icons, and each row's context
+  menu. **Outline**: the headings by level, each tagged H1 to H6, the caret's heading
+  highlighted, then **Tables** and **Figures** as closed groups; a row's context menu shows it in
+  Source or inserts a reference to it at the caret; icons for Promote Heading and Demote Heading
+  (the heading at the caret one level up or down, also in the **Type** menu), Insert Contents and
+  Cross-reference; and list numbering. **Window → Pages**, **Layers** and **Outline** open the panel on that tab, or close it
+  when it already shows that tab; **Write** opens Outline; the tab is remembered in this browser.
 - **Page** in the middle, **Source** beside it when open; drag the splitter between them. In a
   window narrower than 900 px the open pane fills the middle.
 - **Properties** at the right edits what is selected (**Page**, **Text** or an object), **Find a
-  property** narrows it, and the **Styles** dock stands at its foot. **Window** shows Pages,
-  Properties and Styles.
-- **Status bar**: the problems (click for Review), the page, the caret's line and column, the
-  encoding, the engine's state, the zoom with **Fit width**, and whether the document is saved.
+  property** narrows it, and the **Styles** dock stands at its foot. **Window** shows them too.
+- **Status bar**: the problems light (red with errors, amber with warnings, green with none) and
+  count (click for Review), the page between **Previous Page** and **Next Page** (also in the
+  **View** menu; the canvas scrolls to that page's top), the caret's line and column while Source is open, a warning
+  when text is unplaced or stopped, the engine's state when it needs you, **Fit page**, the zoom
+  with **Fit width**, and whether the document is saved. Where the browser owns the document, the
+  recovery item says whether copies are kept and opens their list. **File → Document Info…** shows
+  the document's name, kind, encoding and line ending, problems and Undo steps.
 
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
-**Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
+**Design** adds the drawing tools, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
 an empty paginate of the chosen page's size, leaving out a width or height the document's own
 page size already gives it. The workspace, the theme and the declaration
@@ -88,6 +107,18 @@ On macOS Ctrl is ⌘, except in Ctrl+Y and Ctrl+` (Control there too) and the wo
 **File → New…** has no key, since the browser keeps Ctrl+N. In a field (Find, the name, a
 property) the field keeps the text keys, and a key typed with AltGr or while an input method is
 composing is never taken. Selection keys: [Selection by unit](EDITOR_APP.md#selection-by-unit).
+
+#### Number fields
+
+A number field takes arithmetic: `12+2` is 14, `*1.5` and `/2` scale the value it holds, and a
+length in another unit (`1in`, `92mm + 3pt`) is written as typed. Arrow Up and Down step the
+value (Shift: ten steps); in the focused field each notch of the mouse wheel steps it once, while
+over any other field the wheel scrolls the panel. Escape puts back the value last written.
+
+1. Open **Baseline grid** and, with nothing selected, click
+   **Properties › Text defaults › Baseline grid** (12).
+2. Type `*2` and press Enter: the text stands double spaced, `baseline-grid: 24pt`. Undo.
+3. Click the field again and turn the wheel one notch up: the grid is 13 points. Undo.
 
 #### Look and theme
 
@@ -204,6 +235,26 @@ Open **Headings**.
 Rules: [\heading](LANGUAGE.md#heading),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
 
+#### Enter and Backspace
+
+Open **Bell Street**.
+
+1. Click after `corner. ` in the first paragraph and press Enter: the paragraph splits there and
+   both halves keep the `opening` style. Open Source: the space stays where it was written, at the
+   end of the first half. Press Backspace: the text is as it was, byte for byte.
+2. Click before `Yet` instead and press Enter twice: the second Enter leaves an empty paragraph
+   at the caret. Press Backspace twice, or Ctrl+Z twice: the source is as it was.
+3. Click in the middle of `Bell` in the heading and press Enter: it splits into two headings, the
+   second written with the first's level and style. Press Backspace: they join again. Press Enter
+   at the heading's end: a plain paragraph follows it, in the body's style.
+4. Click at the start of the quote's text (`Do not throw…`) and press Backspace: it joins the
+   paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
+   quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
+   made, the status bar says why and nothing changes.
+
+Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+[refusals](EDITING.md#planners-and-admission).
+
 #### Lists, links, references and figures
 
 Open **Technical article**.
@@ -216,19 +267,25 @@ Open **Technical article**.
 3. Put the caret in text and choose **Insert → Reference…**. Type `usage`, choose **Its title**
    under **Shows** and press Enter: `\ref(usage, show: title)` reads **Using**. In Source change
    the heading's id `usage` to `use`: the references show `?`, Problems locates them and Export
-   refuses. Undo.
-4. Click **Installing** in the **Outline** (in **Pages**): its source is revealed, and
+   refuses. Undo. A heading's row in the **Outline** does the same from its context menu:
+   right-click **Using** and choose **Insert Reference at the Caret**; the caret stays put.
+4. Click **Installing** in the left panel's **Outline** tab: its source is revealed, and
    **Properties** offers **Numbering of level 2 headings**. Choose **i, ii, iii** and press
    **Apply numbering**: Source declares `\style(for: \heading(level: 2), numbering: roman)`, and
    the heading and every `\ref` to it read 1.i.
-5. With the caret in a heading, change its id in **Properties** and press **Rename id**: the
+5. With **Installing** still chosen, press **Demote Heading**, the second icon under the Outline:
+   Source writes `\heading(install, level: 3)` and the Outline indents it a step. **Promote
+   Heading**, the first, takes it up again, and once more to level 1, written without `level:`;
+   at level 1 Promote is off, at level 6 Demote. Undo.
+6. With the caret in a heading, change its id in **Properties** and press **Rename id**: the
    heading and every reference to it change, one Undo step.
-6. In **Design**, place a PNG with **Place PNG image**, put the Source caret on an empty line in
+7. In **Design**, place a PNG with **Place PNG image**, put the Source caret on an empty line in
    the text and choose **Insert → Figure**: a `\figure` with the picture and `\caption{Caption}`
    stands there. Type above it: the figure moves with the text, while a placed image stays on its
    page.
-7. The article opens with `\contents(depth: 2)`. Change it to `depth: 1`: the contents lists only
-   level 1. **Insert contents** in the Outline writes one at an empty Source line.
+8. The article opens with `\contents(depth: 2)`. Change it to `depth: 1`: the contents lists only
+   level 1. **Insert Contents**, the third icon under the Outline, writes one at an empty Source line;
+   **Insert → List of Tables** and **List of Figures** write those lists.
 
 Rules: [\list](LANGUAGE.md#list-item), [\link, \ref](LANGUAGE.md#link-ref),
 [\figure](LANGUAGE.md#figure-caption), [\contents](LANGUAGE.md#contents),
@@ -514,8 +571,11 @@ Rules: [\block](LANGUAGE.md#block), [breaks and sides](LANGUAGE.md#breaks-and-si
 Open **Paragraph typography**: Headline, Body and Caption are styles of one story's paragraphs.
 
 1. Click in a Body paragraph: **Properties** names its style in the style bar, and each field's
-   mark says where its value comes from. Choose **Off** for **Hyphenation**: the mark reads
-   **Written on this paragraph**; **Reset** in its menu removes it.
+   mark says where its value comes from. Its sections are named for the task, Character to
+   Baseline grid; Character and Paragraph stand open, and each other opens with a click and stays
+   as you leave it. Turn off the switch in the **Hyphenation** header: the mark beside it reads
+   **Written on this paragraph**; **Reset** in its menu removes it. The **Drop cap** header's
+   switch drops the first letter three lines; turned off, it removes the paragraph's own.
 2. Choose **Type → New Style from Preset…**, name it `BookBody`, start from **Book body** and
    press **Create**: Source writes only what changes the document's values, so this justified,
    hyphenated document's `BookBody` has `font-size: 11pt` and `leading: 14pt` but no `align`,
@@ -525,8 +585,8 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    **Style Actions** menu choose **New Style from Selection…** and name it `Lead`: Source declares
    `\style(Lead, base: Body, hyphenate: false)` and the paragraph takes it, one Undo step. Undo.
    **Style Actions → Clear Overrides** removes the paragraph's own fields instead.
-4. Under **Paragraph box** enter `black` for **Rule below**: a rule runs under the paragraph.
-   Undo.
+4. Under **Paragraph rules and box** enter `black` for **Rule below**: a rule runs under the
+   paragraph. Undo.
 5. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
    and the generated one takes no caret.
 
@@ -644,7 +704,7 @@ Open **Hyphenation rules**: two paragraphs hyphenate the same text, the second n
    than five letters after it, so `registers` stays whole.
 2. Choose **File → Document Settings**: **Hyphenation exceptions** shows `harbour-master,
    lighthouse` for `en-us`. Make it `harbour-master`: `lighthouse` breaks again. Undo.
-3. Choose **Type → Edit Style…**, pick **careful** and type `2` in **Composition › Letters
+3. Choose **Type → Edit Style…**, pick **careful** and type `2` in **Hyphenation › Letters
    after**: `registers` breaks again. Undo.
 4. Pick **Document** and type `1` in **Hyphens in a row**: no two lines in a row end in a hyphen.
    Undo.
@@ -710,8 +770,8 @@ Open **Drop caps**: `drop-cap: 3` sets a paragraph's first letter three lines de
 1. The opening O stands three lines deep, bold and red from `drop-cap-style: capital`; the
    chapter's `drop-cap-letters: 4` drops the whole word.
 2. Click just before the O and type `W`: the W is the cap now. Backspace.
-3. Choose **Type → Edit Style…**, pick **opening** and type `2` in **Paragraph › Drop cap
-   (lines)**: the caps are two lines deep. Undo.
+3. Choose **Type → Edit Style…**, pick **opening** and type `2` in **Drop cap › Drop cap
+   lines**: the caps are two lines deep. Undo.
 
 Rules: [Drop caps](LANGUAGE.md#drop-caps). Not implemented: the caret's height at the cap, which
 is its first line's.
@@ -737,10 +797,10 @@ small capitals, wherever composition ends it.
 
 1. Click at the start of the first opening and type a few words: the small capitals follow the
    new first line, and Source holds only your words. Undo.
-2. Choose **Type → Edit Style…**, pick **opening** and choose `capital` in **Paragraph › First
+2. Choose **Type → Edit Style…**, pick **opening** and choose `capital` in **First line › First
    line style**: the first lines turn red in the text's capitals. Undo.
 3. Click in the plain paragraph under “The harbour” and choose `capital` for **Properties ›
-   Paragraph › First line style**: that paragraph alone gains it. Undo.
+   First line › First line style**: that paragraph alone gains it. Undo.
 
 Rules: [First-line styles](LANGUAGE.md#first-line-styles).
 
@@ -754,7 +814,7 @@ on `body` set every line on a grid 12 points apart.
 2. Choose **View → Baseline Grid**: faint lines show the grid on screen only.
 3. With nothing selected, enter `24` for **Properties › Text defaults › Baseline grid**: the text
    stands double spaced. Undo.
-4. Choose **Type → Edit Style…**, pick **quote** and choose **Off** for **Paragraph › Align to
+4. Choose **Type → Edit Style…**, pick **quote** and choose **Off** for **Baseline grid › Align to
    baseline grid**: the quote is set at its own leading, off the grid. Undo.
 
 Rules: [Baseline grid](LANGUAGE.md#baseline-grid).
@@ -820,10 +880,10 @@ Rules: [breaks](LANGUAGE.md#space-newline-tab-nobreak-blankline-break), [Keeps](
 Open **Line endings**: notes for visiting yachts in two columns under a three-line title.
 
 1. The title breaks into three even lines: a heading's built-in look balances its lines
-   (`balance-lines`). Click in it and set **Properties › Paragraph › Balance ragged lines** to
+   (`balance-lines`). Click in it and set **Properties › Justification › Balance ragged lines** to
    **Off**: Source writes `balance-lines: false`, and "Yachts" stands alone on the last line. Undo.
 2. The first column ends on "Visiting", whole: the document sets `hyphenate-across: false`, so no
-   automatic hyphen ends a column. Click in the moorings paragraph and set **Composition ›
+   automatic hyphen ends a column. Click in the moorings paragraph and set **Hyphenation ›
    Hyphenate across** to **Columns and pages**: the column ends "Visit-" instead. Undo.
 3. **Columns, not a page turn** (`spread`) allows a hyphen at a column's end but not before a page
    turn; the **Book** starter sets it.
@@ -839,7 +899,7 @@ Open **Split paragraphs**: `split: 2` sets the ingredients in two lanes side by 
    lane.
 2. Click before “Salt and pepper” and type `X`: it goes into that lane's line. Backspace. Press
    Down from the first lane's foot: the caret goes on to the second lane's top, as columns read.
-3. Choose **Type → Edit Style…**, pick **ingredients** and type `3` in **Paragraph › Split
+3. Choose **Type → Edit Style…**, pick **ingredients** and type `3` in **Columns: span and split › Split
    (lanes)**: the list stands in three lanes of four. Undo.
 
 Rules: [Split paragraphs](LANGUAGE.md#split-paragraphs).
@@ -853,7 +913,7 @@ Open **Spanning paragraphs**: a three-column article whose title and quote span 
    balanced bands of text.
 2. Click at the start of the third column's top line and press Up: the caret goes to the second
    column's last line, as the text reads.
-3. Choose **Type → Edit Style…**, pick **quote** and type `2` in **Paragraph › Span**: the quote
+3. Choose **Type → Edit Style…**, pick **quote** and type `2` in **Columns: span and split › Span**: the quote
    stands across two columns. Undo.
 
 Rules: [Spanning paragraphs](LANGUAGE.md#spanning-paragraphs).
@@ -883,8 +943,22 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
 3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+   letters such as A, V and W past the margin, by the font's own amounts where it carries them.
+   Open **Optical edges**: in its drop-cap paragraph, the line beside the cap starts at the cap's
+   edge, its opening quotation mark not hanging toward it. Click in “Short final line.” and choose
+   **End** for **Properties › Paragraph › Alignment**: its closing quotation mark hangs past the
+   right margin; **Centre** hangs both marks, the line centred between them. Undo each change.
+4. Open **Font margins**: its first paragraph is set in Litryn Margin Bounds, a demonstration font
+   that carries its own optical margin amounts (OpenType `lfbd` and `rtbd`), and its quotation
+   marks, full stops and hyphens hang farther past the margins than the same marks in the Tinos
+   paragraph below it, which take microtype's amounts.
+5. Its third paragraph writes `protrusion-amounts`, a table of its own: its full stops, commas and
+   quotation marks hang their whole width. Click in it: **Properties › Justification › Protrusion
+   amounts** shows a row per entry, its characters and its **Left** and **Right** hangs in percent.
+   Set the first row's **Right** to `50`: Source writes `right: 50%` and its full stops and commas
+   hang half as far. **Add Characters** adds a row (type `-` and a Right of `100` to hang hyphens
+   whole); a row's remove button removes it. The same list stands in **Type → Edit Style…** for a
+   style and under **File → Document Settings › Composition** for the document. Undo each change.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -910,7 +984,7 @@ Open: **File → New…**, **Fixed page**: one page with a title frame, a notice
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
    notice: Source gains `\frame(frame1, …)` and `\story(story1, through: [frame1]){}`, one Undo
    step, and the caret is in the new frame. Type a sentence.
-2. In **Pages**, press **Add page**. Choose **Select objects** (↖), click the new frame, press
+2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖), click the new frame, press
    **Draw next frame →** in Properties and drag on page 2: the story's list reads
    `through: [frame1, frame2]`, and its text runs on from one frame into the other. Properties
    lists the thread's frames, with ↑ and ↓ to reorder them.
@@ -987,7 +1061,7 @@ coordinates that runs across the spine.
    tints, on `art`, paint under everything.
 3. The map spread is written in the text of the paginate `notes`, after its first paragraph: it
    stands after that page, and the text goes on as though it were not there.
-4. **Pages → Layers → Document layers**: **Hide** on `art` hides the tint on every page, and
+4. **Layers → Document layers**: **Hide** on `art` hides the tint on every page, and
    **Lock** keeps everything on it from being picked on the canvas. Source does not change. Show
    and unlock it again.
 5. In Source write `arrange: column` on the first spread, `\spread(arrange: column){`: the second
@@ -1149,20 +1223,23 @@ Rules: [\frame](LANGUAGE.md#frame), [capacity](PUBLISHING.md#canvas-capacity-and
 
 #### Layers walkthrough
 
-Open **Layers** and choose Page 1 in **Pages**. **Layers** lists the page's tree, front at the top:
-the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
-painted first, the decoration `folios`.
+Choose Page 1 in **Pages**, then open the **Layers** tab. It lists the page's tree, front at the
+top: the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
+painted first, the decoration `folios`. Its row of icons is Group, Ungroup, Bring Forward, Send
+Backward, Isolate and Delete; a row's context menu (right-click, or Shift+F10) has Show in Source,
+Bring to Front, Send to Back, Rename… and Move Into Group….
 
-1. Select the Line and press **Backward** twice: it passes under the text, and in Source its line
+1. Select the Line and press **Send Backward** twice: it passes under the text, and in Source its line
    moves above the frames. Undo.
 2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group**: `\group{…}` wraps them
-   and nothing repaints. **Ungroup** takes it away.
+   and nothing repaints. **Ungroup** takes it away. Right-click the Line and choose **Bring to
+   Front**, then **Show in Source**: Source selects its declaration. Undo.
 3. Select the Group, type `1/4` in **Move ΔX (in)** and press **Move**: both rectangles move a
    quarter inch right. Undo.
 4. Select `note-frame`, type a new name and press **Rename**: the frame and the story's `through:`
    change together. **Delete** removes the frame, and the `note` story keeps its text, unplaced.
    Undo both.
-5. **Hide**, **Lock** and **Isolate** change only this workspace: Source and Undo do not change,
+5. A row's eye (**Hide**) and padlock (**Lock**), and **Isolate**, change only this workspace: Source and Undo do not change,
    and an exported proof holds everything.
 6. Choose Page 3, `plate`, written inside the text of `field-notes`: it follows the page its place
    in the text falls on, and its mark paints over the `wash` decoration it names.
@@ -1177,7 +1254,7 @@ declares paint order by name, bottom first.
 1. On page 1 the stamp is listed first in the paginate's `decorations:` yet paints above the
    text: its artwork's group is on `notes`. The paper grain, listed last, paints under everything
    on `background`.
-2. **Pages → Layers**: each top-level row names its layer after its kind.
+2. **Layers**: each top-level row names its layer after its kind.
 3. On the plate, in Source, swap the `background` group and the `notes` group: Problems locates
    the page's children out of the declared order. Undo.
 
@@ -1293,7 +1370,7 @@ bollard, a use of an artwork, each push the two columns' lines aside.
    wider side. Undo.
 3. Click the photograph and choose **Crop**: drag the window's left edge to the right. The lines
    beside it follow what shows, not the whole picture. Undo.
-4. In **Pages → Layers** click the lighthouse's **Group**: its **Text wrap** form reads Around
+4. In **Layers** click the lighthouse's **Group**: its **Text wrap** form reads Around
    what it shows. Choose **Jump over it**, then Undo. The bollard's row edits its wrap the same
    way.
 5. On page 3, click **tide (decoration)** in Layers: the sand tab's wrap is the decoration's, on
@@ -1334,12 +1411,10 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
-   Blank document's), which holds only its text, a drag writes nothing and says so: choose
-   **Page › Add Page** and draw on the page it adds.
+   step. **Draw rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
-3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.
+3. Click the star: Layers lists it as **Path**, and its row's **Show in Source** shows its `\path(…){…}` in Source.
    Drag it: only its `x:` and `y:` change, its segments staying as written. Undo.
 4. In Source add `\close` after the wave's last `\to`: the wave closes back to its start. Undo.
 5. In Layers, under **Shapes and artwork**, rename **leaf** to `petal` and press **Rename**: the
@@ -1347,6 +1422,15 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    `\path`, and the leaves look the same. Undo both.
 6. Select the clipped group: **Clip** in Layers offers `leaf` and `porthole`. Choose `leaf`: the
    rectangles show through a leaf. Undo.
+7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
+   text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
+   …)` inside `\paginate(text){…}`, one Undo step, a shape that stands free beside its line
+   ([anchored objects](LANGUAGE.md#anchored-objects)). Type a paragraph, then draw an ellipse
+   over its second line: Source writes it just before that line's first word, its `x` and `y`
+   the drag's start from that line's column edge and top. Type more text before it: the ellipse
+   moves down with its line, in front of the text, which takes no room for it. Choose **Select
+   objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
+   and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1400,7 +1484,7 @@ Open **Callouts**: a paragraph box is a style. `fill:`, `stroke:`, `corner:` and
 paragraph's style draw a box behind its text, and side by side paragraphs with the same box share
 one. The long callout breaks to the next page, open where it breaks.
 
-1. Choose **Type → Edit Style…** and pick `callout`. Type `6pt` in **Paragraph box › Inset**
+1. Choose **Type → Edit Style…** and pick `callout`. Type `6pt` in **Paragraph rules and box › Inset**
    and press Enter: every callout's lines narrow and move in. Undo.
 2. Pick `ruled` and type `rust` in **Rule below**: its box gains a bottom edge. Undo.
 3. Pick `tag` and type `column` in **Box width**: its box spans the column. Undo.
@@ -1427,7 +1511,7 @@ Rules: [character transforms](LANGUAGE.md#character-transforms).
 Open **Blend modes**: each cell blends an orange disc into the river and a blue band in its own
 mode.
 
-1. In **Pages → Layers** select the group around the second cell's disc (its row shows a
+1. In **Layers** select the group around the second cell's disc (its row shows a
    **blend** badge): **Blend** reads Multiply.
 2. Choose **Screen**: Source writes `blend: screen` and the disc lightens the picture. Choose
    **Normal**: `blend:` goes. Undo.
@@ -1440,7 +1524,7 @@ Rules: [\group](LANGUAGE.md#group).
 Open **Shadows and glows**: a card casts a shadow, a photograph a softer one, a rose spot is
 feathered, a badge and a word glow, and a star casts a shadow from its PNG's transparency.
 
-1. In **Pages → Layers** select the card's group (a **shadow** badge): **Shadow** is ticked, with
+1. In **Layers** select the card's group (a **shadow** badge): **Shadow** is ticked, with
    its colour, offset, blur and opacity.
 2. Type `3` in **Blur (mm)**: Source writes `blur: 3mm` and the shadow softens. Type `0`: a hard
    edge. Undo.
@@ -1486,7 +1570,7 @@ frame of text, and a line on the second page.
 
 1. With **Select objects** click the rectangle: under **Graphics** in Properties, type `3/4` in
    **X** and press **Apply graphic properties**: it moves.
-2. In **Pages → Layers** select it and press **To front**: it paints over the text. Undo twice.
+2. In **Layers** right-click it and choose **Bring to Front**: it paints over the text. Undo twice.
 3. Click the line: **Width / line ΔX** and **Height / line ΔY** are its run from its start,
    written as its `to:`.
 4. Choose a page and press **Create from these properties**: a copy is drawn there. **Delete
@@ -1666,7 +1750,11 @@ it.
    breaks as without it, and a kern between the letters either side of it is not applied. Written
    first in its paragraph, or on lines of its own, a note stands beside the first line of the
    paragraph after it, as the green post does; a captionless `\figure(anchor: outside)` written
-   after text of its paragraph stands in its line as the flag does.
+   after text of its paragraph stands in its line as the flag does. The rust ring round "The tide
+   table", `\ellipse(anchor: free, …)`, stands from that line's column edge and top, moved by its
+   `x` and `y`, in front of the text and taking no room. With **Select objects** drag it right:
+   only its `x:` changes, one Undo step; drag its corner: only its width and height. Undo both.
+   Type a sentence before "Further in": the ring moves down with its line. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its
@@ -2208,12 +2296,12 @@ Rules: [Preflight and proof](OUTPUT.md#preflight-and-proof),
 
 #### Recover a browser-owned document
 
-In the browser-owned editor, open **Local recovery** and select **Keep local recovery copies for
-this tab**.
+In the browser-owned editor, click **Recovery off** in the status bar: the recovery panel opens
+under the workspace. Select **Keep local recovery copies for this tab**.
 
-1. Type in the document: the panel says when a recovery checkpoint is kept. It is not a saved
-   file.
-2. Reload the page, open **Local recovery** and press **Restore** on the copy: the document
+1. Type in the document: the status bar item reads **Recovery copy** and the time of the last
+   checkpoint kept, and the panel says so too. It is not a saved file.
+2. Reload the page, click the recovery item and press **Restore** on the copy: the document
    returns with its exact bytes, an empty Undo and its Lua not trusted.
 3. **Download recovery copy** saves the copy's bytes; **Discard** removes it.
 
@@ -2255,8 +2343,9 @@ engine: [Independent browser client](PUBLISHING_SDK.md#independent-browser-clien
 Open **Generated report**: one Lua table of findings and three `\section` calls make its numbered
 headings, notes, figures and a table.
 
-1. The **Outline** (in **Pages**) lists 1, 1.1, Figure 1, 1.2 and on, Table 1, then 2: the
-   generated entries in logical order beside the authored ones. The first sentence's references
+1. The **Outline** lists 1, 1.1, 1.2 and on, then 2, and Figure 1 and Table 1 under its
+   **Figures** and **Tables** groups: the generated entries in logical order beside the
+   authored ones. The first sentence's references
    to them read "section 1.1" and "Figure 1".
 2. Click in the sentence under a generated heading and type: it lands in that `\section` call's
    braces. The generated heading, notes, chart and caption take no caret.
@@ -2294,11 +2383,11 @@ Lua runs.
    page follows it. Undo.
 4. Choose the sidebar page in **Pages**: **Layers** lists its frame, the picture's group and the
    panel, and under them the folio and wash it takes from the feature. Select the panel and press
-   **Forward**: it moves one step up, one Undo step.
+   **Bring Forward**: it moves one step up, one Undo step.
 5. In Source change `reading-order` to list `dispatch` before `feature`: the dispatch's figure
    becomes Figure 1 and the channel Figure 2, while the pages and their paint stay as they were.
    Undo.
-6. In the **Outline**, click the channel figure, change its **Id** `fig-channel` to `fig-river`
+6. In the **Outline**, open **Figures**, click the channel figure, change its **Id** `fig-channel` to `fig-river`
    and press **Rename id**: the figure in the feature and its reference in the dispatch change
    together, one Undo step.
 

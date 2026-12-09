@@ -1,13 +1,14 @@
 import { convertibleType, convertOnPlace } from './image_repair';
-import { trapFocus } from './ui/kit';
+import { trapFocus } from './ui/kit/dialog';
 import { pageRow, pageRowMenu } from './ui/pages/page_row';
 import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
-import { createLayersPanel } from './layers_panel';
+import type { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
+import { whenShown } from './ui/kit/dom';
 import { colorOf, paintOf } from './paint_values';
 import {
     carryDrafts,
@@ -193,44 +194,60 @@ export function createPublishing(
         | 'licenseEmbedding'
     >,
 ): { refreshPublishing(): void; revealSubject(): boolean } {
-    const layers = createLayersPanel({
-        graph: () => graph,
-        page: () => selectedPage,
-        selectedObject: () => selectedObject,
-        selectObject(id) {
-            selectedObject = id;
-            ports.showObject(objectSubject(graph, id, readPublication), true);
-            if (graph?.images.some((image) => objectKey(image) === id)) {
-                imageChoice.value = id;
-                imageValues();
-            }
-        },
-        change: (change) => workspaceChange(change),
-        reveal(start, length) {
-            ports.showSource(true);
-            ports.view.dispatch({
-                selection: { anchor: start, head: start + length },
-                effects: EditorView.scrollIntoView(start, { y: 'center', x: 'start' }),
-            });
-            ports.activePane = 'source';
-            ports.view.focus();
-        },
-        root: () => ports.frame.contentDocument ?? null,
-        retireEditing(stories) {
-            const preview = ports.frame.contentWindow?.litrynPreview;
-            const story = preview?.selectionState().story;
-            if (story && stories.has(story)) preview?.clearSelection?.();
-        },
-        length(value) {
-            const trimmed = value.trim(),
-                negative = trimmed.startsWith('-'),
-                exact = inches(negative ? trimmed.slice(1) : trimmed);
-            return { ...exact, negative: negative && exact.numerator !== '0' };
-        },
-        exact: (q) => exactText(q),
-        source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
-        events: ports.events,
+    // The Layers part loads when first shown, or when the Object menu first acts: until then no
+    // object is hidden or locked, and there is nothing to draw.
+    let layers: ReturnType<typeof createLayersPanel> | null = null;
+    let loadingLayers: Promise<void> | null = null;
+    const early = ports.events.on('object-action', (verb) => {
+        void loadLayers().then(() => ports.events.emit('object-action', verb));
     });
+    const loadLayers = () =>
+        (loadingLayers ??= import('./layers_panel').then(({ createLayersPanel }) => {
+            early();
+            layers = createLayersPanel({
+                graph: () => graph,
+                page: () => selectedPage,
+                selectedObject: () => selectedObject,
+                selectObject(id) {
+                    selectedObject = id;
+                    ports.showObject(objectSubject(graph, id, readPublication), true);
+                    if (graph?.images.some((image) => objectKey(image) === id)) {
+                        imageChoice.value = id;
+                        imageValues();
+                    }
+                },
+                change: (change) => workspaceChange(change),
+                reveal(start, length) {
+                    ports.showSource(true);
+                    ports.view.dispatch({
+                        selection: { anchor: start, head: start + length },
+                        effects: EditorView.scrollIntoView(start, { y: 'center', x: 'start' }),
+                    });
+                    ports.activePane = 'source';
+                    ports.view.focus();
+                },
+                root: () => ports.frame.contentDocument ?? null,
+                retireEditing(stories) {
+                    const preview = ports.frame.contentWindow?.litrynPreview;
+                    const story = preview?.selectionState().story;
+                    if (story && stories.has(story)) preview?.clearSelection?.();
+                },
+                length(value) {
+                    const trimmed = value.trim(),
+                        negative = trimmed.startsWith('-'),
+                        exact = inches(negative ? trimmed.slice(1) : trimmed);
+                    return { ...exact, negative: negative && exact.numerator !== '0' };
+                },
+                exact: (q) => exactText(q),
+                source: (start, length) => ports.view.state.doc.sliceString(start, start + length),
+                events: ports.events,
+            });
+            layers.render();
+            part.inert = false;
+        }));
+    // Inert until then, so no control in it takes a click with nothing to handle it.
+    const part = $('layers');
+    whenShown(part, () => void loadLayers());
     const outlinePanel = createOutlinePanel(ports);
     const panel = $('publishing-panel'),
         choice = $<HTMLSelectElement>('publishing-story'),
@@ -395,12 +412,12 @@ export function createPublishing(
         const key = ports.current?.document ?? '';
         if (!ports.current || key === shownFor) return;
         shownFor = key;
-        // Narrow layouts keep these as closed drawers so the canvas stays clear.
-        panel.hidden = false;
-        panel.dataset.open = 'false';
-        const pages = $('pages-panel');
-        pages.hidden = false;
-        pages.dataset.open = 'false';
+        // Narrow layouts keep these as closed drawers. The left panel's markup is hidden until
+        // here: unmounted, its forms have no handlers, so a click on one would submit the page.
+        for (const shown of [panel, $('pages-panel')]) {
+            shown.hidden = false;
+            shown.dataset.open = 'false';
+        }
     }
     function sync() {
         workflowPanels();
@@ -414,7 +431,7 @@ export function createPublishing(
             frameMode = false;
             tool = 'select';
             selectedObject = selectedPage = threadAfter = workspaceKey = '';
-            layers.reset();
+            layers?.reset();
             placing = null;
             attempt++;
             choice.replaceChildren();
@@ -1493,7 +1510,7 @@ export function createPublishing(
     const canvas = createCanvasOverlay({
         context: canvasContext,
         held: canvasKey,
-        layerBlocked: (id) => layers.blocked(id),
+        layerBlocked: (id) => layers?.blocked(id) ?? false,
         select(frame) {
             if (!graph) return;
             $<HTMLDetailsElement>('publication-advanced').open = false;
@@ -1523,23 +1540,7 @@ export function createPublishing(
             frameValues();
             workspace();
         },
-        edit(frame) {
-            if (!graph || !('story' in frame) || !ports.upToDate() || pendingInput()) return;
-            const preview = ports.frame.contentWindow?.litrynPreview;
-            if (!preview) return;
-            frameMode = false;
-            tool = 'select';
-            canvas.sync(null);
-            const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
-            if (
-                refused ||
-                !preview.focusStory(preview.publication, graph.stories[frame.story].id, frame.id)
-            ) {
-                if (refused) textRefused(frame);
-                else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
-            }
-            sync();
-        },
+        edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context) => {
             void createObject(page, bounds, context);
         },
@@ -1576,8 +1577,8 @@ export function createPublishing(
         },
     });
     gesturing = canvas.gesturing;
-    // Completion waits out a gesture, which a new publication would end, and a field in use.
-    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), gesturing);
+    // Completion starts after a gesture, a waiting press or a field in use; installs after a drag.
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.moving);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -1621,16 +1622,12 @@ export function createPublishing(
         panel.dataset.open = 'true';
         refreshPublishing();
     });
-    // Window › Properties and Window › Pages show or hide their panels.
+    // Window › Properties shows or hides its panel.
     ports.events.on('toggle-panel', (name) => {
         if (name === 'properties') {
             panel.hidden = !panel.hidden;
             panel.dataset.open = String(!panel.hidden);
             refreshPublishing();
-        } else if (name === 'pages') {
-            const p = $('pages-panel');
-            p.hidden = false;
-            p.dataset.open = String(p.dataset.open !== 'true');
         }
     });
     $('publication-advanced').addEventListener('toggle', () => sync());
@@ -2867,7 +2864,7 @@ export function createPublishing(
     function workspace() {
         relationshipsRender();
         outlinePanel.sync();
-        layers.render();
+        layers?.render();
         const root = ports.frame.contentDocument ?? null;
         if (root !== focusRoot) {
             focusLifetime?.abort();
@@ -3071,6 +3068,36 @@ export function createPublishing(
                 threads.append(li);
             }
         }
+    }
+    /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
+     * read or a publication on its way to the page is waited for, not lost to; a source changed
+     * since the handle stood is said. */
+    async function editFrame(frame: CanvasObject, captured: string) {
+        if (!('story' in frame)) return;
+        try {
+            for (let turns = 0; !idle() || !ports.upToDate() || pendingInput(); ) {
+                if (++turns > 64 || pendingInput()) throw busy();
+                await ports.settled();
+            }
+            if (sourceKey() !== captured) throw changed();
+            await graphOf(captured);
+        } catch (error) {
+            text('publishing-canvas-error', shown(error));
+            return;
+        }
+        const story = graph?.stories[frame.story]?.id;
+        if (story === undefined) return;
+        const preview = ports.frame.contentWindow?.litrynPreview;
+        if (!preview) return;
+        frameMode = false;
+        tool = 'select';
+        canvas.sync(null);
+        const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
+        if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
+            if (refused) textRefused(frame);
+            else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
+        }
+        sync();
     }
     /** Waits, on the session's own transitions, until the graph is this source's: a change asked
      * while that read is on its way is not refused for it. A source change meanwhile refuses. */
@@ -3417,9 +3444,7 @@ export function createPublishing(
                 : Promise.resolve(say('editor.still-updating'));
         if (action === 'decorations') openDecorations();
         else {
-            const pages = $('pages-panel');
-            pages.hidden = false;
-            pages.dataset.open = 'true';
+            ports.events.emit('show-panel', 'pages');
             $('pages-master').focus();
         }
         return Promise.resolve('');
@@ -3469,11 +3494,6 @@ export function createPublishing(
         panel.dataset.open = 'true';
         workspace();
     }
-    $('pages-close').addEventListener('click', () => {
-        const p = $('pages-panel');
-        p.hidden = true;
-        p.dataset.open = 'false';
-    });
     {
         // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
         const dialog = $<HTMLDialogElement>('export-dialog');
