@@ -549,9 +549,26 @@ static bool root_configuration(void)
             CHECK(origin.start >= previous && origin.length >= 9);
             previous = origin.start + origin.length;
         }
-        if (cases[i].count > 1)
-            CHECK(node_has_issue(f.authored, root, LITRYN_AUTHORED_ISSUE_LOWERING,
-                                 LITRYN_AUTHORED_LOWERING_CONFIGURATION_CONFLICT));
+        /* The first configures; each later one is the conflict, at its own bytes. */
+        size_t conflicts = 0;
+        CHECK(litryn_authored_result_node(f.authored, root, &info) == LITRYN_OK);
+        for (size_t j = 0; j < info.issue_count; ++j)
+        {
+            litryn_authored_issue issue;
+            litryn_authored_reference first;
+            litryn_authored_origin origin;
+            CHECK(litryn_authored_result_issue(f.authored, root, j, &issue) == LITRYN_OK);
+            if (issue.domain == LITRYN_AUTHORED_ISSUE_LOWERING &&
+                issue.code == LITRYN_AUTHORED_LOWERING_CONFIGURATION_CONFLICT)
+            {
+                CHECK(litryn_authored_result_reference(f.authored, root, 1, &first) == LITRYN_OK &&
+                      litryn_authored_result_origin(f.authored, first.target, 0, &origin) ==
+                          LITRYN_OK &&
+                      issue.origin.start >= origin.start + origin.length);
+                ++conflicts;
+            }
+        }
+        CHECK(conflicts == (cases[i].count > 1 ? cases[i].count - 1 : 0));
         destroy_fixture(&f);
     }
     return true;
@@ -575,7 +592,7 @@ static bool native_option_issue_origins(void)
         {"\\document(title: 1, title: 2)", LITRYN_AUTHORED_LOWERING_CONFIGURATION_DUPLICATE, 10, 5},
         {"\\x{\\document}", LITRYN_AUTHORED_LOWERING_DOCUMENT_WRONG_SITE, 3, 9},
         {"\\document\n\\document", LITRYN_AUTHORED_LOWERING_CONFIGURATION_CONFLICT, 10, 9},
-        /* Tables (LANGUAGE_12 §8): only `|` separates a row's cells, at the blank line; a row
+        /* Tables (LANGUAGE §8): only `|` separates a row's cells, at the blank line; a row
          * belongs to a table and a written cell to a row. */
         {"\\x{\\table{\\row{a\n\nb}}}", LITRYN_AUTHORED_LOWERING_ROW_BLANK_LINE, 17, 1},
         {"\\x{\\row{a | b}}", LITRYN_AUTHORED_LOWERING_CHILD_SITE, 3, 11},
@@ -1072,7 +1089,7 @@ static bool standalone_comment_placement(void)
         CHECK(count_syntax_issues(f.authored) == 0);
         destroy_fixture(&f);
     }
-    /* LANGUAGE_12 §2: there are no long comments; a bracket after -- ends with its line. */
+    /* LANGUAGE §2: there are no long comments; a bracket after -- ends with its line. */
     const char bracket[] = "\\widget{A}\n--[=[note\nNext.";
     lowering_fixture f;
     CHECK(parse_fixture(&f, bracket, sizeof(bracket) - 1) && lower_fixture(&f));
@@ -1200,6 +1217,194 @@ static bool explicit_space_fragments(void)
     return true;
 }
 
+/* Whether two authored trees have one shape: kinds, entries and children, recursively. */
+static bool same_shape(const litryn_authored_result *a, litryn_authored_handle ha,
+                       const litryn_authored_result *b, litryn_authored_handle hb)
+{
+    litryn_authored_node_info x;
+    litryn_authored_node_info y;
+    CHECK(litryn_authored_result_node(a, ha, &x) == LITRYN_OK &&
+          litryn_authored_result_node(b, hb, &y) == LITRYN_OK);
+    CHECK(x.kind == y.kind && x.entry_count == y.entry_count && x.child_count == y.child_count &&
+          x.issue_count == y.issue_count);
+    for (size_t i = 0; i < x.entry_count; ++i)
+    {
+        litryn_authored_entry ex;
+        litryn_authored_entry ey;
+        CHECK(litryn_authored_result_entry(a, ha, i, &ex) == LITRYN_OK &&
+              litryn_authored_result_entry(b, hb, i, &ey) == LITRYN_OK && ex.kind == ey.kind);
+        CHECK(same_shape(a, ex.target, b, ey.target));
+    }
+    for (size_t i = 0; i < x.child_count; ++i)
+    {
+        litryn_authored_handle cx;
+        litryn_authored_handle cy;
+        CHECK(litryn_authored_result_child(a, ha, i, &cx) == LITRYN_OK &&
+              litryn_authored_result_child(b, hb, i, &cy) == LITRYN_OK);
+        CHECK(same_shape(a, cx, b, cy));
+    }
+    return true;
+}
+
+/* A call's subject is written first without its name, or anywhere by its one name (LANGUAGE §2):
+ * both spellings lower to one authored form, the subject first; a second subject is an issue at
+ * its bytes. */
+static bool subject_written_by_name(void)
+{
+    static const char *const pairs[][2] = {
+        {"\\style(lead, font-size: 9pt)", "\\style(font-size: 9pt, name: lead)"},
+        {"\\font(\"Tinos\", file: \"t.ttf\")", "\\font(file: \"t.ttf\", family: \"Tinos\")"},
+        {"\\use(house, file: \"h.litryn\")", "\\use(file: \"h.litryn\", library: house)"},
+        {"\\artwork(tag){}", "\\artwork(name: tag){}"},
+        {"\\command(gap, value: 1mm)", "\\command(value: 1mm, name: gap)"},
+        {"\\include(\"one.litryn\")", "\\include(file: \"one.litryn\")"},
+        {"\\let(a: \\tint(rust, amount: 40%))", "\\let(a: \\tint(amount: 40%, color: rust))"},
+        {"\\let(g: \\linear-gradient([a, b], angle: 9deg))",
+         "\\let(g: \\linear-gradient(angle: 9deg, stops: [a, b]))"},
+        {"\\paginate(one, columns: 2){x}", "\\paginate(columns: 2, id: one){x}"},
+        {"\\page(p, width: 1in){\\frame(f, x: 0in){x}}",
+         "\\page(width: 1in, id: p){\\frame(x: 0in, id: f){x}}"},
+        {"\\story(s, through: [f]){x}", "\\story(through: [f], id: s){x}"},
+        {"\\paginate{\\heading(h, level: 2){H}\n\nSee \\ref(h, show: page) \\link(h){x}.}",
+         "\\paginate{\\heading(level: 2, id: h){H}\n\nSee \\ref(show: page, to: h) \\link(to: "
+         "h){x}.}"},
+        {"\\paginate{\\contents(\\heading, depth: 2)}",
+         "\\paginate{\\contents(depth: 2, of: \\heading)}"},
+        {"\\paginate{\\figure(w, kind: plate){\\image(\"a.png\", width: 1in)}}",
+         "\\paginate{\\figure(kind: plate, id: w){\\image(width: 1in, file: \"a.png\")}}"},
+        {"\\paginate{\\equation(e){a}\n\n\\table(t){\\row{a}}}",
+         "\\paginate{\\equation(id: e){a}\n\n\\table(id: t){\\row{a}}}"},
+        {"\\paginate{\\block(lead){a \\format(caps){b} \\color(rust){c}}}",
+         "\\paginate{\\block(style: lead){a \\format(style: caps){b} \\color(color: rust){c}}}"},
+    };
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
+    {
+        lowering_fixture a;
+        lowering_fixture b;
+        CHECK(parse_fixture(&a, pairs[i][0], strlen(pairs[i][0])) && lower_fixture(&a));
+        CHECK(parse_fixture(&b, pairs[i][1], strlen(pairs[i][1])) && lower_fixture(&b));
+        if (!same_shape(a.authored, litryn_authored_result_root(a.authored), b.authored,
+                        litryn_authored_result_root(b.authored)))
+        {
+            fprintf(stderr, "pair %zu lowers to different shapes\n", i);
+            return false;
+        }
+        CHECK(count_kind(b.authored, LITRYN_AUTHORED_POSITIONAL_ARGUMENT) ==
+              count_kind(a.authored, LITRYN_AUTHORED_POSITIONAL_ARGUMENT));
+        destroy_fixture(&a);
+        destroy_fixture(&b);
+    }
+    /* `\\space(kind: thin)` is `\\space(thin)`. */
+    {
+        static const char text[] = "a\\space(kind: thin)b";
+        lowering_fixture f;
+        CHECK(parse_fixture(&f, text, strlen(text)) && lower_fixture(&f));
+        CHECK(litryn_syntax_tree_diagnostic_count(f.syntax) == 0);
+        const litryn_authored_handle node = find_kind(f.authored, LITRYN_AUTHORED_TEXT, 0);
+        litryn_authored_text_fragment fragment;
+        CHECK(litryn_authored_result_text_fragment(f.authored, node, 1, &fragment) == LITRYN_OK);
+        CHECK(fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE && fragment.value == 0x2009);
+        destroy_fixture(&f);
+    }
+
+    /* Twice: named beside one written first, or named twice; the second stays a binding, and
+     * the problem is its construct's, located at it, so a call in text stands in whole. */
+    static const struct
+    {
+        const char *source;
+        size_t at;
+    } twice[] = {
+        {"\\paginate(one, id: two){x}", 15},
+        {"\\paginate(id: one, id: two){x}", 19},
+        {"\\style(lead, name: body)", 13},
+    };
+
+    for (size_t i = 0; i < sizeof(twice) / sizeof(twice[0]); ++i)
+    {
+        lowering_fixture f;
+        CHECK(parse_fixture(&f, twice[i].source, strlen(twice[i].source)) && lower_fixture(&f));
+        const litryn_authored_handle construct =
+            find_kind(f.authored, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, 0);
+        CHECK(find_kind(f.authored, LITRYN_AUTHORED_BINDING, 0).index !=
+              LITRYN_AUTHORED_INDEX_NONE);
+        CHECK(node_has_issue(f.authored, construct, LITRYN_AUTHORED_ISSUE_LOWERING,
+                             LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE));
+        litryn_authored_issue issue = {0};
+        litryn_authored_node_info info;
+        CHECK(litryn_authored_result_node(f.authored, construct, &info) == LITRYN_OK);
+        for (size_t k = 0; k < info.issue_count; ++k)
+        {
+            CHECK(litryn_authored_result_issue(f.authored, construct, k, &issue) == LITRYN_OK);
+            if (issue.code == LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE)
+            {
+                break;
+            }
+        }
+        CHECK(issue.has_origin);
+        if (issue.origin.start != twice[i].at)
+        {
+            fprintf(stderr, "twice %zu at %zu\n", i, (size_t)issue.origin.start);
+            return false;
+        }
+        destroy_fixture(&f);
+    }
+
+    /* Maths that does not read is its node's problem, located where reading stops: inline maths
+     * (which then has a whole origin, the bytes that stand in) or an equation; maths that reads,
+     * and an unclosed \\( (its own syntax problem), have none. */
+    static const struct
+    {
+        const char *source;
+        litryn_authored_kind kind;
+        litryn_authored_lowering_issue_code code;
+        size_t at, length;
+    } maths[] = {
+        {"a \\(x + \\sqr{y}\\) b", LITRYN_AUTHORED_MATH, LITRYN_AUTHORED_LOWERING_MATH_NAME, 8, 4},
+        {"a \\(\\frac{x}\\) b", LITRYN_AUTHORED_MATH, LITRYN_AUTHORED_LOWERING_MATH_FORM, 4, 5},
+        {"a \\(x & y\\) b", LITRYN_AUTHORED_MATH, LITRYN_AUTHORED_LOWERING_MATH_ALIGN, 6, 1},
+        {"\\equation{x &= \\alpah}", LITRYN_AUTHORED_CONSTRUCT_INVOCATION,
+         LITRYN_AUTHORED_LOWERING_MATH_NAME, 15, 6},
+        {"a \\(x^2\\) b", LITRYN_AUTHORED_MATH, 0, 0, 0},
+        {"\\equation{x &= y}", LITRYN_AUTHORED_CONSTRUCT_INVOCATION, 0, 0, 0},
+    };
+
+    for (size_t i = 0; i < sizeof(maths) / sizeof(maths[0]); ++i)
+    {
+        lowering_fixture f;
+        CHECK(parse_fixture(&f, maths[i].source, strlen(maths[i].source)) && lower_fixture(&f));
+        const litryn_authored_handle node = find_kind(f.authored, maths[i].kind, 0);
+        litryn_authored_node_info info;
+        CHECK(litryn_authored_result_node(f.authored, node, &info) == LITRYN_OK);
+        litryn_authored_issue issue = {0};
+        for (size_t k = 0; k < info.issue_count; ++k)
+        {
+            CHECK(litryn_authored_result_issue(f.authored, node, k, &issue) == LITRYN_OK);
+        }
+        bool whole = false;
+        for (size_t k = 0; k < info.origin_count; ++k)
+        {
+            litryn_authored_origin o;
+            CHECK(litryn_authored_result_origin(f.authored, node, k, &o) == LITRYN_OK);
+            whole |= o.role == LITRYN_AUTHORED_ORIGIN_WHOLE && o.start <= maths[i].at &&
+                     o.start + o.length >= maths[i].at + maths[i].length &&
+                     o.length > maths[i].length;
+        }
+        const bool expected = maths[i].code != 0;
+        if ((info.issue_count == 1) != expected ||
+            (expected &&
+             (issue.domain != LITRYN_AUTHORED_ISSUE_LOWERING ||
+              issue.code != (litryn_u32)maths[i].code || issue.origin.start != maths[i].at ||
+              issue.origin.length != maths[i].length || !whole)))
+        {
+            fprintf(stderr, "maths %zu: %zu issues, code %u at %zu+%zu\n", i, info.issue_count,
+                    (unsigned)issue.code, (size_t)issue.origin.start, (size_t)issue.origin.length);
+            return false;
+        }
+        destroy_fixture(&f);
+    }
+    return true;
+}
+
 static bool hard_break_fragments(void)
 {
     static const struct
@@ -1309,7 +1514,7 @@ static bool exhaustive_syntax_inventory(void)
 {
     static const char *const inputs[] = {
         "\n-- comment\nParagraph\ncontinued \\@ \\emph{em} \\strong{strong} "
-        "\\strong{marked} \\strike{struck} {nested} \\inline(x: 1)\n"
+        "\\strong{marked} \\strike{struck} \\underline{lined} {nested} \\inline(x: 1)\n"
         "\\space{}\\newline{}\n\\standalone\n",
         ("\\thing(\"s\", +1, 2.0, 3cm, 70%, true, false, none, auto, ns.symbol, "
          "(a: 1), [], (), d: -(1 + 2) * 3, g: \\lua{return {a=1}})"),
@@ -1547,7 +1752,7 @@ static bool allocation_failures(void)
     return true;
 }
 
-/* A command takes at most one body (LANGUAGE_12 §12): a later group is a Content sibling of the
+/* A command takes at most one body (LANGUAGE §12): a later group is a Content sibling of the
  * call in the surrounding paragraph, never a second input. */
 static bool one_body_then_sibling_groups(void)
 {
@@ -1625,6 +1830,7 @@ static bool one_body_then_sibling_groups(void)
         {"\\strong{A}{}", LITRYN_AUTHORED_STRONG, 1},
         {"\\emph{A}{}{C}", LITRYN_AUTHORED_EMPHASIS, 2},
         {"\\strike{A}{B}", LITRYN_AUTHORED_STRIKE, 1},
+        {"\\underline{A}{B}", LITRYN_AUTHORED_UNDERLINE, 1},
     };
 
     for (size_t i = 0; i < sizeof(formatted) / sizeof(formatted[0]); ++i)
@@ -1863,8 +2069,9 @@ static bool local_style_contract(void)
         {"\\format(){A}{B}{}", 1, false}, /* One body; later groups are text. */
         {"\\format(font-size: 9pt){", 1, false},
         {"\\format()\n\n{Independent}", 0, false},
-        {"\\format{First.\n\nSecond.}", 1, true},
-        {"Before \\format{First.\n\nSecond.} after", 1, true},
+        /* Unclosed, its body ends before a blank line (FRONTEND "Unclosed inline bodies"). */
+        {"\\format{First.\n\nSecond.}", 1, false},
+        {"Before \\format{First.\n\nSecond.} after", 1, false},
         {"\\strong{before \\format{\nContent\n} after}", 1, true},
     };
 
@@ -1911,6 +2118,7 @@ bool test_lowering(void)
     CHECK(one_body_then_sibling_groups());
     CHECK(horizontal_fragments());
     CHECK(explicit_space_fragments() && hard_break_fragments());
+    CHECK(subject_written_by_name());
     CHECK(detailed_text_mapping());
     CHECK(detailed_recursive_bindings());
     CHECK(detailed_malformed_sibling());

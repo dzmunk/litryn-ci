@@ -14,7 +14,7 @@ assert.throws(
     /hash mismatch/,
 );
 const app = await fs.readFile(
-    new URL('../apps/editor/src/source_editor.ts', import.meta.url),
+    new URL('../apps/editor/src/core/source_state.ts', import.meta.url),
     'utf8',
 );
 assert(
@@ -25,9 +25,13 @@ const files = [
     'app.js',
     'style.css',
     'index.html',
+    'icon.svg',
     'dependencies.json',
     'LICENSES.txt',
-    'project-assets.json',
+    'Tinos-Regular.ttf',
+    'Tinos-OFL.txt',
+    'inter-latin-400-normal.woff2',
+    'jetbrains-mono-latin-400-normal.woff2',
 ];
 const testRoot = process.env.LITRYN_TEST_BUILD_ROOT || 'build-validation';
 const outputs = [`${testRoot}/editor-assets-a`, `${testRoot}/editor-assets-b`];
@@ -42,6 +46,11 @@ for (const out of outputs)
         ],
         { stdio: 'pipe' },
     );
+// The chunks the app's parts load on first use are content-named, so both builds name the same.
+const chunks = async (out) => (await fs.readdir(out)).filter((name) => name.startsWith('chunk-'));
+assert.deepEqual(await chunks(outputs[0]), await chunks(outputs[1]), 'chunk names deterministic');
+assert((await chunks(outputs[0])).length > 0, 'the app is split');
+files.push(...(await chunks(outputs[0])));
 for (const file of files)
     assert.deepEqual(
         await fs.readFile(`${outputs[0]}/${file}`),
@@ -54,6 +63,12 @@ assert.equal(
     JSON.parse(await fs.readFile(`${outputs[0]}/manifest.json`, 'utf8')).nativePaintReuse,
     'current-metadata-v1',
 );
+// The vendored icons and interface faces are credited with their pinned archives.
+for (const vendored of ['lucide', 'inter', 'jetbrains-mono'])
+    assert(
+        manifest.dependencies.some((d) => d.vendored === 'dependencies/' + vendored),
+        vendored + ' credited',
+    );
 for (const d of manifest.dependencies) {
     assert(d.integrity.startsWith('sha512-'));
     assert(/^[0-9a-f]{64}$/.test(d.licenseSha256));
@@ -92,12 +107,16 @@ console.log(`PASS the browser engine routes all ${sessionRoutes.size} session ro
 // Independently reconstruct the worker's conservative source compatibility ID.
 // This is build input association, not a substitute for cross-host layout tests.
 const appManifest = JSON.parse(await fs.readFile(`${outputs[0]}/manifest.json`, 'utf8'));
-const names = execFileSync('git', ['ls-files', '-z', 'src', 'include', 'cli', 'dependencies'], {
-    encoding: 'utf8',
-})
+const names = execFileSync(
+    'git',
+    ['ls-files', '-z', 'src', 'include', 'app', 'cli', 'dependencies'],
+    {
+        encoding: 'utf8',
+    },
+)
     .split('\0')
     .filter((name) =>
-        /^(?:src\/.*\.(?:c|h|inc)|include\/.*\.h|cli\/.*\.[ch]|dependencies\/.*(?:\.(?:c|h|cc|hh|inc)|(?:manifest|MANIFEST).*\.json))$/.test(
+        /^(?:src\/.*\.(?:c|h|inc)|include\/.*\.h|(?:app|cli)\/.*\.[ch]|dependencies\/.*(?:\.(?:c|h|cc|hh|inc|hyph)|(?:manifest|MANIFEST).*\.json))$/.test(
             name,
         ),
     )
@@ -116,20 +135,20 @@ assert.equal(
     appManifest.nativeBuild.layoutInputs,
     createHash('sha256').update(material).digest('hex'),
 );
-const projectAssets = JSON.parse(await fs.readFile(`${outputs[0]}/project-assets.json`, 'utf8'));
-assert.equal(projectAssets.version, 1);
-assert.equal(projectAssets.fonts.length, 4);
+// The portable faces and their license are served files, named with their digests.
+const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+assert.equal(appManifest.fonts.length, 4);
 for (const [i, face] of ['Regular', 'Bold', 'Italic', 'BoldItalic'].entries()) {
-    const originalFont = await fs.readFile(`tests/fonts/tinos/Tinos-${face}.ttf`),
-        entry = projectAssets.fonts[i];
+    const originalFont = await fs.readFile(`dependencies/fonts/tinos/Tinos-${face}.ttf`),
+        entry = appManifest.fonts[i];
     assert.equal(entry.name, `Tinos-${face}.ttf`);
-    assert.deepEqual(Buffer.from(entry.bytes, 'base64'), originalFont);
-    assert.equal(entry.sha256, createHash('sha256').update(originalFont).digest('hex'));
+    assert.deepEqual(await fs.readFile(`${outputs[0]}/${entry.name}`), originalFont);
+    assert.equal(entry.sha256, digestOf(originalFont));
+    assert.equal(appManifest.files[entry.name], entry.sha256);
 }
-assert.deepEqual(
-    Buffer.from(projectAssets.license.bytes, 'base64'),
-    await fs.readFile('tests/fonts/tinos/OFL.txt'),
-);
+const license = await fs.readFile('dependencies/fonts/tinos/OFL.txt');
+assert.deepEqual(appManifest.fontLicense, { name: 'Tinos-OFL.txt', sha256: digestOf(license) });
+assert.deepEqual(await fs.readFile(`${outputs[0]}/Tinos-OFL.txt`), license);
 console.log(
     `PASS independent layout input identity (${names.length} files) and exact licensed portable font assets`,
 );

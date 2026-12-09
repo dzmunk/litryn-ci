@@ -1,10 +1,25 @@
 // Browser-free tests of the actual coalescing owner; storage completion is controlled.
 import assert from 'node:assert/strict';
-import {
-    RecoveryWriter,
-    checkedRecovery,
-    sourceDigest,
-} from '../apps/editor/src/recovery_store.ts';
+import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
+// The store's writer, the records' checks and the local recovery service, as the app bundles them.
+const bundle = buildSync({
+    stdin: {
+        contents: [
+            "export { RecoveryWriter } from './core/recovery_store';",
+            "export { checkedRecovery, sourceDigest } from './core/recovery_records';",
+            "export { createRecoveryService } from './core/recovery';",
+        ].join('\n'),
+        resolveDir: 'apps/editor/src',
+        loader: 'ts',
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+});
+const { RecoveryWriter, checkedRecovery, sourceDigest, createRecoveryService } = await import(
+    'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+);
 const writes = [],
     waiters = [],
     messages = [];
@@ -63,6 +78,12 @@ assert.notEqual(tab.record.owner, replacement.record.owner);
 assert.notEqual(tab.record.id, replacement.record.id);
 tab.resolve();
 await checkedRecovery({ id: tab.record.id, value: tab.record });
+// A name of any length is kept whole, here 300 characters.
+const named = `${'n'.repeat(293)}.litryn`;
+assert.equal(
+    (await checkedRecovery({ id: tab.record.id, value: { ...tab.record, name: named } })).name,
+    named,
+);
 await assert.rejects(checkedRecovery({ id: tab.record.id, value: { ...tab.record, version: 99 } }));
 await assert.rejects(
     checkedRecovery({ id: tab.record.id, value: { ...tab.record, bytes: new Uint8Array([0]) } }),
@@ -111,11 +132,12 @@ const waitFor = async (predicate) => {
     }
 };
 const nextRecord = async (value, dependencies) => {
-    const n = collected.length;
+    const n = collected.length,
+        said = notices.length;
     resourceWriter.observe(value, dependencies);
     await waitFor(() => collected.length > n || notices.at(-1).startsWith('Recovery failed'));
     assert.equal(collected.length, n + 1, notices.at(-1));
-    await waitFor(() => notices.at(-1).startsWith('Recovery checkpoint'));
+    await waitFor(() => notices.length > said && notices.at(-1).startsWith('Recovery checkpoint'));
     return collected.at(-1).record;
 };
 const exact = snapshot('resource-doc', '1', raw);
@@ -146,7 +168,7 @@ const incomplete = await nextRecord(
     { ...dependencyInput, files: null },
 );
 assert.equal(incomplete.dependencies.files, null);
-assert(notices.at(-1).includes('incomplete'));
+assert(notices.at(-1).includes('without all its files'));
 const completed = await nextRecord({ ...exact, revision: '2' }, dependencyInput);
 assert.equal(completed.generation, incomplete.generation + 1);
 assert.equal(completed.id, incomplete.id);
@@ -156,7 +178,7 @@ const fullSource = await nextRecord(
     snapshot('resource-doc', '3', Buffer.alloc(1048576, 65)),
     dependencyInput,
 );
-// No shared allowance (ROADMAP D11): a large source keeps its profile and files.
+// No shared allowance (DEVELOPMENT "No artificial limits"): a large source keeps its profile and files.
 assert.equal(fullSource.bytes.length, 1048576);
 assert.notEqual(fullSource.dependencies.profile, null);
 assert.equal(fullSource.dependencies.files.length, 2);
@@ -175,7 +197,7 @@ for (const change of [
     change(bad);
     await assert.rejects(checkedRecovery({ id: bad.id, value: bad }));
 }
-// A file of a book keeps its book (LANGUAGE_12 §7): its main file's path, one of its kept files,
+// A file of a book keeps its book (LANGUAGE §7): its main file's path, one of its kept files,
 // and its own; restored, it opens within its book again.
 {
     const bookCollected = [],
@@ -239,45 +261,8 @@ console.log(
     'PASS recovery exact files by path/profile, same-source completion, source-first quota fallback and immutable async validation',
 );
 
-// Actual UI owner with a storage adapter and deferred session query. No copied
-// admission state machine: production checkpoint/epoch/Restore logic executes.
-const { buildSync } = await import('../apps/editor/node_modules/esbuild/lib/main.js');
-const uiBundle = buildSync({
-    entryPoints: ['apps/editor/src/local_recovery.ts'],
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    write: false,
-});
-const { createLocalRecovery } = await import(
-    'data:text/javascript;base64,' +
-        Buffer.from(uiBundle.outputFiles[0].contents).toString('base64')
-);
-class Element extends EventTarget {
-    constructor() {
-        super();
-        this.checked = false;
-        this.children = [];
-        this.dataset = {};
-        this.textContent = '';
-    }
-    append(...children) {
-        this.children.push(...children);
-    }
-    replaceChildren() {
-        this.children = [];
-    }
-}
-const elements = new Map(),
-    element = (id) => {
-        if (!elements.has(id)) elements.set(id, new Element());
-        return elements.get(id);
-    };
-globalThis.document = {
-    documentElement: { dataset: { litrynBrowserOwned: 'true' } },
-    getElementById: element,
-    createElement: () => new Element(),
-};
+// The actual local recovery service with a storage adapter and deferred session query. No
+// copied admission state machine: production checkpoint/epoch/Restore logic executes.
 const records = new Map(),
     queries = [],
     opens = [];
@@ -296,26 +281,39 @@ const snap = (doc, rev) => ({
     filesGeneration: dependencyInput.generation,
     projectProfile: dependencyInput.profile,
 });
-const ports = {
-    current: snap('a', '1'),
-    download() {},
-    replaceDocument: async (kind, body) => {
-        opens.push({ kind, body });
-        // A refusal is the session's answer to an Open with files; the document stays.
-        return refusal && body.profile ? refusal : null;
+let confirms = 0,
+    answer = () => {
+        confirms++;
+        return true;
     },
+    changes = 0;
+const session = {
+    current: snap('a', '1'),
     queryRecoveryFiles(document, revision) {
         return new Promise((resolve, reject) =>
             queries.push({ document, revision, resolve, reject }),
         );
     },
 };
-const ui = createLocalRecovery(ports, async () => adapter),
-    choice = element('recovery-enabled');
-const enable = (value) => {
-    choice.checked = value;
-    choice.dispatchEvent(new Event('change'));
-};
+const status = [];
+const recovery = createRecoveryService({
+    session: {
+        current: () => session.current,
+        queryRecoveryFiles: (document, revision) => session.queryRecoveryFiles(document, revision),
+    },
+    download() {},
+    replaceDocument: async (kind, body) => {
+        opens.push({ kind, body });
+        // A refusal is the session's answer to an Open with files; the document stays.
+        return refusal && body.profile ? refusal : null;
+    },
+    storage: async () => adapter,
+    report: (text) => status.push(text),
+    changed: () => changes++,
+    confirm: (text) => answer(text),
+});
+const enable = (value) => recovery.enable(value);
+const copy = async (id) => (await recovery.copies()).find((c) => c.id === id);
 enable(true);
 await waitFor(() => queries.length === 1 && records.size === 1);
 const obsoleteQuery = queries[0];
@@ -323,8 +321,8 @@ enable(false);
 enable(true);
 await Promise.resolve();
 await Promise.resolve();
-ports.current = snap('b', '1');
-ui.checkpoint(ports.current);
+session.current = snap('b', '1');
+recovery.checkpoint(session.current);
 obsoleteQuery.resolve({ ...snap('a', '1'), recoveryFiles: dependencyInput.files });
 await waitFor(() => queries.length === 2);
 assert.equal(queries[1].document, 'b');
@@ -333,34 +331,26 @@ await waitFor(() =>
 );
 let bRecord = [...records.values()].find((r) => Buffer.from(r.bytes).toString() === 'Source b');
 assert.equal(bRecord.dependencies.files, null, 'obsolete result cannot enrich replacement source');
-queries[1].resolve({ ...ports.current, recoveryFiles: dependencyInput.files });
+queries[1].resolve({ ...session.current, recoveryFiles: dependencyInput.files });
 await waitFor(() =>
     [...records.values()].some(
         (r) => Buffer.from(r.bytes).toString() === 'Source b' && r.dependencies.files?.length === 2,
     ),
 );
 bRecord = [...records.values()].find((r) => Buffer.from(r.bytes).toString() === 'Source b');
-await waitFor(() =>
-    element('recovery-records').children.some(
-        (r) =>
-            r.dataset.recoveryId === bRecord.id &&
-            r.children[0].textContent.includes('matching profile'),
-    ),
+assert.match(
+    (await copy(bRecord.id)).label,
+    /^Exact\.litryn — checkpoint with files and matching profile$/,
 );
-const row = element('recovery-records').children.find((r) => r.dataset.recoveryId === bRecord.id);
-let confirms = 0;
-globalThis.confirm = () => {
-    confirms++;
-    return true;
-};
-row.children[1].dispatchEvent(new Event('click'));
-await waitFor(() => opens.length === 1);
+const row = await copy(bRecord.id);
+await recovery.restore(row);
+assert.equal(opens.length, 1);
 assert.equal(confirms, 0);
 assert.deepEqual(opens[0], {
     kind: 'open',
     body: {
-        bytes: ports.current.source,
-        name: ports.current.name,
+        bytes: session.current.source,
+        name: session.current.name,
         profile: dependencyInput.profile,
         libraries: [],
         assets: dependencyInput.files,
@@ -372,40 +362,38 @@ assert(!Object.hasOwn(opens[0].body, 'history'));
     // A file the session refuses refuses the whole Restore, names it and keeps the current
     // document; the exact source alone returns only after its own confirmation.
     const asked = [],
-        counting = globalThis.confirm;
-    globalThis.confirm = (text) => {
+        counting = answer;
+    answer = (text) => {
         asked.push(text);
         return true;
     };
-    refusal = { ...ports.current, status: 1, refusedFile: 'images/b.png' };
-    row.children[1].dispatchEvent(new Event('click'));
-    await waitFor(() => opens.length === 3);
+    refusal = { ...session.current, status: 1, refusedFile: 'images/b.png' };
+    await recovery.restore(row);
+    assert.equal(opens.length, 3);
     assert.equal(asked.length, 1);
-    assert(asked[0].includes('images/b.png') && asked[0].includes('exact source only'), asked[0]);
-    assert(element('recovery-status').textContent.includes('images/b.png'));
+    assert(asked[0].includes('images/b.png') && asked[0].includes('the source only'), asked[0]);
+    assert(status.at(-1).includes('images/b.png'));
     assert.deepEqual(opens[1].body, opens[0].body);
-    assert.deepEqual(opens[2].body, { bytes: ports.current.source, name: ports.current.name });
+    assert.deepEqual(opens[2].body, { bytes: session.current.source, name: session.current.name });
     // Declining keeps the current document with no further Open.
-    globalThis.confirm = () => false;
-    row.children[1].dispatchEvent(new Event('click'));
-    await waitFor(() => opens.length === 4);
-    await new Promise((resolve) => setImmediate(resolve));
+    answer = () => false;
+    await recovery.restore(row);
     assert.equal(opens.length, 4);
     refusal = null;
     opens.splice(1);
-    globalThis.confirm = counting;
+    answer = counting;
 }
-ports.current = { ...ports.current, projectProfile: 'e30=' };
-row.children[1].dispatchEvent(new Event('click'));
-await waitFor(() => opens.length === 2);
+session.current = { ...session.current, projectProfile: 'e30=' };
+await recovery.restore(row);
+assert.equal(opens.length, 2);
 assert.equal(confirms, 1);
-assert.deepEqual(opens[1].body, { bytes: ports.current.source, name: ports.current.name });
+assert.deepEqual(opens[1].body, { bytes: session.current.source, name: session.current.name });
 // New files (one supplied, or acquired by the image tool) are read again at the same source.
-ports.current = { ...ports.current, filesGeneration: dependencyInput.generation + 1 };
-ui.checkpoint(ports.current);
+session.current = { ...session.current, filesGeneration: dependencyInput.generation + 1 };
+recovery.checkpoint(session.current);
 await waitFor(() => queries.length === 3);
-assert.equal(queries[2].revision, ports.current.revision);
-queries[2].resolve({ ...ports.current, recoveryFiles: dependencyInput.files });
+assert.equal(queries[2].revision, session.current.revision);
+queries[2].resolve({ ...session.current, recoveryFiles: dependencyInput.files });
 // Re-enable forks persistence. A disabled late completion cannot resume writes.
 enable(false);
 enable(true);
@@ -413,10 +401,10 @@ await waitFor(() => queries.length === 4);
 enable(false);
 await Promise.resolve();
 const countBefore = records.size;
-queries[3].resolve({ ...ports.current, recoveryFiles: dependencyInput.files });
+queries[3].resolve({ ...session.current, recoveryFiles: dependencyInput.files });
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(records.size, countBefore);
-assert(!choice.checked);
+assert(!recovery.enabled);
 console.log(
-    'PASS actual recovery UI deferred files/replacement/re-enable ownership, Restore by path and explicit source-only fallback',
+    'PASS actual recovery service deferred files/replacement/re-enable ownership, Restore by path and explicit source-only fallback',
 );

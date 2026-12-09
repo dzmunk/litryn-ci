@@ -5,7 +5,7 @@
 -- lines share, and its closing brace's own line, are not shown.
 
 \paginate(text){
-\heading(level: 1)[[Literal text]]
+\heading[[Literal text]]
 Run \verb{tool --help} to list options, or \verb[[grep -n "\strong{" *.litryn]] to
 find formatting. Inside inline code, spaces are kept exactly: \verb{a  b   c}.
 

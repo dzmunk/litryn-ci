@@ -714,10 +714,11 @@ int main(int argc, char **argv)
                                               .edit_target_count = 2,
                                               .page_boxes = d.page_boxes};
         litryn_native_inspection *inspection = NULL;
-        CHECK(litryn_native_inspection_create(
-                  test_allocator_make(&allocations), &desc,
-                  (litryn_inspection_limits){1000, 1000000, 10, 100000, 1000, 1000, false, false},
-                  &inspection) == LITRYN_OK);
+        CHECK(
+            litryn_native_inspection_create(
+                test_allocator_make(&allocations), &desc,
+                (litryn_inspection_limits){1000, 1000000, 10, 100000, 1000, 1000, false, false, 0},
+                &inspection) == LITRYN_OK);
         litryn_vector packet = {0};
         CHECK(litryn_native_inspection_encode(test_allocator_make(&allocations), inspection, v,
                                               1000000, &packet) == LITRYN_OK);

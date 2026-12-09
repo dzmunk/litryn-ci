@@ -666,9 +666,9 @@ static void corruptions(void)
                     state ^= state >> 7;
                     state ^= state << 17;
                     const size_t at = (size_t)(state >> 16) % e.size;
-                    e.bytes[at] = kind == 1   ? (unsigned char)(state >> 8)
-                                  : kind == 2 ? (unsigned char)(e.bytes[at] ^ (1u << (state % 8)))
-                                              : 0xFF;
+                    e.bytes[at] = (unsigned char)(kind == 1   ? state >> 8
+                                                  : kind == 2 ? e.bytes[at] ^ (1u << (state % 8))
+                                                              : 0xFF);
                 }
             }
             /* A heap copy of exactly `size` bytes, so a read past them is the sanitizer's. */
@@ -709,9 +709,9 @@ static void corruptions(void)
                 state ^= state >> 7;
                 state ^= state << 17;
                 const size_t at = 2 + (size_t)(state >> 16) % span;
-                e.bytes[at] = kind == 0   ? (unsigned char)(state >> 8)
-                              : kind == 1 ? (unsigned char)(e.bytes[at] ^ (1u << (state % 8)))
-                                          : 0xFF;
+                e.bytes[at] = (unsigned char)(kind == 0   ? state >> 8
+                                              : kind == 1 ? e.bytes[at] ^ (1u << (state % 8))
+                                                          : 0xFF);
             }
             test_allocator_state memory = {0};
             const litryn_allocator a = test_allocator_make(&memory);

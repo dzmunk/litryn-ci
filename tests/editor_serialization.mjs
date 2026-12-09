@@ -17,10 +17,9 @@ async function run(enabled, row, executable = binary, label = enabled ? 'on' : '
     if (enabled) process.env.LITRYN_SERIALIZATION_PROFILE = '1';
     else delete process.env.LITRYN_SERIALIZATION_PROFILE;
     const w = new EditorWorker(path.resolve(executable), [
-        '--evaluate',
         'Tinos',
         ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-            path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+            path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
         ),
     ]);
     const raw = [];
@@ -147,10 +146,9 @@ for (const name of ['varied-prose-1', 'varied-prose-100', 'repeated-words-128-of
 // Exhaust the real per-worker capture budget, continuing native edits afterward.
 process.env.LITRYN_SERIALIZATION_PROFILE = '1';
 const capped = new EditorWorker(path.resolve(binary), [
-    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
 let capture = '';

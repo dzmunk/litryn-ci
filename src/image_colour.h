@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* How a JPEG's or PNG's pixels are shown beside their samples (LIVE_PUBLISHING "Immutable image
+/* How a JPEG's or PNG's pixels are shown beside their samples (PUBLISHING "Immutable image
  * paint"): their orientation and their colours, read the same by the graph, which refuses, and
  * the image owner, whose view PDF output writes from. The one place an image's colour space is
  * chosen: a PDF/X mode would write the sRGB case as an /ICCBased sRGB profile here. Decided by

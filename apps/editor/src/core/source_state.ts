@@ -1,0 +1,157 @@
+// The source projection's CodeMirror state: the extensions that turn the person's edits into the
+// session's source intentions and keep the worker's changes (`remote`) out of them. History is the
+// session's, never the widget's (EDITOR_APP "Typing and Undo").
+import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import { bracketMatching, syntaxHighlighting } from '@codemirror/language';
+import { search, searchKeymap } from '@codemirror/search';
+import { EditorState, Transaction } from '@codemirror/state';
+import {
+    drawSelection,
+    EditorView,
+    highlightActiveLine,
+    highlightActiveLineGutter,
+    keymap,
+    lineNumbers,
+    type ViewUpdate,
+} from '@codemirror/view';
+import { say } from '../messages/say';
+import { sourceProblems } from './source_problems';
+import { remote, type Projection } from './source_projection';
+import { litrynSyntax } from './source_syntax';
+
+/** Only the queue's depth backs input off; its bytes and the source's length have no ceiling
+ * (DEVELOPMENT "No artificial limits"). */
+function admitted(p: Projection, transaction: Transaction) {
+    if (!transaction.docChanged || transaction.annotation(remote)) return transaction;
+    if (p.deps.session.pending.length < 256) return transaction;
+    p.deps.message(say('session.typing-backlog'));
+    return [];
+}
+
+/** The caret's line and column, as the status bar shows them. */
+export function position(p: Projection) {
+    if (!p.view) return;
+    const pos = p.view.state.selection.main.head,
+        line = p.view.state.doc.lineAt(pos);
+    p.deps.showPosition(`Ln ${line.number}, Col ${pos - line.from + 1}`);
+}
+
+/** A caret, selection or focus move starts another typing run; focus takes the keyboard. */
+function moved(p: Projection, update: ViewUpdate) {
+    const { deps } = p;
+    // A move the host's acknowledgement makes (its selection) is not the user's.
+    if (
+        update.focusChanged ||
+        (update.selectionSet &&
+            !update.docChanged &&
+            update.transactions.some((t) => !t.annotation(remote)))
+    )
+        deps.session.sourceBoundary++;
+    if (update.focusChanged && p.view?.hasFocus) {
+        deps.focused();
+        deps.input.interrupt('source-focus');
+    }
+    // The person's own caret move or edit in Source, never a reveal (Show in Source).
+    if (
+        p.view?.hasFocus &&
+        update.transactions.some((t) => ['select', 'input', 'delete'].some((e) => t.isUserEvent(e)))
+    )
+        queueMicrotask(() => deps.caretMoved());
+    position(p);
+    if (update.selectionSet || update.focusChanged)
+        queueMicrotask(() => void deps.input.refreshFormats());
+}
+
+/** An unassociated or cancelled widget composition is presentation only. Revert only this exact
+ * still-current transaction, never a newer draft. */
+function refuseComposition(p: Projection, transaction: Transaction) {
+    queueMicrotask(() => {
+        if (p.view?.state === transaction.state)
+            p.view.dispatch({
+                changes: transaction.changes.invert(transaction.startState.doc),
+                selection: transaction.startState.selection,
+                annotations: remote.of(true),
+            });
+    });
+    p.deps.message(say('input.compose-again'));
+}
+
+/** The person's edit: part of the composition in progress, or a queued source intention. */
+function edited(p: Projection, transaction: Transaction) {
+    if (!transaction.docChanged || transaction.annotation(remote)) return;
+    if (p.composing) {
+        p.draft = p.draft ? p.draft.compose(transaction.changes) : transaction.changes;
+        return;
+    }
+    if (transaction.isUserEvent('input.type.compose')) {
+        refuseComposition(p, transaction);
+        return;
+    }
+    const { session } = p.deps;
+    const event = transaction.annotation(Transaction.userEvent) || '';
+    const group = ['input.type', 'delete.backward', 'delete.forward'].includes(event)
+        ? `${session.sourceBoundary}:${event}`
+        : '';
+    // Typed text and typed deletions name their typing run: their Undo steps are the session's.
+    session.queueSource(transaction.changes, group, group ? session.sourceBoundary + 1 : 0);
+}
+
+/** A key typed in Source, or a move of its caret, for the editor's typing rest. */
+function rested(p: Projection, update: ViewUpdate) {
+    const by = (event: string) => update.transactions.some((t) => t.isUserEvent(event));
+    if (by('input.type')) p.deps.rest.typed('insert');
+    else if (by('delete')) p.deps.rest.typed('delete');
+    else if (by('select')) p.deps.rest.typed('move');
+}
+
+function observed(p: Projection, update: ViewUpdate) {
+    moved(p, update);
+    rested(p, update);
+    for (const transaction of update.transactions) edited(p, transaction);
+    if (update.transactions.some((t) => t.isUserEvent('input.type')))
+        p.deps.views.typed(update.state);
+}
+
+/** The browser's own Undo and Redo are the session's. */
+const sessionUndo = (p: Projection) =>
+    EditorView.domEventHandlers({
+        beforeinput(event) {
+            if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo')
+                return false;
+            event.preventDefault();
+            void p.deps.session.command(event.inputType === 'historyUndo' ? 'undo' : 'redo');
+            return true;
+        },
+    });
+
+export function makeState(p: Projection, text: string) {
+    const { views } = p.deps;
+    return EditorState.create({
+        doc: text,
+        extensions: [
+            EditorState.transactionFilter.of((transaction) => admitted(p, transaction)),
+            sourceProblems,
+            ...views.extensions,
+            lineNumbers(),
+            highlightActiveLine(),
+            highlightActiveLineGutter(),
+            drawSelection(),
+            bracketMatching(),
+            search({ top: true, literal: true, createPanel: views.findBar }),
+            litrynSyntax,
+            syntaxHighlighting(views.highlight),
+            EditorView.contentAttributes.of({
+                'aria-label': 'Litryn source editor',
+                spellcheck: 'false',
+            }),
+            // Ctrl+Enter is Insert › Page Break, as in Word, in Source as on the page.
+            keymap.of([
+                ...defaultKeymap.filter((binding) => binding.key !== 'Mod-Enter'),
+                indentWithTab,
+                ...searchKeymap,
+            ]),
+            EditorView.updateListener.of((update) => observed(p, update)),
+            sessionUndo(p),
+        ],
+    });
+}

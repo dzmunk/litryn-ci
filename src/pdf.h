@@ -36,7 +36,7 @@ typedef enum litryn_pdf_refusal
                                   * than nine decimals, or resources reaching the page tree. */
 } litryn_pdf_refusal;
 
-/* The page's box an image shows (LANGUAGE_12 `pdf-box:`). Each is intersected with the media
+/* The page's box an image shows (LANGUAGE `pdf-box:`). Each is intersected with the media
  * box; a crop box absent is the media box, the others absent the crop box. */
 typedef enum litryn_pdf_box
 {

@@ -1,277 +1,182 @@
-// Real composition code with small owner adapters; no DOM or duplicate state machine.
+// The composition root (apps/editor/src/main.ts) as the app runs it, with each core service and
+// each owner not yet moved to components replaced by a recording stand-in: the order things are
+// created in, one connection after all of them, the typed dependencies reaching the service they
+// name once it exists, and the owners' view of the services reading live state, never a copy.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { build } from '../apps/editor/node_modules/esbuild/lib/main.js';
-const load = async (entry, plugins = []) => {
-    const bundle = await build({
-        entryPoints: [entry],
-        bundle: true,
-        platform: 'node',
-        format: 'esm',
-        write: false,
-        plugins,
-    });
-    return import(
-        'data:text/javascript;base64,' +
-            Buffer.from(bundle.outputFiles[0].contents).toString('base64')
-    );
+
+const created = [];
+const stand = {};
+const record = (name, value) => {
+    created.push(name);
+    stand[name] = value;
+    return value.made;
 };
-const { startEditor } = await load('apps/editor/src/assembly.ts');
-
-let owner = 1,
-    reads = 0,
-    connected = 0,
-    shared;
-const object = {},
-    method = () => object,
-    symbol = Symbol('owned'),
-    events = [];
-const first = Object.defineProperties(
-    {},
-    {
-        value: {
-            get() {
-                reads++;
-                return owner;
-            },
-            set(value) {
-                owner = value;
-            },
-            enumerable: true,
-            configurable: true,
-        },
-        readonly: {
-            get() {
-                reads++;
-                return object;
-            },
-            enumerable: false,
-            configurable: false,
-        },
-        object: { value: object, writable: false, enumerable: false, configurable: true },
-        method: { value: method, writable: true, enumerable: true, configurable: false },
-        [symbol]: { value: object, writable: false, enumerable: false, configurable: false },
-    },
-);
-let finish;
-const connection = new Promise((resolve) => {
-    finish = resolve;
-});
-const result = startEditor([
-    (ports) => {
-        shared = ports;
-        events.push('first');
-        return first;
-    },
-    (ports) => {
-        assert.equal(ports, shared);
-        assert.equal(reads, 0, 'Installing accessors must not read them');
-        for (const key of Reflect.ownKeys(first))
-            assert.deepEqual(
-                Object.getOwnPropertyDescriptor(ports, key),
-                Object.getOwnPropertyDescriptor(first, key),
-            );
-        events.push('second');
-        return { later: () => ports.last() };
-    },
-    (ports) => {
-        assert.equal(ports, shared);
-        events.push('third');
-        return {
-            last: () => object,
-            connect() {
-                assert.equal(this, shared);
-                assert.deepEqual(events, ['first', 'second', 'third']);
-                assert.equal(ports.later(), object, 'Delayed reference reaches the later provider');
-                assert.equal(reads, 0);
-                connected++;
-                return connection;
-            },
-        };
-    },
-]);
-assert.equal(result, connection, 'Startup forwards the original connection promise');
-assert.equal(connected, 1);
-assert.equal(reads, 0);
-assert.equal(shared.value, 1);
-owner = 2;
-assert.equal(shared.value, 2);
-shared.value = 3;
-assert.equal(owner, 3);
-assert.equal(shared.readonly, object);
-assert.throws(() => {
-    shared.readonly = {};
-}, TypeError);
-assert.equal(shared.object, object);
-assert.equal(shared.method, method);
-assert.equal(shared[symbol], object);
-finish();
-await result;
-assert.equal(connected, 1);
-console.log(
-    'PASS assembly descriptors, live owner state, identities, forward references and startup order',
-);
-
-// Configurable properties would silently overwrite without the explicit guard.
-for (const key of ['owned', Symbol('duplicate')]) {
-    let calls = 0,
-        sideEffects = 0,
-        rejectedPorts;
-    const existing = { identity: 'first' };
-    assert.throws(
-        () =>
-            startEditor([
-                (ports) => {
-                    rejectedPorts = ports;
-                    return {
-                        [key]: existing,
-                        connect() {
-                            calls++;
-                            return Promise.resolve();
-                        },
-                    };
-                },
-                () => {
-                    sideEffects++;
-                    return { newMember: true, [key]: { identity: 'second' } };
-                },
-                () => {
-                    assert.fail('Factories after a conflict must not run');
-                },
-            ]),
-        { message: `Duplicate editor port: ${String(key)}` },
-    );
-    assert.equal(calls, 0);
-    assert.equal(sideEffects, 1, 'Refusal does not roll back factory side effects');
-    assert.equal(rejectedPorts[key], existing);
-    assert.equal(Object.hasOwn(rejectedPorts, 'newMember'), false);
-}
-let calls = 0;
-const failure = Error('factory failed');
-assert.throws(
-    () =>
-        startEditor([
-            () => ({
-                connect() {
-                    calls++;
-                    return Promise.resolve();
-                },
-            }),
-            () => {
-                throw failure;
-            },
-        ]),
-    (error) => error === failure,
-);
-assert.equal(calls, 0);
-const rejection = Error('connection failed'),
-    failedConnection = Promise.reject(rejection);
-assert.equal(
-    startEditor([
-        () => ({
-            connect() {
-                calls++;
-                return failedConnection;
+// Each stand-in keeps what it was created with (`deps` or `ports`) and returns `made`.
+globalThis.litrynComposition = {
+    createSourceService: (deps) =>
+        record('source', { deps, made: { ready: false, composing: false, view: 'view-1' } }),
+    createPublicationService: (deps) =>
+        record('publication', { deps, made: { frame: 'frame-1', upToDate: () => true } }),
+    createVisualInputService: (deps) =>
+        record('input', {
+            deps,
+            made: {
+                continuation: { active: false, recovery: '', recoveryActions: [] },
+                interrupt() {},
             },
         }),
-    ]),
-    failedConnection,
-);
-await assert.rejects(failedConnection, (error) => error === rejection);
-assert.equal(calls, 1);
-console.log(
-    'PASS duplicate ownership and failed assembly prevent startup; connection failure propagates',
-);
-
-// Exercise the actual app registry/startup with factory adapters. Its real output
-// types are checked separately by tsc; these adapters check wiring, not controller behavior.
-const names = [
-    'createUi',
-    'createActions',
-    'createSourceEditor',
-    'createPublicationController',
-    'createVisualInput',
-    'createFileOperations',
-    'createDependencies',
-    'createTransport',
-    'createSession',
-    'createLocalRecovery',
-    'createPublishing',
-];
-const files = [
-    'ui',
-    'actions',
-    'source_editor',
-    'publication_controller',
-    'visual_input',
-    'file_operations',
-    'dependencies',
-    'transport',
-    'session',
-    'local_recovery',
-    'publishing',
-];
-const registryEvents = [],
-    registryPorts = [];
-let registryConnections = 0;
-const adapters = Object.fromEntries(
-    names.map((name) => [
-        name,
-        (ports) => {
-            registryEvents.push(name);
-            registryPorts.push(ports);
-            return {
-                [name]: name,
-                ...(name === 'createSession'
-                    ? {
-                          connect() {
-                              registryConnections++;
-                              assert.deepEqual(registryEvents, names);
-                              assert.deepEqual(
-                                  names.map((key) => ports[key]),
-                                  names,
-                                  'All providers installed before connection',
-                              );
-                              return Promise.resolve();
-                          },
-                      }
-                    : {}),
-            };
-        },
-    ]),
-);
-const adapterKey = Symbol.for('litryn.assembly-test-factories');
-assert.equal(Object.hasOwn(globalThis, adapterKey), false);
-globalThis[adapterKey] = adapters;
-try {
-    const modules = new Map(
-        files.map((file, i) => [path.resolve(`apps/editor/src/${file}.ts`), names[i]]),
-    );
-    const app = await load('apps/editor/src/app.ts', [
+    createFilesService: (deps) => record('files', { deps, made: { download() {} } }),
+    createTransport: (deps) =>
+        record('transport', {
+            deps,
+            made: { writer: 'w', page: 'p', post: async (route) => ({ route }) },
+        }),
+    createSessionService: (deps) =>
+        record('session', {
+            deps,
+            made: {
+                current: null,
+                pending: [],
+                connect() {
+                    created.push('connect');
+                    return Promise.resolve();
+                },
+            },
+        }),
+    createUi: (ports) => {
+        const zooms = [];
+        return record('ui', {
+            ports,
+            zooms,
+            made: {
+                activePane: 'source',
+                fitWidth: false,
+                applyZoom: (...args) => zooms.push(args),
+                message() {},
+                status() {},
+            },
+        });
+    },
+    createDependencies: (ports) =>
+        record('dependencies', { ports, made: { openDependencies() {} } }),
+    createPublishing: (ports) =>
+        record('publishing', {
+            ports,
+            made: { refreshPublishing() {}, revealSubject: () => false },
+        }),
+};
+const replaced = {
+    'core/source.ts': ['createSourceService'],
+    'core/publication.ts': ['createPublicationService'],
+    'core/visual_input.ts': ['createVisualInputService'],
+    'core/files.ts': ['createFilesService'],
+    'transport.ts': ['createTransport'],
+    'core/session.ts': ['createSessionService'],
+    'ui.ts': ['createUi'],
+    'dependencies.ts': ['createDependencies'],
+    'publishing.ts': ['createPublishing'],
+};
+const src = path.resolve('apps/editor/src');
+const bundle = await build({
+    entryPoints: [path.join(src, 'main.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    // The app's stylesheets are the browser's; a module test bundles none.
+    loader: { '.css': 'empty' },
+    plugins: [
         {
-            name: 'factory-adapters',
+            name: 'stand-ins',
             setup(builder) {
                 builder.onLoad({ filter: /\.ts$/ }, (args) => {
-                    const name = modules.get(args.path);
-                    if (name)
-                        return {
-                            contents: `export const ${name}=globalThis[Symbol.for('litryn.assembly-test-factories')].${name};`,
-                            loader: 'ts',
-                        };
+                    const names = replaced[path.relative(src, args.path).split(path.sep).join('/')];
+                    if (!names) return undefined;
+                    return {
+                        contents: names
+                            .map((n) => `export const ${n} = globalThis.litrynComposition.${n};`)
+                            .join('\n'),
+                        loader: 'ts',
+                    };
                 });
             },
         },
-    ]);
-    assert.deepEqual(
-        app.editorFactories,
-        names.map((name) => adapters[name]),
-    );
-    assert.equal(registryConnections, 1);
-    assert.equal(registryPorts.length, 11);
-    for (const ports of registryPorts) assert.equal(ports, registryPorts[0]);
-} finally {
-    delete globalThis[adapterKey];
-}
-console.log(
-    'PASS actual editor registry: eleven current factories, shared ports and one final connection',
+    ],
+});
+// Importing the root starts the editor: the root composes without a page.
+await import(
+    'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
+await Promise.resolve();
+
+assert.deepEqual(created, [
+    'ui',
+    'source',
+    'publication',
+    'input',
+    'files',
+    'transport',
+    'session',
+    'publishing',
+    'connect',
+]);
+console.log('PASS the root creates the owners and services in order and connects once, last');
+
+const { ui, source, publication, input, files, session, publishing } = stand;
+const ports = ui.ports;
+assert.equal(publishing.ports, ports, 'one view for every owner');
+// File › Dependencies… creates its owner when first opened, with the same view.
+await ports.commands.run('file.project-files');
+for (let i = 0; i < 10 && !stand.dependencies; i++) await new Promise((r) => setTimeout(r, 0));
+assert.equal(stand.dependencies?.ports, ports, 'Dependencies loads on first use');
+assert.equal(created.at(-1), 'dependencies');
+console.log('PASS File › Dependencies… creates its owner on first use');
+// A service's dependency names the service it reads, read once it exists.
+assert.equal(source.deps.session, session.made);
+assert.equal(input.deps.session, session.made);
+assert.equal(input.deps.publication, publication.made);
+assert.equal(input.deps.source, source.made);
+assert.equal(session.deps.source, source.made);
+assert.equal(session.deps.publication, publication.made);
+assert.equal(session.deps.writer, 'w');
+assert.equal(session.deps.page, 'p');
+assert.deepEqual(await input.deps.post('state', {}), { route: 'state' }, 'posts reach the wire');
+assert.deepEqual(await files.deps.session.post('open', {}), { route: 'open' });
+// The views the services report to are the shell's owner's.
+publication.deps.applyZoom('frame', true);
+assert.deepEqual(ui.zooms, [['frame', true]]);
+assert.equal(input.deps.onPage(), false);
+input.deps.takePage();
+assert.equal(ui.made.activePane, 'document', 'visual input gives the page the keyboard');
+source.deps.focused();
+assert.equal(ui.made.activePane, 'source', 'the source pane takes it back');
+// Without a page there is no local recovery: a checkpoint keeps nothing and refuses nothing.
+files.deps.checkpoint({ document: '1' });
+session.deps.checkpoint({ document: '1' });
+console.log('PASS each service reaches the services and views it is created with');
+
+// The owners' view reads each member from its owner when it is read.
+session.made.current = { document: '7', revision: '1' };
+assert.equal(ports.current, session.made.current);
+session.made.pending.push('intent');
+assert.equal(ports.pending.length, 1);
+source.made.composing = true;
+assert.equal(ports.sourceComposition, true);
+assert.equal(ports.view, 'view-1');
+assert.equal(ports.frame, 'frame-1');
+assert.equal(ports.upToDate(), true);
+assert.equal(ports.continuation, input.made.continuation);
+// Only the active pane and the next document's caret are written through it.
+ports.activePane = 'document';
+assert.equal(ui.made.activePane, 'document');
+ports.newDocumentCaret = true;
+assert.equal(publication.deps.newDocumentCaret.wanted(), true);
+publication.deps.newDocumentCaret.placed();
+assert.equal(ports.newDocumentCaret, false);
+assert.throws(() => {
+    ports.current = null;
+}, TypeError);
+assert.equal(ports.current, session.made.current, 'a refused write changes nothing');
+console.log('PASS the owners read the services live and write only their two members');

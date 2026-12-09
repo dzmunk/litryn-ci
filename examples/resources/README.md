@@ -90,10 +90,50 @@ SHA-256: `98feb084fc7091c2a2f06336e609988d85851c5b2489d7e106dc95c8469f9c00` (`le
 
 `compass.svg` is an original Litryn drawing under the repository license, written by hand: a
 compass rose of circles, needles turned by transforms, a radial and a linear gradient, a sea clipped
-to the inner circle at 35% opacity and a dashed ring, in a 200-unit viewBox at 2 by 2 inches. It
-uses no text, image, filter or reference outside itself. The placed SVG example places it.
+to the inner circle at 35% opacity and a dashed ring, in a 200-unit viewBox at 2 by 2 inches; its
+four small gold points are one path drawn again, turned, by three `use` elements. It uses no
+text, image, filter or reference outside itself. The placed SVG example places it.
 
-SHA-256: `7791e2d9c47a558f481359e5a78907fa798123ee41e123a7835f4e3350617b3c`.
+`chart-label.svg` is an original Litryn drawing under the repository license, written by hand: a
+2 by 0.5 inch cartouche, a rounded frame and two lines of text centred by `text-anchor`, "North
+Cape" at 17 units, underlined by `text-decoration`, and an italic "bearing true north" at 10,
+underlined by a wave (`text-decoration: underline wavy` in its `style`), in `'Tinos', serif`. The placed SVG
+example places it under the large rose and declares Tinos's regular and italic faces, which set its
+words.
+
+SHA-256: `aa4f79e6c2f7b8ea7a2dec75264ae3fa8888ebeffb7348bd112ec1f015b7fbf5`.
+
+`tide-sign.svg` is an original Litryn drawing under the repository license, written by hand: a
+1.5 by 0.75 inch tide board, a rounded frame and three lines of text centred by `text-anchor` in
+`'Tinos', serif`; its port's name, "Kirkwall", is written once in its `defs` and set twice by
+`tref` (one `xlink:href`, one plain `href`), at 18 units and in italic at 9; the time between
+them is spaced by a 0.6 unit `letter-spacing`, keeps two spaces by `xml:space="preserve"` and
+is underlined in rust by the `text-decoration` of a `g` around it, whose fill is rust; its
+face is filled by a `radialGradient` in its box's units, an ellipse on the wide box. The placed SVG
+example places it beside the cartouche.
+
+SHA-256: `6866a79413c9edaf05fbc88dcec993f50d7ba3aa53916cc0c29699b6e6c4bca3`.
+
+`harbour-banner.svg` is an original Litryn drawing under the repository license, written by hand:
+a 1.5 by 0.75 inch banner, a rounded frame and three lines of text in `'Tinos', serif` whose
+characters take their own places: "HARBOUR" at 19 units, white and outlined by a 0.8 unit
+stroke, from a list of seven `x` values, each letter turned by a `rotate` list; "swell from the west" at 11, centred, rising and falling by a
+`dy` list; and "Pilot on station at dawn" at 9, centred as one chunk, its italic words a `tspan`
+with no `x` or `y` that goes on from the run before. The placed SVG example places it 1in wide
+beside the small rose.
+
+`harbour-arch.svg` is an original Litryn drawing under the repository license, written by hand:
+a 2.25 by 0.75 inch arch whose words follow paths: "SAFE HAVEN" at 7 units in `'Tinos', serif`,
+spread to 90 units by `textLength` and filled with a `linearGradient` from sea blue to sand across
+its box; "PORT OF KIRKWALL" at 15 units along a quadratic arch by a `textPath`, letter-spaced 1.5
+units, centred at half its length (`startOffset="50%"`, `text-anchor="middle"`), and the italic
+motto "a harbour of refuge" at 8 bent along a dashed rope drawn by a `use` (`method="stretch"`),
+overlined by `text-decoration`, its line bent with it. The placed SVG example places it at its
+natural size above the small rose.
+
+SHA-256: `6597ecac0ba1efed004f0ea96caa557af27efbdd1f0e92ee771b8d0f7ba14546`.
+
+SHA-256: `d3791eb69e15b71089576cb9d64ffc11fb52c8541fddac854674acb92ef9b8f8`.
 
 `route-map.svg` is an original Litryn drawing under the repository license, written by hand: a
 walking route in black line work, a coast in a 3-unit stroke, a dashed path, two stops, a block and a
@@ -112,3 +152,35 @@ SHA-256: `184a72e1ef1696ce13e47d63e466e564e0035c14448a13d14ad8e6449f9cd563`.
 An image's file lies inside its project, so `editorial-publication/images/` and
 `starters/images/` hold exact copies of `river.png` and, for the editorial publication,
 `gradient.png`, with the same digests.
+
+`SourceSerifVariable-Roman.ttf` is Adobe's Source Serif Variable roman, a variable TrueType face
+(glyf and gvar, with avar, HVAR and MVAR) with one axis, `wght`, from 200 to 900 (default 389.34).
+It is the unmodified subsetting fixture of the vendored HarfBuzz 14.5.0 (upstream commit
+`863d3f7787c6df18d20e4535c5906bf3eb803bd5`, TYPESETTING), at
+`dependencies/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf`. Its name table
+gives the copyright “© 2014 - 2017 Adobe Systems Incorporated (http://www.adobe.com/), with
+Reserved Font Name ‘Source’” and the SIL Open Font License 1.1; `SourceSerifVariable-OFL.txt`
+holds that notice and the licence's text. The Variable fonts example declares it once, without a weight, so it
+provides every whole weight from 200 to 900.
+
+SHA-256: `dc2e1afa4f67546bbd9bc2f6515a00c000042a4b8d99f825a0fcad656ed83170`.
+
+`Tinos-Pair.ttc` is a font collection (`ttcf`, version 1) of two faces: index 0 is Tinos Regular
+and index 1 Tinos Bold, the unmodified files of `dependencies/fonts/tinos` (googlefonts/tinos at
+`3b4482a99b80ea5fc75f187b1be3120a3f5905b3`) placed one after the other at four-byte boundaries,
+each table's offset moved to where its face now lies and no other byte changed;
+`tests/compile_refusals.mjs` builds the same bytes from those files. Tinos is under the SIL Open
+Font License 1.1; `Tinos-OFL.txt` holds its copyright notice and the licence's text. The Font
+collection example declares each face by its index.
+
+SHA-256: `dc6779c0906baa68f07cb24f23488dfc636ff2da69d5100f88fe5d9eb4968ac6`.
+
+`MarginBounds-Regular.ttf` is a demonstration font, Litryn Margin Bounds: Tinos Regular
+(`dependencies/fonts/tinos`) cut to Basic Latin, the quotation marks, dashes and Hebrew letters,
+without hinting or layout tables, and given only OpenType `lfbd` and `rtbd` features with exaggerated
+amounts. It is the bytes `tests/fonts/margin-bounds/make_font.py` writes, the test font of optical
+margin alignment by a face's own data. Tinos is under the SIL Open Font License 1.1;
+`Tinos-OFL.txt` holds its copyright notice and the licence's text. The Font margins example sets a
+paragraph in it beside one in Tinos.
+
+SHA-256: `2edbcb92470e0b75e9123413cc7e2d9c06d4231f6599524324a988b6be3f3738`.

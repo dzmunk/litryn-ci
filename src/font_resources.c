@@ -22,6 +22,20 @@ void litryn_font_resources_destroy(litryn_font_resources *r)
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_font_resources));
 }
 
+/* The first face before i given the same bytes (the same file, as a collection's faces are), else
+ * i: its copy is kept once. */
+static size_t earlier(const litryn_font_resource *faces, size_t i)
+{
+    for (size_t k = 0; k < i; ++k)
+    {
+        if (faces[k].bytes == faces[i].bytes && faces[k].length == faces[i].length)
+        {
+            return k;
+        }
+    }
+    return i;
+}
+
 litryn_result litryn_font_resources_create(litryn_allocator a, litryn_u64 identity,
                                            const litryn_font_resource *faces, size_t count,
                                            litryn_font_resource_limits limits,
@@ -43,6 +57,10 @@ litryn_result litryn_font_resources_create(litryn_allocator a, litryn_u64 identi
         if (!faces[i].bytes || !faces[i].length || !faces[i].units_per_em || !faces[i].glyph_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (earlier(faces, i) < i)
+        {
+            continue;
         }
         if (faces[i].length > limits.bytes - bytes)
         {
@@ -77,6 +95,12 @@ litryn_result litryn_font_resources_create(litryn_allocator a, litryn_u64 identi
     for (size_t i = 0; i < count; ++i)
     {
         r->faces[i] = faces[i];
+        const size_t shared = earlier(faces, i);
+        if (shared < i)
+        {
+            r->faces[i].bytes = r->faces[shared].bytes;
+            continue;
+        }
         memcpy(r->bytes + offset, faces[i].bytes, faces[i].length);
         r->faces[i].bytes = r->bytes + offset;
         offset += faces[i].length;
@@ -112,10 +136,11 @@ size_t litryn_font_resources_count(const litryn_font_resources *r)
 litryn_result litryn_font_resources_get(const litryn_font_resources *r, litryn_u64 identity,
                                         litryn_u64 face, litryn_font_resource *out)
 {
-    if (!r || !out || r->identity != identity || !face || face > r->count)
+    const litryn_u64 id = litryn_font_face_id(face);
+    if (!r || !out || r->identity != identity || !id || id > r->count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = r->faces[(size_t)face - 1];
+    *out = r->faces[(size_t)id - 1];
     return LITRYN_OK;
 }

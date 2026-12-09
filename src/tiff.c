@@ -436,7 +436,7 @@ static bool lzw_decode(lzw *t, const unsigned char *in, size_t count, unsigned c
         unsigned code = 0;
         for (unsigned k = 0; k < width; ++k, ++bit)
         {
-            code = code << 1 | ((in[bit >> 3] >> (7 - (bit & 7))) & 1u);
+            code = code << 1 | (((unsigned)in[bit >> 3] >> (7 - (bit & 7))) & 1u);
         }
         if (code == 256)
         {

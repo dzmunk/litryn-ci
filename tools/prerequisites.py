@@ -125,7 +125,7 @@ def collect(
     system = platform.system() if system is None else system
     machine = platform.machine() if machine is None else machine
     rows = []
-    setup = "docs/VALIDATION.md and docs/EDITOR_QUICKSTART.md; install prerequisites explicitly"
+    setup = "docs/VALIDATION.md and docs/EDITOR_GUIDE.md; install prerequisites explicitly"
 
     def row(name, needed, found, constraint, status, reason, pointer=setup, observed=None):
         rows.append(
@@ -572,7 +572,7 @@ def collect(
             "Tinos-Italic.ttf",
             "Tinos-BoldItalic.ttf",
         ):
-            resource(name, root / "tests/fonts/tinos" / name, "acceptance font fixture")
+            resource(name, root / "dependencies/fonts/tinos" / name, "the release's default family")
         if args.suite != "unit":
             browsers = ["google-chrome", "firefox"] if args.browser == "both" else [args.browser]
             for browser in browsers:
