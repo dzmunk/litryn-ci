@@ -2299,8 +2299,8 @@ static litryn_result anchored_inline(const litryn_authored_text_edit_request *r,
             status = litryn_edit_node_whole(r->result, value.target, &spelled);
             ++work->authored_records_inspected;
         }
-        /* On its own lines: above, at its column's top or bottom, or in a margin (LANGUAGE §5).
-         */
+        /* On its own lines: above, at its column's top or bottom, in a margin or free
+         * (LANGUAGE §5). */
         if (status == LITRYN_OK && spelled.length == 5)
         {
             status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
@@ -2308,23 +2308,24 @@ static litryn_result anchored_inline(const litryn_authored_text_edit_request *r,
             work->context_bytes_inspected += 5;
             above = status == LITRYN_OK && !memcmp(word, "above", 5);
         }
-        else if (status == LITRYN_OK &&
-                 (spelled.length == 3 || spelled.length == 6 || spelled.length == 7))
+        else if (status == LITRYN_OK && (spelled.length == 3 || spelled.length == 4 ||
+                                         spelled.length == 6 || spelled.length == 7))
         {
             status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
                                                         r->source, word);
             work->context_bytes_inspected += spelled.length;
             margin = status == LITRYN_OK &&
-                     (spelled.length == 7 ? !memcmp(word, "outside", 7)
-                                          : spelled.length == 6 && !memcmp(word, "inside", 6));
+                     (spelled.length == 7   ? !memcmp(word, "outside", 7)
+                      : spelled.length == 6 ? !memcmp(word, "inside", 6)
+                                            : spelled.length == 4 && !memcmp(word, "free", 4));
             above = status == LITRYN_OK &&
                     (margin ||
                      (spelled.length == 3 ? !memcmp(word, "top", 3)
                                           : spelled.length == 6 && !memcmp(word, "bottom", 6)));
         }
     }
-    /* A margin note written in its line (`outside` or `inside` after text in its paragraph) is
-     * one the publication realized as an object of its line. */
+    /* A margin note or a free object written in its line (`outside`, `inside` or `free` after
+     * text in its paragraph) is one the publication realized as an object of its line. */
     *out = status == LITRYN_OK &&
            (!above || (margin && litryn_authored_realized_object(r->realized, node)));
     return status;

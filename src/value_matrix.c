@@ -2887,9 +2887,9 @@ static const litryn_value_row rows[] = {
      {"row", "column", "free"}},
     {"image",
      "anchor",
-     "inline, above, top, bottom, outside or inside: where an object written in text stands "
-     "(LANGUAGE \"Anchored objects\"); a group, a drawn shape and an artwork's use the same; "
-     "inline when omitted",
+     "inline, above, top, bottom, outside, inside or free: where an object written in text "
+     "stands (LANGUAGE \"Anchored objects\"); a group, a drawn shape and an artwork's use the "
+     "same; inline when omitted",
      "no",
      WRITTEN("inline"),
      "",
@@ -2897,7 +2897,7 @@ static const litryn_value_row rows[] = {
      STORY("x\n\n\\image(\"f.png\",anchor:@)\n\ny"),
      {S(SYMBOL, "outside")},
      {"left", "center"},
-     {"inline", "above", "top", "bottom", "outside", "inside"}},
+     {"inline", "above", "top", "bottom", "outside", "inside", "free"}},
     {"ref",
      "show",
      "label, number, title, label-title or page: what a reference shows of its target; label "
