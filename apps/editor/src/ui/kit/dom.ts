@@ -26,14 +26,3 @@ export const make = <K extends keyof HTMLElementTagNameMap>(
 /** Sets or clears a boolean state attribute (`data-mixed`, `data-error`, …). */
 export const flag = (element: HTMLElement, name: string, on: boolean) =>
     element.toggleAttribute(`data-${name}`, on);
-
-/** Runs `then` once, when `element` first has a box: a part a first view does not show loads when
- * first opened, whatever hid it (a closed tab, drawer or `hidden`). */
-export function whenShown(element: HTMLElement, then: () => void) {
-    const watch = new ResizeObserver(() => {
-        if (!element.getClientRects().length) return;
-        watch.disconnect();
-        then();
-    });
-    watch.observe(element);
-}

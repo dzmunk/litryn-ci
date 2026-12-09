@@ -92,9 +92,8 @@ await fs.mkdir(out, { recursive: true });
 // The production bundle: minified, split at its dynamic imports into content-named chunks
 // (parts a first view does not show load when first opened), with source maps written beside
 // the files but not referenced (docs/EDITOR_APP.md, Loading).
-const mainModule = path.join(root, 'apps/editor/src/main.ts');
-const appOptions = {
-    entryPoints: { app: mainModule },
+const app = await build({
+    entryPoints: { app: path.join(root, 'apps/editor/src/main.ts') },
     bundle: true,
     splitting: true,
     minify: true,
@@ -132,66 +131,8 @@ const appOptions = {
             },
         },
     ],
-};
-// esbuild puts each module in the chunk of the entries that reach it, so the first view's code
-// would fall into one small chunk for each set of lazy parts sharing it, each a request of the
-// first load. Every lazy part therefore also imports what main.ts imports (loaded first in any
-// case), which keeps the first view in one chunk; a first pass finds the parts and those imports.
-const firstPass = (await build({ ...appOptions, write: false, sourcemap: false })).metafile;
-const input = (name) => path.resolve(process.cwd(), name);
-const lazyParts = new Set(
-    Object.values(firstPass.outputs)
-        .map((output) => output.entryPoint && input(output.entryPoint))
-        .filter((entry) => entry && entry !== mainModule),
-);
-const firstView = firstPass.inputs[path.relative(process.cwd(), mainModule)].imports
-    .filter((imported) => imported.kind === 'import-statement')
-    .map((imported) => input(imported.path));
-const app = await build({
-    ...appOptions,
-    plugins: [
-        ...appOptions.plugins,
-        {
-            name: 'one-first-view-chunk',
-            setup(builder) {
-                builder.onResolve({ filter: /^litryn:first-view$/ }, () => ({
-                    path: 'first-view',
-                    namespace: 'litryn',
-                }));
-                builder.onLoad({ filter: /.*/, namespace: 'litryn' }, () => ({
-                    contents: firstView.map((file) => `import ${JSON.stringify(file)};`).join('\n'),
-                    loader: 'js',
-                    resolveDir: root,
-                }));
-                // Appended, so the part's own lines keep their numbers (imports are hoisted).
-                builder.onLoad({ filter: /\.[cm]?[jt]s$/ }, async (args) =>
-                    lazyParts.has(args.path)
-                        ? {
-                              contents:
-                                  (await fs.readFile(args.path, 'utf8')) +
-                                  "\nimport 'litryn:first-view';\n",
-                              loader: args.path.endsWith('.ts') ? 'ts' : 'js',
-                          }
-                        : undefined,
-                );
-            },
-        },
-    ],
 });
-// The page fetches the first view's chunk with app.js, which would find it only once loaded.
-const appOutput = Object.entries(app.metafile.outputs).find(([name]) =>
-    /(^|\/)app\.js$/.test(name),
-)[1];
-const preloads = appOutput.imports
-    .filter((imported) => imported.kind === 'import-statement')
-    .map((imported) => `<link rel="modulepreload" href="${path.basename(imported.path)}" />`);
-await fs.writeFile(
-    path.join(out, 'index.html'),
-    (await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8')).replace(
-        '<link rel="stylesheet" href="style.css" />',
-        (line) => [line, ...preloads].join('\n    '),
-    ),
-);
+await fs.copyFile(path.join(root, 'apps/editor/src/index.html'), path.join(out, 'index.html'));
 // The page's icon, named by the page (and the publishing page), so a browser asks for no other.
 await fs.copyFile(path.join(root, 'apps/editor/src/icon.svg'), path.join(out, 'icon.svg'));
 // The stylesheets main.ts imports (the legacy one, then each component's) bundle to app.css,
@@ -331,12 +272,7 @@ if (browser) {
     const index = await fs.readFile(path.join(out, 'index.html'), 'utf8');
     await fs.writeFile(
         path.join(out, 'index.html'),
-        // Here app.js and its chunks load under the release's names (browser/start.mjs), which the
-        // page's preloads would not match.
-        index
-            .replace('src="app.js"', 'src="browser-start.js"')
-            .replace('<body>', '<body hidden>')
-            .replace(/\n *<link rel="modulepreload"[^>]*>/g, ''),
+        index.replace('src="app.js"', 'src="browser-start.js"').replace('<body>', '<body hidden>'),
     );
     for (const name of [
         'dependencies/lua-5.1.5/COPYRIGHT',
