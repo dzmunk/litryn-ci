@@ -59,7 +59,6 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
-        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -159,7 +158,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
+    const status = statusSchedule(statusNow, ports);
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {

@@ -2,7 +2,7 @@
 #include "document_literals.h"
 #include "litryn/vector.h"
 #include "math_layout.h"
-#include "platform.h"
+#include "native_policy.h"
 #include "resource_digest.h"
 #include "typography.h"
 #include "utf8.h"
@@ -435,10 +435,11 @@ litryn_result litryn_font_catalogue_read(litryn_allocator allocator, const char 
         char path[4096];
         const int n = snprintf(path, sizeof(path), "%s/%s", directory, face->path);
         litryn_vector bytes = {0};
+        struct stat ignored;
         unsigned char digest[32];
         r = n < 0 || (size_t)n >= sizeof(path)
                 ? LITRYN_ERROR_INVALID_ARGUMENT
-                : litryn_platform_read_file(allocator, path, face->bytes, &bytes, NULL);
+                : litryn_native_read_file(allocator, path, face->bytes, &bytes, &ignored);
         if (r == LITRYN_OK)
         {
             r = bytes.length == face->bytes &&
