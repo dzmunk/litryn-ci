@@ -191,7 +191,6 @@ typedef struct litryn_native_report
     litryn_u64 cpu_us[10];
     litryn_font_outline_work bounds;
     size_t regions, query_bytes, packet_bytes, svg_bytes;
-    size_t kept_units; /* Packet units serialization took from a retained publication's. */
     bool has_origin;
     litryn_authored_origin origin;
     /* Why layout refused the text there, when a hint names it (a split paragraph's). */

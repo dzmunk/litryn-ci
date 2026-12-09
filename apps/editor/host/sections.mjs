@@ -178,7 +178,7 @@ export function snapshotVersion(html, update) {
     }
     if (prefix === '{"version":2,') return 2;
     if (prefix === '{"version":3,') return 3;
-    if (prefix === '{"version":6,') return 6;
+    if (prefix === '{"version":5,') return 5;
     throw Error('Unsupported native snapshot');
 }
 // The directory partitions body, snapshot, packet and page table into units; see

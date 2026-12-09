@@ -2859,7 +2859,6 @@ static void native_report_copy(litryn_live_session *s, litryn_live_report *repor
     report->query_bytes = native_report->query_bytes;
     report->packet_bytes = native_report->packet_bytes;
     report->svg_bytes = native_report->svg_bytes;
-    report->kept_units = native_report->kept_units;
     report->native_has_origin = false;
     if (native_report->has_origin)
     {

@@ -196,9 +196,8 @@ static litryn_u64 gcd(litryn_u64 a, litryn_u64 b)
     return a;
 }
 
-/* The composition's view, its patch and its origin's (litryn_line_compose_origin_patch_get). */
 static litryn_result composed(const litryn_glyph_geometry_view *g, litryn_line_compose_view *c,
-                              litryn_line_compose_patch patch[2])
+                              litryn_line_compose_patch *patch)
 {
     litryn_block_layout_view b;
     litryn_line_geometry_view l;
@@ -212,8 +211,7 @@ static litryn_result composed(const litryn_glyph_geometry_view *g, litryn_line_c
     TRY(litryn_tracking_get(m.tracking, &t));
     TRY(litryn_font_expansion_get(t.expansion, &e));
     TRY(litryn_justification_get(e.justification, &j));
-    TRY(litryn_line_compose_patch_get(j.composition, &patch[0]));
-    TRY(litryn_line_compose_origin_patch_get(j.composition, &patch[1]));
+    TRY(litryn_line_compose_patch_get(j.composition, patch));
     return litryn_line_compose_get(j.composition, c);
 }
 
@@ -2905,7 +2903,7 @@ static bool carried(const litryn_glyph_geometry_view *g, const litryn_text_displ
 
 static bool share_page(const litryn_text_display *r, const litryn_glyph_geometry_view *g,
                        const litryn_line_compose_view *c, const litryn_text_display_view *o,
-                       size_t p, size_t q, const litryn_line_compose_patch patch[2],
+                       size_t p, size_t q, const litryn_line_compose_patch *patch,
                        litryn_u64 previous, bool verify, litryn_text_display_page_records *out,
                        bool *refused)
 {
@@ -2933,16 +2931,11 @@ static bool share_page(const litryn_text_display *r, const litryn_glyph_geometry
     b.first_cluster = b.cluster_base = page->first_cluster;
     b.first_draw = b.draw_base = page->first_glyph;
     b.line = page->first_line;
-    /* Carried over when the patch proves it, or the origin's patch when the display was captured
-     * from the composition that one patched (as a completion's previous display is the last whole
-     * one, captured before the stopped one's build); under verify checked as well, and a
-     * difference refuses the render. */
+    /* Carried over when the patch proves it; under verify checked as well, and a difference
+     * refuses the render. */
     litryn_text_display_page_records moved = b;
-    const litryn_line_compose_patch *k = !previous                   ? NULL
-                                         : patch[0].from == previous ? &patch[0]
-                                         : patch[1].from == previous ? &patch[1]
-                                                                     : NULL;
-    const bool by_patch = k && carried(g, o, k, page, was, &moved);
+    const bool by_patch =
+        previous && patch->from == previous && carried(g, o, patch, page, was, &moved);
     if (by_patch && !verify)
     {
         *out = moved;
@@ -3783,8 +3776,8 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     litryn_glyph_geometry_view g;
     litryn_line_compose_view c;
     TRY(litryn_glyph_geometry_get(q->geometry, &g));
-    litryn_line_compose_patch patch[2];
-    TRY(composed(&g, &c, patch));
+    litryn_line_compose_patch patch;
+    TRY(composed(&g, &c, &patch));
     REQUIRE(g.flow ? (!q->page && !q->inline_measure) : q->inline_measure > 0);
     litryn_publishing_flow_view flow = {0};
     litryn_publishing_view model = {0};
@@ -4030,7 +4023,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
             }
             /* Shared as it is, when it is what copying it would give; else copied. */
             bool refused = false;
-            if (share && share_page(r, &g, &c, o, p, reused[p], patch, q->previous->composition,
+            if (share && share_page(r, &g, &c, o, p, reused[p], &patch, q->previous->composition,
                                     q->verify, &r->pages[p], &refused))
             {
                 /* Referenced now, so a refusal below releases what it took. */
@@ -4308,7 +4301,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
         litryn_text_display_destroy(r);
         return s;
     }
-    r->composition = patch[0].stamp;
+    r->composition = patch.stamp;
     *out = r;
     return LITRYN_OK;
 }
