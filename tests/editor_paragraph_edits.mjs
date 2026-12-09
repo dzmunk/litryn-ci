@@ -30,7 +30,16 @@ const SPLICES = ['none', 'taken', 'store', 'flow', 'placement'];
 // litryn_paragraph_stage, in order: the stages that took the rest of the story, after them; then
 // the face selection taken, and the compile composing with the graph at the last counts alone
 // (no minimum graph built).
-const STAGES = ['targets', 'pages', 'display', 'realization', 'view', 'faces', 'graph'];
+const STAGES = [
+    'targets',
+    'pages',
+    'display',
+    'realization',
+    'view',
+    'semantics',
+    'faces',
+    'graph',
+];
 
 function start(environment) {
     const saved = Object.keys(environment).map((name) => [name, process.env[name]]);
@@ -137,6 +146,7 @@ async function compare(label, source, edits, expected, composed, stages) {
 // its plan inputs and lines do not, so its page is taken whole), then the first space deleted;
 // then a paragraph break, which adds a space between paragraphs and so moves every later line,
 // verifying every editing answer the taken edits kept (the paragraph's Text under a new token).
+// Its records alone prove the rest of the story's editing targets and semantic lists, moved.
 // The paragraph's nodes, made again in the shape they had, keep their handles, so every edit's
 // realization and evaluated view take the last ones but for that paragraph.
 const words = ['harbour', 'quiet', 'sorting', 'gulls', 'boats', 'rocked', 'grey', 'water'];
@@ -165,12 +175,12 @@ await compare(
     ['taken', 'taken', 'taken', 'taken', 'taken', 'lines'],
     ['taken', 'taken', 'taken', 'taken', 'taken', 'placement'],
     [
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,semantics,faces,graph',
     ],
 );
 // With no space between paragraphs, a paragraph split where the two parts' lines are the one
@@ -203,11 +213,11 @@ await compare(
     ['taken', 'taken', 'taken', 'taken', 'lines'],
     ['taken', 'taken', 'taken', 'taken', 'placement'],
     [
-        'targets,pages,display,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,faces,graph',
-        'faces,graph',
+        'targets,pages,display,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,semantics,faces,graph',
+        'targets,semantics,faces,graph',
     ],
 );
 // A paragraph break moves the later lines by the space between paragraphs; a long insertion its
@@ -233,10 +243,10 @@ await compare(
     ['lines', 'lines', 'taken', 'taken'],
     ['placement', 'placement', 'taken', 'taken'],
     [
-        'faces,graph',
-        'realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,graph',
+        'targets,semantics,faces,graph',
+        'targets,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,graph',
     ],
 );
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
@@ -256,7 +266,7 @@ await compare(
     ],
     ['taken', 'lines'],
     ['taken', 'store'],
-    ['targets,pages,display,realization,view,faces,graph', 'faces'],
+    ['targets,pages,display,realization,view,semantics,faces,graph', 'targets,semantics,faces'],
 );
 const called = Buffer.from(
     prose
@@ -306,7 +316,7 @@ for (const [k, r] of replaced.entries()) {
     assert.deepEqual([r.outcome, r.composed], ['taken', 'taken'], `many paragraphs: edit ${k}`);
     // Each its paragraph's first: made again in its shape, it keeps its nodes' handles.
     assert(
-        r.stages.endsWith('realization,view,faces,graph'),
+        r.stages.endsWith('realization,view,semantics,faces,graph'),
         `many paragraphs: edit ${k} takes the realization`,
     );
 }
@@ -330,8 +340,8 @@ await compare(
     ['taken', 'taken'],
     ['taken', 'taken'],
     [
-        'targets,pages,display,realization,view,faces,graph',
-        'targets,pages,display,realization,view,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
+        'targets,pages,display,realization,view,semantics,faces,graph',
     ],
 );
 console.log("PASS typing into a bundled example takes the edit as its paragraph's");

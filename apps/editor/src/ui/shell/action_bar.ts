@@ -108,11 +108,11 @@ function insertMenu(ui: UiContext) {
 // The subject's kind in strong type, then where it is: "Text frame · page 2". Written only when
 // it changes: the selection is mirrored again on every key.
 function showSubject(element: HTMLElement, subject: Subject) {
-    const shown =
-        subject.kind === 'object' ? `object ${subject.what} ${subject.page}` : subject.kind;
+    const object = subject.kind === 'object' || subject.kind === 'in-text';
+    const shown = object ? `${subject.kind} ${subject.what} ${subject.page}` : subject.kind;
     if (element.dataset.shown === shown) return;
     element.dataset.shown = shown;
-    if (subject.kind === 'object')
+    if (object)
         element.replaceChildren(
             make('strong', 'action-bar__kind', subject.what),
             ` · page ${subject.page}`,

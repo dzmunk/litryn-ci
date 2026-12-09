@@ -20,7 +20,7 @@ const behind = (background: string, edge?: string) => ({
     ...(edge ? { outline: `var(--line-width) solid var(${edge})` } : {}),
 });
 
-/** The caret's blink, as the page's (cli/native_caret.js): over a 1060 ms cycle shown for 503 ms,
+/** The caret's blink, as the page's (app/native_caret.js): over a 1060 ms cycle shown for 503 ms,
  * a soft fade out, hidden, a fade in. Typing holds it solid (`data-typing` on the root, set by the
  * editor's typing rest, core/typing_rest.ts); when typing rests the cycle starts again, shown. */
 const BLINK = { '0%, 47.5%': { opacity: 1 }, '55%, 92.5%': { opacity: 0 }, '100%': { opacity: 1 } };

@@ -3,7 +3,8 @@
 // planner.
 import type { ChangeSpec } from '@codemirror/state';
 import { codeChanges } from '../edits/code_source';
-import { headingChanges } from '../edits/heading_source';
+import { headingChanges, headingStepChanges } from '../edits/heading_source';
+import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
 import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
@@ -24,31 +25,31 @@ const plain =
 const asked = (question: string, value?: string) => window.prompt(question, value);
 
 function figure(source: string, from: number, to: number): Made {
-    const files = v.imageFiles(source);
+    const files = p.imageFiles(source);
     if (!files.length) throw refusal('text.figure-needs-image');
     const label = asked('Label for this figure', 'figure-1');
-    return label === null ? null : { changes: v.figureChanges(source, from, to, files[0], label) };
+    return label === null ? null : { changes: p.figureChanges(source, from, to, files[0], label) };
 }
 
 function artworkFigure(source: string, from: number, to: number): Made {
-    const artworks = v.artworkNames(source);
+    const artworks = p.artworkNames(source);
     if (!artworks.length) throw refusal('text.no-artwork');
     const label = asked('Label for this figure', 'figure-1');
     return label === null
         ? null
-        : { changes: v.artworkFigureChanges(source, from, to, artworks[0], label) };
+        : { changes: p.artworkFigureChanges(source, from, to, artworks[0], label) };
 }
 
 function inlineArtwork(source: string, from: number, to: number): Made {
-    const artworks = v.artworkNames(source);
+    const artworks = p.artworkNames(source);
     if (!artworks.length) throw refusal('text.no-artwork');
-    return { changes: v.inlineArtworkChanges(source, from, to, artworks[0]) };
+    return { changes: p.inlineArtworkChanges(source, from, to, artworks[0]) };
 }
 
 function inlineImage(source: string, from: number, to: number): Made {
-    const files = v.imageFiles(source);
+    const files = p.imageFiles(source);
     if (!files.length) throw refusal('text.inline-needs-image');
-    return { changes: v.inlineImageChanges(source, from, to, files[0]) };
+    return { changes: p.inlineImageChanges(source, from, to, files[0]) };
 }
 
 const prompted =
@@ -92,7 +93,7 @@ const STRUCTURES: Record<string, Maker> = {
     'frame-break': (source, from, to) => breakChanges(source, from, to, 'frame'),
     'artwork-figure': artworkFigure,
     'inline-artwork': inlineArtwork,
-    'inline-shape': plain(v.inlineShapeChanges),
+    'inline-shape': plain(p.inlineShapeChanges),
     'inline-image': inlineImage,
     figure,
 };
@@ -142,6 +143,15 @@ export function heading(context: CommandContext, level: number) {
     return editHere(
         context,
         plain((source, from, to) => headingChanges(source, from, to, level)),
+        'input.heading',
+    );
+}
+
+/** Promotes (`step` -1) or demotes (+1) the heading at the caret by one level. */
+export function headingStep(context: CommandContext, step: -1 | 1) {
+    return editHere(
+        context,
+        plain((source, from, to) => headingStepChanges(source, from, to, step)),
         'input.heading',
     );
 }

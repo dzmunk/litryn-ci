@@ -308,6 +308,15 @@ typedef struct litryn_text_display_chunk litryn_text_display_chunk;
  * "Proportionate updates"): its records, each page-relative number moved by these differences
  * (modular) and its positions by x and y, are exactly what a chunk of this page's own would hold.
  */
+/* The least numbers of a run of records (litryn_text_display_page_records' bases): source cluster,
+ * source glyph, mapping, text and logical start, and the first and last style of its draws when
+ * drawn. known: read (litryn_text_display_view.line_least). */
+typedef struct litryn_text_display_line_least
+{
+    size_t source_cluster, source_glyph, mapping, text, logical, first_style, last_style;
+    bool drawn, known;
+} litryn_text_display_line_least;
+
 typedef struct litryn_text_display_piece
 {
     const litryn_text_display_chunk *source; /* Whose records these are; NULL: the page's own. */
@@ -335,6 +344,10 @@ typedef struct litryn_text_display_page_records
      * smallest of the rest; zero where the records are global already (a merged view). */
     size_t cluster_base, draw_base, style_base;
     size_t line, source_cluster, source_glyph, mapping, text, logical;
+    /* Its faces and glyphs in first-use order when they are another page's whole (a merged view's
+     * page holding one page's lines in order), else NULL (litryn_text_display_page_glyphs). */
+    const litryn_u64 *uses;
+    size_t use_count;
 } litryn_text_display_page_records;
 
 /* Whether the page's records are a chunk whose clusters' lines, and whose draws' lines, never
@@ -342,8 +355,8 @@ typedef struct litryn_text_display_page_records
  * Fixed when the chunk is built. */
 bool litryn_text_display_lines_ascending(const litryn_text_display_page_records *);
 /* The page's faces and glyphs, each once in the order its draws first use them, as
- * face << 32 | glyph, when its records are a chunk (fixed when the chunk is built); false
- * otherwise. */
+ * face << 32 | glyph, when its records are a chunk (fixed when the chunk is built) or another
+ * page's whole (`uses`); false otherwise. */
 bool litryn_text_display_page_glyphs(const litryn_text_display_page_records *,
                                      const litryn_u64 **uses, size_t *count);
 
@@ -412,6 +425,14 @@ typedef struct litryn_text_display_view
      * give them (a line of a paragraph composed again, whose signature names its new plan), or
      * SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
+    /* Of the matched lines, those carried: moved lines referenced as ranges of the previous
+     * display's chunks without their records being built (PUBLISHING "Proportionate updates"). */
+    size_t carried_lines;
+    /* Per exact line, the least numbers of its records as this display numbers them, kept where
+     * its page's records were packed (a page shared whole keeps none): a later display carrying
+     * the line moves them by the carry's differences rather than reading its records. NULL: none.
+     */
+    const litryn_text_display_line_least *line_least;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
      * draws [0, exact_draws) have records; a later page is pending: placed (its page, line and
      * line boxes are exact) but holding no records or rules. A whole display's are its counts. */
@@ -424,17 +445,26 @@ typedef struct litryn_text_display_view
     size_t sources_exact;
 } litryn_text_display_view;
 
-/* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces. */
+/* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces: the last one
+ * starting at or before it, found by halving (pieces are in record order). */
 static inline const litryn_text_display_piece *
 litryn_text_display_piece_of(const litryn_text_display_page_records *r, size_t k, bool draws)
 {
-    size_t i = 0;
-    while (i + 1 < r->piece_count &&
-           (draws ? r->pieces[i + 1].first_draw : r->pieces[i + 1].first_cluster) <= k)
+    size_t lo = 0;
+    size_t hi = r->piece_count;
+    while (hi - lo > 1)
     {
-        ++i;
+        const size_t mid = lo + (hi - lo) / 2;
+        if ((draws ? r->pieces[mid].first_draw : r->pieces[mid].first_cluster) <= k)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
     }
-    return &r->pieces[i];
+    return &r->pieces[lo];
 }
 
 /* Cluster k and draw k of a page as its chunk holds them: every number relative to the page's

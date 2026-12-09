@@ -51,7 +51,7 @@ try {
         await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             );
         await b.wait(ready);
         // Native settings values belong to one revision; edit only after the panel
@@ -405,7 +405,7 @@ try {
             await b.wait(
                 () => app.snapshot().source !== before && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b, app);
+            await awaitPublication(b);
             await b.wait(ready);
         };
         await choose('0');
@@ -539,7 +539,7 @@ try {
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.optimized &&
                 JSON.stringify(await lineStarts()) === JSON.stringify(optimizedLines),
@@ -561,7 +561,7 @@ try {
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.automaticBreaks > 0 &&
                 app.snapshot().usage.optical > 0 &&
@@ -940,7 +940,7 @@ try {
             );
             check(
                 await b.evaluate(
-                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph rules and box')}).hidden`,
                 ),
                 'Document has no paragraph box',
             );
@@ -978,10 +978,10 @@ try {
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
             // A heading in a list item (Counters step 9): set, in the outline after Soundings.
-            await b.reveal(hook('outline.list'));
+            await click(hook('left.outline'));
             await b.wait(() =>
                 b.evaluate(
-                    `(()=>{const t=document.querySelector(${jsHook('outline.list')}).textContent,s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
+                    `(()=>{const t=document.querySelector(${jsHook('outline.list')})?.textContent??'',s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
                 ),
             );
             const countedList = counted.indexOf('\\list(kind: numbered)') + 3;

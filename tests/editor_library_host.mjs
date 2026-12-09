@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { decodeProject } from '../apps/editor/host/project.mjs';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
-import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
+import { OP, VERSION } from '../apps/editor/host/protocol_constants.mjs';
 import { pdfText } from './pdf_streams.mjs';
 import { portableAssets } from './portable_assets.mjs';
 
@@ -219,7 +219,7 @@ try {
             .proof,
         'base64',
     );
-    assert(printed.includes('/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX'));
+    assert(pdfText(printed).includes('/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX'));
     // The profile is a stream the writer compresses: its bytes are there once inflated.
     assert(Buffer.from(pdfText(printed), 'latin1').includes(profile));
     // PDF/X-4 refuses this profile, which is no output profile (class prtr), at
@@ -348,8 +348,20 @@ try {
     const opening = { ...within, sequence: nextSequence(), book: 'book.litryn' },
         from = { document: current.document, revision: current.revision };
     assert.equal(current.book, null, 'a document of no book names none');
-    current = await post('open', opening);
+    // A snapshot taken while the book joins (as the app's state reads run beside an Open) names
+    // the new document and its book together, never the one without the other.
+    let joining = null;
+    worker.request = (op, ...rest) => {
+        if (op === OP.book_context) joining = host.snapshot();
+        return EditorWorker.prototype.request.call(worker, op, ...rest);
+    };
+    try {
+        current = await post('open', opening);
+    } finally {
+        delete worker.request;
+    }
     assert.equal(current.status, 0);
+    assert.deepEqual([joining?.document, joining?.book], [current.document, current.book]);
     // The snapshot names its book, as recovery keeps it (a restored file opens within it again).
     assert.deepEqual(current.book, { main: 'book.litryn', path: 'chapters/one.litryn' });
     // The same Open again is a replay that joins the same book; another book under its

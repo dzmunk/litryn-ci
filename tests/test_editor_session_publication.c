@@ -1631,7 +1631,6 @@ static bool literal_visual_edits(void)
     TYPE("]]", LITRYN_LIVE_EDIT_REPLACE_RANGE, 6, false, "\\verb[=[ax]]bc]=]");
     /* A partial closer at the end would join the real one. */
     TYPE("", LITRYN_LIVE_EDIT_DELETE_FORWARD, 8, false, "\\verb[=[ax]]c]=]");
-#undef TYPE
     litryn_editor_command undo = {
         .sequence = ++sequence, .revision = revision, .kind = LITRYN_EDITOR_UNDO};
     CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
@@ -1642,22 +1641,51 @@ static bool literal_visual_edits(void)
           receipt.status == LITRYN_OK);
     CHECK(session_holds(s, "\\verb[[axbc]]"));
     litryn_editor_session_destroy(s);
+    /* A brace-literal body stays braced while its braces balance; a lone brace makes it a literal
+     * group, which stays one. Text typed at the closer, Enter's line ending too, stays inside. */
+    static const char braced[] =
+        "\\story(s,through:[f]){Run \\verb{abc} more.}\n"
+        "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:2in)}\n";
+    CHECK(trusted_session(&memory, braced, sizeof(braced) - 1, &s));
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    revision = 1;
+    TYPE("{}", LITRYN_LIVE_EDIT_REPLACE_RANGE, 5, false, "\\verb{a{}bc} more");
+    TYPE("}", LITRYN_LIVE_EDIT_REPLACE_RANGE, 9, true, "\\verb[[a{}bc}]] more");
+    TYPE("", LITRYN_LIVE_EDIT_DELETE_BACKWARD, 10, true, "\\verb[[a{}bc]] more");
+    TYPE("", LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, 9, true, "\\verb[[a{}bc\n]] more");
+#undef TYPE
+    for (int i = 0; i < 4; ++i)
+    {
+        undo = (litryn_editor_command){
+            .sequence = ++sequence, .revision = revision++, .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(bytes_are(s, braced));
+    litryn_editor_session_destroy(s);
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS literal payloads take typing, with safe delimiters and exact Undo");
     return true;
 }
 
-/* Enter at the native caret beside a space in a story: the separator
- * absorbs the space; Undo and Redo restore exact bytes. */
+/* Enter at the native caret beside a space in a story: the space stays where it is written; Undo
+ * and Redo restore exact bytes. */
 static bool whitespace_enter_journal(void)
 {
     test_allocator_state memory = {0};
     const char original[] = "\\paginate(s){Hello world}\n";
-    const char split[] = "\\paginate(s){Hello\n"
-                         "\n"
-                         "world}\n";
+    /* The space stays where it is written: starting the next paragraph (Enter before it) or
+     * ending this one (after it), where it shows nothing. */
+    const char *const splits[] = {"\\paginate(s){Hello\n"
+                                  "\n"
+                                  " world}\n",
+                                  "\\paginate(s){Hello \n"
+                                  "\n"
+                                  "world}\n"};
     for (unsigned side = 0; side < 2; ++side)
     {
+        const char *const split = splits[side];
         litryn_editor_session *s = NULL;
         CHECK(trusted_session(&memory, original, sizeof(original) - 1, &s));
         litryn_live_report report;
@@ -1708,10 +1736,24 @@ static bool whitespace_enter_journal(void)
               bytes_are(s, split));
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        /* Backspace at the caret Enter left gives the bytes back, the space where it was. */
+        litryn_live_edit_target caret;
+        CHECK(settled_caret(s, &caret));
+        c = (litryn_editor_command){.sequence = 5,
+                                    .revision = 4,
+                                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                    .target = caret,
+                                    .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+        CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.status == LITRYN_OK &&
+              r.update.committed && bytes_are(s, original));
+        c = (litryn_editor_command){.sequence = 6, .revision = 5, .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.status == LITRYN_OK &&
+              bytes_are(s, split));
         litryn_editor_session_destroy(s);
     }
     CHECK(!memory.live_count && !memory.metadata_error);
-    printf("whitespace Enter: separator absorbs the space from either side; exact Undo/Redo\n");
+    printf("whitespace Enter: the space stays as written; Backspace gives the bytes back; exact "
+           "Undo/Redo\n");
     return true;
 }
 
@@ -1789,7 +1831,8 @@ static bool typed_space_relocation(void)
 /* Trying the last ready page counts is an exactness proof, never a guess: an edit that
  * keeps the count skips sizing. One that changes it is composed again at the counts the first
  * composition implies, kept only when that is exact (1 exact, 2 rejected and sized, 3 exact at
- * the implied counts), and every result equals composing the same bytes cold. */
+ * the implied counts), and every result equals composing the same bytes cold. A composition at
+ * counts that are not exact stops once its lines are placed. */
 static bool flow_counts_tried_first(void)
 {
     litryn_live_native_policy native = session_native;
@@ -1866,6 +1909,7 @@ static bool flow_counts_tried_first(void)
             fprintf(stderr, "flow counts edit=%zu speculation=%u\n", e, report.flow_speculation);
         }
         CHECK(report.flow_speculation == edits[e].speculation);
+        CHECK(report.flow_speculation_stops == (edits[e].speculation == 3));
         CHECK(equals_cold(s, &report));
     }
     /* Undo restores the removed half: the overset first composition's lines at its rate of
@@ -1880,7 +1924,8 @@ static bool flow_counts_tried_first(void)
         revision = receipt.update.revision;
     }
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3);
+          report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3 &&
+          report.flow_speculation_stops == 1);
     CHECK(equals_cold(s, &report));
     /* Sixteen headings ahead of the body: the composition at the last counts places no line, so
      * it implies no counts; it is discarded and the flow sized, equal to cold. */
@@ -1895,7 +1940,7 @@ static bool flow_counts_tried_first(void)
           receipt.status == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
-          report.flow_speculation == 2);
+          report.flow_speculation == 2 && report.flow_speculation_stops == 1);
     CHECK(equals_cold(s, &report));
     litryn_editor_session_destroy(s);
     return true;

@@ -419,6 +419,21 @@ litryn_result litryn_authored_container_join_plan(
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
+/* Backspace (`forward` false) or Delete at a caret where a paragraph joins across a \\block's or
+ * \\quote's edge (EDITING "Joins"): at the block's first text, or the end of the text before it,
+ * that first paragraph joins the text before; at the start of the text after it, or its last
+ * text's end, that text joins its last paragraph; an empty paragraph at that edge goes instead.
+ * *out_applies is false elsewhere, for the other planners. */
+litryn_result litryn_authored_block_join_plan(litryn_allocator allocator,
+                                              const litryn_authored_text_edit_request *request,
+                                              litryn_authored_content_scope scope,
+                                              litryn_authored_edit_line_ending ending, bool forward,
+                                              bool *out_applies,
+                                              litryn_authored_text_edit_plan **out_plan,
+                                              litryn_authored_edit_disposition *out_disposition,
+                                              litryn_authored_edit_capability *out_capability,
+                                              litryn_authored_edit_measurement *out_measurement);
+
 /* Whether source positions `start` and `end` of `content` stand in different cells of one table
  * or in a cell and outside its table (LANGUAGE §8): a refused edit between them crossed a cell's
  * edge. A cell is a written `\cell(…){…}`, or a bare cell, the part of its row between `|`s.

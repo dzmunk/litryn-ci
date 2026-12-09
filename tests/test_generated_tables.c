@@ -6,7 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
+
+#include "platform.h"
 
 #define CHECK(x) \
     do \
@@ -280,8 +281,7 @@ static int compile(const char *name, const char *ext)
              "--math-font \"%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf\" "
              "--evaluate >/dev/null 2>&1",
              litryn, work, name, work, name, ext, root, root);
-    const int status = system(command);
-    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return litryn_platform_shell(command);
 }
 
 /* Compile work/name.litryn for its problems alone, written to work/name.err; the exit status. */
@@ -292,8 +292,7 @@ static int check_problems(const char *name)
              "\"%s\" compile \"%s/%s.litryn\" --check --font-dir \"%s/dependencies/fonts/tinos\" "
              "--evaluate >/dev/null 2>\"%s/%s.err\"",
              litryn, work, name, root, work, name);
-    const int status = system(command);
-    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return litryn_platform_shell(command);
 }
 
 static bool same_file(const char *a, const char *b)

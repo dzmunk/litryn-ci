@@ -37,15 +37,11 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await openSourcePane(b);
-        const ready = () =>
-            b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
-            );
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
         };
-        await b.wait(ready);
+        await awaitPublication(b);
         await b.evaluate('window.confirm=()=>true');
         const load = async (name) => {
             const doc = app.snapshot().document;
@@ -54,8 +50,8 @@ try {
             await b.wait(
                 () => app.snapshot().document !== doc && app.snapshot().preview === 'current',
             );
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
         const shown = (selector) =>
             b.evaluate(
@@ -103,16 +99,16 @@ try {
                 console.error(JSON.stringify({ field, feedback: await settingFeedback(b) }));
                 throw error;
             }
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
         const undo = async (source) => {
             await click(hook('edit.undo'));
             await b.wait(
                 () => app.snapshot().source === source && app.snapshot().preview === 'current',
             );
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
         const editFirst = async () => {
             await close();
@@ -184,8 +180,8 @@ try {
             if (!app.snapshot().authorized) await click(hook('scripts.trust'));
             await b.wait(() => app.snapshot().authorized);
             await b.wait(() => app.snapshot().preview === 'current');
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
             check(
                 JSON.stringify(facts()) === expected,
                 'Reopened profile reproduces exact native fitting geometry and effects',
@@ -298,7 +294,7 @@ try {
         await b.wait(
             () => app.snapshot().source !== original && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().steps === history + 1 &&
                 app.snapshot().cursor === history + 1 &&

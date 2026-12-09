@@ -94,7 +94,13 @@ export type CompositionState = {
     outcome: number;
     revealable: number;
     origins: { from: number; to: number }[];
+    /** The `protrusion-amounts` list as Source writes it where it is written in this file, read
+     * at the revision of the reading; absent when nothing is written there. */
+    amountsText?: string;
 };
+/** One entry of a `protrusion-amounts` list (LANGUAGE §6): its characters and the Ratios they
+ * hang at a line's left and right edges, '50%' or '50.5%', one or both. */
+export type AmountEntry = { characters: string; left?: string; right?: string };
 type CompositionRange = { min: string; desired: string; max: string };
 export type ExactInches = { numerator: string; denominator: string };
 export type SignedInches = ExactInches & { negative: boolean };
@@ -158,6 +164,7 @@ export const COMPOSITION_FIELDS = [
     'scoring.auto-hyphen-penalty',
     'direction',
     'composer',
+    'protrusion-amounts',
 ] as const;
 export type CompositionField = Exclude<
     (typeof COMPOSITION_FIELDS)[number],
@@ -293,7 +300,8 @@ export type PublishingChange =
           style: string;
           field: CompositionField;
           inherit: boolean;
-          value?: number | string;
+          /** `protrusion-amounts` takes its list's entries; 0 writes the empty list. */
+          value?: number | string | readonly AmountEntry[];
       }
     | ({ kind: 'style-property'; style: string } & PropertyChange)
     | { kind: 'text-style' | 'paragraph-style'; target: string[]; style: string }
@@ -326,6 +334,8 @@ export type PublishingChange =
           /** An option bound to a shared value: `field` written as `value`, an expression
            * reading a `\let` value. */
           bound?: { field: string; value: string };
+          /** Its `protrusion-amounts` list's entries, spelled natively. */
+          amounts?: readonly AmountEntry[];
           style?: string;
       }
     | { kind: 'story-style'; story: string; style: string }
@@ -343,6 +353,12 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
+    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
+    // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
+    // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
+    // text"): one source edit, an anchor's change converting what it reads otherwise.
+    | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
@@ -918,6 +934,17 @@ export type BoxField =
     | 'column-rule';
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
+// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
+const EDIT_REFUSALS: ReadonlySet<string> = new Set([
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+]);
+
 const BLEND_MODES = [
     'multiply',
     'screen',
@@ -1007,7 +1034,9 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason: 'cell-boundary', across a table cell's edge.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
+    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
+    // 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1018,6 +1047,8 @@ export type Snapshot = {
      * expression's UTF-16 range in the source; null where none. */
     given?: readonly (readonly [value: string, from: number, to: number] | null)[];
     outline?: string | null;
+    /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
+    objects?: string | null;
     explanation?: string | null;
     libraryGeneration?: number;
     // The book this document is one file of (LANGUAGE §7): its main file's project path and
@@ -1248,7 +1279,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        item.editRefusal !== 'cell-boundary'
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
     )
         throw Error('Invalid edit refusal');
     if (

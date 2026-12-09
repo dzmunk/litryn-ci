@@ -590,6 +590,20 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *);
 litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *, size_t, bool *, bool *);
 litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *, size_t,
                                           const litryn_paragraph_optimizer_paragraph *);
+/* A line of a plan composed before placed from *cursor as the exact search places it, or *placed
+ * false where that search would compose it again or decide more (litryn_optimizer_place_kept_line
+ * in paragraph_optimizer.c). */
+litryn_result litryn_optimizer_place_kept_line(litryn_optimizer_builder *, size_t paragraph,
+                                               size_t ordinal, litryn_paragraph_vertical,
+                                               litryn_layout_unit measure,
+                                               litryn_optimizer_cursor *,
+                                               litryn_paragraph_flow_line *, bool *placed);
+/* The plan litryn_optimizer_reuse_load replayed, set without its search where the exact search
+ * places each of its lines alone, one after another, at the measure it was composed at: its kept
+ * lines placed from summary->cursor, and the summary its paragraph's (*done). Otherwise nothing
+ * changes. */
+litryn_result litryn_optimizer_reuse_restack(litryn_optimizer_builder *, size_t,
+                                             litryn_optimizer_state *summary, bool *done);
 litryn_u64 litryn_optimizer_reuse_identity(const litryn_optimizer_builder *, size_t paragraph);
 /* The story's retained composition (this store's or its partner's) and, for each input paragraph,
  * its paragraph with the same plan identity or SIZE_MAX; *map (paragraph_count entries, the

@@ -64,7 +64,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -190,9 +190,12 @@ try {
         const table = await rows();
 
         stage = 'the Outline lists each table by its number and caption';
+        // Tables is a closed group under the headings: opened, its rows follow it a level down.
+        await click(hook('left.outline'));
+        await click(`${hook('outline.entry')}[data-test-key="tables"] .kit-tree__disclosure`);
         const listed = () =>
             b.evaluate(
-                `[...document.querySelectorAll((${jsHook('outline.list', ' li[data-kind=table] button:not(')}+${jsHook('outline.reference', ')')}))].map((e)=>e.textContent).join('|')`,
+                `(()=>{const rows=[...document.querySelectorAll(${jsHook('outline.entry')})],at=rows.findIndex((r)=>r.dataset.testKey==='tables'),out=[];for(const r of rows.slice(at+1)){if(r.getAttribute('aria-level')!=='2')break;out.push(r.querySelector('.kit-tree__label').textContent);}return out.join('|');})()`,
             );
         try {
             await b.wait(
@@ -475,7 +478,7 @@ try {
             await b.key('Enter');
             await b.key('Enter');
             await until(`${before.slice(0, closing)}\n\n${before.slice(closing)}`);
-            await click(hook('insert.table-contents'));
+            await click(hook('menu.table-contents'));
             const listed = `${before.slice(0, closing)}\n\n\\contents(\\table, page-numbers: true)${before.slice(closing)}`;
             await until(listed);
             for (let k = 0; k < 4 && (await source()) !== before; ++k) {
