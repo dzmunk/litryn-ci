@@ -33,7 +33,8 @@ vm.runInNewContext(fs.readFileSync('cli/native_presentation_reuse.js', 'utf8'), 
 });
 // The page reader's partition from the body's units (litrynPaintUnits) equals its partition of
 // the whole body (litrynPaintParts): the same definitions, pages and text around them, and each
-// page keyed by its paint unit.
+// page keyed by its paint's units (its lead, lines and the rest after each), whose texts in order
+// are its svg element.
 function paintFromUnits(sectionsBytes) {
     const bytes = Buffer.from(sectionsBytes),
         body = sections(bytes).body.toString(),
@@ -42,7 +43,7 @@ function paintFromUnits(sectionsBytes) {
         .filter((u) => u.end > u.start && u.end <= end)
         .map((u) => {
             const text = bytes.subarray(u.start, u.end).toString();
-            return { key: createHash('sha256').update(text).digest('hex'), text };
+            return { key: createHash('sha256').update(text).digest('hex'), text, kind: u.kind };
         });
     const fromUnits = paintWindow.litrynPaintUnits(units);
     assert(fromUnits, 'Body units have the page layout');
@@ -58,11 +59,23 @@ function paintFromUnits(sectionsBytes) {
         JSON.stringify(fromUnits.pages.map(({ before, paint, after }) => [before, paint, after])),
         JSON.stringify(whole.pages.map(({ before, paint, after }) => [before, paint, after])),
     );
-    const pageUnits = units.filter((u) => u.text.startsWith('<svg class="page" '));
-    assert.equal(
-        JSON.stringify(fromUnits.pages.map((p) => p.key)),
-        JSON.stringify(pageUnits.map((u) => u.key)),
-    );
+    let next = 0;
+    fromUnits.pages.forEach((page, i) => {
+        const at = units.findIndex((u, k) => k >= next && u.text.startsWith('<svg class="page" '));
+        const own = units.slice(at, at + page.keys.length);
+        assert.deepEqual(
+            own.map((u) => u.key),
+            [...page.keys],
+        );
+        const w = whole.pages[i];
+        assert.equal(
+            own.map((u) => u.text).join(''),
+            w.before.slice(w.before.indexOf('<svg class="page" ')) +
+                w.paint +
+                w.after.slice(0, w.after.indexOf('</svg>') + 6),
+        );
+        next = at + own.length;
+    });
 }
 // The editor's snapshot from its units (litrynSnapshotParts): the parsed head, then complete,
 // equals the whole snapshot parsed at once, and so does what litrynSnapshot admits from it.
@@ -351,7 +364,7 @@ async function scenario(file, edits, files = []) {
                 assert(a.packet.equals(b.packet), `${file} ${label}: packet equals cold`);
                 const reusable = (sectionsBytes) =>
                     sectionUnits(sectionsBytes)
-                        .filter((u) => u.kind === 1 || u.kind === 2)
+                        .filter((u) => u.kind === 1 || u.kind === 2 || u.kind === 5)
                         .map((u) => [u.kind, u.end - u.start]);
                 assert.deepEqual(
                     reusable(r.sections),
@@ -375,12 +388,21 @@ async function scenario(file, edits, files = []) {
             await pointQueries(wire, flat);
             const loadedPages = load(warm.sections);
             const bytes = sectionUnits(warm.sections).reduce((n, u) => n + u.end - u.start, 0);
-            // Page paint units whose bytes changed; the first paint unit is the outlines.
-            const paint = (r) =>
-                sectionUnits(r.sections)
-                    .filter((u) => u.kind === 1)
-                    .slice(1)
-                    .map((u) => Buffer.from(r.sections).subarray(u.start, u.end));
+            // Pages whose paint changed: each page's svg is its units, from the one opening it
+            // through its lines (kind 5) and the rest after each (kind 1).
+            const paint = (r) => {
+                const whole = Buffer.from(r.sections),
+                    pages = [];
+                let page = null;
+                for (const u of sectionUnits(r.sections)) {
+                    const unit = whole.subarray(u.start, u.end);
+                    if (u.kind === 1 && unit.toString('latin1', 0, 18) === '<svg class="page" ')
+                        pages.push((page = [unit]));
+                    else if (page && (u.kind === 1 || u.kind === 5)) page.push(unit);
+                    else page = null;
+                }
+                return pages.map((units) => Buffer.concat(units));
+            };
             const now = paint(warm);
             const changedPages = previousPaint
                 ? now.filter((unit, i) => !previousPaint[i]?.equals(unit)).length

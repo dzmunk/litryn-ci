@@ -1219,7 +1219,7 @@ clipboard write and submits one checked deletion. Shift-Enter inserts no hard br
 
 ### Scoped publication snapshot
 
-The complete publication serializes HTML snapshot 5 (flat control 3): one exact source, one native
+The complete publication serializes HTML snapshot 6 (flat control 3): one exact source, one native
 query packet and one page set, semantic metadata scoped by story id and evaluation identity;
 selected-story snapshots are version 2. The inspector adapter validates bounded story records and
 concatenates only its read-only transcript; overlapping mapping ranges refuse before traversal.
@@ -1322,15 +1322,25 @@ the paragraph-local edit again.
   page-relative placement and boxes, the page box, colour and decoration runs) and a semantic
   signature (`litryn_page_semantics`: items, mappings, targets, authorities and origins over its bytes,
   relative to the page). A page matching the story's last display is not built: its records are taken,
-  rebased, each glyph checked against the new shaping; with a matching semantic signature its
+  rebased, each glyph checked against the new shaping, or carried unread where the composition's
+  patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
+  completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
   in segments holding a new cell.
 - **Lines.** Each line has a position-free signature. On a page that matches nothing, a line equal to
   a last line, or built with exactly the records taking one would give, takes that line's display
-  records moved; its cells and regions are taken, moved by one difference per kind, when the line is
+  records moved. Where the composition's patch from the last display's composition keeps both lines
+  in one region, the line is carried: its page references the range of the last display's chunk
+  holding its records, moved by one difference per number and position, and they are not built
+  (`pageReuse`'s last count), unless a pass reads them (rules) or its page is better built flat. Its
+  styles keep their numbering by one difference, merged with the line before at its first only.
+  Under verify its records are built as well and a piece or base differing from theirs refuses. Its
+  cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
   block start, baseline and end moved by one amount. Gap placements, empty paragraphs and other cell
-  kinds are built.
+  kinds are built. Glyph outlines are bounded only for what the inspection capture builds: none for
+  a page whose regions are taken, none for a moved line whose regions pass on
+  (`litryn_inspection_passing_lines`, the same proof the capture makes).
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
   consumers walk pages by cursor and hold no pointer into another generation. A matched page
@@ -1432,14 +1442,23 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   table and the directory, contiguous. The packet is
   [packet v18](OUTPUT.md#publication-packet-version-18)'s bytes. The directory partitions the
   sections and the page table into units of a kind and length: 0 never reused, 1 paint (the outline
-  definitions, each placed file's picture definition, each page's paint), 2 a packet unit (table,
-  components, each page head, each line), 3 a snapshot unit, 4 the page table, the last unit and the
-  only one of its kind; each unit's bytes depend on it alone. The snapshot (version 5) is
+  definitions, each placed file's picture definition, and each page's paint around its lines: its
+  lead, and the rest after each line), 2 a packet unit (table, components, each page head, each line),
+  3 a snapshot unit, 4 the page table, the last unit and the only one of its kind, 5 a line of a
+  page's paint (its glyph run text, relative to its header, so the same wherever the line stands);
+  each unit's bytes depend on it alone. A page's paint is cut at its lines as it was painted: a page
+  whose retained paint stands for it keeps that paint's cuts, a page whose lines overlap is one unit.
+  A line moved from the last publication is that line's unit there, the rest after it likewise when
+  its bytes are; so after an Enter only the moved lines' headers (their new places) travel with the
+  changed paragraph, not every later page's paint. The snapshot (version 6) is
   position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
   bases less the previous chunk's) and the edit targets (each start less the previous target's end)
   are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
   value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
   changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.
+  The story's typography contexts are units too, ending with null, each from the context its
+  bindings unit's first chunk is based on, a supplier's basis in its own unit written as -(1 + its
+  place there): a paragraph inserted changes the units of its own contexts, not every later one.
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
   never names the publication, so a
@@ -1504,7 +1523,8 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   views). When most of the sections arrived (complete sections, or a megabyte or more), a unit that
   arrived equal to a base unit takes its text by key. `tests/editor_sections.mjs` requires every
   delta's units to equal a cold verification and decoding of the complete sections. A page whose
-  paint and outline units are the installed ones is taken unread (`litrynPaintUnits`), keeping its
+  paint units (its lead, lines and the rest after each, keyed together) and outline units are the
+  installed ones is taken unread (`litrynPaintUnits`), its units joined only when its paint is read, keeping its
   section tag and the attributes it was last given. Each publication is a new reader
   generation loading changed pages ([OUTPUT](OUTPUT.md#changed-page-loads)). Adoption keeps the
   synchronous contract: nothing changes source or activates old interaction.
@@ -1542,7 +1562,13 @@ none for a completion to build again. A kept story
 result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
 story's last whole one beside it, and a capture asked for more pages than the stopped one holds
 (a completion, or a stop raised for another text) takes its pages and lines from that whole one,
-since the stopped one has no records past its stop. Output (PDF, a standalone
+since the stopped one has no records past its stop. Serialization keeps the units alike: the first
+publication to leave pages pending after a whole one holds that one's pages, packet units, stories
+and lines (`litryn_publication_retention.whole`) before writing over its own, until a publication is
+whole again, and a publication whose stories' records were mostly taken from those captures proves
+its pages and lines the same from them, so a completion writes only what is new and the wire still
+refers only to units the last sections held (each found by the unit itself). A pending page's paint
+stays the last publication's. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
 Pending pages are completed by operation 101 `complete`: a sections publication of the current
