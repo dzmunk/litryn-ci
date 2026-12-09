@@ -199,6 +199,10 @@ try {
             await ready();
             const p = await inFrame(object);
             await b.click(p.x, p.y);
+            // A press while a publication is on its way waits for it: the object is selected
+            // once the new one takes the press, and a tool chosen before then ends the press.
+            const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
+            await b.wait(async () => !!(await inFrame(pressed)));
         };
         const inch = async () => {
             const a = await pagePoint(0, 0, 0),
@@ -223,19 +227,14 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key))});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*${where}}})()`,
             );
-        // A drag starts in Layers: its tab opens first if another shows.
-        const gripPoint = async (key) => {
-            await b.reveal(row(key));
-            return b.evaluate(
+        const gripPoint = (key) =>
+            b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ` ${hook('layers.grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        };
-        const chipPoint = async (id) => {
-            await b.reveal(hook('layers.sources'));
-            return b.evaluate(
+        const chipPoint = (id) =>
+            b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(`${hook('layers.source')}[data-source=${id}] ${hook('layers.source-grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        };
 
         // The row is reached once pressed: scrolling to it would leave a grip point computed earlier
         // stale on a shorter viewport.

@@ -1,7 +1,7 @@
 // Fit Page's scale: the widest and tallest published page whole in the preview, with the margin
 // Fit Width keeps. The page sizes are the native viewport's attributes; nothing is measured from
 // text, and nothing reflows to fit.
-import { ZOOM_SCALES } from '../../commands/canvas_view_specs';
+import { ZOOM_SCALES } from '../../commands/specs';
 
 const MARGIN = 48;
 

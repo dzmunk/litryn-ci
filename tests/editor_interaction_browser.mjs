@@ -180,7 +180,14 @@ try {
         // A generated page holds only its text: add a designed page, after the text's, to draw on.
         // It takes the document's A4, so it writes no size.
         await click(hook('pages.add'));
-        await b.wait(async () => /\n\\page(?=\n|$)/.test(await source()));
+        await b
+            .wait(async () => /\n\\page(?=\n|$)/.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `document.getElementById('publishing-canvas-error')?.textContent`,
+                );
+                throw Error(`no page added: ${JSON.stringify(said)}`, { cause: error });
+            });
         await ready();
         drawPage = 1;
         await click(`${hook('pages.list')} li:nth-child(2) button`);
@@ -256,8 +263,9 @@ try {
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.dataset.publishingFrame==='frame1'`,
             ),
         );
+        // Enter goes into the frame's text, once a publication on its way has reached the page.
         await b.key('Enter');
-        assert.equal((await selected()).story, 'story1');
+        await b.wait(async () => (await selected()).story === 'story1');
         assert(await focused());
         // Hold a real publication while focus moves to an inspector/header control.
         // Releasing it must not steal input focus, or turn its restored caret on.
@@ -298,8 +306,21 @@ try {
         const dragFrom = await point(1, 6);
         await queriesQuiet(b);
         await b.drag(dragFrom, await point(3, 7));
-        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5).
-        await b.wait(async () => /\\rectangle\(\n    x: /.test(await source()));
+        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5). One never drawn says what
+        // the editor said instead.
+        await b
+            .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                );
+                throw Error(
+                    `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,
+                    {
+                        cause: error,
+                    },
+                );
+            });
         await ready();
         await click(`${hook('properties.advanced')}>summary`);
         await pageClick(2, 6.5);

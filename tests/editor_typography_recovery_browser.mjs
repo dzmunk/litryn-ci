@@ -14,6 +14,7 @@ import {
     enterField,
     openComposition,
     openSourcePane,
+    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-editor-typography-native/litryn_editor_worker', browser = 'google-chrome'] =
@@ -227,20 +228,11 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
+        const whole = downloadCheck(b.downloadDir, files, '.litryn', Buffer.byteLength(invalid));
         let downloaded;
-        await b.wait(async () => {
-            downloaded = (await fs.readdir(b.downloadDir)).find(
-                (n) => n.endsWith('.litryn') && !files.has(n),
-            );
-            return (
-                !!downloaded &&
-                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
-                    Buffer.byteLength(invalid)
-            );
-        });
+        await b.wait(async () => !!(downloaded = await whole()));
         check(
-            (await fs.readFile(path.join(b.downloadDir, downloaded), 'utf8')) === invalid,
+            (await fs.readFile(downloaded, 'utf8')) === invalid,
             'Invalid configuration source downloads exactly',
         );
         await b.wait(
