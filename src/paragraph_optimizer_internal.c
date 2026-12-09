@@ -2659,7 +2659,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                                                   .policy = request->discretionary_policy,
                                                   .policy_user = request->discretionary_user,
                                                   .desired = request->desired,
-                                                  .desired_user = request->desired_user};
+                                                  .desired_user = request->desired_user,
+                                                  .reach = request->reuse_reach};
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_paragraph_optimizer_result),
                         (void **)&b.result));
     *b.result = (litryn_paragraph_optimizer_result){.allocator = allocator,

@@ -107,7 +107,9 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_live_session PRIVATE app/native_publication.c app/publication_compile.c)
+        target_sources(litryn_live_session PRIVATE app/native_publication.c
+            app/native_publication_keys.c app/native_publication_flow.c
+            app/native_publication_output.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)

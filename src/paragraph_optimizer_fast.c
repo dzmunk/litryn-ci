@@ -2756,8 +2756,11 @@ litryn_result litryn_optimizer_fast_edge(builder *b, candidate *c, size_t start,
 
 bool litryn_optimizer_fast_widening(const builder *b)
 {
-    return !b->fast || (!litryn_flow_tracking_negative(b->fast->flow) &&
-                        !litryn_flow_desired_negative(b->fast->flow));
+    /* Without the index, the engine the search measures this story with. */
+    const litryn_flow_engine *flow =
+        b->fast ? b->fast->flow
+                : litryn_compose_evaluator_flow(b->evaluator, b->request->max_inline_advance);
+    return flow && !litryn_flow_tracking_negative(flow) && !litryn_flow_desired_negative(flow);
 }
 
 litryn_result litryn_optimizer_fast_select(builder *b, const state *s)

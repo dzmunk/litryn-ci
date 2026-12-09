@@ -121,8 +121,13 @@ typedef struct litryn_page_semantics
     litryn_vector bases;       /* litryn_page_semantic_base per page. */
     litryn_vector items;       /* Per page: where its items part ends and what it read. */
     litryn_vector runs;        /* The item ranges the pages read, theirs in turn. */
-    size_t copied;             /* Pages whose items part was copied (diagnostic). */
-    size_t taken;              /* Of them, pages taken by a paragraph-local edit, unread. */
+    /* Each line's piece of its page's items part (its items signed apart, which a moved line's
+     * next signature takes unread), and per display line its piece (SIZE_MAX: none). */
+    litryn_vector pieces, line_pieces;
+    size_t copied; /* Pages whose items part was copied (diagnostic). */
+    size_t taken;  /* Of them, pages taken by a paragraph-local edit, unread. */
+    /* Line pieces taken from the last capture's (under verify, those that would be). */
+    size_t taken_pieces;
 } litryn_page_semantics;
 
 /* The last capture of the same story, for pages the display matched to its pages (matches: each
@@ -152,6 +157,10 @@ typedef struct litryn_page_semantics_previous
     const size_t *matches;
     size_t match_count;
     const litryn_page_semantics_local *local; /* NULL for none. */
+    /* Per display line, its move from the last display (litryn_line_moves_create), proved over
+     * its own items: its piece takes that line's, its items either side proved too. */
+    const litryn_line_move *moves;
+    size_t move_count;
     bool verify;
 } litryn_page_semantics_previous;
 

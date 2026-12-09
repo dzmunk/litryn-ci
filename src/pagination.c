@@ -2715,6 +2715,15 @@ static litryn_result align_frames(litryn_publishing_flow_result *r,
     return LITRYN_OK;
 }
 
+void litryn_publishing_flow_rebind(litryn_publishing_flow_result *r,
+                                   const litryn_publishing *publishing)
+{
+    if (r && publishing)
+    {
+        r->view.publishing = publishing;
+    }
+}
+
 void litryn_publishing_flow_destroy(litryn_publishing_flow_result *r)
 {
     if (r)

@@ -47,7 +47,8 @@ typedef struct litryn_page_semantic_base
  * the line is built. */
 typedef struct litryn_line_move
 {
-    size_t from;                                 /* The last display's line. */
+    size_t from;           /* The last display's line. */
+    size_t lo, hi, was_lo; /* The items its extent reads, proved; that line's first. */
     size_t component, target, authority, source; /* Differences (modular), when have. */
     litryn_i64 inline_by, block_by;
     unsigned char have; /* Bits: component 1, target 2, authority 4, source 8. */
