@@ -1,6 +1,6 @@
 import { $ } from './dom';
 import { clearDrafts, writeChecked, writeField } from './form_draft';
-import { paintOf } from './edits/paint_values';
+import { paintOf } from './paint_values';
 import {
     inchesOf,
     objectKey,

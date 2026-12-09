@@ -36,7 +36,5 @@ export const hookKey = (name, key) => `${hook(name)}[data-test-key=${JSON.string
 // The same selector, with `rest` appended, as a JavaScript string literal to splice into page
 // code: document.querySelector(${jsHook('status.notice')}).
 export const jsHook = (name, rest = '') => JSON.stringify(hook(name) + rest);
-// A field's control as a JavaScript string literal.
-export const jsFieldControl = (name) => JSON.stringify(fieldControl(name));
 // A keyed item's selector as a JavaScript string literal.
 export const jsHookKey = (name, key, rest = '') => JSON.stringify(hookKey(name, key) + rest);

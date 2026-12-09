@@ -28,7 +28,7 @@ import {
     dockStyleLabels,
     downloadCheck,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsFieldControl, jsHook, jsHookKey } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
     worker = 'build-editor-typography-native/litryn_editor_worker',
     browser = 'google-chrome',
@@ -826,7 +826,7 @@ try {
                 ),
             );
             await b.evaluate(
-                `(()=>{const e=document.querySelector(${jsFieldControl('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
+                `(()=>{const e=document.querySelector(${jsHook('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
             );
             await b.wait(
                 () =>

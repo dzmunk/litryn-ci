@@ -1,7 +1,8 @@
 // The session's facts into the store (docs/EDITOR_APP.md "One state owner"): the shell's
 // coalesced status pass copies what the session and publication services have published into the
-// session and publication slices. Typing writes nothing here per key: the status pass runs once per
-// task, after acknowledgement.
+// session and publication slices. What source commitment decides (the history, Undo and Redo, the
+// work in flight) is copied at once on every request (`commit`), never waiting for a page's
+// installation; the rest once per status pass.
 import type { PublicationState, SessionState } from '../state/slices';
 import type { Writer } from '../state/store';
 import { catalogueFamilies } from '../edits/fonts';
@@ -29,6 +30,19 @@ function releaseLists() {
     });
 }
 
+/** The history as the store holds it: the one it holds where unchanged, so its watchers see no
+ * change. */
+function historyOf(was: SessionState['history'], current: Read['current']) {
+    if (
+        !current ||
+        (was.cursor === current.cursor &&
+            was.steps === current.steps &&
+            was.truncated === current.truncated)
+    )
+        return was;
+    return { cursor: current.cursor, steps: current.steps, truncated: current.truncated };
+}
+
 export function createStoreMirror(
     session: Writer<SessionState>,
     publication: Writer<PublicationState>,
@@ -36,33 +50,31 @@ export function createStoreMirror(
     let history: SessionState['history'] = { cursor: 0, steps: 0, truncated: 0 };
     let problems: SessionState['problems'] = { errors: 0, warnings: 0 };
     const release = releaseLists();
-    return function mirror(
-        ports: Read,
-        publicationService: Pick<PublicationService, 'upToDate'>,
-        composing: boolean,
-    ) {
-        const current = ports.current;
-        const connection = ports.connection;
+    /** The facts commitment decides: the work in flight and the history. */
+    function commit(ports: Read, composing: boolean) {
+        history = historyOf(history, ports.current);
         session.set({
-            connection,
-            saveAs: connection === 'connected' && typeof window.showSaveFilePicker === 'function',
+            connection: ports.connection,
             pending: ports.pending.length,
             busy: ports.busy,
             historyWaiting: ports.historyWaiting,
             composing,
             disconnected: ports.disconnected,
+            history,
+        });
+    }
+    function mirror(
+        ports: Read,
+        publicationService: Pick<PublicationService, 'upToDate'>,
+        composing: boolean,
+    ) {
+        commit(ports, composing);
+        const current = ports.current;
+        session.set({
+            saveAs:
+                ports.connection === 'connected' && typeof window.showSaveFilePicker === 'function',
         });
         if (!current) return;
-        if (
-            history.cursor !== current.cursor ||
-            history.steps !== current.steps ||
-            history.truncated !== current.truncated
-        )
-            history = {
-                cursor: current.cursor,
-                steps: current.steps,
-                truncated: current.truncated,
-            };
         const warnings = (current.problems ?? []).filter((p) => p.code >= 4000).length;
         const errors = (current.problems?.length ?? 0) - warnings;
         if (problems.errors !== errors || problems.warnings !== warnings)
@@ -77,7 +89,6 @@ export function createStoreMirror(
             encoding: `UTF-8${current.bom ? ' BOM' : ''} · inserted ${current.eol}`,
             kind: current.compositionView || 'Publication',
             phase: current.phase,
-            history,
             problems,
             ...release(current.policies),
         });
@@ -87,5 +98,6 @@ export function createStoreMirror(
             revision: current.artifact?.revision ?? null,
             current: publicationService.upToDate(),
         });
-    };
+    }
+    return Object.assign(mirror, { commit });
 }

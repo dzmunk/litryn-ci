@@ -1,12 +1,11 @@
 #include "new_command.h"
 #include "close_name.h"
 #include "litryn/vector.h"
+#include "platform.h"
 #include "starter_catalogue.h"
-#include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 /* The starters, the editor's File > New files (cli/starter_catalogue.h), in this build's
  * examples/starters. */
@@ -45,7 +44,7 @@ static int usage(const char *message, const char *subject)
 static bool read_whole(const char *path, litryn_vector *out)
 {
     out->length = 0;
-    FILE *file = fopen(path, "rb");
+    FILE *file = litryn_platform_open(path, "rb");
     if (!file)
     {
         return false;
@@ -128,26 +127,41 @@ static bool assets(const unsigned char *bytes, size_t length, litryn_vector *out
 
 static bool exists(const char *path)
 {
-    struct stat st;
-    return stat(path, &st) == 0;
+    litryn_platform_status status;
+    return litryn_platform_status_of(path, &status);
+}
+
+/* Whether `c` separates a path's directories. */
+static bool separator(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
 }
 
 /* Writes `bytes` as the new file `path`, never replacing one, making the directories it names:
- * each read in place, the path cut at its slash and restored. */
+ * each read in place, the path cut at its separator and restored. */
 static bool create(char *path, const unsigned char *bytes, size_t length)
 {
-    for (char *slash = strchr(path, '/'); slash; slash = strchr(slash + 1, '/'))
+    for (char *at = path; *at; ++at)
     {
-        *slash = 0;
-        const bool made =
-            slash == path || exists(path) || mkdir(path, 0777) == 0 || errno == EEXIST;
-        *slash = '/';
+        if (!separator(*at))
+        {
+            continue;
+        }
+        const char cut = *at;
+        *at = 0;
+        const bool made = at == path || (at == path + 2 && path[1] == ':') || exists(path) ||
+                          litryn_platform_make_directory(path);
+        *at = cut;
         if (!made)
         {
             return false;
         }
     }
-    FILE *file = fopen(path, "wbx");
+    FILE *file = litryn_platform_open(path, "wbx");
     if (!file)
     {
         return false;
@@ -161,7 +175,7 @@ static bool image_paths(const char *file, const litryn_vector *bytes, span named
                         litryn_vector *from, litryn_vector *to)
 {
     const char *const image = (const char *)bytes->data + named.from;
-    const char *slash = strrchr(file, '/');
+    const char *slash = litryn_platform_last_separator(file);
     const size_t directory = slash ? (size_t)(slash - file) + 1 : 0;
     const char *const read[] = {LITRYN_STARTERS, "/", image};
     const size_t read_lengths[] = {strlen(LITRYN_STARTERS), 1, named.length};

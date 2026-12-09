@@ -628,7 +628,10 @@ try {
         result = compile(main, '--check', '--json');
         assert.notEqual(result.status, 0);
         assert(
-            result.stderr.includes(`${path.join(directory, 'deep', chapterPath)}:2:11:`),
+            // The input's directory as the system writes it, then the include's path as given.
+            result.stderr.includes(
+                `${path.join(directory, 'deep')}${path.sep}${chapterPath}:2:11:`,
+            ),
             result.stderr,
         );
         assert.equal(JSON.parse(result.stdout).diagnostics[0].file, chapterPath);
