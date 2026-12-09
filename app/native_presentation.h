@@ -97,6 +97,10 @@ typedef struct litryn_live_native_policy
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
                                const unsigned char *breaks, size_t break_count);
     void *on_layout_user;
+    /* Optional, with publishing: the layout's placement check (litryn_text_layout_request.placed).
+     * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
+    bool (*placed)(void *user, const litryn_text_layout_report *);
+    void *placed_user;
     /* The host moves no caret and hit-tests nothing on this presentation's indexes (the editor
      * worker: the inspection module does both from the packet), so the arrow and word indexes
      * and the inspection bounding tree are not built. */

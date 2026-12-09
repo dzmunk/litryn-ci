@@ -1348,6 +1348,7 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     ADD(reuse_compare_bytes);
     ADD(reuse_probes);
     ADD(reuse_partner_hits);
+    ADD(reuse_restacked);
     ADD(placed_lines);
 #undef ADD
     for (size_t i = 0; i < 22; ++i)
@@ -3066,6 +3067,14 @@ typedef struct anchoring
 static litryn_result anchor_layout(void *user, const litryn_text_display *display,
                                    const unsigned char *breaks, size_t break_count);
 
+typedef struct counts_check
+{
+    const litryn_publishing_view *graph;
+    size_t story;
+} counts_check;
+
+static bool counts_held(void *user, const litryn_text_layout_report *layout);
+
 static litryn_result produce(litryn_native_publication *p,
                              const litryn_native_publication_request *q,
                              const litryn_publishing_view *graph,
@@ -3398,9 +3407,12 @@ static litryn_result produce(litryn_native_publication *p,
                                  .authored = request.document.authored,
                                  .after = q->anchors && q->anchor_count ? q->anchors : NULL,
                                  .marks = q->marks};
+            counts_check counts = {graph, i};
             const litryn_live_native_policy policy = {
                 .on_layout = anchors.after || anchors.marks ? anchor_layout : NULL,
                 .on_layout_user = &anchors,
+                .placed = q->counts_exact ? counts_held : NULL,
+                .placed_user = &counts,
                 .fonts = q->fonts,
                 .shaping = q->shaping,
                 .hyphenation = q->hyphenation,
@@ -3974,6 +3986,28 @@ static unsigned frame_occurrence(const litryn_publishing_view *graph, size_t fra
         return 0;
     }
     return graph->frames[frame].occurrence;
+}
+
+/* Whether the story's placed lines leave its flows' counts exact: litryn_native_publication_flow_
+ * exact's test of each flow the story owns, which fails whenever this does. */
+static bool counts_held(void *user, const litryn_text_layout_report *layout)
+{
+    const counts_check *c = user;
+    for (size_t t = 0; t < c->graph->sequence_count; ++t)
+    {
+        const litryn_publishing_sequence *sequence = &c->graph->sequences[t];
+        if (sequence->story != c->story)
+        {
+            continue;
+        }
+        const unsigned used = frame_occurrence(c->graph, layout->last_frame, t);
+        const unsigned floor = sequence->minimum;
+        if (layout->overset || (used > floor ? used : floor) != sequence->occurrences)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 /* Where a line's text stands in its text's order: a collected endnote's body where its \\endnotes
@@ -4984,6 +5018,39 @@ bool litryn_native_publication_flow_exact(const litryn_native_publication *p,
     return grown_held(p, graph, flow->grown, flow->grown_count, true);
 }
 
+/* Counts for flow `t` from its story's layout (litryn_native_publication_flow_estimate). */
+static bool sequence_estimate(const litryn_publishing_view *graph, size_t t,
+                              const litryn_text_layout_report *layout, unsigned *count)
+{
+    const litryn_publishing_sequence *sequence = &graph->sequences[t];
+    const unsigned used = frame_occurrence(graph, layout->last_frame, t);
+    const unsigned floor = sequence->minimum;
+    if (!layout->overset)
+    {
+        *count = used > floor ? used : floor;
+        return true;
+    }
+    if (used < sequence->occurrences || !used || !layout->placed_lines ||
+        layout->selected_lines <= layout->placed_lines)
+    {
+        return false;
+    }
+    const litryn_u64 rest = layout->selected_lines - layout->placed_lines;
+    if (rest > (UINT64_MAX - layout->placed_lines) / used)
+    {
+        return false;
+    }
+    const litryn_u64 more = (rest * used + layout->placed_lines - 1) / layout->placed_lines;
+    const litryn_u64 most =
+        (litryn_u64)LITRYN_PUBLISHING_PAGE_NUMBERS - graph->page_count + sequence->occurrences;
+    if (more > most - used)
+    {
+        return false;
+    }
+    *count = (unsigned)(used + more);
+    return true;
+}
+
 bool litryn_native_publication_flow_estimate(const litryn_native_publication *p,
                                              const litryn_publishing_view *graph, unsigned *counts)
 {
@@ -4994,33 +5061,34 @@ bool litryn_native_publication_flow_estimate(const litryn_native_publication *p,
     const publication_child *children = p->children.data;
     for (size_t t = 0; t < graph->sequence_count; ++t)
     {
-        const litryn_publishing_sequence *sequence = &graph->sequences[t];
-        const litryn_text_layout_report *layout = &children[sequence->story].current->layout;
-        const unsigned used = frame_occurrence(graph, layout->last_frame, t);
-        const unsigned floor = sequence->minimum;
-        if (!layout->overset)
-        {
-            counts[t] = used > floor ? used : floor;
-            continue;
-        }
-        if (used < sequence->occurrences || !used || !layout->placed_lines ||
-            layout->selected_lines <= layout->placed_lines)
+        if (!sequence_estimate(graph, t, &children[graph->sequences[t].story].current->layout,
+                               &counts[t]))
         {
             return false;
         }
-        const litryn_u64 rest = layout->selected_lines - layout->placed_lines;
-        if (rest > (UINT64_MAX - layout->placed_lines) / used)
+    }
+    return true;
+}
+
+bool litryn_native_publication_flow_estimate_stopped(const litryn_publishing_view *graph,
+                                                     size_t story,
+                                                     const litryn_text_layout_report *layout,
+                                                     unsigned *counts)
+{
+    if (!graph || !layout || !counts || !layout->placement_stopped || story >= graph->story_count)
+    {
+        return false;
+    }
+    for (size_t t = 0; t < graph->sequence_count; ++t)
+    {
+        if (graph->sequences[t].story != story)
+        {
+            counts[t] = graph->sequences[t].occurrences;
+        }
+        else if (!sequence_estimate(graph, t, layout, &counts[t]))
         {
             return false;
         }
-        const litryn_u64 more = (rest * used + layout->placed_lines - 1) / layout->placed_lines;
-        const litryn_u64 most =
-            (litryn_u64)LITRYN_PUBLISHING_PAGE_NUMBERS - graph->page_count + sequence->occurrences;
-        if (more > most - used)
-        {
-            return false;
-        }
-        counts[t] = (unsigned)(used + more);
     }
     return true;
 }
@@ -7518,6 +7586,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             parts.plan_reuse[2] += child->layout.reuse_key_bytes;
             parts.plan_reuse[3] += child->layout.reuse_compare_bytes;
             parts.plan_reuse[4] += child->layout.reuse_probes;
+            parts.plan_reuse[5] += child->layout.reuse_restacked;
         }
         litryn_native_html_parts local = {0};
         /* Only a single-story blank publication can choose an initial marker.

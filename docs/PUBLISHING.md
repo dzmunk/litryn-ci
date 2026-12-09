@@ -220,8 +220,12 @@ relaxes typography, shrinks text or drops content; source and Save stay availabl
 only when every line is placed with no spare occurrence. Else the counts it implies are tried once (a
 text that stopped short keeps the occurrences it used, an overset one adds what its unplaced lines would
 fill at its placed rate; `LITRYN_PUBLICATION_SPECULATION_ESTIMATED`), kept by the same proof alone, and
-failing that the text is sized as above (`flow_counts_tried_first`). Output equals cold composition
-either way; cache-off stays cold.
+failing that the text is sized as above (`flow_counts_tried_first`). A composition at tried counts
+stops as soon as a story's placed lines show they are not exact (overset, or ending in another
+occurrence than its flow's last): placement alone decides that, so its geometry, display and capture,
+always discarded, are never made (`litryn_native_publication_request.counts_exact`,
+`speculation_stops`); the implied counts come from the stopped story's placement, every other flow
+keeping its counts. Output equals cold composition either way; cache-off stays cold.
 
 **Notes.** An endnote's body is set where `\endnotes` collects it and sizes that text. A footnote makes a
 column's capacity depend on what it holds, which composition carries (the area's height and the note

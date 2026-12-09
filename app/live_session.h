@@ -120,6 +120,8 @@ typedef struct litryn_live_report
     size_t flow_failed, flow_passes, flow_unplaced;
     /* litryn_publication_speculation: whether last counts skipped or wasted a composition. */
     unsigned flow_speculation;
+    /* Of its compositions, those stopped once a story's lines were placed (counts not exact). */
+    unsigned flow_speculation_stops;
     /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
     unsigned page_passes;
     /* Compositions until the places of objects in text with a wrap held (LANGUAGE "Text wrap"),

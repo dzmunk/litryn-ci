@@ -2056,8 +2056,8 @@ static litryn_result data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, chunked ? "null]" : "]");
     }
     raw(w, "},");
-    raw(w, "\"planReuse\":[2");
-    for (size_t i = 0; i < 5; ++i)
+    raw(w, "\"planReuse\":[3");
+    for (size_t i = 0; i < 6; ++i)
     {
         raw(w, ",");
         number(w, native->plan_reuse[i]);

@@ -4116,6 +4116,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         report->flow_outcome = flow->outcome;
         report->flow_failed = flow->failed;
         report->flow_speculation = (unsigned)c.speculation;
+        report->flow_speculation_stops = c.speculation_stops;
         report->flow_passes = flow->passes;
         if (flow->evaluation_refused)
         {
