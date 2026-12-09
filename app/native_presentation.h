@@ -379,11 +379,12 @@ typedef struct litryn_native_presentation
      * equal chunks, and whole once a publication has written it; made in `records`. */
     litryn_vector chunk_units;
     litryn_allocator records;
-    /* Its snapshot contexts as last written (litryn_native_html_story.contexts_bytes), known when
-     * contexts_known: at capture when the last presentation's were known and equal, and once a
-     * publication has written them. */
-    litryn_vector contexts_bytes;
-    bool contexts_known;
+    /* Its snapshot context units as last written (litryn_native_html_story.context_units): the
+     * first context of each (litryn_snapshot_context_firsts) and its unit, NULL where unknown, each
+     * held. Filled at capture with the last presentation's units that write the same bytes, and
+     * whole once a publication has written them; made in `records`. */
+    litryn_vector context_firsts;
+    litryn_vector context_units;
     litryn_vector source, html;
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */

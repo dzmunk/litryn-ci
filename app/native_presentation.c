@@ -3752,7 +3752,13 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
         litryn_section_unit_drop(units[i]);
     }
     litryn_vector_destroy(&p->chunk_units);
-    litryn_vector_destroy(&p->contexts_bytes);
+    units = p->context_units.data;
+    for (size_t i = 0; i < p->context_units.length; ++i)
+    {
+        litryn_section_unit_drop(units[i]);
+    }
+    litryn_vector_destroy(&p->context_units);
+    litryn_vector_destroy(&p->context_firsts);
     litryn_native_inspection_destroy(p->inspection);
     litryn_forward_targets_destroy(&p->edits);
     litryn_visual_answers_destroy(&p->answers);
@@ -6623,7 +6629,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                _Alignof(litryn_section_unit *));
         if (s == LITRYN_OK)
         {
-            s = litryn_vector_init(&p.contexts_bytes, a, 1, 1);
+            s = litryn_vector_init(&p.context_units, a, sizeof(litryn_section_unit *),
+                                   _Alignof(litryn_section_unit *));
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_vector_init(&p.context_firsts, a, sizeof(size_t), _Alignof(size_t));
         }
     }
     if (s == LITRYN_OK && capture && was && was->frame && was->chunk_units.length)
@@ -6677,19 +6688,53 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         litryn_deallocate(a, match, count * sizeof(size_t), _Alignof(size_t));
     }
-    /* Contexts equal to the last presentation's keep their written bytes too. */
-    if (s == LITRYN_OK && capture && was && was->frame && was->contexts_known)
+    /* Context units that write what one of the last presentation's did keep its unit. */
+    if (s == LITRYN_OK && capture && was && was->frame && was->context_units.length &&
+        was->context_units.length == was->context_firsts.length &&
+        policy->records_allocator.allocate && p.records.allocate == was->records.allocate &&
+        p.records.user == was->records.user)
     {
-        /* The proof compared them, when it took as many paragraphs as there were. */
-        bool equal = local && edit.count == edit.was_count;
-        s = equal ? LITRYN_OK
-                  : litryn_snapshot_contexts_match(litryn_render_frame_semantics(was->frame),
-                                                   litryn_render_frame_semantics(p.frame), &equal);
-        if (s == LITRYN_OK && equal)
+        s = litryn_snapshot_context_firsts(litryn_render_frame_semantics(p.frame),
+                                           &p.context_firsts);
+        const size_t count = p.context_firsts.length;
+        size_t *match = NULL;
+        if (s == LITRYN_OK && count)
         {
-            s = litryn_vector_append(&p.contexts_bytes, was->contexts_bytes.data,
-                                     was->contexts_bytes.length);
-            p.contexts_known = s == LITRYN_OK;
+            s = litryn_allocate(a, count * sizeof(size_t), _Alignof(size_t), (void **)&match);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_snapshot_context_units_match(
+                litryn_render_frame_semantics(was->frame), was->context_firsts.data,
+                was->context_firsts.length, litryn_render_frame_semantics(p.frame),
+                p.context_firsts.data, count, match);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_vector_reserve_exact(&p.context_units, count);
+        }
+        litryn_section_unit *const *old = was->context_units.data;
+        litryn_section_unit **equal = p.context_units.data;
+        for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
+        {
+            litryn_section_unit *u = match[i] != SIZE_MAX ? old[match[i]] : NULL;
+            if (u)
+            {
+                litryn_section_unit_hold(u);
+            }
+            equal[i] = u;
+        }
+        if (s == LITRYN_OK)
+        {
+            p.context_units.length = count;
+        }
+        else
+        {
+            p.context_firsts.length = 0;
+        }
+        if (match)
+        {
+            litryn_deallocate(a, match, count * sizeof(size_t), _Alignof(size_t));
         }
     }
     report->gap_visits = gaps.visits;
@@ -6762,7 +6807,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 a, litryn_render_frame_display(p.frame),
                 (litryn_text_svg_limits){SIZE_MAX, LITRYN_TEXT_SVG_SEGMENTS_UNBOUNDED, SIZE_MAX,
                                          SIZE_MAX, SIZE_MAX, SIZE_MAX, INT64_MAX, 0,
-                                         policy->glyph_runs, NULL, 0, false, 0, NULL, 0, false},
+                                         policy->glyph_runs, NULL, 0, false, 0, NULL, 0, false,
+                                         false},
                 &svg, &work, profile ? svg_stage : NULL, profile);
             litryn_serialization_svg(profile, 4);
             litryn_serialization_end(profile, 2);

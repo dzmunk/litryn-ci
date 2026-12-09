@@ -1466,6 +1466,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   The story's typography contexts are units too, ending with null, each from the context its
   bindings unit's first chunk is based on, a supplier's basis in its own unit written as -(1 + its
   place there): a paragraph inserted changes the units of its own contexts, not every later one.
+  The producer writes only those: at capture each context unit is compared, value by value, with
+  the last presentation's unit at the same place and the one as far from the end, and an equal one
+  keeps its written bytes, which the snapshot refers to unread. The sections reply then states a
+  unit equal to any of the last publication's units, by content, as that unit.
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
   never names the publication, so a

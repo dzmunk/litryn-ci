@@ -173,14 +173,16 @@ typedef struct litryn_native_html_story
     size_t chunk_count;
     /* Optional out, an initialized vector of size_t: each chunk's [start, end) in the output. */
     litryn_vector *chunk_ranges;
-    /* Optional: the story's contexts as written for a view whose contexts are equal
-     * (litryn_snapshot_contexts_match), contexts_length bytes, written in their place where
-     * contexts_known. */
-    const unsigned char *contexts_bytes;
-    size_t contexts_length;
-    bool contexts_known;
-    /* Optional out: the contexts' [start, end) in the output. */
-    size_t *contexts_range;
+    /* Optional, per context unit of this view (context_firsts, litryn_snapshot_context_firsts):
+     * the unit's bytes as written for contexts that write the same (litryn_snapshot_context_
+     * units_match), or NULL. Sections refer to a known unit (a piece of kind 3) instead of
+     * copying it; the others are written. Ignored unless the firsts are this view's. */
+    litryn_section_unit *const *context_units;
+    const size_t *context_firsts;
+    size_t context_unit_count;
+    /* Optional out, an initialized vector of size_t: each context unit's first context and its
+     * [start, end) in the output. */
+    litryn_vector *context_ranges;
 } litryn_native_html_story;
 
 /* The end of the snapshot source chunk starting at `at`: after the first blank line ending past
@@ -192,6 +194,20 @@ size_t litryn_source_chunk_end(const unsigned char *source, size_t length, size_
  */
 litryn_result litryn_snapshot_contexts_match(const litryn_evaluated_view *last,
                                              const litryn_evaluated_view *now, bool *equal);
+
+/* The first context of each of the view's snapshot context units, appended to *firsts (an
+ * initialized vector of size_t, emptied first): none without contexts. A unit's bytes depend on
+ * its contexts alone, and a paragraph inserted changes only the units of its own contexts. */
+litryn_result litryn_snapshot_context_firsts(const litryn_evaluated_view *, litryn_vector *firsts);
+
+/* For each context unit k of now (from now_firsts[k] to the next first or the end): a unit of
+ * last that writes the same bytes, or SIZE_MAX, in match[k]. The same unit is tried, then the one
+ * as far from the end; every value written is compared. */
+litryn_result litryn_snapshot_context_units_match(const litryn_evaluated_view *last,
+                                                  const size_t *last_firsts, size_t last_count,
+                                                  const litryn_evaluated_view *now,
+                                                  const size_t *now_firsts, size_t now_count,
+                                                  size_t *match);
 
 /* For two views of one story whose paragraphs [p, p + m) of last became [p, p + n) of now:
  * whether every context and occurrence outside those paragraphs' is the one it was, the same
