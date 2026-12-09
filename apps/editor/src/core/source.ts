@@ -69,18 +69,10 @@ function sessionSide(p: Projection, view: () => EditorView) {
             p.view = new EditorView({ state: makeState(p, text), parent: p.deps.host });
             // Focus in the editor gives Source the keyboard even when the window itself has no
             // focus (CodeMirror then reports no focus change), and its caret is where commands
-            // act; the person's focusing it makes its caret the subject. A window that lost the
-            // keyboard (another window, a dialog of the system) gives it back to Source on its
-            // return: no caret the person placed, until their next press or key here.
-            const content = p.view.contentDOM,
-                win = content.ownerDocument.defaultView;
-            let away = false;
-            win?.addEventListener('blur', () => (away = true));
-            for (const type of ['pointerdown', 'keydown'])
-                win?.addEventListener(type, () => (away = false), true);
-            content.addEventListener('focusin', () => {
+            // act; the person's focusing it makes its caret the subject.
+            p.view.contentDOM.addEventListener('focusin', () => {
                 p.deps.focused();
-                if (!focusing && !away) queueMicrotask(() => p.deps.caretMoved());
+                if (!focusing) queueMicrotask(() => p.deps.caretMoved());
             });
             installComposition(p);
         },
