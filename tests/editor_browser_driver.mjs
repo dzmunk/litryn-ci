@@ -168,12 +168,13 @@ export async function dragChrome(call, a, b) {
         clickCount: 1,
     });
 }
-// Controls inside closed menus or disclosure sections are opened through real clicks on what
-// opens them, outermost first, as a person would; this grants no authority. A closed container
-// is a `details` that is not open (opened by its summary) or a hidden menu (`role=menu`, opened
-// by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
-// button's list).
-const CLOSED_OPENER = `(e)=>{let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;}if(!closed)return null;return closed.matches('details')?closed.querySelector(':scope>summary'):[...document.querySelectorAll('[aria-haspopup]')].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
+// Controls inside closed menus, disclosure sections or tabs are opened through real clicks on
+// what opens them, outermost first, as a person would; this grants no authority. A closed
+// container is a `details` that is not open (opened by its summary), a hidden menu (`role=menu`,
+// opened by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
+// button's list), a hidden tab panel (opened by its tab) or a hidden disclosure body (opened by
+// the collapsed button whose ARIA controls reference names it: a Properties section's head).
+const CLOSED_OPENER = `(e)=>{const disclosure=(n)=>n.hidden&&n.id&&[...document.querySelectorAll('[aria-expanded=false][aria-controls]')].find((t)=>t.getAttribute('aria-controls')===n.id);let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;else if(n.matches('[role=tabpanel]')&&n.hidden)closed=n;else if(disclosure(n))closed=n;}if(!closed)return null;if(closed.matches('details'))return closed.querySelector(':scope>summary');const opener=closed.matches('[role=tabpanel]')?'[role=tab]':closed.matches('[role=menu]')?'[aria-haspopup]':'[aria-expanded=false]';return [...document.querySelectorAll(opener)].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
 // The events an opener's click delivers, recorded from before it until it opens what it opens:
 // what a reveal that never opens reports.
 const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
@@ -232,13 +233,7 @@ const stableClicker = (evaluate, click, wait) => {
             throw Error('A click inset has only x and y');
         await at(
             `(first)=>{const e=document.querySelector(${JSON.stringify(selector)}),o=${JSON.stringify(inset)};if(!e)return null;if(first)e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();if(!o)return{x:r.x+r.width/2,y:r.y+r.height/2,within:e};let l=Math.max(0,r.left),t=Math.max(0,r.top),R=Math.min(innerWidth,r.right),B=Math.min(innerHeight,r.bottom);for(let n=e;n&&n!==document.body;n=n.parentElement){const s=getComputedStyle(n);if(n!==e&&(s.overflowX!=='visible'||s.overflowY!=='visible')){const c=n.getBoundingClientRect();l=Math.max(l,c.left);t=Math.max(t,c.top);R=Math.min(R,c.right);B=Math.min(B,c.bottom)}if(s.position==='fixed')break}const w=R-l,h=B-t;return w>0&&h>0?{x:l+(o.x==null?w/2:Math.min(o.x,w/2)),y:t+(o.y==null?h/2:Math.min(o.y,h/2)),within:e}:null}`,
-        ).catch(async (error) => {
-            // What stood at the element's middle instead, and where it was.
-            const seen = await evaluate(
-                `(()=>{const d=(e)=>e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset?.test?'['+e.dataset.test+']':'')+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').join('.'):''):null,e=document.querySelector(${JSON.stringify(selector)});if(!e)return'missing';const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return JSON.stringify({rect:[r.x,r.y,r.width,r.height].map(Math.round),view:[innerWidth,innerHeight],hit:d(document.elementFromPoint(x,y)),disabled:!!e.disabled,hidden:!!e.closest('[hidden]'),active:d(document.activeElement)})})()`,
-            ).catch(() => 'unread');
-            throw Error(`${selector} never stood still to be clicked: ${seen}`, { cause: error });
-        });
+        );
     };
 };
 // A Source position by text, for `clickAt`: in the first Source line holding `text`, scrolled to
@@ -1108,24 +1103,6 @@ export function downloadCheck(dir, before, suffix, bytes) {
         const whole = !!seen && seen === last;
         last = seen;
         return whole ? path.join(dir, name) : null;
-    };
-}
-
-/** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
- * in `%%EOF` with no partial file beside it, else null. A name the browser renames meanwhile
- * (Firefox writes under a temporary one) is not yet the download. */
-export function pdfCheck(dir, suffix = '.pdf') {
-    return async () => {
-        const names = await fs.readdir(dir);
-        if (names.some((n) => n.endsWith('.part') || n.endsWith('.crdownload'))) return null;
-        for (const name of names.filter((n) => n.endsWith(suffix))) {
-            const at = path.join(dir, name);
-            const bytes = await fs
-                .readFile(at)
-                .catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-            if (bytes?.subarray(-32).toString().trimEnd().endsWith('%%EOF')) return { at, bytes };
-        }
-        return null;
     };
 }
 

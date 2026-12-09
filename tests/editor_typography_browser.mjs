@@ -26,7 +26,6 @@ import {
     applyStyle,
     styleRow,
     dockStyleLabels,
-    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
@@ -342,21 +341,27 @@ try {
         );
         await click(hook('properties.toggle'));
         const exact = app.snapshot().source;
-        const before = new Set(await fs.readdir(b.downloadDir));
         await click(
             (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
         await b.wait(() => app.snapshot().exported);
-        const whole = downloadCheck(
+        let names = [];
+        await b.wait(async () => {
+            names = await fs.readdir(b.downloadDir);
+            const file = names.find((n) => n.endsWith('.litryn'));
+            return (
+                !!file &&
+                !names.some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, file))).size ===
+                    Buffer.from(exact, 'base64').length
+            );
+        });
+        const downloaded = path.join(
             b.downloadDir,
-            before,
-            '.litryn',
-            Buffer.from(exact, 'base64').length,
+            names.find((n) => n.endsWith('.litryn')),
         );
-        let downloaded;
-        await b.wait(async () => !!(downloaded = await whole()));
         check(
             (await fs.readFile(downloaded)).toString('base64') === exact,
             'Downloaded source is exact',
@@ -480,14 +485,19 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
-        const optimizedWhole = downloadCheck(
-            b.downloadDir,
-            previousDownloads,
-            '.litryn',
-            Buffer.from(optimizedSource, 'base64').length,
-        );
         let optimizedFile;
-        await b.wait(async () => !!(optimizedFile = await optimizedWhole()));
+        await b.wait(async () => {
+            optimizedFile = (await fs.readdir(b.downloadDir)).find(
+                (n) => n.endsWith('.litryn') && !previousDownloads.has(n),
+            );
+            return (
+                !!optimizedFile &&
+                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, optimizedFile))).size ===
+                    Buffer.from(optimizedSource, 'base64').length
+            );
+        });
+        optimizedFile = path.join(b.downloadDir, optimizedFile);
         check(
             (await fs.readFile(optimizedFile)).toString('base64') === optimizedSource,
             'Optimized download has exact source',
@@ -940,7 +950,7 @@ try {
             );
             check(
                 await b.evaluate(
-                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph rules and box')}).hidden`,
                 ),
                 'Document has no paragraph box',
             );

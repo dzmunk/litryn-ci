@@ -131,12 +131,11 @@ typedef struct litryn_native_publication_report
     size_t story, completed, live_bytes, peak_bytes;
     /* Stories evaluated and captured, and stories whose retained result was reused. */
     size_t stories_captured, stories_retained;
-    /* Problems standing in, in every story (litryn_document_problem_count): a retained story
-     * counts those its capture found. */
+    /* Problems standing in, in the stories evaluated (litryn_document_problem_count); a story
+     * holding one is never retained, so every one is counted. */
     size_t problems;
-    /* The first calls to no command and problems among them (litryn_document_unknown), a retained
-     * story's where its source now stands, for a report naming those no story's index lists;
-     * unknown_count counts them all. */
+    /* The first calls to no command among them (litryn_document_unknown), for a report naming
+     * those no story's index lists; unknown_count counts them all. */
     litryn_semantic_issue unknown[8];
     size_t unknown_count;
     litryn_document_report document; /* Diagnostic only: result always NULL. */

@@ -1,13 +1,13 @@
 // Deterministic transfer/import interleavings around acknowledged Source/Undo.
 // Faults affect only derivation; every edit still uses trusted production input.
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
     withEditorBrowser,
     check,
     openSourcePane,
     examplesShown,
-    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { installAdoptionObservation } from './editor_adoption_observation.mjs';
 import { archive } from './editor_archive_fixture.mjs';
@@ -127,20 +127,21 @@ try {
         await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().projection === archive.source);
         await ready();
-        const downloads = new Set(await fs.readdir(b.downloadDir));
         await click(
             (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
-        const whole = downloadCheck(
-            b.downloadDir,
-            downloads,
-            '.litryn',
-            Buffer.byteLength(archive.source),
-        );
-        let file;
-        await b.wait(async () => !!(file = await whole()));
+        let downloaded;
+        await b.wait(async () => {
+            downloaded = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.litryn'));
+            return (
+                !!downloaded &&
+                (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
+                    Buffer.byteLength(archive.source)
+            );
+        });
+        const file = path.join(b.downloadDir, downloaded);
         check(
             (await fs.readFile(file, 'utf8')) === archive.source,
             'Archive download preserves all supplied bytes',

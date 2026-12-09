@@ -107,7 +107,11 @@ export const MESSAGES = Object.freeze({
     "edits.fraction": "A fraction needs a denominator above zero.",
     "edits.frame-flat": "This frame is flattened to a line or a point on the page, so it has no room for a caret: use Show in Source to edit its text.",
     "edits.hanging-zero": "A hanging indent is more than zero.",
+    "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
+    "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
+    "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
     "edits.heading-plain": "Select one line of plain text to make it a heading.",
+    "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
@@ -248,6 +252,7 @@ export const MESSAGES = Object.freeze({
     "layers.use-scope-inputs": "Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body, and its inputs are below.",
     "outline.empty": "No headings or figures.",
     "outline.figure-refused": "A size is one length such as 3in or 72pt: a bare image or an artwork placed directly takes a width or a height, not both. A figure in a margin takes no align, span or caption; a span is all columns or 2 or more of them, and a span already written is removed in Source.",
+    "outline.generated-reference": "A generated entry has no source of its own to refer to.",
     "outline.not-on-page": "This entry has no place on the page.",
     "outline.numbering-refused": "A numbering format writes the number as {n}, or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, the heading numbers as {1} to {6}, and no other braces.",
     "outline.reference-caret": "Put the caret where the reference belongs, with nothing selected.",
@@ -399,12 +404,6 @@ export const MESSAGES = Object.freeze({
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
     "refusals.edit-cell-boundary": "An edit cannot cross a table cell's edge: join or move cells in Source.",
-    "refusals.edit-empty": "This would leave formatting, a block or one side of the change with no text: select its whole extent instead.",
-    "refusals.edit-profile": "This element or style does not take that edit: a caption holds one paragraph, and a style's own formatting changes in the style.",
-    "refusals.edit-selection": "No one edit can rewrite everything this selection holds: select within one paragraph or one formatted run.",
-    "refusals.edit-source": "This text is written in a form only Source edits, such as malformed bytes or an escape the edit would cut.",
-    "refusals.edit-spacing": "Spacing or a comment written at this edge would change: make this change in Source.",
-    "refusals.edit-structure": "This would split or join across a block, note, field or command written here: make this change in Source.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
     "refusals.fit-generated": "The thread's last frame is on a page a paginate makes, which cannot be copied. Move that frame to a page you designed.",
@@ -600,7 +599,11 @@ export interface MessageValues {
     "edits.fraction": {};
     "edits.frame-flat": {};
     "edits.hanging-zero": {};
+    "edits.heading-bottom": {};
+    "edits.heading-caret": {};
+    "edits.heading-level": {};
     "edits.heading-plain": {};
+    "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};
@@ -741,6 +744,7 @@ export interface MessageValues {
     "layers.use-scope-inputs": { "artwork": string | number };
     "outline.empty": {};
     "outline.figure-refused": {};
+    "outline.generated-reference": {};
     "outline.not-on-page": {};
     "outline.numbering-refused": { "n": string | number };
     "outline.reference-caret": {};
@@ -892,12 +896,6 @@ export interface MessageValues {
     "recovery.unnamed": {};
     "refusals.edit": {};
     "refusals.edit-cell-boundary": {};
-    "refusals.edit-empty": {};
-    "refusals.edit-profile": {};
-    "refusals.edit-selection": {};
-    "refusals.edit-source": {};
-    "refusals.edit-spacing": {};
-    "refusals.edit-structure": {};
     "refusals.fit": {};
     "refusals.fit-composition": {};
     "refusals.fit-generated": {};

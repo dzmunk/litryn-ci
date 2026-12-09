@@ -29,8 +29,7 @@ export interface VisualInputDeps {
     /** A problem's mark was clicked on the page (core/problem_marks.ts). */
     problem(invocation: readonly [number, number], x: number, y: number): void;
     post: SessionDeps['post'];
-    /** The selection's format state; `chosen` false: read for a range standing, no choice. */
-    showFormats(formats: Formats, chosen?: boolean): void;
+    showFormats(formats: Formats): void;
     /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
     message(text: string, kind?: MessageKind): void;
     status(): void;

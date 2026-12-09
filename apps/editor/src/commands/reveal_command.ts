@@ -82,9 +82,6 @@ async function ask(context: CommandContext, visual: boolean) {
     )
         return true;
     if (result.status || !result.postSelection) {
-        // A place on a page still pending has no stop yet: every page is completed, then asked.
-        const p = services.publication.frame.contentWindow?.litrynPreview;
-        if (!visual && p?.pendingPages?.()) return false;
         context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
         return true;
     }

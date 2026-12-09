@@ -16,9 +16,8 @@ export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
-// The tool a press is made with: a press waits only for an installation of the same tool.
-const toolOf = (context: CanvasContext) =>
-    context.guidesOnly ? 'guides' : context.tool || 'select';
+const selecting = (context: CanvasContext) =>
+    !context.guidesOnly && (!context.tool || context.tool === 'select');
 
 class CanvasOverlay {
     private installed: CanvasContext | null = null;
@@ -53,7 +52,7 @@ class CanvasOverlay {
         // the layers: then they are drawn again.
         const installed = this.installed;
         if (same(installed, context) && this.layers.every((layer) => layer.isConnected)) {
-            this.take(installed!);
+            if (selecting(installed!)) this.take(installed!);
             return;
         }
         this.clear();
@@ -64,13 +63,7 @@ class CanvasOverlay {
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
      * it. */
     gesturing() {
-        return this.moving() || !!this.gestures.waiting;
-    }
-
-    /** A drag or crop under way, which a new publication would end. A waiting press is not: it
-     * waits for that publication. */
-    moving() {
-        return !!this.gestures.drag || !!this.gestures.crop;
+        return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
     }
 
     /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
@@ -132,8 +125,7 @@ class CanvasOverlay {
     private install(context: CanvasContext) {
         this.installed = context;
         // Another tool the person chose ends a waiting press without a word.
-        const waiting = this.gestures.waiting;
-        if (waiting && toolOf(waiting.context) !== toolOf(context)) this.release();
+        if (!selecting(context)) this.release();
         this.lifetime = new AbortController();
         const inst: Installation = {
             context,
@@ -149,14 +141,8 @@ class CanvasOverlay {
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') {
-            installCrop(inst, this.gestures);
-            return this.take(context);
-        }
-        if (context.tool && context.tool !== 'select') {
-            installDrawTool(inst, this.gestures);
-            return this.take(context);
-        }
+        if (context.tool === 'crop') return installCrop(inst, this.gestures);
+        if (context.tool && context.tool !== 'select') return installDrawTool(inst);
         const groups = installHandles(inst, this.gestures);
         if (!groups) {
             this.clear();
@@ -218,9 +204,5 @@ class CanvasOverlay {
 /** The canvas overlay of the page frame; `sync` follows the session's publication and tool. */
 export function createCanvasOverlay(ports: CanvasPorts) {
     const overlay = new CanvasOverlay(ports);
-    return {
-        sync: overlay.sync.bind(overlay),
-        gesturing: overlay.gesturing.bind(overlay),
-        moving: overlay.moving.bind(overlay),
-    };
+    return { sync: overlay.sync.bind(overlay), gesturing: overlay.gesturing.bind(overlay) };
 }

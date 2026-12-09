@@ -1,12 +1,7 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import {
-    withEditorBrowser,
-    check,
-    openSourcePane,
-    awaitPublication,
-} from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
@@ -33,24 +28,15 @@ try {
         await click('.cm-content');
         await b.key('a', ['Control']);
         const inStory = (text) => storySource('', text);
-        // A projection that never comes is reported with what Source holds, the notice and the
-        // page's selection.
-        const projected = async (expected) => {
-            try {
-                await b.wait(() => app.snapshot().projection === expected);
-            } catch (error) {
-                const held = await b.evaluate(
-                    `[document.querySelector(${jsHook('status.notice')}).textContent,JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection)]`,
-                );
-                throw Error(
-                    `${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(app.snapshot().projection)}; notice and page selection ${JSON.stringify(held)}`,
-                );
-            }
-        };
         await b.type(inStory('Hello world.'));
-        // The page of the session's current publication, installed: a key pressed before it is
-        // there finds the page the edit replaces, with no caret.
-        const current = () => awaitPublication(b, app);
+        const current = async () => {
+            await b.wait(() => app.snapshot().preview === 'current');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+                ),
+            );
+        };
         await current();
         // CodeMirror paints selections behind the source text. An opaque active-line
         // background hides a same-line selection even though its native range exists.
@@ -125,7 +111,7 @@ try {
                 `Show on Page leaves the page holding the keyboard: focus went to ${JSON.stringify(await b.evaluate('window.__litrynFocus'))}`,
             );
         await click(hook('format.strong'));
-        await projected(inStory('Hello \\strong{world}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\strong{world}.'));
         await current();
         await b.wait(() =>
             b.evaluate(
@@ -153,13 +139,13 @@ try {
             '/tmp/litryn-editor-bold-' + (b.firefox ? 'firefox' : 'chrome') + '.png',
         );
         await click(hook('format.strong'));
-        await projected(inStory('Hello world.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello world.'));
         await current();
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('format.emphasis')}).disabled`),
         );
         await click(hook('format.emphasis'));
-        await projected(inStory('Hello \\emph{world}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{world}.'));
         await current();
         await click('.cm-content');
         await b.key('Home', ['Control']);
@@ -171,17 +157,17 @@ try {
         );
         const beforeSourceFormat = app.snapshot().cursor;
         await click(hook('format.strong'));
-        await projected(inStory('Hello \\emph{\\strong{world}}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         check(
             app.snapshot().cursor === beforeSourceFormat + 1,
             'source formatting is one shared history command',
         );
         await click(hook('edit.undo'));
-        await projected(inStory('Hello \\emph{world}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{world}.'));
         await current();
         await click(hook('edit.redo'));
-        await projected(inStory('Hello \\emph{\\strong{world}}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         // Strike: the Ctrl/Cmd+Shift+X chord applies it; Firefox must not switch the text direction.
         await click('.cm-content');
@@ -221,7 +207,7 @@ try {
             '/tmp/litryn-editor-strike-' + (b.firefox ? 'firefox' : 'chrome') + '.png',
         );
         await click(hook('format.strike'));
-        await projected(inStory('Hello \\emph{\\strong{world}}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         check(
             await b.evaluate(
@@ -258,7 +244,7 @@ try {
             ),
         );
         await click(hook('format.underline'));
-        await projected(inStory('Hello \\emph{\\strong{world}}.'));
+        await b.wait(() => app.snapshot().projection === inStory('Hello \\emph{\\strong{world}}.'));
         await current();
         check(
             await b.evaluate(
@@ -271,17 +257,12 @@ try {
         await click('.cm-content');
         await b.key('a', ['Control']);
         await b.type(inStory('\\quote{Quoted words.}'));
-        await projected(inStory('\\quote{Quoted words.}'));
+        await b.wait(() => app.snapshot().projection === inStory('\\quote{Quoted words.}'));
         await current();
         await b.drag(await edge(7, false), await edge(12, true));
-        await b
-            .wait(() => b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`))
-            .catch(async (error) => {
-                const held = await b.evaluate(
-                    `[document.querySelector(${jsHook('format.strong')}).title,document.querySelector(${jsHook('status.notice')}).textContent,String(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection)]`,
-                );
-                throw Error(`${error.message}: Bold stood disabled: ${JSON.stringify(held)}`);
-            });
+        await b.wait(() =>
+            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
+        );
         await b.clickElement(hook('format.strong'));
         await b.wait(
             () => app.snapshot().projection === inStory('\\quote{Quoted \\strong{words}.}'),
@@ -289,7 +270,7 @@ try {
         await current();
         await b.drag(await edge(0, false), await edge(3, true));
         await b.key('Backspace');
-        await projected(inStory('\\quote{ted \\strong{words}.}'));
+        await b.wait(() => app.snapshot().projection === inStory('\\quote{ted \\strong{words}.}'));
         await current();
         // Bold over a phrase, then Enter inside it: the wrapper closes before the blank line and
         // opens again after it (LANGUAGE §12). Backspace after a space inside it deletes that
@@ -308,7 +289,7 @@ try {
         );
         await click(hook('format.strong'));
         const bolded = inStory('Hej med\\strong{ dig. Hv}ordan har du det?');
-        await projected(bolded);
+        await b.wait(() => app.snapshot().projection === bolded);
         await current();
         // A caret at a native cell's edge, clicked where the page stands when clicked.
         const caretAt = async (position, after) => {
@@ -327,7 +308,7 @@ try {
         const broken = inStory('Hej med\\strong{ dig. H}\n\n\\strong{v}ordan har du det?');
         await caretAt(14, true);
         await b.key('Enter');
-        await projected(broken);
+        await b.wait(() => app.snapshot().projection === broken);
         await current();
         const steps = app.snapshot().steps;
         await caretAt(13, true);
@@ -340,14 +321,14 @@ try {
         await current();
         check(app.snapshot().steps === steps + 1, 'Backspace in the wrapper is one history step');
         await click(hook('edit.undo'));
-        await projected(broken);
+        await b.wait(() => app.snapshot().projection === broken);
         await current();
         await caretAt(14, false);
         await b.key('Backspace');
-        await projected(bolded);
+        await b.wait(() => app.snapshot().projection === bolded);
         await current();
         await click(hook('edit.undo'));
-        await projected(broken);
+        await b.wait(() => app.snapshot().projection === broken);
         await current();
         // Backspace on a wrapper's last character takes the wrapper away; the caret keeps its
         // style, so a letter typed at once is written in it again, one step with the word typed
@@ -356,7 +337,7 @@ try {
         for (const moved of [false, true]) {
             await caretAt(15, true);
             await b.key('Backspace');
-            await projected(emptied);
+            await b.wait(() => app.snapshot().projection === emptied);
             await current();
             if (moved) {
                 await b.key('ArrowRight');
@@ -366,13 +347,13 @@ try {
             const typed = moved
                 ? inStory('Hej med\\strong{ dig. H}\n\nWhordan har du det?')
                 : inStory('Hej med\\strong{ dig. H}\n\n\\strong{Wh}ordan har du det?');
-            await projected(typed);
+            await b.wait(() => app.snapshot().projection === typed);
             await current();
             await click(hook('edit.undo'));
-            await projected(emptied);
+            await b.wait(() => app.snapshot().projection === emptied);
             await current();
             await click(hook('edit.undo'));
-            await projected(broken);
+            await b.wait(() => app.snapshot().projection === broken);
             await current();
         }
         // Typing over a selection across the break makes the two paragraphs one, holding the
@@ -385,7 +366,7 @@ try {
         );
         await current();
         await click(hook('edit.undo'));
-        await projected(broken);
+        await b.wait(() => app.snapshot().projection === broken);
         await current();
         check(!b.errors.length, JSON.stringify(b.errors));
         console.log(
