@@ -2087,7 +2087,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     const bool schema =
         operation == LITRYN_APP_OP_COMMAND_SCHEMA || operation == LITRYN_APP_OP_OUTLINE ||
         operation == LITRYN_APP_OP_EXPLAIN || operation == LITRYN_APP_OP_LIBRARY_STATE ||
-        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN;
+        operation == LITRYN_APP_OP_PARAGRAPH_SETTINGS || operation == LITRYN_APP_OP_VALUE_GIVEN ||
+        operation == LITRYN_APP_OP_TEXT_OBJECTS;
     const size_t schema_length = schema && facts ? facts->length : 0;
     const size_t facts_length = !schema && facts ? facts->length : 0;
     if ((facts && !schema &&

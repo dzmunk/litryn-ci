@@ -1,5 +1,5 @@
 import { convertibleType, convertOnPlace } from './image_repair';
-import { trapFocus } from './ui/kit';
+import { trapFocus } from './ui/kit/dialog';
 import { pageRow, pageRowMenu } from './ui/pages/page_row';
 import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
@@ -8,7 +8,7 @@ import { createOutlinePanel } from './outline_panel';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
-import { colorOf, paintOf } from './paint_values';
+import { colorOf, paintOf } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -1524,9 +1524,9 @@ export function createPublishing(
             workspace();
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
-        create: (page, bounds, context) => {
-            void createObject(page, bounds, context);
-        },
+        create: (page, bounds, context) => void createObject(page, bounds, context),
+        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
+        selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);
@@ -1605,16 +1605,12 @@ export function createPublishing(
         panel.dataset.open = 'true';
         refreshPublishing();
     });
-    // Window › Properties and Window › Pages show or hide their panels.
+    // Window › Properties shows or hides its panel.
     ports.events.on('toggle-panel', (name) => {
         if (name === 'properties') {
             panel.hidden = !panel.hidden;
             panel.dataset.open = String(!panel.hidden);
             refreshPublishing();
-        } else if (name === 'pages') {
-            const p = $('pages-panel');
-            p.hidden = false;
-            p.dataset.open = String(p.dataset.open !== 'true');
         }
     });
     $('publication-advanced').addEventListener('toggle', () => sync());
@@ -3431,9 +3427,7 @@ export function createPublishing(
                 : Promise.resolve(say('editor.still-updating'));
         if (action === 'decorations') openDecorations();
         else {
-            const pages = $('pages-panel');
-            pages.hidden = false;
-            pages.dataset.open = 'true';
+            ports.events.emit('show-panel', 'pages');
             $('pages-master').focus();
         }
         return Promise.resolve('');
@@ -3483,11 +3477,6 @@ export function createPublishing(
         panel.dataset.open = 'true';
         workspace();
     }
-    $('pages-close').addEventListener('click', () => {
-        const p = $('pages-panel');
-        p.hidden = true;
-        p.dataset.open = 'false';
-    });
     {
         // Export is written in the kit's dialog markup and keeps Tab inside it as kit dialogs do.
         const dialog = $<HTMLDialogElement>('export-dialog');

@@ -175,6 +175,9 @@ function createFields(
 /** The hyphen penalty's slider: a low penalty spaces better, a high one hyphenates less (100 is
  * justified text's default, 5 ragged text's; TEXT_COMPOSITION "Scoring"). */
 export const HYPHEN_PENALTY_ENDS = { max: 1000, low: 'Better spacing', high: 'Fewer hyphens' };
+/** The line penalty's slider: a low penalty spaces better, a high one sets fewer lines (10 is the
+ * default). */
+export const LINE_PENALTY_ENDS = { max: 1000, low: 'Better spacing', high: 'Fewer lines' };
 
 /** The word, letter and glyph ranges, the optical edges with their protrusion amounts and the
  * line-breaking penalties. */
