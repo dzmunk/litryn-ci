@@ -88,16 +88,9 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the operation IDs, word positions,
-record sizes, limits, composition field order and format flags, and through them the wire version:
-the first 32 bits of the SHA-256 of the file's canonical JSON (sorted keys, no spaces), which
-`tools/editor_protocol.py` writes into the generated C and Node constants and its `--check`
-verifies. Nobody numbers a version by hand, so branches changing the wire in parallel each get
-their own and a merge of both gets a third. A change to a payload's layout that the file does not
-otherwise show runs `tools/editor_protocol.py --new-payload-layouts`, which gives the file's
-`payloadLayouts` token a fresh random value; a merge conflict on that token or on the generated
-constants is resolved by running it again. Every request and response carries the version in its
-first word, and the worker, the host's reader and the asset manifest each refuse any other. Payload layouts are
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
+word positions, record sizes, limits, composition field order and format flags;
+`tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
