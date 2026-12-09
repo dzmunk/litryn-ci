@@ -61,6 +61,14 @@ Capacity improves through algorithms, locality and storage. Weakening a fixture,
 changing fonts or geometry, disabling advanced typography or selecting the line composer is not
 evidence of an optimization.
 
+One editor session holds at most 300 KB a page idle, so a 1,000-page book stays under 300 MB, and
+an edit's peak above idle is bounded independently of the document's length, under 100 MB. Both
+routes meet it: on the browser-owned Wasm worker, whose heap only grows and is at most 4 GiB, a
+1,000-page book opens and edits. A derived fact is held once and shared by reference between
+display, capture, inspection and sections; one cheap to recompute is recomputed when asked for,
+and a transient one is sized to the work at hand, not to the document. [Session
+memory](#session-memory) records the owners and the current measurement.
+
 ### Responsiveness
 
 The [endpoint definitions](#visual-first-endpoint-definitions) and the
@@ -577,6 +585,31 @@ RSS from the same memory census:
 The report's preview misses its 250 ms target on both native lanes. The Wasm route has no fixed
 heap cap (its 32-bit 4 GiB heap is the platform width); the report on that route has not been
 timed without one. Larger documents are in STATUS "Large documents".
+
+## Session memory
+
+`tests/editor_session_memory.mjs` opens numbered prose in one session on either route, shows it,
+types a burst at its middle paragraph (a paragraph broken, then five letters) and completes the
+publication, printing after each step the native worker's resident set and high-water mark, or
+the Wasm module's heap, which only grows, so its size is its high-water mark. A counting
+allocator by call site splits the session's live bytes by owner. Their last run (9 December
+2026, the second machine; Wasm high-water marks after the completion):
+
+| Pages | Allocator idle | Key's peak above idle | Live after a key, above idle | Completion's peak above the key | Wasm heap high-water | Native high-water RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 102 | 441 MB (4.3 MB a page) | 43 MB | 28 MB | 162 MB | 512 MB | 493 MB |
+| 406 | 1,775 MB (4.4 MB a page) | 172 MB | 94 MB | 647 MB | 1,886 MB | 1,896 MB |
+
+Both routes miss the 300 KB a page and the length-independent edit peak
+[required](#capacity). Idle at 406 pages, by owner: retained section units 394 MB, edit capture
+303 MB (movement, points and chunks), the optimizer's build state 212 MB, display page chunks
+237 MB, inspection regions 178 MB, shape chunks 132 MB, margin protrusion 69 MB, flow boundary
+chunks 54 MB and the evaluated publication's html 52 MB. A key's peak at 406 pages is the
+evaluated html rebuilt (38 MB), line geometry (17 MB), the optimizer's restored state (15 MB),
+analysis (15 MB), shaping (13 MB), page semantics (13 MB) and evaluation (12 MB), each
+proportional to the document; the completion's peak holds every page's intermediate state at
+once. A key's glyph geometry and outline bounds hold only the lines it builds and the lines its
+capture reads (4 MB).
 
 ## Direct calls
 

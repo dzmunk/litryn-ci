@@ -2981,6 +2981,15 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     return LITRYN_OK;
 }
 
+void litryn_typesetting_rebind(litryn_typesetting_result *r,
+                               const litryn_text_itemization *itemization)
+{
+    if (r && itemization)
+    {
+        r->itemization = itemization;
+    }
+}
+
 static litryn_result init_result(litryn_allocator allocator, const litryn_typesetting_request *q,
                                  litryn_typesetting_result **out)
 {

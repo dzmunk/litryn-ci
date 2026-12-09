@@ -4102,6 +4102,7 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     litryn_native_inspection_destroy(p->inspection);
     litryn_forward_targets_destroy(&p->edits);
     litryn_visual_answers_destroy(&p->answers);
+    litryn_text_layout_continuation_destroy(p->continuation);
     litryn_render_frame_destroy(p->frame);
     litryn_vector_destroy(&p->source);
     litryn_vector_destroy(&p->html);
@@ -5219,7 +5220,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_native_presentation p = {0};
     litryn_evaluated_report semantics = {0};
     litryn_text_layout_report layout = {0};
-    litryn_vector bounds = {0};
+    litryn_vector bounds = {0}, bound_lines = {0}; /* Only the outlines the capture reads. */
     litryn_vector packet = {0};
     litryn_vector packet_ends = {0};
     size_t packet_length = 0;
@@ -6404,7 +6405,23 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         }
         const size_t presented = stood.length;
         request.stand_ins = &stood;
-        s = s == LITRYN_OK ? litryn_text_layout(a, &request, &layout) : s;
+        /* A capture asked to stop keeps its layout's continuation; one of the same inputs past
+         * the stop takes it, laying nothing out again (PUBLISHING "Pending pages"). */
+        request.keep_continuation = policy->keep_continuation && request.exact_pages != 0;
+        if (s == LITRYN_OK && policy->continuation &&
+            litryn_text_layout_continuable(policy->continuation, &request))
+        {
+            s = litryn_text_layout_continue(a, policy->continuation, &request, &layout);
+            report->layout_continued = s == LITRYN_OK;
+            p.layout_continued = s == LITRYN_OK;
+        }
+        else
+        {
+            s = s == LITRYN_OK ? litryn_text_layout(a, &request, &layout) : s;
+            /* Held by the presentation, destroyed with it. */
+            p.continuation = layout.continuation;
+            layout.continuation = NULL;
+        }
         if (s == LITRYN_OK && layout.placement_stopped)
         {
             /* Nothing more is wanted of it: no refusal of its own, and no capture. */
@@ -6422,6 +6439,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             cold.shape_user = &cold_hb;
             cold.previous = NULL;
             cold.reuse = NULL;
+            cold.keep_continuation = false;
             cold.local_edit = false;
             cold.records = (litryn_allocator){0};
             /* Stopped where the warm one stopped: past the stop it took pages from the last
@@ -6780,6 +6798,23 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = litryn_native_gap_create(a, p.frame, &p.edits, limits.gaps, &gaps);
     }
+    /* Lines the display moved from the last display, each proved to read that line's items
+     * moved, pass their semantic pieces, regions and cells on (PUBLISHING "Proportionate
+     * updates"). */
+    litryn_vector moves = {0}; /* litryn_line_move per line, while capturing. */
+    if (s == LITRYN_OK && capture && syntax && authored && policy->previous &&
+        policy->previous->frame && policy->previous->inspection &&
+        policy->previous->interaction.geometry && policy->previous->page_semantics.ends.length &&
+        policy->previous->edits.view == litryn_render_frame_semantics(policy->previous->frame))
+    {
+        litryn_text_display_view shown;
+        s = litryn_text_display_get(litryn_render_frame_display(p.frame), &shown);
+        if (s == LITRYN_OK && shown.line_matches)
+        {
+            s = litryn_line_moves_create(a, p.frame, &p.edits, &gaps, policy->previous->frame,
+                                         &policy->previous->edits, &moves);
+        }
+    }
     /* A page whose display records were taken from the story's last display and whose semantic
      * signature equals that page's takes its regions and cells from there too. */
     if (s == LITRYN_OK && capture && syntax && authored)
@@ -6803,6 +6838,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                                         .targets = &last->edits,
                                                         .matches = matched.matches,
                                                         .match_count = matched.page_count,
+                                                        .moves = moves.data,
+                                                        .move_count = moves.length,
                                                         .verify = policy->verify_pages};
             /* The proof: every page but the edited paragraphs' is the last one moved, its
              * targets and components the same ones, past them moved by their growth. */
@@ -6836,7 +6873,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     size_t page_count = 0;
     litryn_inspection_reuse reuse = {0};
     unsigned char *passed = NULL; /* Per moved line: litryn_inspection_reuse.passed. */
-    litryn_vector moves = {0};    /* litryn_line_move per line, while capturing. */
     const litryn_native_presentation *was = policy->previous;
     if (s == LITRYN_OK && capture && syntax && authored && was && was->frame && was->inspection &&
         was->interaction.geometry && was->page_semantics.ends.length)
@@ -6873,14 +6909,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             }
         }
         p.reused_records = s == LITRYN_OK ? same : 0;
-        /* Lines the display moved from the last display, each proved to read that line's items
-         * moved, pass their regions and cells on (PUBLISHING "Proportionate updates"). */
-        if (s == LITRYN_OK && shown.line_matches &&
-            was->edits.view == litryn_render_frame_semantics(was->frame))
-        {
-            s = litryn_line_moves_create(a, p.frame, &p.edits, &gaps, was->frame, &was->edits,
-                                         &moves);
-        }
         if (s == LITRYN_OK && moves.length && (p.table_bands.length || was->table_bands.length))
         {
             s = unband_moves(a, &shown, litryn_render_frame_display(was->frame), &p.table_bands,
@@ -6938,7 +6966,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_font_outline_bounds_pages(a, litryn_render_frame_display(p.frame), skip,
-                                                 passing, limits.outlines, &bounds, &p.bounds);
+                                                 passing, limits.outlines, &bounds, &bound_lines,
+                                                 &p.bounds);
         }
         litryn_deallocate(a, passing, lines * sizeof(bool), _Alignof(bool));
         litryn_deallocate(a, skip, skip ? page_count * sizeof(bool) : 0, _Alignof(bool));
@@ -6947,7 +6976,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     if (s == LITRYN_OK && capture)
     {
         s = litryn_inspection_capture_bands(
-            a, policy->records_allocator, p.frame, bounds.data, bounds.length,
+            a, policy->records_allocator, p.frame, bounds.data, bounds.length, &bound_lines,
             syntax ? &p.edits : NULL, syntax ? &gaps : NULL, reuse.pages ? &reuse : NULL,
             p.table_bands.data, p.table_bands.length, limits.inspection, &p.inspection,
             &report->inspection_capture_visits);
@@ -6970,8 +6999,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_inspection_capture_bands(
-                a, (litryn_allocator){0}, p.frame, every.data, every.length, &p.edits, &gaps, NULL,
-                p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
+                a, (litryn_allocator){0}, p.frame, every.data, every.length, NULL, &p.edits, &gaps,
+                NULL, p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
         }
         litryn_vector_destroy(&every);
         if (s == LITRYN_OK)
@@ -7150,6 +7179,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     report->gap_visits = gaps.visits;
     litryn_native_gap_destroy(&gaps);
     litryn_vector_destroy(&bounds);
+    litryn_vector_destroy(&bound_lines);
     if (s == LITRYN_OK && capture)
     {
         litryn_inspection_view descriptors;

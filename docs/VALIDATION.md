@@ -662,8 +662,8 @@ every relation it checks), `session_text_edits_large` (the cases it lists, in tw
 `session_text_edit_histories` (the third history stops at 130 steps), the paragraph optimizer's
 capacity shards over unequal measures (one round and one kind of the second) and under a hyphenate
 zone (the cases it lists), `incremental` (the randomized trials it lists; block reuse over 256 KiB
-in place of 2 MiB) and `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
-1001).
+in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies in place of
+1001) and `publication_burst_capacity` (100 pages in place of 400, as `publication_locality` has).
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
 compiled optimized in a sanitizer tree and stays instrumented.
 
