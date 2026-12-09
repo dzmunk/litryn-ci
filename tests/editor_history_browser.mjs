@@ -1,12 +1,7 @@
 // Real source input reaches the bounded journal; UI reports pruning honestly.
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import {
-    withEditorBrowser,
-    check,
-    openSourcePane,
-    awaitPublication,
-} from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
@@ -59,8 +54,12 @@ try {
         );
         // Source acknowledgement precedes its scheduled render. Wait for that frame
         // too, so the render cannot disable the button between readiness and click.
-        await awaitPublication(b);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`));
+        await b.wait(() => app.snapshot().preview === 'current');
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()&&!document.querySelector(${jsHook('edit.undo')}).disabled`,
+            ),
+        );
         await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().projection === inStory('x' + 'a '.repeat(1000)));
         check(

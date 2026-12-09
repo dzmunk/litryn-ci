@@ -992,7 +992,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         (op > LITRYN_APP_OP_PARAGRAPH_FIELDS && op != LITRYN_APP_OP_SOURCE_REPLACEMENTS &&
          op != LITRYN_APP_OP_COMPLETE && op != LITRYN_APP_OP_EMBEDDING_LICENSED &&
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
-         op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE) ||
+         op != LITRYN_APP_OP_USE_PLACE) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1526,7 +1526,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_PARAGRAPH_FIELDS  ? LITRYN_EDITOR_PARAGRAPH_FIELDS
                     : op == LITRYN_APP_OP_TABLE_JOIN        ? LITRYN_EDITOR_TABLE_JOIN
                     : op == LITRYN_APP_OP_USE_PLACE         ? LITRYN_EDITOR_USE_PLACE
-                    : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
@@ -2255,23 +2254,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             else
             {
                 command.text = payload_rest(&body, &command.length);
-            }
-        }
-        else if (op == LITRYN_APP_OP_FREE_MOVE)
-        {
-            /* Its index among its story's figures, 1 to resize or 0 to move, its displacement
-             * across and down in sixty-fourths of an inch, then its story's id. */
-            if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX ||
-                decode(payload + 8, 8) > 1)
-            {
-                r = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            else
-            {
-                command.from = (size_t)decode(payload, 8);
-                command.to = (size_t)decode(payload + 8, 8);
-                command.text = payload + 16;
-                command.length = payload_length - 16;
             }
         }
         else if (op == LITRYN_APP_OP_USE_PLACE)

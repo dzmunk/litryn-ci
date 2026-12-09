@@ -41,7 +41,7 @@ try {
         await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute("aria-busy")==="false";})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute("aria-busy")==="false";})()`,
             );
         await b.wait(ready);
         await installHyphenationTrace(b);

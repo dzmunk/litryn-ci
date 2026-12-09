@@ -118,14 +118,9 @@ const quantile = (values, q) => {
 };
 const round = (v) => Math.round(v * 10) / 10;
 
-/** One burst's measures, from its keys and the frames from its first key to `end`. Its keys are
- * the first KEYS presses after `start`, the ones the burst sent, in order: Firefox's WebDriver BiDi
- * now and then delivers one more trusted keydown after a burst (not repeating, the better part of
- * a second after its last press), which no key of the burst sent, and which is reported as
- * `extra`. */
+/** One burst's measures, from its keys and the frames from its first key to `end`. */
 function measure(feel, start, end, forward) {
-    const pressed = feel.keys.filter((t) => t >= start && t <= end);
-    const keys = pressed.slice(0, KEYS);
+    const keys = feel.keys.filter((t) => t >= start && t <= end);
     const before = feel.samples.filter((s) => s.t < keys[0] && s.x !== null).at(-1);
     const frames = feel.samples.filter((s) => s.t >= keys[0] && s.t <= end);
     const drawn = frames.filter((s) => s.x !== null);
@@ -150,7 +145,6 @@ function measure(feel, start, end, forward) {
     const solidUntil = keys.at(-1) + 500;
     return {
         keys: keys.length,
-        extra: pressed.length - keys.length,
         stepPx: round(step),
         latencyP50Ms: round(quantile(latencies, 0.5)),
         latencyP95Ms: round(quantile(latencies, 0.95)),
@@ -193,7 +187,7 @@ try {
                 `(async()=>{const r=await fetch('state');if(!r.ok)throw Error(await r.text());return r.json()})()`,
             );
             last = Buffer.from(s.source, 'base64').toString();
-            return { source: last, preview: s.preview, artifact: s.artifact };
+            return { source: last, preview: s.preview };
         };
         const frame = `document.querySelector(${jsHook('preview.frame')})`;
         // Shown current with `text` (a long document may take longer than the driver's wait).
@@ -206,7 +200,7 @@ try {
                         s.source === text &&
                         s.preview === 'current' &&
                         (await b.evaluate(
-                            `(()=>{const p=${frame}.contentWindow.litrynPreview;return p?.isActive()===true&&p.identity.publication===${JSON.stringify(s.artifact?.publication)}})()`,
+                            `${frame}.contentWindow.litrynPreview?.isActive()===true`,
                         ))
                     )
                         return;

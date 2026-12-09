@@ -1,6 +1,6 @@
 // Explicit extensions: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
-import { emptyParagraph, ownParagraphChanges, paragraphBounds } from './vocabulary_source.ts';
+import { ownParagraphChanges, paragraphBounds } from './vocabulary_source.ts';
 
 // Native \heading needs no document setup. Input is the source projection (BOM
 // excluded by the native mapper). Each change is one CodeMirror transaction on
@@ -88,13 +88,6 @@ export function headingChanges(source: string, from: number, to: number, level: 
     if (from === to && text.trim() !== '' && to !== source.length) {
         const paragraph = paragraphBounds(source, from);
         const body = source.slice(paragraph.start, paragraph.end);
-        // An empty paragraph becomes a heading to type over.
-        if (emptyParagraph(body))
-            return ownParagraphChanges(
-                paragraph.start,
-                paragraph.end,
-                `${headingOf(level)}{Heading}`,
-            );
         if (!/[\\{}]/.test(body) && !/^[ \t]*--/m.test(body))
             return ownParagraphChanges(
                 paragraph.start,

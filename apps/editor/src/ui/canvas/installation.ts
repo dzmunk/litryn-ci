@@ -29,8 +29,7 @@ export interface CanvasPorts {
     held?: () => string;
     select: (object: CanvasObject) => void;
     layerBlocked?: (id: string) => boolean;
-    /** Enters a frame's text from its handle, standing on `context` (perhaps no longer current). */
-    edit?: (object: CanvasObject, context: CanvasContext) => void;
+    edit?: (object: CanvasObject) => void;
     change: (intention: PublishingChange, context: CanvasContext) => Promise<void>;
     /** A gesture that would overwrite these fields: nothing is sent until the author chooses. */
     relationship?: (
@@ -91,7 +90,7 @@ export type Press = {
     ordinals: string;
     document: string;
     context: CanvasContext;
-    layer: SVGGraphicsElement;
+    layer: SVGGElement;
     pointer: number;
     x: number;
     y: number;
@@ -99,8 +98,6 @@ export type Press = {
     down: boolean;
     /** No focus moved outside the page while the press waited: taken, it takes the keyboard. */
     keyboard: boolean;
-    /** Where the pointer was released while the press waited: a crop's drag, made then. */
-    to?: { x: number; y: number };
     timer: ReturnType<typeof setTimeout>;
     restore: () => void;
 };

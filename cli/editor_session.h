@@ -105,12 +105,7 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_TABLE_JOIN,
     /* A use of artwork `style` placed on page `input` (litryn_publishing_use_place): text the
      * inputs it gives, each an input's name and its expression, NUL-terminated. */
-    LITRYN_EDITOR_USE_PLACE,
-    /* A drawn shape standing free in text moved or resized (litryn_publishing_free_graphic_move):
-     * from its index among its story's figures; to 1 to resize, 0 to move; text the displacement
-     * across and down in sixty-fourths of an inch, each eight big-endian bytes of a two's
-     * complement integer, then the story's id. */
-    LITRYN_EDITOR_FREE_MOVE
+    LITRYN_EDITOR_USE_PLACE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command

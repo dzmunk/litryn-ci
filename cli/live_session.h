@@ -234,38 +234,6 @@ litryn_result litryn_live_image_placed(const litryn_live_session *, litryn_u64 r
  * *out unchanged, when no publication was composed from `revision`. */
 litryn_result litryn_live_face_uses(const litryn_live_session *, litryn_u64 revision,
                                     litryn_vector *out);
-
-/* Where a drawing on a paginate's page is written as a free object (`anchor: free`, LANGUAGE
- * "Anchored objects"): `at`, the source byte it goes before, and its `x` and `y`, the drawn point
- * from its anchor's point, rounded to the nearest sixty-fourth of an inch (half away from zero),
- * the drawing tools' grid. */
-typedef struct litryn_live_free_place
-{
-    size_t at;
-    litryn_quantity_length x, y;
-} litryn_live_free_place;
-
-/* The free place for a drawing whose top left is `point` (x, y; paper-local, of either sign) on
- * page `page` of `graph`, a page its paginate generated (EDITOR_APP "Drawing on a paginate's
- * page"): the start of the line of the paginate's text under the point, or nearest it on that page
- * (by height, then across), its anchor that line's column's left edge and its top. On a page
- * holding no line of that text, the start of the text: before its first line's first character,
- * anchored there, or inside the braces of a text holding no line, anchored at the left edge and top
- * of the first column it has on the page. A line whose start no character written in this
- * document's source holds (a generated label, a turned cell's line, another file's text) is passed
- * over. REVISION_MISMATCH, *out unchanged, when the last good publication was not composed from
- * `revision`; INVALID_ARGUMENT for any other page. */
-litryn_result litryn_live_free_anchor(litryn_live_session *, litryn_u64 revision,
-                                      const litryn_publishing *graph, size_t page,
-                                      const litryn_quantity_length point[2],
-                                      litryn_live_free_place *out);
-/* The source byte the free object (`anchor: free`) that is figure `figure` of story `story` is
- * written at, and its command in the current authored result, a drawn shape the editor moves
- * (EDITOR_APP "Drawing on a paginate's page"): REVISION_MISMATCH when the last good publication
- * was not composed from `revision`; INVALID_ARGUMENT, *at and *command unchanged, where that
- * figure is no free object written in this document's source. */
-litryn_result litryn_live_free_at(litryn_live_session *, litryn_u64 revision, size_t story,
-                                  size_t figure, size_t *at, litryn_authored_handle *command);
 /* The files the last composition from `revision` found missing or differing from their pins,
  * once Lua in text had run, a picture's that only Lua makes among them (LANGUAGE §9): their count,
  * *out the session's, valid until it composes again; 0 when it found none or the files changed. */
@@ -499,22 +467,12 @@ litryn_result litryn_live_edit(litryn_live_session *, litryn_live_edit_target,
                                litryn_live_edit_action, const void *, size_t, litryn_live_update *,
                                litryn_authored_edit_measurement *);
 
-/* Why the last litryn_live_edit refused (EDITING "Planners and admission"), located at the
- * source bytes it would have changed (the caret's byte for a caret). Every refusal of an edit the
- * session's own target admits is named; cleared by every visual edit. */
+/* Why the last litryn_live_edit refused, when that is named (LANGUAGE §8): a range across a
+ * table cell's edge, located at the range's source bytes. Cleared by every visual edit. */
 typedef enum litryn_live_edit_refusal
 {
     LITRYN_LIVE_EDIT_REFUSAL_NONE = 0,
-    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY, /* A range across a table cell's edge (LANGUAGE §8). */
-    /* A split or join across a block, field, note, call or structure written there. */
-    LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE,
-    LITRYN_LIVE_EDIT_REFUSAL_SPACING,   /* Spacing or a comment written at the edge would change. */
-    LITRYN_LIVE_EDIT_REFUSAL_EMPTY,     /* It would leave a scope, block or side with no text. */
-    LITRYN_LIVE_EDIT_REFUSAL_SELECTION, /* The selection spans what no one edit rewrites. */
-    LITRYN_LIVE_EDIT_REFUSAL_PROFILE,   /* The element or style admits no such edit (a caption's
-                                           one paragraph, a style's mark). */
-    LITRYN_LIVE_EDIT_REFUSAL_SOURCE     /* Text written in a form only Source edits (malformed
-                                           bytes, an escape the edit would cut). */
+    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY
 } litryn_live_edit_refusal;
 
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,

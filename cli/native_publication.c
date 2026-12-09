@@ -1334,11 +1334,7 @@ struct litryn_story_result
     /* The page values its text read (litryn_semantic_page, origins at capture): it is kept for a
      * table only where each still reads the same. Its page fields' lines (page_field). */
     litryn_vector reads, fields;
-    /* Its calls to no command and its problems standing in (litryn_semantic_issue, origins at
-     * capture), and its problem count: listed again wherever it is retained. */
-    litryn_vector unknown;
-    size_t problems;
-    litryn_held_text page_names; /* Their keys, and the calls' names. */
+    litryn_held_text page_names; /* Their keys. */
 };
 
 struct litryn_story_store
@@ -1576,7 +1572,6 @@ static void story_result_release(litryn_story_result *r)
     litryn_vector_destroy(&r->key);
     litryn_vector_destroy(&r->reads);
     litryn_vector_destroy(&r->fields);
-    litryn_vector_destroy(&r->unknown);
     litryn_held_text_destroy(&r->page_names);
     litryn_text_chunk_set_destroy(r->chunks);
     litryn_deallocate(r->store->allocator, r->id, r->id_bytes, 1);
@@ -2794,39 +2789,6 @@ static bool reads_hold(const litryn_semantic_pages *table, const litryn_vector *
     return true;
 }
 
-/* Lists a story's calls to no command and problems in the report, each once (a style's option
- * left out is met by each story its style reaches), their origins moved by `shift` and their names
- * held in `names`, which the story's result may not outlive. */
-static litryn_result unknown_add(litryn_native_publication_report *report,
-                                 const litryn_semantic_issue *issues, size_t count,
-                                 litryn_i64 shift, litryn_held_text *names)
-{
-    const size_t room = sizeof(report->unknown) / sizeof(report->unknown[0]);
-    for (size_t u = 0; u < count; ++u)
-    {
-        litryn_semantic_issue met = issues[u];
-        met.origin.start = (size_t)((litryn_i64)met.origin.start + shift);
-        bool listed = false;
-        for (size_t k = 0; k < report->unknown_count && k < room; ++k)
-        {
-            listed |= report->unknown[k].kind == met.kind && report->unknown[k].code == met.code &&
-                      report->unknown[k].origin.source_entry == met.origin.source_entry &&
-                      report->unknown[k].origin.start == met.origin.start;
-        }
-        if (listed)
-        {
-            continue;
-        }
-        if (report->unknown_count < room)
-        {
-            TRY(litryn_held_text_copy(names, met.label, &met.label));
-            report->unknown[report->unknown_count] = met;
-        }
-        ++report->unknown_count;
-    }
-    return LITRYN_OK;
-}
-
 /* Append a story's reads to `all`, their origins moved to this revision and their labels and
  * page labels held in `names`. */
 static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, litryn_i64 shift,
@@ -3149,13 +3111,6 @@ static litryn_result produce(litryn_native_publication *p,
                 {
                     appended = fields_add(&p->fields, &kept->fields, i, &p->page_names);
                 }
-                /* Its problems are listed as when it was captured, where its source now stands. */
-                report->problems += kept->problems;
-                if (appended == LITRYN_OK)
-                {
-                    appended = unknown_add(report, kept->unknown.data, kept->unknown.length,
-                                           owned.shift, &p->names);
-                }
                 if (appended == LITRYN_OK)
                 {
                     appended = litryn_vector_append(&p->children, &owned, 1);
@@ -3219,9 +3174,35 @@ static litryn_result produce(litryn_native_publication *p,
         {
             r = document_debit(&report->document_remaining, &document, calls);
             report->problems += litryn_document_problem_count(document.result);
-            const size_t unknown = litryn_document_unknown_count(document.result);
-            r = unknown_add(report, unknown ? litryn_document_unknown(document.result, 0) : NULL,
-                            unknown, 0, &p->names);
+            for (size_t u = 0; u < litryn_document_unknown_count(document.result); ++u)
+            {
+                /* A style's option left out is met by each story its style reaches: listed
+                 * once. */
+                const litryn_semantic_issue *met = litryn_document_unknown(document.result, u);
+                bool listed = false;
+                for (size_t k = 0; k < report->unknown_count &&
+                                   k < sizeof(report->unknown) / sizeof(report->unknown[0]);
+                     ++k)
+                {
+                    listed |= report->unknown[k].kind == met->kind &&
+                              report->unknown[k].code == met->code &&
+                              report->unknown[k].origin.source_entry == met->origin.source_entry &&
+                              report->unknown[k].origin.start == met->origin.start;
+                }
+                if (listed)
+                {
+                    continue;
+                }
+                if (r == LITRYN_OK &&
+                    report->unknown_count < sizeof(report->unknown) / sizeof(report->unknown[0]))
+                {
+                    /* Its name held again here: the story's result may not outlive it. */
+                    litryn_semantic_issue *issue = &report->unknown[report->unknown_count];
+                    *issue = *litryn_document_unknown(document.result, u);
+                    r = litryn_held_text_copy(&p->names, issue->label, &issue->label);
+                }
+                ++report->unknown_count;
+            }
         }
         if (r == LITRYN_OK)
         {
@@ -3263,18 +3244,6 @@ static litryn_result produce(litryn_native_publication *p,
             if (r == LITRYN_OK)
             {
                 r = reads_add(&made->reads, &p->story_reads, 0, &made->page_names);
-            }
-            r = r == LITRYN_OK ? litryn_vector_init(&made->unknown, child_allocator,
-                                                    sizeof(litryn_semantic_issue),
-                                                    _Alignof(litryn_semantic_issue))
-                               : r;
-            made->problems = litryn_document_problem_count(document.result);
-            for (size_t u = 0; r == LITRYN_OK && u < litryn_document_unknown_count(document.result);
-                 ++u)
-            {
-                litryn_semantic_issue issue = *litryn_document_unknown(document.result, u);
-                r = litryn_held_text_copy(&made->page_names, issue.label, &issue.label);
-                r = r == LITRYN_OK ? litryn_vector_append(&made->unknown, &issue, 1) : r;
             }
         }
         /* The story's last result, still held by its entry until this capture replaces it; for

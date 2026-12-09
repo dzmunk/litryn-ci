@@ -158,7 +158,7 @@ section returned.
 | --- | --- |
 | `files_generation` | Changes whenever project files change. |
 | `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
-| `edit_refusal` | Why a visual edit refused, every refusal of a current target named (EDITING "Planners and admission"): 1 `cell-boundary`, a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; 2 `structure`, 3 `spacing`, 4 `empty`, 5 `selection`, 6 `profile`, 7 `source`, the planner's refusal. The selection words hold the source range Source then selects (a caret's byte for a caret). |
+| `edit_refusal` | 1 `cell-boundary`: a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; the selection words hold the source range Source then selects. |
 | `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
 | `refused_file` | One more than the index of the file an Open with files refused. |
 | `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |
@@ -322,11 +322,10 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 49 `page_create`; 37 `page_order` | A `\page` with a reference page's settings; pages moved by a complete permutation of the current page IDs as exact-byte units. |
 | 55 `flow_set` | One `\paginate` page-geometry field everywhere it occurs: a length, columns (1 or more), `column-balance`, an edge of its own `bleed:` (one an inside or outside entry decides refuses), or `size:` replacing a written `width:` and `height:` (a comment inside them is 3326). |
 | 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (any number of artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
-| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created (on a paginate's page, free in its text: [drawing there](#drawing-on-a-paginates-page)) or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
+| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
 | 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
-| 115 `free_move` | A drawn shape standing free in text ([drawing on a paginate's page](#drawing-on-a-paginates-page)) moved or resized: its story's id, its index among that story's figures, move or resize and the displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. Another figure, a written name or a vanishing size refuses. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -411,21 +410,14 @@ The page has one input field for its window's life, owning the keyboard while th
 keeps focus across every edit and in-place adoption and is never disabled (a phone's keyboard
 closes, and an Android composition ends, when its field loses focus or is disabled). What is typed
 while an edit lands it hands in order to the continuation through the frame bridge, or between
-publications to the window's adapter, as it does a key pressed while a page being replaced shows
-no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
-the text and deletions around them: an arrow (by word or paragraph with Ctrl, Option on a Mac),
-Home and End, each extending the selection with Shift, move the caret each edit's page places as
-the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
-it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
-page that shows no caret asks for one.
+publications to the window's adapter; the continuation keeps its order, limit, recovery and replay.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
 over before the page its last edit brought placed its caret begins a new continuation there.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
-and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
-between typing and a deletion, in both browsers.
+and mobile emulation, and in Firefox.
 
 ### The field's text
 
@@ -563,28 +555,6 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
   takes typing, deletion and Enter beside it, the mark kept whole; the mark itself takes no edit.
 - Generated structure's only source is its call, where Reveal goes; Rename id does not apply to it.
 - Edit Style's Italic offers **Toggle**, which writes `italic: toggle`.
-
-### Drawing on a paginate's page
-
-A drag with Rectangle, Ellipse or Line on a page a paginate generates writes the shape into the
-paginate's text as a [free object](LANGUAGE.md#anchored-objects), one Undo step: before the first
-character of the line of that text under the drag's start, or of the line nearest it on the page
-(by height, then across), with `anchor: free`, its size as drawn and its `x` and `y` the drag's
-start from that line's column's left edge and top, on the drawing grid of 1/64 inch. It then moves
-with that line. A line whose start the source does not spell (a list marker, a generated number,
-another file's text) or that stands in a turned cell is passed over. On a page holding no line of
-the text it goes at the text's start, inside the braces of an empty one. Frame and Image refuse on
-such a page, naming Page › Add Page.
-
-With Select, each drawn rectangle, ellipse or line standing free in text takes a box over its
-paint, on any page (a repeated row's copies of one take none): a drag moves it, its `x` and `y` displaced exactly by the drag on the 1/64-inch
-grid, and a drag of its corner resizes it, its width and height (a line's `to:`), one Undo step
-each; nothing else in its command changes. Native paint names it by its story and its index among
-that story's figures (`data-free`), and the session finds it again in the current publication: two
-shapes spelled alike, or written one after another where no text stands between them, are each the
-one asked for. An `x` or `y` written as a name or a share of the
-line refuses, as does a size that would vanish. Like every object in text it has no row in Layers or
-Properties; its other options are edited in Source.
 
 ## History and scheduling
 
@@ -935,9 +905,7 @@ caret, for the page to show that revision (`page`). A text command writing sourc
 through `apps/editor/src/commands/text_place.ts`: Source's selection when Source has the keyboard,
 else the exact range the worker maps the page's selection to (generated text has none). A block goes
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
-paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
-(`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
-(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
+paragraph. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.
@@ -1000,9 +968,17 @@ refusal under the field) and loading (`aria-busy`, inert), and its keyboard beha
 traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
 Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
 Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
-Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
-steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
-comes from, offering Reset only for one written here. Controls report through callbacks and never
+Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
+`/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
+term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
+the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
+leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
+the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
+restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and
+opens the document's swatches, None where the paint may be absent, and a hex field; an icon group
+is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
+its header, its fields dimmed while off. A provenance marker says where a value comes from,
+offering Reset only for one written here. Controls report through callbacks and never
 write source. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 
@@ -1114,7 +1090,7 @@ configuration. Numbers name operations.
 | Shared values | `relationships`, `relationship-prompt`, `relationship-prompt-text`, `relationship-fix`, `relationship-keep`, `relationship-object-heading`, `relationship-fields`, `shared-values`, `relationship-error` | action | A definition changed or a field fixed (79, 80); a drag on a field reading a value asks first. |
 | Object style | `object-style`, `object-style-apply`, `object-style-edit` | setting | The object's own `style:`. |
 | Duplicate, Delete, front and back, Mask, Master page | `object-duplicate`, `object-delete`, `publishing-frame-delete`, `object-back`, `object-front`, `object-mask`, `object-mask-apply`, `pages-master`, `pages-master-apply` | action | Page tree actions (77); a duplicate has no id, a master page leaves nothing linked. |
-| Layers actions | `layers-reveal`, `layers-forward`, `layers-backward`, `layers-front`, `layers-back`, `layers-group`, `layers-ungroup`, `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy`, `layers-delete` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
+| Layers actions | `layers-forward`, `layers-backward`, `layers-group`, `layers-ungroup`, `layers-delete` (its icons); a row's menu (`layers.menu-reveal`, `layers.menu-front`, `layers.menu-back`); `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
 | Layers: group composition, text wrap | `layers-group-matrix`, `layers-group-x`, `layers-group-y`, `layers-group-rotation`, `layers-group-skew`, `layers-group-scale-x`, `layers-group-scale-y`, `layers-group-origin-x`, `layers-group-origin-y`, `layers-group-width`, `layers-group-height`, `layers-group-fit`, `layers-group-content-align`, `layers-group-arrange`, `layers-group-columns`, `layers-group-rows`, `layers-group-gap`, `layers-group-clip`, `layers-group-mask`, `layers-group-opacity`, `layers-group-blend`, `layers-group-shadow-*`, `layers-group-glow-*`, `layers-group-feather`; `layers-wrap`, `layers-wrap-gap`, `layers-wrap-side` | setting | One page tree `set` per field. |
 | Layers: a use of an artwork; Place on Page | `layers-instance-scope`, `layers-instance-inputs`; `layers.source-place`, `layers.source-input` | setting | Each input's value (92), its size (`layers-instance-size`) in proportion; a new use on the page chosen in Pages (114). |
 | Crop tool; Image fit | `tool-crop`; `publishing-image-fit`, `publishing-image-content-align`, `publishing-image-fit-apply`, `publishing-image-fit-once` | setting | 41's crop, fit and fit once; the file never changes; the group's clip is edited in Layers. |
@@ -1129,7 +1105,7 @@ configuration. Numbers name operations.
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |
-| Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `pages-close`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
+| Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
 | Source pane toggle, switching pane; zoom | `view.source-pane` (``Ctrl+` ``), `view.switch-pane` (F6); `view.zoom`, `view.fit-width`, `view.zoom-in`, `view.zoom-out`, `view.fit-page` | workspace | Presentation and viewport scale (Ctrl+=, Ctrl+-, Ctrl+0). |
 | Properties header | `properties.title`, `properties.summary`, `properties.find`, each section's head | workspace | Find filters by label; open sections kept per kind. |
 | Canvas tool; declaration format | `publishing-frame-tool`, `publishing-text-tool`; `view.declarations-readable`, `view.declarations-compact` | workspace | How a gesture is read; `source_format` per transaction. |

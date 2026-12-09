@@ -59,7 +59,6 @@ export function observe() {
         queue: d.queue,
         model: document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc.toString(),
         identity: p?.identity,
-        // Not a wait for the current page: what the page shows, measured.
         active: p?.isActive() === true,
         selection: p?.selectionState().nativeSelection,
         command: p?.commandSelection(p.publication),
@@ -107,7 +106,6 @@ export function armUsableFrame(armed) {
         }
         const revealed =
             !a.reveal || m.secondary.some((r) => r.route === 'reveal' && r.start >= a.after);
-        // Not a wait for the current page: what the page shows, measured.
         if (p?.isActive() === true && m.usableModel && revealed) {
             const id = p.identity,
                 c = p.commandSelection(p.publication),

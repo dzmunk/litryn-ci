@@ -128,18 +128,3 @@ test("Source's caret placed while the page shows one makes Source's text the sub
     selection.caret(true);
     assert.deepEqual(subject(), { kind: 'text', page: true }, 'the page takes it back');
 });
-
-test('a format state read for the range standing takes nothing from a subject chosen since', () => {
-    const { store, writers } = createStore(initialState());
-    const selection = createSelection(writers.selection);
-    const subject = () => store.get().selection.subject;
-    // Undo selects the restored text in Source; the person then opens Document Settings.
-    selection.page('cover', true);
-    // The range's state, read once the session is free (or Source's focus given back).
-    selection.formats({ state: 'busy' }, false);
-    selection.formats(ready, false);
-    assert.deepEqual(subject(), { kind: 'nothing' }, 'the document stays the subject');
-    selection.formats({ state: 'none' }, false);
-    selection.formats({ state: 'busy' });
-    assert.deepEqual(subject(), { kind: 'text', page: false }, 'a range the person chose');
-});

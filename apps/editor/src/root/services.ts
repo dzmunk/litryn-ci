@@ -52,7 +52,7 @@ interface ServiceRoot {
     ui(): Ui;
     commands(): Registry;
     declarations(): SourceFormat;
-    showFormats(formats: Formats, chosen?: boolean): void;
+    showFormats(formats: Formats): void;
     /** The source caret moved with Source holding the keyboard: its text is the subject, and
      * the typography Properties for text shows is read for it. */
     showSourceCaret(): void;
@@ -138,7 +138,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         history: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         problem: (invocation, x, y) => parts.marks.open(invocation, x, y),
         post: (route, body) => parts.transport.post(route, body),
-        showFormats: (formats, chosen) => root.showFormats(formats, chosen),
+        showFormats: (formats) => root.showFormats(formats),
         message: (text, kind) => root.ui().message(text, kind),
         status: () => root.ui().status(),
     });

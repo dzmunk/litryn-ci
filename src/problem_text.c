@@ -237,7 +237,7 @@ static const struct
     {3300u, "this option is given twice: keep one", LITRYN_PROBLEM_CLASS_OPTION},
     {3301u, "this does not belong here: move it, or remove it", LITRYN_PROBLEM_CLASS_TEXT},
     {3302u, "this paragraph's first line would start before its start edge: make first-indent no more negative than start-indent", LITRYN_PROBLEM_CLASS_OPTION},
-    {3303u, "this anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline) or free beside it (anchor: free), and a table above", LITRYN_PROBLEM_CLASS_OPTION},
+    {3303u, "this anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline), and a table above", LITRYN_PROBLEM_CLASS_OPTION},
     {3304u, "area and layer place a page's objects, and a figure places its picture: leave this out here", LITRYN_PROBLEM_CLASS_OPTION},
     {3305u, "an object at its column's top or bottom is placed from no footnote, whose text stands at its column's foot: anchor it above, or write it after the note", LITRYN_PROBLEM_CLASS_LAYOUT},
     {3306u, "a figure in a page margin has no caption: remove the caption, or anchor the figure above", LITRYN_PROBLEM_CLASS_OPTION},

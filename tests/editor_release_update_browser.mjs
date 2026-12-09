@@ -88,7 +88,6 @@ const PROBE = `(async () => {
         editable: performance.getEntriesByName('litryn-editable').length > 0,
     };
 })()`;
-// Not a wait for the current page: a release's first page after a reload.
 // B's editor, its pages shown.
 const B_SHOWN = `(() => {
     const frame = document.querySelector(${jsHook('preview.frame')});
@@ -96,7 +95,6 @@ const B_SHOWN = `(() => {
     return globalThis.litrynRelease === 'B' && !!preview?.isActive() &&
         document.querySelector(${jsHook('preview.pane')})?.getAttribute('aria-busy') === 'false';
 })()`;
-// Not a wait for the current page: a release's first page after a reload.
 const PAGES_SHOWN = `(() => {
     const preview = document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;
     return !!preview?.isActive();
@@ -190,7 +188,6 @@ for (const [host, make] of Object.entries(hosts)) {
             app.gone(null);
             await next();
             if (tabs) {
-                // Not a wait for the current page: a release's first page after a reload.
                 // Another page of A open: reloaded, it keeps A, which this page holds too.
                 const otherPages = (test) => `(() => {
                     const w = window.litrynOther;
