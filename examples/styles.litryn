@@ -2,14 +2,19 @@
 -- element (a heading's level, a list's kind) is written on it and named in for:, and what is its
 -- own (an id, a place, a start) is written on it alone. Per property an element takes its own
 -- options first, then its own style:, then the for: styles that match it, the most specific
--- first, then what it inherits. \let, \style, \artwork and \command share one namespace.
-\style(body, font-size: 11pt, leading: 15pt, space-after: 6pt)
-\document(style: body)
+-- first, then what it inherits: text, paragraph and composition properties from the nearest
+-- enclosing element that sets them, a table's cells included; visual properties never inherit.
+-- \let, \style, \artwork and \command share one namespace.
+\document(font-size: 11pt, leading: 15pt, space-after: 6pt)
 
 \style(for: \heading, font-weight: 700, space-after: 8pt)
 \style(for: \list(kind: numbered), space-after: 2pt)
 \style(steps, numbering: "({n})", color: (r: 40, g: 70, b: 120))
 \style(quiet, font-size: 9pt, leading: 12pt, color: (r: 96, g: 96, b: 96))
+-- A style serves whatever names it, each element taking the properties it has: accent colours
+-- text and fills a shape. A style applying nothing where it is named is an error there, and a
+-- property no use applies is a warning at the property.
+\style(accent, color: (r: 160, g: 60, b: 30), fill: (r: 250, g: 230, b: 200))
 -- for: \table (and for: \row) styles every table: its cells' text and its box.
 \style(for: \table, font-size: 10pt, stroke: (paint: (r: 40, g: 70, b: 120), width: 0.5pt))
 
@@ -20,15 +25,17 @@
   corner: 4pt)
 \style(for: \frame, inset: 6pt)
 \style(lifted, shadow: (offset: (x: 1mm, y: 1mm), blur: 2mm, opacity: 40%))
-\style(clear, fill: (r: 40, g: 70, b: 120), wrap: bounds, wrap-gap: 2mm)
+\style(wrapped, wrap: bounds, wrap-gap: 2mm)
+\style(clear, base: wrapped, fill: (r: 40, g: 70, b: 120))
 -- An image's or an artwork use's style gives it a wrap, its one object property.
 \artwork(badge){\ellipse(width: 0.5in, height: 0.5in, fill: (r: 200, g: 120, b: 40))}
 
 \paginate(text){
-\heading(level: 1, align: center, tracking: 0.05em){Styles in one cascade}
+\heading(align: center, tracking: 0.05em){Styles in one cascade}
 
 The heading's own options come before every style: it is centred and tracked, and its for:
-style makes it bold and sets the space after it.
+style makes it bold and sets the space after it. One style may serve text and shapes:
+\format(accent){accent} colours these words, and its fill paints the shadowed rectangle.
 
 \list(kind: numbered, style: steps){
 \item{The list's own style numbers its items in brackets and colours them.}
@@ -46,18 +53,25 @@ reads as one thin space between the digits.}
 \row{Every table | takes its text size and its outer rule from its for: style.}
 \row{Its own options | come first, then its style:, then the for: style.}
 }
+
+\block(quiet){A table in a block is set as the block's text, as a heading there would be: its
+cells take the block's leading and colour, and its for: style's size comes before the block's.
+
+\table(column-widths: [1fr, 1fr]){
+\row{Quiet | grey, 10 points on 12}
+}
+}
 }
 
 \page(card, width: 6in, height: 4in){
 \rectangle(x: 0.5in, y: 0.5in, width: 2in, height: 1in, style: boxed)
 \frame(note, x: 3in, y: 0.5in, width: 2.5in, height: 1.25in, style: boxed){A frame's style is its
 object style: its fill, stroke and corner here, and its inset from the style for every frame.}
-\group(style: lifted){\rectangle(x: 0.5in, y: 2in, width: 2in, height: 1in,
-  fill: (r: 250, g: 230, b: 200))}
+\group(style: lifted){\rectangle(x: 0.5in, y: 2in, width: 2in, height: 1in, style: accent)}
 \frame(wrapped, x: 3in, y: 2in, width: 2.5in, height: 2.3in){The text of this frame goes round
 the small square, which takes its fill, its wrap and the gap around it from its style. Its own
 wrap: none would turn the wrap off for it alone. The disc below is a use of an artwork, and
 its style gives it the same wrap.}
 \rectangle(x: 4.6in, y: 2.15in, width: 0.7in, height: 0.7in, style: clear)
-\badge(x: 3.1in, y: 3.5in, style: clear)
+\badge(x: 3.1in, y: 3.5in, style: wrapped)
 }

@@ -10,11 +10,15 @@ typedef struct fixture
     litryn_syntax_tree *tree, *conservative;
 } fixture;
 
-static bool create(fixture *f, const void *bytes, size_t size, litryn_allocator allocator)
+/* A tree on `allocator`; its stream on it too when `shared`, so the tree's token ledger shares the
+ * stream's blocks rather than copying them. */
+static bool create_on(fixture *f, const void *bytes, size_t size, litryn_allocator allocator,
+                      bool shared)
 {
     *f = (fixture){0};
     CHECK(litryn_source_create(litryn_allocator_system(), bytes, size, &f->source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(litryn_allocator_system(), &f->tokens) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(shared ? allocator : litryn_allocator_system(), &f->tokens) ==
+          LITRYN_OK);
     CHECK(litryn_token_stream_lex(f->tokens, f->source, 1) == LITRYN_OK);
     CHECK(litryn_syntax_tree_create(allocator, &f->tree) == LITRYN_OK);
     CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &f->conservative) == LITRYN_OK);
@@ -22,6 +26,11 @@ static bool create(fixture *f, const void *bytes, size_t size, litryn_allocator 
     CHECK(litryn_syntax_tree_parse(f->conservative, f->source, f->tokens, 1) == LITRYN_OK);
     f->conservative->test_disable_neutral = true;
     return true;
+}
+
+static bool create(fixture *f, const void *bytes, size_t size, litryn_allocator allocator)
+{
+    return create_on(f, bytes, size, allocator, false);
 }
 
 static void destroy(fixture *f)
@@ -188,12 +197,15 @@ static bool fallbacks(void)
 
 static bool failures(void)
 {
-    for (size_t mode = 0; mode < 6; ++mode)
+    /* Modes 6 to 11 repeat 0 to 5 with the stream on the tree's failing allocator: the ledger then
+     * shares the stream's blocks, and every failure still leaves both as they were. */
+    for (size_t mode = 0; mode < 12; ++mode)
     {
         test_allocator_state state = {0};
         fixture f;
-        CHECK(create(&f, "aaa\n\nbbbbbbbbbbbb\n\nccc", 22, test_allocator_make(&state)));
-        const bool deletion = mode >= 3;
+        CHECK(create_on(&f, "aaa\n\nbbbbbbbbbbbb\n\nccc", 22, test_allocator_make(&state),
+                        mode >= 6));
+        const bool deletion = mode % 6 >= 3;
         const litryn_source_edit e = {10, deletion ? 1u : 0u, deletion ? NULL : "X",
                                       deletion ? 0u : 1u};
         const litryn_text_change c = {10, e.delete_length, e.insert_length};

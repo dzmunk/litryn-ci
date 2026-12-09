@@ -43,30 +43,6 @@ static void measurement_add(size_t *counter, size_t amount)
     }
 }
 
-static litryn_result table_copy_vector(litryn_authored_table *table, const litryn_vector *vector,
-                                       litryn_authored_builder_measurement *measurement)
-{
-    size_t index;
-    const unsigned char *entries;
-    if (table == NULL || vector == NULL || table->entry_size != vector->element_size)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    entries = (const unsigned char *)vector->data;
-    for (index = 0; index < vector->length; ++index)
-    {
-        litryn_result result =
-            litryn_authored_table_append(table, entries + index * vector->element_size);
-        if (result != LITRYN_OK)
-        {
-            return result;
-        }
-        measurement_add(&measurement->publication_records_copied, 1);
-        measurement_add(&measurement->publication_bytes_copied, vector->element_size);
-    }
-    return LITRYN_OK;
-}
-
 litryn_authored_payload_family litryn_authored_payload_family_for_kind(litryn_authored_kind kind)
 {
     switch (kind)
@@ -111,6 +87,7 @@ litryn_authored_payload_family litryn_authored_payload_family_for_kind(litryn_au
         case LITRYN_AUTHORED_EMPHASIS:
         case LITRYN_AUTHORED_STRONG:
         case LITRYN_AUTHORED_STRIKE:
+        case LITRYN_AUTHORED_UNDERLINE:
         case LITRYN_AUTHORED_SUPERSCRIPT:
         case LITRYN_AUTHORED_SUBSCRIPT:
         case LITRYN_AUTHORED_MATH:
@@ -128,9 +105,9 @@ static bool range_is_valid(litryn_authored_range range, size_t count)
     return range.start <= count && range.count <= count - range.start;
 }
 
-static bool handle_is_in(const litryn_vector *nodes, litryn_authored_handle handle)
+static bool handle_is_in(const litryn_authored_table *nodes, litryn_authored_handle handle)
 {
-    return handle.index != LITRYN_AUTHORED_INDEX_NONE && (size_t)handle.index < nodes->length;
+    return handle.index != LITRYN_AUTHORED_INDEX_NONE && (size_t)handle.index < nodes->count;
 }
 
 static bool result_handle_is_in(const litryn_authored_result *result, litryn_authored_handle handle)
@@ -154,16 +131,13 @@ bool litryn_authored_handle_equal(litryn_authored_handle left, litryn_authored_h
     return left.index == right.index;
 }
 
-static litryn_result init_builder_vector(litryn_vector *vector, litryn_allocator allocator,
-                                         size_t element_size, size_t alignment)
-{
-    return litryn_vector_init(vector, allocator, element_size, alignment);
-}
-
-#define INIT_BUILDER_VECTOR(field, type) \
+/* The builder appends into the result's own tables, which finish hands over: records are never
+ * copied, and a table holds at most one block's slack. */
+#define INIT_BUILDER_TABLE(field, type) \
     do \
     { \
-        result = init_builder_vector(&builder->field, allocator, sizeof(type), alignof(type)); \
+        result = \
+            litryn_authored_table_init(&builder->field, allocator, sizeof(type), alignof(type)); \
         if (result != LITRYN_OK) \
         { \
             litryn_authored_builder_destroy(builder); \
@@ -183,37 +157,37 @@ litryn_result litryn_authored_builder_init(litryn_authored_builder *builder,
     builder->allocator = allocator;
     builder->status = LITRYN_OK;
     builder->root = litryn_authored_handle_null();
-    INIT_BUILDER_VECTOR(sources, litryn_authored_source_entry);
-    INIT_BUILDER_VECTOR(origin_groups, litryn_authored_origin_group_record);
-    INIT_BUILDER_VECTOR(origin_records, litryn_authored_origin_record);
-    INIT_BUILDER_VECTOR(origin_refs, litryn_u32);
-    INIT_BUILDER_VECTOR(children, litryn_authored_handle);
-    INIT_BUILDER_VECTOR(entries, litryn_authored_entry);
-    INIT_BUILDER_VECTOR(references, litryn_authored_reference);
-    INIT_BUILDER_VECTOR(issues, litryn_authored_issue_record);
-    INIT_BUILDER_VECTOR(names, litryn_authored_name_record);
-    INIT_BUILDER_VECTOR(name_segments, litryn_authored_name_segment_record);
-    INIT_BUILDER_VECTOR(text_fragments, litryn_authored_fragment_record);
-    INIT_BUILDER_VECTOR(string_fragments, litryn_authored_fragment_record);
-    INIT_BUILDER_VECTOR(nodes, litryn_authored_node_record);
-    INIT_BUILDER_VECTOR(documents, litryn_authored_document_payload);
-    INIT_BUILDER_VECTOR(texts, litryn_authored_fragment_payload);
-    INIT_BUILDER_VECTOR(strings, litryn_authored_fragment_payload);
-    INIT_BUILDER_VECTOR(lua_payloads, litryn_authored_lua_payload);
-    INIT_BUILDER_VECTOR(constructs, litryn_authored_construct_payload);
-    INIT_BUILDER_VECTOR(bindings, litryn_authored_binding_payload);
-    INIT_BUILDER_VECTOR(numbers, litryn_authored_number_payload);
-    INIT_BUILDER_VECTOR(scalars, litryn_authored_scalar_payload);
-    INIT_BUILDER_VECTOR(named, litryn_authored_named_payload);
-    INIT_BUILDER_VECTOR(expressions, litryn_authored_expression_payload);
-    INIT_BUILDER_VECTOR(missings, litryn_authored_missing_payload);
-    INIT_BUILDER_VECTOR(invalids, litryn_authored_invalid_payload);
+    INIT_BUILDER_TABLE(sources, litryn_authored_source_entry);
+    INIT_BUILDER_TABLE(origin_groups, litryn_authored_origin_group_record);
+    INIT_BUILDER_TABLE(origin_records, litryn_authored_origin_record);
+    INIT_BUILDER_TABLE(origin_refs, litryn_u32);
+    INIT_BUILDER_TABLE(children, litryn_authored_handle);
+    INIT_BUILDER_TABLE(entries, litryn_authored_entry);
+    INIT_BUILDER_TABLE(references, litryn_authored_reference);
+    INIT_BUILDER_TABLE(issues, litryn_authored_issue_record);
+    INIT_BUILDER_TABLE(names, litryn_authored_name_record);
+    INIT_BUILDER_TABLE(name_segments, litryn_authored_name_segment_record);
+    INIT_BUILDER_TABLE(text_fragments, litryn_authored_fragment_record);
+    INIT_BUILDER_TABLE(string_fragments, litryn_authored_fragment_record);
+    INIT_BUILDER_TABLE(nodes, litryn_authored_node_record);
+    INIT_BUILDER_TABLE(documents, litryn_authored_document_payload);
+    INIT_BUILDER_TABLE(texts, litryn_authored_fragment_payload);
+    INIT_BUILDER_TABLE(strings, litryn_authored_fragment_payload);
+    INIT_BUILDER_TABLE(lua_payloads, litryn_authored_lua_payload);
+    INIT_BUILDER_TABLE(constructs, litryn_authored_construct_payload);
+    INIT_BUILDER_TABLE(bindings, litryn_authored_binding_payload);
+    INIT_BUILDER_TABLE(numbers, litryn_authored_number_payload);
+    INIT_BUILDER_TABLE(scalars, litryn_authored_scalar_payload);
+    INIT_BUILDER_TABLE(named, litryn_authored_named_payload);
+    INIT_BUILDER_TABLE(expressions, litryn_authored_expression_payload);
+    INIT_BUILDER_TABLE(missings, litryn_authored_missing_payload);
+    INIT_BUILDER_TABLE(invalids, litryn_authored_invalid_payload);
     return LITRYN_OK;
 }
 
-#undef INIT_BUILDER_VECTOR
+#undef INIT_BUILDER_TABLE
 
-#define DESTROY_BUILDER_VECTOR(field) litryn_vector_destroy(&builder->field)
+#define DESTROY_BUILDER_TABLE(field) litryn_authored_table_destroy(&builder->field)
 
 void litryn_authored_builder_destroy(litryn_authored_builder *builder)
 {
@@ -221,35 +195,35 @@ void litryn_authored_builder_destroy(litryn_authored_builder *builder)
     {
         return;
     }
-    DESTROY_BUILDER_VECTOR(sources);
-    DESTROY_BUILDER_VECTOR(origin_groups);
-    DESTROY_BUILDER_VECTOR(origin_records);
-    DESTROY_BUILDER_VECTOR(origin_refs);
-    DESTROY_BUILDER_VECTOR(children);
-    DESTROY_BUILDER_VECTOR(entries);
-    DESTROY_BUILDER_VECTOR(references);
-    DESTROY_BUILDER_VECTOR(issues);
-    DESTROY_BUILDER_VECTOR(names);
-    DESTROY_BUILDER_VECTOR(name_segments);
-    DESTROY_BUILDER_VECTOR(text_fragments);
-    DESTROY_BUILDER_VECTOR(string_fragments);
-    DESTROY_BUILDER_VECTOR(nodes);
-    DESTROY_BUILDER_VECTOR(documents);
-    DESTROY_BUILDER_VECTOR(texts);
-    DESTROY_BUILDER_VECTOR(strings);
-    DESTROY_BUILDER_VECTOR(lua_payloads);
-    DESTROY_BUILDER_VECTOR(constructs);
-    DESTROY_BUILDER_VECTOR(bindings);
-    DESTROY_BUILDER_VECTOR(numbers);
-    DESTROY_BUILDER_VECTOR(scalars);
-    DESTROY_BUILDER_VECTOR(named);
-    DESTROY_BUILDER_VECTOR(expressions);
-    DESTROY_BUILDER_VECTOR(missings);
-    DESTROY_BUILDER_VECTOR(invalids);
+    DESTROY_BUILDER_TABLE(sources);
+    DESTROY_BUILDER_TABLE(origin_groups);
+    DESTROY_BUILDER_TABLE(origin_records);
+    DESTROY_BUILDER_TABLE(origin_refs);
+    DESTROY_BUILDER_TABLE(children);
+    DESTROY_BUILDER_TABLE(entries);
+    DESTROY_BUILDER_TABLE(references);
+    DESTROY_BUILDER_TABLE(issues);
+    DESTROY_BUILDER_TABLE(names);
+    DESTROY_BUILDER_TABLE(name_segments);
+    DESTROY_BUILDER_TABLE(text_fragments);
+    DESTROY_BUILDER_TABLE(string_fragments);
+    DESTROY_BUILDER_TABLE(nodes);
+    DESTROY_BUILDER_TABLE(documents);
+    DESTROY_BUILDER_TABLE(texts);
+    DESTROY_BUILDER_TABLE(strings);
+    DESTROY_BUILDER_TABLE(lua_payloads);
+    DESTROY_BUILDER_TABLE(constructs);
+    DESTROY_BUILDER_TABLE(bindings);
+    DESTROY_BUILDER_TABLE(numbers);
+    DESTROY_BUILDER_TABLE(scalars);
+    DESTROY_BUILDER_TABLE(named);
+    DESTROY_BUILDER_TABLE(expressions);
+    DESTROY_BUILDER_TABLE(missings);
+    DESTROY_BUILDER_TABLE(invalids);
     *builder = (litryn_authored_builder){0};
 }
 
-#undef DESTROY_BUILDER_VECTOR
+#undef DESTROY_BUILDER_TABLE
 
 static litryn_result builder_fail(litryn_authored_builder *builder, litryn_result result)
 {
@@ -260,21 +234,36 @@ static litryn_result builder_fail(litryn_authored_builder *builder, litryn_resul
     return result;
 }
 
-static litryn_result append_checked_u32(litryn_authored_builder *builder, litryn_vector *vector,
-                                        const void *entry, litryn_u32 *out_index)
+static litryn_result append_checked_u32(litryn_authored_builder *builder,
+                                        litryn_authored_table *table, const void *entry,
+                                        litryn_u32 *out_index)
 {
     litryn_result result;
-    if (vector->length >= LITRYN_AUTHORED_INDEX_NONE)
+    if (table->count >= LITRYN_AUTHORED_INDEX_NONE)
     {
         return builder_fail(builder, LITRYN_ERROR_LIMIT);
     }
-    result = litryn_vector_append(vector, entry, 1);
+    result = litryn_authored_table_append(table, entry);
     if (result != LITRYN_OK)
     {
         return builder_fail(builder, result);
     }
-    *out_index = (litryn_u32)(vector->length - 1);
+    *out_index = (litryn_u32)(table->count - 1);
     return LITRYN_OK;
+}
+
+/* Appends `count` records in order; a failure leaves the builder failed, so a partial run is
+ * never read. */
+static litryn_result table_append_all(litryn_authored_table *table, const void *entries,
+                                      size_t count)
+{
+    litryn_result result = LITRYN_OK;
+    for (size_t index = 0; result == LITRYN_OK && index < count; ++index)
+    {
+        result = litryn_authored_table_append(table, (const unsigned char *)entries +
+                                                         index * table->entry_size);
+    }
+    return result;
 }
 
 litryn_result litryn_authored_builder_add_source(litryn_authored_builder *builder,
@@ -288,10 +277,11 @@ litryn_result litryn_authored_builder_add_source(litryn_authored_builder *builde
         return builder == NULL ? LITRYN_ERROR_INVALID_ARGUMENT
                                : builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    for (index = 0; index < builder->sources.length; ++index)
+    for (index = 0; index < builder->sources.count; ++index)
     {
         const litryn_authored_source_entry *existing =
-            (const litryn_authored_source_entry *)builder->sources.data + index;
+            (const litryn_authored_source_entry *)litryn_authored_table_lookup(&builder->sources,
+                                                                               index);
         if (litryn_source_id_equal(existing->id, entry.id))
         {
             return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
@@ -307,12 +297,13 @@ litryn_result litryn_authored_builder_add_origin_group(litryn_authored_builder *
     const litryn_authored_source_entry *source;
     litryn_authored_origin_group_record group;
     if (builder == NULL || out_group == NULL || builder->status != LITRYN_OK ||
-        (size_t)source_entry >= builder->sources.length)
+        (size_t)source_entry >= builder->sources.count)
     {
         return builder == NULL ? LITRYN_ERROR_INVALID_ARGUMENT
                                : builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    source = (const litryn_authored_source_entry *)builder->sources.data + source_entry;
+    source = (const litryn_authored_source_entry *)litryn_authored_table_lookup(&builder->sources,
+                                                                                source_entry);
     if (base > source->length || length > source->length - base)
     {
         return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
@@ -331,13 +322,14 @@ litryn_result litryn_authored_builder_add_origin(litryn_authored_builder *builde
     const litryn_authored_origin_group_record *group_record;
     litryn_authored_origin_record origin;
     if (builder == NULL || out_origin == NULL || builder->status != LITRYN_OK ||
-        (size_t)group >= builder->origin_groups.length || role < LITRYN_AUTHORED_ORIGIN_WHOLE ||
+        (size_t)group >= builder->origin_groups.count || role < LITRYN_AUTHORED_ORIGIN_WHOLE ||
         role > LITRYN_AUTHORED_ORIGIN_INSERTION_POINT)
     {
         return builder == NULL ? LITRYN_ERROR_INVALID_ARGUMENT
                                : builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    group_record = (const litryn_authored_origin_group_record *)builder->origin_groups.data + group;
+    group_record = (const litryn_authored_origin_group_record *)litryn_authored_table_lookup(
+        &builder->origin_groups, group);
     if (relative_start > group_record->length || length > group_record->length - relative_start)
     {
         return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
@@ -363,7 +355,7 @@ litryn_result litryn_authored_builder_add_name(litryn_authored_builder *builder,
         return builder == NULL ? LITRYN_ERROR_INVALID_ARGUMENT
                                : builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    if (segment_count > SIZE_MAX - builder->name_segments.length)
+    if (segment_count > SIZE_MAX - builder->name_segments.count)
     {
         return builder_fail(builder, LITRYN_ERROR_OVERFLOW);
     }
@@ -371,18 +363,18 @@ litryn_result litryn_authored_builder_add_name(litryn_authored_builder *builder,
     {
         litryn_authored_name_segment_record segment;
         litryn_result result;
-        if ((size_t)segment_origins[index] >= builder->origin_records.length)
+        if ((size_t)segment_origins[index] >= builder->origin_records.count)
         {
             return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
         }
         segment.origin = segment_origins[index];
-        result = litryn_vector_append(&builder->name_segments, &segment, 1);
+        result = litryn_authored_table_append(&builder->name_segments, &segment);
         if (result != LITRYN_OK)
         {
             return builder_fail(builder, result);
         }
     }
-    name.segments.start = builder->name_segments.length - segment_count;
+    name.segments.start = builder->name_segments.count - segment_count;
     name.segments.count = segment_count;
     if (append_checked_u32(builder, &builder->names, &name, &name_index) != LITRYN_OK)
     {
@@ -392,8 +384,8 @@ litryn_result litryn_authored_builder_add_name(litryn_authored_builder *builder,
     return LITRYN_OK;
 }
 
-static litryn_vector *builder_payload_vector(litryn_authored_builder *builder,
-                                             litryn_authored_payload_family family)
+static litryn_authored_table *builder_payload_table(litryn_authored_builder *builder,
+                                                    litryn_authored_payload_family family)
 {
     switch (family)
     {
@@ -434,12 +426,13 @@ static const litryn_authored_node_record *builder_node(const litryn_authored_bui
     {
         return NULL;
     }
-    return (const litryn_authored_node_record *)builder->nodes.data + handle.index;
+    return (const litryn_authored_node_record *)litryn_authored_table_lookup(&builder->nodes,
+                                                                             handle.index);
 }
 
 static bool name_is_valid(const litryn_authored_builder *builder, litryn_u32 name)
 {
-    return name == LITRYN_AUTHORED_INDEX_NONE || (size_t)name < builder->names.length;
+    return name == LITRYN_AUTHORED_INDEX_NONE || (size_t)name < builder->names.count;
 }
 
 static litryn_result validate_links(litryn_authored_builder *builder,
@@ -511,7 +504,7 @@ static litryn_result validate_links(litryn_authored_builder *builder,
     }
     for (index = 0; index < links->origin_count; ++index)
     {
-        if ((size_t)links->origins[index] >= builder->origin_records.length)
+        if ((size_t)links->origins[index] >= builder->origin_records.count)
         {
             return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
         }
@@ -521,7 +514,7 @@ static litryn_result validate_links(litryn_authored_builder *builder,
         if (links->issues[index].domain < LITRYN_AUTHORED_ISSUE_SYNTAX ||
             links->issues[index].domain > LITRYN_AUTHORED_ISSUE_SEMANTIC_VALIDATION ||
             (links->issues[index].origin != LITRYN_AUTHORED_INDEX_NONE &&
-             (size_t)links->issues[index].origin >= builder->origin_records.length))
+             (size_t)links->issues[index].origin >= builder->origin_records.count))
         {
             return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
         }
@@ -545,38 +538,37 @@ static litryn_result append_links(litryn_authored_builder *builder,
     size_t index;
     litryn_result result;
     node->children = (litryn_authored_range){
-        .start = builder->children.length,
+        .start = builder->children.count,
         .count = links->child_count,
     };
     node->entries = (litryn_authored_range){
-        .start = builder->entries.length,
+        .start = builder->entries.count,
         .count = links->entry_count,
     };
     node->references = (litryn_authored_range){
-        .start = builder->references.length,
+        .start = builder->references.count,
         .count = links->reference_count,
     };
     node->origins = (litryn_authored_range){
-        .start = builder->origin_refs.length,
+        .start = builder->origin_refs.count,
         .count = links->origin_count,
     };
     node->issues = (litryn_authored_range){
-        .start = builder->issues.length,
+        .start = builder->issues.count,
         .count = links->issue_count,
     };
-    result = litryn_vector_append(&builder->children, links->children, links->child_count);
+    result = table_append_all(&builder->children, links->children, links->child_count);
     if (result == LITRYN_OK)
     {
-        result = litryn_vector_append(&builder->entries, links->entries, links->entry_count);
+        result = table_append_all(&builder->entries, links->entries, links->entry_count);
     }
     if (result == LITRYN_OK)
     {
-        result =
-            litryn_vector_append(&builder->references, links->references, links->reference_count);
+        result = table_append_all(&builder->references, links->references, links->reference_count);
     }
     if (result == LITRYN_OK)
     {
-        result = litryn_vector_append(&builder->origin_refs, links->origins, links->origin_count);
+        result = table_append_all(&builder->origin_refs, links->origins, links->origin_count);
     }
     for (index = 0; result == LITRYN_OK && index < links->issue_count; ++index)
     {
@@ -585,7 +577,7 @@ static litryn_result append_links(litryn_authored_builder *builder,
             .code = links->issues[index].code,
             .origin = links->issues[index].origin,
         };
-        result = litryn_vector_append(&builder->issues, &issue, 1);
+        result = litryn_authored_table_append(&builder->issues, &issue);
     }
     return result == LITRYN_OK ? LITRYN_OK : builder_fail(builder, result);
 }
@@ -596,7 +588,7 @@ static litryn_result add_node(litryn_authored_builder *builder, litryn_authored_
                               litryn_authored_handle *out_node)
 {
     litryn_authored_node_record node;
-    litryn_vector *payloads;
+    litryn_authored_table *payloads;
     litryn_u32 flags;
     litryn_u32 node_index;
     litryn_result result;
@@ -607,7 +599,7 @@ static litryn_result add_node(litryn_authored_builder *builder, litryn_authored_
         return builder == NULL ? LITRYN_ERROR_INVALID_ARGUMENT
                                : builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
     }
-    if (builder->nodes.length >= LITRYN_AUTHORED_INDEX_NONE)
+    if (builder->nodes.count >= LITRYN_AUTHORED_INDEX_NONE)
     {
         return builder_fail(builder, LITRYN_ERROR_LIMIT);
     }
@@ -626,15 +618,15 @@ static litryn_result add_node(litryn_authored_builder *builder, litryn_authored_
     {
         return result;
     }
-    payloads = builder_payload_vector(builder, family);
+    payloads = builder_payload_table(builder, family);
     if (payloads != NULL)
     {
-        if (payloads->length >= LITRYN_AUTHORED_INDEX_NONE)
+        if (payloads->count >= LITRYN_AUTHORED_INDEX_NONE)
         {
             return builder_fail(builder, LITRYN_ERROR_LIMIT);
         }
-        node.payload_index = (litryn_u32)payloads->length;
-        result = litryn_vector_append(payloads, payload, 1);
+        node.payload_index = (litryn_u32)payloads->count;
+        result = litryn_authored_table_append(payloads, payload);
         if (result != LITRYN_OK)
         {
             return builder_fail(builder, result);
@@ -694,7 +686,7 @@ static bool fragment_value_valid(const litryn_authored_fragment_record *fragment
 }
 
 static litryn_result add_fragment_node(litryn_authored_builder *builder, litryn_authored_kind kind,
-                                       litryn_vector *fragment_vector,
+                                       litryn_authored_table *fragment_table,
                                        const litryn_authored_fragment_record *fragments,
                                        size_t fragment_count,
                                        const litryn_authored_builder_links *links,
@@ -714,16 +706,16 @@ static litryn_result add_fragment_node(litryn_authored_builder *builder, litryn_
     {
         if (!fragment_kind_valid(fragments[index].kind, string_fragment) ||
             !fragment_value_valid(&fragments[index], string_fragment) ||
-            (size_t)fragments[index].primary_origin >= builder->origin_records.length ||
+            (size_t)fragments[index].primary_origin >= builder->origin_records.count ||
             (fragments[index].secondary_origin != LITRYN_AUTHORED_INDEX_NONE &&
-             (size_t)fragments[index].secondary_origin >= builder->origin_records.length))
+             (size_t)fragments[index].secondary_origin >= builder->origin_records.count))
         {
             return builder_fail(builder, LITRYN_ERROR_INVALID_ARGUMENT);
         }
     }
-    payload.fragments.start = fragment_vector->length;
+    payload.fragments.start = fragment_table->count;
     payload.fragments.count = fragment_count;
-    result = litryn_vector_append(fragment_vector, fragments, fragment_count);
+    result = table_append_all(fragment_table, fragments, fragment_count);
     if (result != LITRYN_OK)
     {
         return builder_fail(builder, result);
@@ -928,97 +920,47 @@ litryn_result litryn_authored_builder_set_root(litryn_authored_builder *builder,
     return LITRYN_OK;
 }
 
-#define INIT_RESULT_TABLE(field, type) \
+/* Each table goes to the result as it is, records in place. */
+#define MOVE_RESULT_TABLE(field) \
     do \
     { \
-        result_code = litryn_authored_table_init(&result->field, builder->allocator, sizeof(type), \
-                                                 alignof(type)); \
-        if (result_code != LITRYN_OK) \
-        { \
-            litryn_authored_result_destroy(result); \
-            return result_code; \
-        } \
+        result->field = builder->field; \
+        builder->field = (litryn_authored_table){0}; \
     } while (0)
 
-static litryn_result result_init_tables(litryn_authored_result *result,
-                                        const litryn_authored_builder *builder)
+static void result_take_tables(litryn_authored_result *result, litryn_authored_builder *builder)
 {
-    litryn_result result_code;
-    INIT_RESULT_TABLE(sources, litryn_authored_source_entry);
-    INIT_RESULT_TABLE(origin_groups, litryn_authored_origin_group_record);
-    INIT_RESULT_TABLE(origin_records, litryn_authored_origin_record);
-    INIT_RESULT_TABLE(origin_refs, litryn_u32);
-    INIT_RESULT_TABLE(children, litryn_authored_handle);
-    INIT_RESULT_TABLE(entries, litryn_authored_entry);
-    INIT_RESULT_TABLE(references, litryn_authored_reference);
-    INIT_RESULT_TABLE(issues, litryn_authored_issue_record);
-    INIT_RESULT_TABLE(names, litryn_authored_name_record);
-    INIT_RESULT_TABLE(name_segments, litryn_authored_name_segment_record);
-    INIT_RESULT_TABLE(text_fragments, litryn_authored_fragment_record);
-    INIT_RESULT_TABLE(string_fragments, litryn_authored_fragment_record);
-    INIT_RESULT_TABLE(nodes, litryn_authored_node_record);
-    INIT_RESULT_TABLE(documents, litryn_authored_document_payload);
-    INIT_RESULT_TABLE(texts, litryn_authored_fragment_payload);
-    INIT_RESULT_TABLE(strings, litryn_authored_fragment_payload);
-    INIT_RESULT_TABLE(lua_payloads, litryn_authored_lua_payload);
-    INIT_RESULT_TABLE(constructs, litryn_authored_construct_payload);
-    INIT_RESULT_TABLE(bindings, litryn_authored_binding_payload);
-    INIT_RESULT_TABLE(numbers, litryn_authored_number_payload);
-    INIT_RESULT_TABLE(scalars, litryn_authored_scalar_payload);
-    INIT_RESULT_TABLE(named, litryn_authored_named_payload);
-    INIT_RESULT_TABLE(expressions, litryn_authored_expression_payload);
-    INIT_RESULT_TABLE(missings, litryn_authored_missing_payload);
-    INIT_RESULT_TABLE(invalids, litryn_authored_invalid_payload);
-    return LITRYN_OK;
+    MOVE_RESULT_TABLE(sources);
+    MOVE_RESULT_TABLE(origin_groups);
+    MOVE_RESULT_TABLE(origin_records);
+    MOVE_RESULT_TABLE(origin_refs);
+    MOVE_RESULT_TABLE(children);
+    MOVE_RESULT_TABLE(entries);
+    MOVE_RESULT_TABLE(references);
+    MOVE_RESULT_TABLE(issues);
+    MOVE_RESULT_TABLE(names);
+    MOVE_RESULT_TABLE(name_segments);
+    MOVE_RESULT_TABLE(text_fragments);
+    MOVE_RESULT_TABLE(string_fragments);
+    MOVE_RESULT_TABLE(nodes);
+    MOVE_RESULT_TABLE(documents);
+    MOVE_RESULT_TABLE(texts);
+    MOVE_RESULT_TABLE(strings);
+    MOVE_RESULT_TABLE(lua_payloads);
+    MOVE_RESULT_TABLE(constructs);
+    MOVE_RESULT_TABLE(bindings);
+    MOVE_RESULT_TABLE(numbers);
+    MOVE_RESULT_TABLE(scalars);
+    MOVE_RESULT_TABLE(named);
+    MOVE_RESULT_TABLE(expressions);
+    MOVE_RESULT_TABLE(missings);
+    MOVE_RESULT_TABLE(invalids);
 }
 
-#undef INIT_RESULT_TABLE
+#undef MOVE_RESULT_TABLE
 
-#define COPY_RESULT_TABLE(field) \
-    do \
-    { \
-        result_code = table_copy_vector(&result->field, &builder->field, &builder->measurement); \
-        if (result_code != LITRYN_OK) \
-        { \
-            litryn_authored_result_destroy(result); \
-            return result_code; \
-        } \
-    } while (0)
-
-static litryn_result result_copy_tables(litryn_authored_result *result,
-                                        litryn_authored_builder *builder)
-{
-    litryn_result result_code;
-    COPY_RESULT_TABLE(sources);
-    COPY_RESULT_TABLE(origin_groups);
-    COPY_RESULT_TABLE(origin_records);
-    COPY_RESULT_TABLE(origin_refs);
-    COPY_RESULT_TABLE(children);
-    COPY_RESULT_TABLE(entries);
-    COPY_RESULT_TABLE(references);
-    COPY_RESULT_TABLE(issues);
-    COPY_RESULT_TABLE(names);
-    COPY_RESULT_TABLE(name_segments);
-    COPY_RESULT_TABLE(text_fragments);
-    COPY_RESULT_TABLE(string_fragments);
-    COPY_RESULT_TABLE(nodes);
-    COPY_RESULT_TABLE(documents);
-    COPY_RESULT_TABLE(texts);
-    COPY_RESULT_TABLE(strings);
-    COPY_RESULT_TABLE(lua_payloads);
-    COPY_RESULT_TABLE(constructs);
-    COPY_RESULT_TABLE(bindings);
-    COPY_RESULT_TABLE(numbers);
-    COPY_RESULT_TABLE(scalars);
-    COPY_RESULT_TABLE(named);
-    COPY_RESULT_TABLE(expressions);
-    COPY_RESULT_TABLE(missings);
-    COPY_RESULT_TABLE(invalids);
-    return LITRYN_OK;
-}
-
-#undef COPY_RESULT_TABLE
-
+/* Consumes the builder's records, whether or not it succeeds: afterwards only its measurement
+ * may be read and litryn_authored_builder_destroy called. */
 litryn_result litryn_authored_builder_finish(litryn_authored_builder *builder,
                                              litryn_authored_result **out_result)
 {
@@ -1032,7 +974,7 @@ litryn_result litryn_authored_builder_finish(litryn_authored_builder *builder,
     {
         return builder->status;
     }
-    if (!handle_is_in(&builder->nodes, builder->root) || builder->sources.length == 0)
+    if (!handle_is_in(&builder->nodes, builder->root) || builder->sources.count == 0)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1046,16 +988,7 @@ litryn_result litryn_authored_builder_finish(litryn_authored_builder *builder,
     result->allocator = builder->allocator;
     result->contract_version = LITRYN_AUTHORED_CONTRACT_VERSION;
     result->root = builder->root;
-    result_code = result_init_tables(result, builder);
-    if (result_code != LITRYN_OK)
-    {
-        return result_code;
-    }
-    result_code = result_copy_tables(result, builder);
-    if (result_code != LITRYN_OK)
-    {
-        return result_code;
-    }
+    result_take_tables(result, builder);
     result_code = authored_result_check_measured(result, &builder->measurement);
     if (result_code != LITRYN_OK)
     {
@@ -3444,6 +3377,7 @@ const char *litryn_authored_kind_name(litryn_authored_kind kind)
                                         "Emphasis",
                                         "Strong",
                                         "Strike",
+                                        "Underline",
                                         "Superscript",
                                         "Subscript",
                                         "Math",

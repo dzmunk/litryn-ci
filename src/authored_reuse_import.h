@@ -61,6 +61,5 @@ litryn_result litryn_reuse_import_rebuild(
     size_t extent, size_t children_of, const reuse_ref *children, size_t child_count,
     litryn_u32 page_id, reuse_import *import, litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_reuse_import_page_id(reuse_domain *domain, litryn_u32 *out);
-litryn_result litryn_reuse_import_group_id(reuse_domain *domain, litryn_u32 *out);
 
 #endif

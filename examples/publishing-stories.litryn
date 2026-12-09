@@ -1,24 +1,23 @@
--- Source-owned pages and threads. The Publication panel selects a story.
-\style(basic, align:justify)
-\document(style: basic)
+-- Source-owned pages and threads: an article, a caption and a note, each a story of its own.
+\document(align: justify)
 
-\style(body,font-size:12pt,leading:16pt,space-before:0pt,space-after:6pt)
-\style(caption, for: \caption, base:body,font-size:18pt,italic:true,
- leading:26pt,composer:line,word-spacing:(min:90%,max:120%))
+\style(body, font-size: 12pt, leading: 16pt, space-before: 0pt, space-after: 6pt)
+\style(caption, for: \caption, base: body, font-size: 18pt, italic: true,
+ leading: 26pt, composer: line, word-spacing: (min: 90%, max: 120%))
 
-\page(opening,width:8in,height:10in){
-  \frame(lead,x:1in,y:1in,width:3in,height:1in)
-  \frame(caption-box,x:1in,y:3in,width:4in,height:1in)
-  \frame(note-box,x:1in,y:5in,width:4in,height:1in)
+\page(opening, width: 8in, height: 10in){
+  \frame(lead, x: 1in, y: 1in, width: 3in, height: 1in)
+  \frame(caption-box, x: 1in, y: 3in, width: 4in, height: 1in)
+  \frame(note-box, x: 1in, y: 5in, width: 4in, height: 1in)
 }
-\page(continuation,width:8in,height:10in){
-  \frame(continued,x:1in,y:1in,width:5in,height:6in)
+\page(continuation, width: 8in, height: 10in){
+  \frame(continued, x: 1in, y: 1in, width: 5in, height: 6in)
 }
 
-\story(article,through:[lead,continued]){\block(composer:paragraph){Across the quiet workshop, daylight falls on paper and ink. Every word belongs to this story, while its frames belong to the pages. Resize a frame in the source and the native composer follows the actual remaining measure. \strong{Source remains authoritative}. The shared journal records edits from either pane, and Undo restores the exact original bytes. An explicit thread carries this paragraph into its next frame when the available height is exhausted. The second frame has a different width; its line breaks are chosen for that real geometry rather than clipped from a wider paragraph.}}
+\story(article, through: [lead, continued]){\block(composer: paragraph){Across the quiet workshop, daylight falls on paper and ink. Every word belongs to this story, while its frames belong to the pages. Resize a frame in the source and the native composer follows the actual remaining measure. \strong{Source remains authoritative}. The shared journal records edits from either pane, and Undo restores the exact original bytes. An explicit thread carries this paragraph into its next frame when the available height is exhausted. The second frame has a different width; its line breaks are chosen for that real geometry rather than clipped from a wider paragraph.}}
 
-\story(caption,through:[caption-box]){\block(composer:line){A short \emph{caption} uses the line-oriented composer.\newline{}Its frame is independent of the article thread.}}
+\story(caption, through: [caption-box]){\block(composer: line){A short \emph{caption} uses the line-oriented composer.\newline{}Its frame is independent of the article thread.}}
 
-\story(note,through:[note-box]){\generated-note}
+\story(note, through: [note-box]){\generated-note}
 
 \command(generated-note){ return doc.text('Generated note: inspect the source to change this text.') }

@@ -1,6 +1,7 @@
 #ifndef LITRYN_SEMANTIC_INDEX_H
 #define LITRYN_SEMANTIC_INDEX_H
 #include "counter_format.h"
+#include "held_text.h"
 #include "litryn/authored.h"
 #include "litryn/source.h"
 #include "litryn/vector.h"
@@ -10,10 +11,8 @@
  * from the authored result, with no layout, evaluation, page number or source edit, in time and
  * storage proportional to authored nodes. After explicit trust, evaluation may build a second one
  * in the same shape holding what reached calls actually produced. A label is an identity; an
- * offset, occurrence or page number never stands in for one. */
-#define LITRYN_SEMANTIC_LABEL_BYTES 64
-#define LITRYN_SEMANTIC_NUMBER_BYTES 64
-#define LITRYN_SEMANTIC_TITLE_BYTES 160
+ * offset, occurrence or page number never stands in for one. Its names (ids, styles, kinds) are
+ * held whole in its text, as long as they are written, and its records point to them there. */
 #define LITRYN_SEMANTIC_MAX_DEPTH 32
 #define LITRYN_SEMANTIC_MAX_LIST_DEPTH 8
 
@@ -22,12 +21,12 @@ typedef enum litryn_semantic_kind
     LITRYN_SEMANTIC_HEADING,
     LITRYN_SEMANTIC_FIGURE,
     LITRYN_SEMANTIC_ITEM,
-    LITRYN_SEMANTIC_CAPTION, /* number holds the generated "Figure N." or "Table N." prefix. */
-    LITRYN_SEMANTIC_TABLE,   /* A table (LANGUAGE_12 §8), counted apart: "Table {n}". */
+    LITRYN_SEMANTIC_CAPTION, /* number holds its figure's or table's label, "Figure N". */
+    LITRYN_SEMANTIC_TABLE,   /* A table (LANGUAGE §8), counted apart: "Table {n}". */
     /* A \\footnote or \\endnote: its reference mark's label, from its own counter. */
     LITRYN_SEMANTIC_NOTE,
     LITRYN_SEMANTIC_ENDNOTES, /* Where the endnotes of its text before it are collected. */
-    /* An \\equation (LANGUAGE_12 §8, §12): counted apart, `numbering: none` by default, "({n})". */
+    /* An \\equation (LANGUAGE §8, §12): counted apart, `numbering: none` by default, "({n})". */
     LITRYN_SEMANTIC_EQUATION
 } litryn_semantic_kind;
 
@@ -35,15 +34,15 @@ typedef enum litryn_semantic_kind
  * through `base`), or by its `for:` selector. */
 typedef struct litryn_semantic_style
 {
-    char id[LITRYN_SEMANTIC_LABEL_BYTES];
-    size_t base; /* Index of its base style, or SIZE_MAX. */
+    const char *id; /* Held in its index's text, as kind is. */
+    size_t base;    /* Index of its base style, or SIZE_MAX. */
     /* `for:` 0 none, 1 \\heading, 2 \\figure, 3 \\list, 4 a \\table's, 5 \\footnote, 6 \\endnote,
      * 7 \\equation. */
     unsigned char command;
     unsigned level; /* `for:` level, zero for any. */
     bool numbered;  /* `for: \list(kind: numbered)`. */
-    /* `for: \\figure(kind: plate)`: the kind it selects, "" for every figure (LANGUAGE_12 §8). */
-    char kind[LITRYN_SEMANTIC_LABEL_BYTES];
+    /* `for: \\figure(kind: plate)`: the kind it selects, "" for every figure (LANGUAGE §8). */
+    const char *kind;
     litryn_semantic_numbering numbering;
 } litryn_semantic_style;
 
@@ -64,20 +63,26 @@ typedef struct litryn_semantic_entry
      * origin is the calling invocation, the only real source it has. */
     bool generated;
     size_t occurrence;
-    char label[LITRYN_SEMANTIC_LABEL_BYTES];
-    char number[LITRYN_SEMANTIC_NUMBER_BYTES]; /* Its label: "1.2", "Figure 3", an item marker. */
+    /* Its id, `style:` and figure `kind:` (LANGUAGE §8), NUL-ended and held in its index's text
+     * as its title is, "" for none (a NULL reads as ""). */
+    const char *label;
+    /* Its label, "1.2", "Figure 3", an item marker, as long as its format and numbers make it:
+     * NUL-ended, held in its index's text as its title is, "" for none. */
+    const char *number;
     /* The number itself within that label, without the format's text: from its first placeholder
-     * to its last, `2.1` of `Figure {1}.{n}` (LANGUAGE_12 §8, `\ref(show: number)`). */
-    unsigned char number_start, number_end;
+     * to its last, `2.1` of `Figure {1}.{n}` (LANGUAGE §8, `\ref(show: number)`). */
+    size_t number_start, number_end;
     /* Its own `numbering:`, `start:` (zero: none) and `style:`, and an item's value and parent
      * item (an index into entries, SIZE_MAX at the top). */
     litryn_semantic_numbering numbering;
     unsigned start, value;
     size_t parent;
-    char style[LITRYN_SEMANTIC_LABEL_BYTES];
-    char title[LITRYN_SEMANTIC_TITLE_BYTES]; /* Literal body text, generated use only. */
-    /* A figure's `kind:` (LANGUAGE_12 §8), "" for the default `figure`: each kind counts apart. */
-    char figure_kind[LITRYN_SEMANTIC_LABEL_BYTES];
+    const char *style;
+    /* Literal body text, generated use only, as long as it is written: NUL-ended, held in its
+     * index's text (litryn_semantic_index_add copies it into another's). */
+    const char *title;
+    /* A figure's `kind:` (LANGUAGE §8), "" for the default `figure`: each kind counts apart. */
+    const char *figure_kind;
 } litryn_semantic_entry;
 
 typedef enum litryn_semantic_issue_kind
@@ -87,15 +92,59 @@ typedef enum litryn_semantic_issue_kind
     LITRYN_SEMANTIC_LIST_DEPTH,
     LITRYN_SEMANTIC_NON_PRINTING_TARGET, /* At the reference: its target is not output. */
     /* An \\endnote with no \\endnotes after it in its text to collect it. */
-    LITRYN_SEMANTIC_ENDNOTE_UNCOLLECTED
+    LITRYN_SEMANTIC_ENDNOTE_UNCOLLECTED,
+    /* A call in text to no command: it stands as its bytes in a problem mark (LANGUAGE "Problems
+     * and their stand-ins"). */
+    LITRYN_SEMANTIC_UNKNOWN_COMMAND,
+    /* A `\\ref` showing its target's label or number (`show: label`, the default, or `number`)
+     * to a target that has none: it stands as `?` (LANGUAGE §8 "\ref"). */
+    LITRYN_SEMANTIC_UNNUMBERED_TARGET,
+    /* A `\\ref(show: title)` to a target that has no title (an equation, a figure or table with
+     * no caption): it stands as `?` (LANGUAGE §8 "\ref"). */
+    LITRYN_SEMANTIC_UNTITLED_TARGET,
+    /* A footnote with `numbering: none`, its own or its style's: an unmarked footnote is no
+     * footnote. It is numbered as by default, `arabic` (LANGUAGE §8). */
+    LITRYN_SEMANTIC_UNNUMBERED_FOOTNOTE,
+    /* A page's number read in text (`\\ref(show: page)`, `\\page-number`, `\\page-count`) of
+     * a page whose numbering gives it none: it stands as `?` (LANGUAGE §7 "Page numbering").
+     * Found once page references settle (litryn_publication_compile). */
+    LITRYN_SEMANTIC_UNLABELLED_PAGE,
+    /* A call in text with an option or value in error that evaluation finds: the whole call
+     * stands as its bytes (LANGUAGE "Problems and their stand-ins"). Its `code` names the
+     * problem; this kind's own is the one for a cause no code names. */
+    LITRYN_SEMANTIC_CALL_IN_ERROR,
+    /* A label's option in error, its default standing in (LANGUAGE §8), its code naming which: a
+     * numbering format holding a placeholder its element does not take, or a brace opening or
+     * closing none, at those bytes (an element's or a list's), or a caption's own
+     * `label-separator:` that is no String of at most 15 bytes free of control characters. */
+    LITRYN_SEMANTIC_LABEL_OPTION
 } litryn_semantic_issue_kind;
+
+/* The problems a label's option is listed with (protocol/problems.txt): a format's fault in an
+ * element's label, and in a list's, which also takes `{p}`; a caption's separator. */
+#define LITRYN_SEMANTIC_FORMAT_CODE 3600u
+#define LITRYN_SEMANTIC_LIST_FORMAT_CODE 3601u
+#define LITRYN_SEMANTIC_SEPARATOR_CODE 3603u
 
 typedef struct litryn_semantic_issue
 {
     litryn_semantic_issue_kind kind;
     litryn_authored_origin origin;
-    char label[LITRYN_SEMANTIC_LABEL_BYTES];
+    /* The id or name it is about, "" for none: held in its index's text, or by whoever holds
+     * the issue (a report holds its copies' again). */
+    const char *label;
+    unsigned code; /* Its problem code, where it is not 2000 + kind; else 0. */
 } litryn_semantic_issue;
+
+/* The problem code an issue is listed with (protocol/problems.txt). */
+static inline unsigned litryn_semantic_issue_code(const litryn_semantic_issue *issue)
+{
+    /* A label two elements share is the one id namespace's problem, 3271 (protocol/problems.txt).
+     */
+    return issue->code                                      ? issue->code
+           : issue->kind == LITRYN_SEMANTIC_DUPLICATE_LABEL ? 3271u
+                                                            : 2000u + (unsigned)issue->kind;
+}
 
 /* One authored \\ref or \\link, in logical order. A url link has no label. */
 typedef struct litryn_semantic_reference
@@ -105,7 +154,9 @@ typedef struct litryn_semantic_reference
     size_t story;
     bool generated; /* Built by a call: both origins are the calling invocation. */
     bool link, url;
-    char label[LITRYN_SEMANTIC_LABEL_BYTES];
+    bool numbered;     /* A `\\ref` showing its target's label or number, which needs one. */
+    bool titled;       /* A `\\ref` showing its target's title, which needs one. */
+    const char *label; /* Its target's id, held in its index's text; "" for a url. */
 } litryn_semantic_reference;
 
 typedef struct litryn_semantic_index
@@ -116,9 +167,16 @@ typedef struct litryn_semantic_index
     litryn_vector by_node, by_label; /* Sorted size_t indices into entries. */
     litryn_vector by_occurrence;     /* Generated entries by story, then occurrence. */
     litryn_vector references;
-    litryn_vector stories; /* litryn_semantic_story, logical order; empty when evaluated. */
-    litryn_vector styles;  /* litryn_semantic_style: styles' counter options. */
-    bool calls;            /* Some story may generate entries or targets. */
+    litryn_vector stories;      /* litryn_semantic_story, logical order; empty when evaluated. */
+    litryn_vector styles;       /* litryn_semantic_style: styles' counter options. */
+    litryn_vector figure_kinds; /* Each figure kind's counter, while numbering. */
+    /* litryn_authored_origin: each inline format written with nothing in it, `\\emph{}`,
+     * `\\nobreak{}`, `\\link(…){}` (LANGUAGE "Inline and paragraph scope"), whole, in source
+     * order of the stories read; the graph warns of each. */
+    litryn_vector empty_bodies;
+    /* Its records' titles, labels and names, held whole where they never move. */
+    litryn_held_text text;
+    bool calls; /* Some story may generate entries or targets. */
 } litryn_semantic_index;
 
 /* One story's Content in logical order. calls says it holds an invocation that could
@@ -128,10 +186,10 @@ typedef struct litryn_semantic_story
     size_t story;
     litryn_authored_handle body;
     bool reading, calls;
-    bool non_printing; /* Set in frames on non-printing layers (LANGUAGE_12 §12): not read. */
+    bool non_printing; /* Set in frames on non-printing layers (LANGUAGE §12): not read. */
 } litryn_semantic_story;
 
-/* Where the headings of an index were set (LANGUAGE_12 §8, running heads): each placed heading's
+/* Where the headings of an index were set (LANGUAGE §8, running heads): each placed heading's
  * entry in that index and the page of its first line, in the index's logical order. Built from the
  * composed text owners after layout, never from source; a heading not placed (overset, or in a
  * story set nowhere) is absent. Repeated text reads it, after the text owners it describes. */
@@ -146,31 +204,32 @@ typedef struct litryn_semantic_placements
     size_t count;
 } litryn_semantic_placements;
 
-/* Page references (LANGUAGE_12 §12): the label of the page each target with an id was set on, as
+/* Page references (LANGUAGE §12): the label of the page each target with an id was set on, as
  * the last settle pass placed them, and the values a composition read. Composition repeats while
  * a value read differs from where its target was set, at most four passes; the first pass reads
  * no placements and every page reference shows LITRYN_SEMANTIC_PAGE_ASSUMED, so the result is a
  * function of the source alone, whatever an earlier publication found. */
 #define LITRYN_SEMANTIC_PAGE_ASSUMED "1"
 #define LITRYN_SEMANTIC_PAGE_PASSES 4u
-#define LITRYN_SEMANTIC_PAGE_KEY_BYTES 96u
 #define LITRYN_SEMANTIC_PAGE_COUNT "#count"
 
 typedef struct litryn_semantic_page
 {
     /* What is read: a target's id; `#count` for the last page; `@<offset>:<story id>` for the
-     * page a field in that text owner, that many bytes into its declaration, was set on. */
-    char label[LITRYN_SEMANTIC_PAGE_KEY_BYTES];
-    char page[LITRYN_SEMANTIC_NUMBER_BYTES]; /* Its page's label, numbering prefix included. */
-    litryn_authored_origin origin;           /* Of a read: the reference that read it. */
+     * page a field in that text owner, that many bytes into its declaration, was set on. Held
+     * whole, however long, in the names of the table or the reads holding it. */
+    const char *label;
+    const char *page; /* Its page's label, numbering prefix included, held as `label` is. */
+    litryn_authored_origin origin; /* Of a read: the reference that read it. */
 } litryn_semantic_page;
 
 typedef struct litryn_semantic_pages
 {
     const litryn_semantic_page *items; /* Where targets were set; NULL on the first pass. */
     size_t count;
-    bool placed;          /* False on the first pass: every value is assumed. */
-    litryn_vector *reads; /* Out, optional: each value read, appended. */
+    bool placed;             /* False on the first pass: every value is assumed. */
+    litryn_vector *reads;    /* Out, optional: each value read, appended. */
+    litryn_held_text *names; /* With reads: where each read's label is held. */
 } litryn_semantic_pages;
 
 /* The page label a reference to label reads: where it was set, else the assumption on the first
@@ -186,57 +245,74 @@ litryn_result litryn_semantic_page_read(const litryn_semantic_pages *, const cha
 litryn_result litryn_semantic_note_footnote(const litryn_source *, litryn_source_id,
                                             const litryn_authored_result *, litryn_authored_handle,
                                             bool *footnote);
-/* One item's generated marker: `n.` when ordered, else the bullet of its one-based list depth. */
-/* An item's marker: a bullet by depth, or its number, "{n}." unless `numbering` (null for none)
- * names a style or a format; a format here gives `{n}` and `{p}`, `parent` (null for none: empty),
- * the enclosing item's label, as a generated list's does (doc.list, CONTENT_VALUES); a heading's
- * number makes it none. A label that cannot be written is none, as in source. */
-litryn_result litryn_semantic_item_marker(bool ordered, size_t number, unsigned depth,
+/* An item's marker, its bytes appended to `out` (a vector of char): the bullet "•" at every
+ * depth, or its number, "{n}." unless `numbering` (null for none) names a style or a format; a
+ * format here gives `{n}` and `{p}`, the `parent_length` bytes of `parent`, the enclosing item's
+ * label, as a generated list's does (doc.list, SCRIPTING); a heading's number makes it none.
+ * A label that cannot be written is none, as in source. */
+litryn_result litryn_semantic_item_marker(bool ordered, size_t number,
                                           const litryn_semantic_numbering *numbering,
-                                          const char *parent,
-                                          char out[LITRYN_SEMANTIC_NUMBER_BYTES]);
+                                          const char *parent, size_t parent_length,
+                                          litryn_vector *out);
 litryn_result litryn_semantic_index_init(litryn_semantic_index *, litryn_allocator);
 void litryn_semantic_index_destroy(litryn_semantic_index *);
 
 /* Walk stories in the given logical order, assign counters and check every
  * reference. A refusal is recorded as an issue, never a status. */
 /* The artworks a document declares, by name (`cone`, a library's `house.cone`): a construct
- * naming one is a use of it (LANGUAGE_12 §5), no call. */
+ * naming one is a use of it (LANGUAGE §5), no call. */
 typedef struct litryn_semantic_artworks
 {
     bool (*declared)(const void *context, const char *name);
     const void *context;
 } litryn_semantic_artworks;
 
+/* The element ids the publication graph declares (LANGUAGE §12 "Names"): pages, frames,
+ * stories and paginates share one namespace with headings, figures, equations and tables, so a
+ * text element's id one of these names is a duplicate. `declared` may be null: none. */
+typedef struct litryn_semantic_elements
+{
+    bool (*declared)(const void *context, const char *id);
+    const void *context;
+} litryn_semantic_elements;
+
 litryn_result litryn_semantic_index_build(litryn_semantic_index *, const litryn_source *,
                                           litryn_source_id, const litryn_authored_result *,
                                           const litryn_semantic_story *, size_t count,
-                                          litryn_semantic_artworks);
+                                          litryn_semantic_artworks, litryn_semantic_elements);
 /* Number entries and references appended in logical order, index them and diagnose duplicate
- * labels. Headings and figures take counters from this order alone; items keep the marker they
- * came with. A missing target is reported unless deferred: while an unevaluated call could still
- * generate it, the source alone cannot say it is missing. */
-litryn_result litryn_semantic_index_finish(litryn_semantic_index *, bool defer_missing);
-/* The \\ref or \\link at this node as one reference; present false when it has no target. */
-litryn_result litryn_semantic_read_reference(const litryn_source *, litryn_source_id,
-                                             const litryn_authored_result *, litryn_authored_handle,
-                                             size_t story, bool *present,
+ * labels, a label the graph's elements hold among them. Headings and figures take counters from
+ * this order alone; items keep the marker they came with. A missing target is reported unless
+ * deferred: while an unevaluated call could still generate it, the source alone cannot say it is
+ * missing. */
+litryn_result litryn_semantic_index_finish(litryn_semantic_index *, bool defer_missing,
+                                           litryn_semantic_elements);
+/* The \\ref or \\link at this node as one reference, its target's id held in `holder`'s text;
+ * present false when it has no target. */
+litryn_result litryn_semantic_read_reference(litryn_semantic_index *holder, const litryn_source *,
+                                             litryn_source_id, const litryn_authored_result *,
+                                             litryn_authored_handle, size_t story, bool *present,
                                              litryn_semantic_reference *);
+/* `length` bytes held in the index's text, NUL-ended, where they never move: *out them, or ""
+ * for none. */
+litryn_result litryn_semantic_index_hold(litryn_semantic_index *, const char *bytes, size_t length,
+                                         const char **out);
+/* Appends an entry of another index (or one being built), its title, label and names held in
+ * this one's text. */
+litryn_result litryn_semantic_index_add(litryn_semantic_index *, const litryn_semantic_entry *);
+/* Titles are built in a byte vector (no NUL), as long as their text is. */
 /* Appends the literal body text of an authored node, for generated title references only. */
 litryn_result litryn_semantic_title(const litryn_source *, litryn_source_id,
                                     const litryn_authored_result *, litryn_authored_handle,
-                                    char title[LITRYN_SEMANTIC_TITLE_BYTES], size_t *length,
-                                    litryn_authored_origin *first);
-void litryn_semantic_title_append(char title[LITRYN_SEMANTIC_TITLE_BYTES], size_t *length,
-                                  const char *bytes, size_t count);
-/* A title's plain text, as the editor's outline (and bookmarks, search) read it: its maths as
- * the TeX it is written in. Returns its length. */
-size_t litryn_semantic_title_plain(const char *title, char plain[LITRYN_SEMANTIC_TITLE_BYTES]);
+                                    litryn_vector *title, litryn_authored_origin *first);
+litryn_result litryn_semantic_title_append(litryn_vector *title, const char *bytes, size_t count);
+/* Drops a title's closing word space: one after a figure's caption, before its picture. */
+void litryn_semantic_title_trim(litryn_vector *title);
 /* Appends a maths notation between the marks, whole or not at all. */
-void litryn_semantic_title_append_math(char title[LITRYN_SEMANTIC_TITLE_BYTES], size_t *length,
-                                       const char *notation, size_t count);
+litryn_result litryn_semantic_title_append_math(litryn_vector *title, const char *notation,
+                                                size_t count);
 /* The numbering a generated list's item at `level` takes: the list's own (`own`, zero for none),
- * else a `for: \\list(kind: numbered)` style's, as an authored item's (LANGUAGE_12 §8). */
+ * else a `for: \\list(kind: numbered)` style's, as an authored item's (LANGUAGE §8). */
 litryn_semantic_numbering litryn_semantic_item_numbering(const litryn_semantic_index *,
                                                          litryn_semantic_numbering own,
                                                          unsigned level);
@@ -255,7 +331,7 @@ const litryn_semantic_entry *litryn_semantic_find_label(const litryn_semantic_in
  * book every file's are planned: `entries` (litryn_u32, optional) receives each edit's source
  * entry, the edits ascending by entry and then by offset; without it an edit in another entry
  * refuses. A declaration in another entry than 0, the caller's own file, refuses either way:
- * another file's label is renamed in that file's session (LANGUAGE_12 §7). */
+ * another file's label is renamed in that file's session (LANGUAGE §7). */
 litryn_result litryn_semantic_rename_plan(const litryn_source *, litryn_source_id,
                                           const litryn_authored_result *, const char *from,
                                           const char *to, litryn_vector *edits,
@@ -271,7 +347,8 @@ litryn_result litryn_semantic_figure_visual(const litryn_authored_result *,
  * Length values are one exact positive literal (3in, 72pt, 2.5cm); alt is ordinary text, quoted
  * here and never interpreted. A set value replaces only its own bytes, a new field goes first in
  * the options. Label changes are the rename plan's business and refused here unless adding the
- * first one. bytes owns the insert for the edit's lifetime. Comment-bearing values refuse. */
+ * first one. bytes (a vector of char, cleared first) holds the insert for the edit's lifetime.
+ * Comment-bearing values refuse. */
 typedef enum litryn_semantic_figure_field
 {
     LITRYN_SEMANTIC_FIGURE_WIDTH,
@@ -279,7 +356,7 @@ typedef enum litryn_semantic_figure_field
     LITRYN_SEMANTIC_FIGURE_ALT,
     LITRYN_SEMANTIC_FIGURE_ID,
     /* The figure's own `anchor` (`above`, `top`, `bottom`, `outside`, `inside`), `align` (`start`,
-     * `center`, `end`) and `span` (`all` or 2 to 16), LANGUAGE_12 §5. */
+     * `center`, `end`) and `span` (`all` or 2 to 16), LANGUAGE §5. */
     LITRYN_SEMANTIC_FIGURE_ANCHOR,
     LITRYN_SEMANTIC_FIGURE_ALIGN,
     LITRYN_SEMANTIC_FIGURE_SPAN
@@ -289,16 +366,16 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *, litryn_source_i
                                           const litryn_authored_result *,
                                           const litryn_semantic_entry *figure,
                                           litryn_semantic_figure_field, const char *value,
-                                          size_t length, char *bytes, size_t capacity,
+                                          size_t length, litryn_vector *bytes,
                                           litryn_source_edit *);
 /* The value of a named option; a null handle when absent. */
 litryn_result litryn_semantic_option_value(const litryn_source *, litryn_source_id,
                                            const litryn_authored_result *, litryn_authored_handle,
                                            const char *key, litryn_authored_handle *);
-/* What a \\link or \\ref's to: names; empty when it has none. */
+/* What a \\link or \\ref's to: names, held in `holder`; "" when it has none. */
 litryn_result litryn_semantic_target_label(const litryn_source *, litryn_source_id,
                                            const litryn_authored_result *, litryn_authored_handle,
-                                           char label[LITRYN_SEMANTIC_LABEL_BYTES]);
+                                           litryn_held_text *holder, const char **label);
 /* The whole value bytes of a named option; empty when absent. */
 litryn_result litryn_semantic_option_origin(const litryn_source *, litryn_source_id,
                                             const litryn_authored_result *, litryn_authored_handle,

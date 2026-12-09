@@ -1,4 +1,4 @@
--- A spread written in a paginate's text (LANGUAGE_12 section 4 rule 3): with a binding it follows once
+-- A spread written in a paginate's text (LANGUAGE §4 rule 3): with a binding it follows once
 -- a left page is next, the text filling the page before it, and its place decides the sides of the
 -- pages after it, so sizing settles it. editor_publication_reuse.mjs.
 \document(binding: left, width: 4in, height: 4in, bleed: 3mm, decorations: (first: [opener], rest: [folio]))

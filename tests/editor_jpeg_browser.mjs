@@ -25,6 +25,8 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { decodeProject, encodeProject } from '../apps/editor/host/project.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -36,7 +38,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/jpeg-images.litryn', 'utf8');
@@ -70,7 +72,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const click = async (selector) => {
@@ -87,20 +89,22 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
+        await b.wait(() =>
+            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
+        );
         await ready();
 
         stage = 'the JPEG images example opens with its five files';
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await clickExample(b, 'JPEG images');
         await b.wait(async () => (await source()) === example);
         await ready();
@@ -109,7 +113,7 @@ try {
 
         stage = 'each image is its file, as image/jpeg, decoded by the browser';
         const images = await b.evaluate(
-            `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);out.push({prefix:href.slice(0,23),data:href.slice(23),width:i.naturalWidth,height:i.naturalHeight,sun:[...x.getImageData(340,110,1,1).data],sea:[...x.getImageData(20,280,1,1).data]});}return out;})()`,
+            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);out.push({prefix:href.slice(0,23),data:href.slice(23),width:i.naturalWidth,height:i.naturalHeight,sun:[...x.getImageData(340,110,1,1).data],sea:[...x.getImageData(20,280,1,1).data]});}return out;})()`,
         );
         assert.equal(images.length, 5);
         for (const [i, image] of images.entries()) {
@@ -142,7 +146,7 @@ try {
         // with image-orientation:none) drawn alone, and the same file drawn by the browser's own
         // EXIF turning into the same 480 by 300: alike.
         const oracle = await b.evaluate(
-            `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document;const picture=(u)=>d.getElementById(u.getAttribute('href').slice(1)).querySelector('image');const u=[...d.querySelectorAll('svg[data-image] > use')].find(i=>picture(i).getAttribute('href').endsWith(${JSON.stringify(files[3].toString('base64').slice(-40))}));if(!u)return{error:'no turned image'};const e=picture(u);const t=/matrix\\(([^)]*)\\)/.exec(u.getAttribute('transform')||'');if(!t)return{error:'no matrix'};if(e.getAttribute('style')!=='image-orientation:none')return{error:'no image-orientation:none'};const[a,b,c,dd]=t[1].split(' ').map(Number);const W=Number(u.getAttribute('width')),H=Number(u.getAttribute('height'));const across=Math.abs(a)*W+Math.abs(c)*H,k=480/across;const ex=-Math.min(0,a*W*k)-Math.min(0,c*H*k),ey=-Math.min(0,b*W*k)-Math.min(0,dd*H*k);const href=e.getAttribute('href');const svg=(inner)=>'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300">'+inner+'</svg>');const ours=svg('<image x="0" y="0" width="'+W*k+'" height="'+H*k+'" transform="matrix('+[a,b,c,dd,ex,ey].join(' ')+')" style="image-orientation:none" preserveAspectRatio="none" href="'+href+'"/>');const theirs=svg('<image x="0" y="0" width="480" height="300" preserveAspectRatio="none" href="'+href+'"/>');const draw=async(src)=>{const i=new w.Image();i.src=src;await i.decode();const c=d.createElement('canvas');c.width=480;c.height=300;const x=c.getContext('2d');x.drawImage(i,0,0);return x.getImageData(0,0,480,300).data;};const p=await draw(ours),q=await draw(theirs);let sum=0,most=0;for(let i=0;i<p.length;i++){const v=Math.abs(p[i]-q[i]);sum+=v;most=Math.max(most,v);}return{turn:[a,b,c,dd],mean:sum/p.length,most,opaque:p[3],computed:w.getComputedStyle(e).imageOrientation};})()`,
+            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document;const picture=(u)=>d.getElementById(u.getAttribute('href').slice(1)).querySelector('image');const u=[...d.querySelectorAll('svg[data-image] > use')].find(i=>picture(i).getAttribute('href').endsWith(${JSON.stringify(files[3].toString('base64').slice(-40))}));if(!u)return{error:'no turned image'};const e=picture(u);const t=/matrix\\(([^)]*)\\)/.exec(u.getAttribute('transform')||'');if(!t)return{error:'no matrix'};if(e.getAttribute('style')!=='image-orientation:none')return{error:'no image-orientation:none'};const[a,b,c,dd]=t[1].split(' ').map(Number);const W=Number(u.getAttribute('width')),H=Number(u.getAttribute('height'));const across=Math.abs(a)*W+Math.abs(c)*H,k=480/across;const ex=-Math.min(0,a*W*k)-Math.min(0,c*H*k),ey=-Math.min(0,b*W*k)-Math.min(0,dd*H*k);const href=e.getAttribute('href');const svg=(inner)=>'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300">'+inner+'</svg>');const ours=svg('<image x="0" y="0" width="'+W*k+'" height="'+H*k+'" transform="matrix('+[a,b,c,dd,ex,ey].join(' ')+')" style="image-orientation:none" preserveAspectRatio="none" href="'+href+'"/>');const theirs=svg('<image x="0" y="0" width="480" height="300" preserveAspectRatio="none" href="'+href+'"/>');const draw=async(src)=>{const i=new w.Image();i.src=src;await i.decode();const c=d.createElement('canvas');c.width=480;c.height=300;const x=c.getContext('2d');x.drawImage(i,0,0);return x.getImageData(0,0,480,300).data;};const p=await draw(ours),q=await draw(theirs);let sum=0,most=0;for(let i=0;i<p.length;i++){const v=Math.abs(p[i]-q[i]);sum+=v;most=Math.max(most,v);}return{turn:[a,b,c,dd],mean:sum/p.length,most,opaque:p[3],computed:w.getComputedStyle(e).imageOrientation};})()`,
         );
         assert(!oracle.error, oracle.error);
         assert.deepEqual(oracle.turn, [0, 1, -1, 0], JSON.stringify(oracle));
@@ -151,20 +155,20 @@ try {
         assert.equal(oracle.computed, 'none', JSON.stringify(oracle));
 
         stage = "a photo of the user's stored on its side lands upright";
-        const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-jpeg-'));
+        const scratch = temporaryDirectory('litryn-jpeg-');
         // The example's turned harbour with a trailer after its image: new bytes.
         const side = path.join(scratch, 'side.jpg');
         await fs.writeFile(side, Buffer.concat([files[3], Buffer.from('trailer')]));
         const pagePoint = (x, y) =>
             b.evaluate(
                 // A page's SVG user unit is the inch: a point in its top margin, scrolled into view.
-                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelector('svg.page'),at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelector('svg.page'),at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
             );
         const placeAt = async (file, at = [5.5, 0.4]) => {
-            await b.files('#place-image-file', [file]);
+            await b.files(hook('image.place-file'), [file]);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#tool-image").getAttribute("aria-pressed")==="true"',
+                    `document.querySelector(${jsHook('tool.image')}).getAttribute("aria-pressed")==="true"`,
                 ),
             );
             await queriesQuiet(b);
@@ -177,7 +181,7 @@ try {
                 await b.wait(async () => imageCount(await source()) === count + 1);
             } catch (error) {
                 const said = await b.evaluate(
-                    `document.querySelector('#publishing-canvas-error')?.textContent ?? ''`,
+                    `document.querySelector(${jsHook('canvas.error')})?.textContent ?? ''`,
                 );
                 error.message += ` (the editor said: ${said})`;
                 throw error;
@@ -189,7 +193,7 @@ try {
         await placeAt(side, [0.3, 0.1]);
         await landed(sides);
         const upright = await b.evaluate(
-            `(()=>{const d=document.querySelector('#native-frame').contentDocument;const e=[...d.querySelectorAll('svg[data-image] > use')].filter(i=>i.getAttribute('transform')).map(i=>i.getBoundingClientRect());return e.map(r=>[r.width,r.height]);})()`,
+            `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;const e=[...d.querySelectorAll('svg[data-image] > use')].filter(i=>i.getAttribute('transform')).map(i=>i.getBoundingClientRect());return e.map(r=>[r.width,r.height]);})()`,
         );
         // The example's and the user's: each shown wider than tall, 480 by 300 as shown.
         assert.equal(upright.length, 2, JSON.stringify(upright));
@@ -207,7 +211,7 @@ try {
         await placeAt(cut);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#publishing-canvas-error').textContent.includes("Image refused: This image's file ends before its picture does")`,
+                `document.querySelector(${jsHook('canvas.error')}).textContent.includes("Image refused: This image's file ends before its picture does")`,
             ),
         );
         assert.equal(await source(), before, 'the refused file changes no source');
@@ -215,7 +219,7 @@ try {
         // The refusal changed nothing, so the preview it retired comes back: an image placed
         // next lands, in the same document.
         stage = 'an image placed right after a refused one lands';
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         await placeAt(side, [0.3, 0.1]);
         await landed(imageCount(before));
 
@@ -226,7 +230,7 @@ try {
         stage = 'a project holding a JPEG cut short opens, and Repair image… mends it';
         await fs.rm(b.downloadDir, { recursive: true, force: true });
         await fs.mkdir(b.downloadDir);
-        await click('[data-command=save-project]');
+        await click(hook('file.save-project'));
         const savedProject = async () => {
             const name = (await fs.readdir(b.downloadDir)).find((n) =>
                 n.endsWith('.litryn-project'),
@@ -254,47 +258,58 @@ try {
         const broken = path.join(scratch, 'broken.litryn-project');
         await fs.writeFile(broken, await encodeProject(project));
         const beforeBroken = await state();
-        await b.files('#open-file', [broken]);
+        await b.files(hook('file.open-input'), [broken]);
         await b.wait(async () => (await state()).document !== beforeBroken.document);
-        const panel = () => b.evaluate(`document.querySelector('#dependency-list').textContent`);
+        const panel = () =>
+            b.evaluate(`document.querySelector(${jsHook('dependencies.list')}).textContent`);
         const press = (row, label) =>
             b.evaluate(
-                `[...document.querySelectorAll('#dependency-list [data-project-file="${row}"] button')].find((e)=>e.textContent===${JSON.stringify(label)}).click()`,
+                `[...document.querySelectorAll(${JSON.stringify(`${hook('dependencies.list')} [data-project-file="${row}"] button`)})].find((e)=>e.textContent===${JSON.stringify(label)}).click()`,
             );
-        await click('[data-command=dependencies]');
+        await click(hook('file.dependencies'));
         await b.wait(async () => /Changed on disk/.test(await panel()));
         await press('resources/harbour.jpg', 'Accept the changed file');
         await b.wait(async () => (await source()).includes(cutSha));
-        await click('[data-command=dependencies]');
+        await click(hook('file.dependencies'));
         await b.wait(async () =>
             /Refused: This image's file ends before its picture does/.test(await panel()),
         );
         await press('resources/harbour.jpg', 'Repair image…');
-        await b.wait(() => b.evaluate(`!!document.querySelector('#image-copy-dialog')?.open`));
+        await b.wait(() =>
+            b.evaluate(`!!document.querySelector(${jsHook('image-copy.dialog')})?.open`),
+        );
         const offered = await b.evaluate(
-            `(()=>{const l=document.querySelector('#image-copy-trim').parentElement;return{trim:!l.hidden&&document.querySelector('#image-copy-trim').checked,size:document.querySelector('#image-copy-size').textContent}})()`,
+            `(()=>{const l=document.querySelector(${jsHook('image-copy.trim')}).parentElement;return{trim:!l.hidden&&document.querySelector(${jsHook('image-copy.trim')}).checked,size:document.querySelector(${jsHook('image-copy.size')}).textContent}})()`,
         );
         assert(offered.trim, 'the missing rows are offered as a trim: ' + JSON.stringify(offered));
-        await b.evaluate(`document.querySelector('#image-copy-save').click()`);
-        await b.wait(async () => /images\/[0-9a-f]{16}\.jpg/.test(await source()));
+        // Save copy encodes the copy before it sends the repair, so the wait is for the harbour's
+        // own image naming its copy: the project's other images were under images/ already.
+        const unrepaired = await source();
+        const repairedHarbour =
+            /\\image\("images\/([0-9a-f]{16})\.jpg", x: 1in, y: 0\.75in, width: 4in,\s*sha256: "([0-9a-f]{64})"\)/;
+        await b.evaluate(`document.querySelector(${jsHook('image-copy.save')}).click()`);
+        await b.wait(async () => repairedHarbour.test(await source()));
         await ready();
         const repaired = await source();
-        const named =
-            /\\image\("images\/([0-9a-f]{16})\.jpg", x: 1in, y: 0\.75in, width: 4in,\s*sha256: "([0-9a-f]{64})"\)/.exec(
-                repaired,
-            );
+        const named = repairedHarbour.exec(repaired);
         assert(named, repaired);
+        // The repair commits once: it points the one image at its copy and adds none.
+        assert.equal(imageCount(repaired), imageCount(unrepaired), repaired);
+        assert(!repaired.includes('"resources/harbour.jpg"'), repaired);
         assert(named[2].startsWith(named[1]), 'the copy is named by its digest');
         assert.equal((await state()).renderStatus, 0, 'the engine admits the browser-made JPEG');
-        await b.evaluate(`document.querySelector('#dependencies-close').click()`);
+        await b.evaluate(`document.querySelector(${jsHook('dependencies.close')}).click()`);
         // Firefox reports the cut file its <img> decoded as a console error: the file's, expected.
         for (let i = b.errors.length; i-- > 0; )
             if (JSON.stringify(b.errors[i]).includes('Image corrupt or truncated'))
                 b.errors.splice(i, 1);
-        // One Undo step points the image back at the original, kept in the project.
-        await b.evaluate(`document.querySelector('[data-command=undo]')?.click()`);
+        // One Undo step points the image back at the original, kept in the project. Each press
+        // waits for its control to be enabled, as a person's would: the host's source changes
+        // before the editor adopts Undo's reply and enables Redo, and a script's click on a
+        // disabled control does nothing (Firefox under load lost Redo so).
+        await click(hook('edit.undo'));
         await b.wait(async () => (await source()).includes('"resources/harbour.jpg"'));
-        await b.evaluate(`document.querySelector('[data-command=redo]')?.click()`);
+        await click(hook('edit.redo'));
         await b.wait(async () => (await source()) === repaired);
         await ready();
 
@@ -329,12 +344,14 @@ try {
             const bmpPath = path.join(scratch, 'tiles.bmp');
             await fs.writeFile(bmpPath, bmp);
             const placedBefore = imageCount(await source());
-            await b.files('#place-image-file', [bmpPath]);
-            await b.wait(() => b.evaluate(`!!document.querySelector('#image-copy-dialog')?.open`));
-            await b.evaluate(`document.querySelector('#image-copy-save').click()`);
+            await b.files(hook('image.place-file'), [bmpPath]);
+            await b.wait(() =>
+                b.evaluate(`!!document.querySelector(${jsHook('image-copy.dialog')})?.open`),
+            );
+            await b.evaluate(`document.querySelector(${jsHook('image-copy.save')}).click()`);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#tool-image").getAttribute("aria-pressed")==="true"',
+                    `document.querySelector(${jsHook('tool.image')}).getAttribute("aria-pressed")==="true"`,
                 ),
             );
             await queriesQuiet(b);
@@ -345,7 +362,7 @@ try {
             const converted = /\\image\(\s*"(images\/[0-9a-f]{16}\.png)"/.exec(placedSource);
             assert(converted, placedSource);
             const pixels = await b.evaluate(
-                `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document;const u=[...d.querySelectorAll('symbol image')].map(i=>i.getAttribute('href')).find(h=>h.startsWith('data:image/png')&&h.length<2000);const i=new w.Image();i.src=u;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);return {w:c.width,h:c.height,top:[...x.getImageData(0,0,4,1).data],bottom:[...x.getImageData(0,2,4,1).data]};})()`,
+                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document;const u=[...d.querySelectorAll('symbol image')].map(i=>i.getAttribute('href')).find(h=>h.startsWith('data:image/png')&&h.length<2000);const i=new w.Image();i.src=u;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);return {w:c.width,h:c.height,top:[...x.getImageData(0,0,4,1).data],bottom:[...x.getImageData(0,2,4,1).data]};})()`,
             );
             assert.equal(pixels.w, 4);
             assert.equal(pixels.h, 3);
@@ -361,17 +378,48 @@ try {
             await ready();
         }
 
+        // Replace converts as Place does: the same BMP chosen for the repaired JPEG is offered as a
+        // PNG copy, stored under images/ by its digest (the placed copy's: the same pixels), and
+        // the \\image naming the JPEG names it, in one Undo step.
+        stage = 'a BMP chosen to replace an image is converted to PNG';
+        {
+            const before = await source();
+            const jpeg = /\\image\("(images\/[0-9a-f]{16}\.jpg)"/.exec(before)?.[1];
+            const png = /\\image\(\s*"(images\/[0-9a-f]{16}\.png)"/.exec(before)?.[1];
+            assert(jpeg && png, before);
+            await click(hook('file.dependencies'));
+            await b.wait(async () => (await panel()).includes(jpeg));
+            await b.evaluate(
+                `(()=>{document.querySelector(${jsHook('dependencies.file')}).click=()=>{};[...document.querySelectorAll(${JSON.stringify(`${hook('dependencies.list')} [data-project-file="${jpeg}"] button`)})].find((e)=>e.textContent==='Replace from file…').click()})()`,
+            );
+            assert.match(
+                await b.evaluate(`document.querySelector(${jsHook('dependencies.file')}).accept`),
+                /\.bmp/,
+            );
+            await b.files(hook('dependencies.file'), [path.join(scratch, 'tiles.bmp')]);
+            await b.wait(() =>
+                b.evaluate(`!!document.querySelector(${jsHook('image-copy.dialog')})?.open`),
+            );
+            await b.evaluate(`document.querySelector(${jsHook('image-copy.save')}).click()`);
+            await b.wait(async () => !(await source()).includes(jpeg));
+            await ready();
+            const replaced = await source();
+            assert.equal(replaced.split(`"${png}"`).length - 1, 2, replaced);
+            assert.equal((await state()).renderStatus, 0, 'the engine admits the converted copy');
+            await b.evaluate(`document.querySelector(${jsHook('dependencies.close')}).click()`);
+        }
+
         stage = 'the PNG forms example opens, each PNG its exact file';
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await clickExample(b, 'PNG forms');
         await b.wait(async () => (await source()) === pngExample);
         await ready();
         const formed = await state();
         assert.equal(formed.renderStatus, 0, formed.diagnostic);
         const pngs = await b.evaluate(
-            `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);out.push({prefix:href.slice(0,22),data:href.slice(22),width:i.naturalWidth,height:i.naturalHeight,corner:[...x.getImageData(0,0,1,1).data]});}return out;})()`,
+            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);out.push({prefix:href.slice(0,22),data:href.slice(22),width:i.naturalWidth,height:i.naturalHeight,corner:[...x.getImageData(0,0,1,1).data]});}return out;})()`,
         );
         assert.equal(pngs.length, 6);
         for (const [k, file] of pngFiles.entries()) {
@@ -414,7 +462,7 @@ try {
             ]),
         );
         // A refused file leaves its message; this placement's outcome is its own.
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         // Top left in the margin above the rivers, so the whole picture is on the page.
         const count = imageCount(await source());
         await placeAt(mine, [0.5, 0.2]);
@@ -440,27 +488,27 @@ try {
             Buffer.concat([greyPng.subarray(0, 33), head, profile, crc, greyPng.subarray(33)]),
         );
         const unprofiled = await source();
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         await placeAt(profiled);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#publishing-canvas-error').textContent.includes("Image refused: This image's embedded colour profile cannot be used")`,
+                `document.querySelector(${jsHook('canvas.error')}).textContent.includes("Image refused: This image's embedded colour profile cannot be used")`,
             ),
         );
         assert.equal(await source(), unprofiled, 'the refused file changes no source');
 
         stage = 'the TIFF images example opens, each TIFF painted as its PNG';
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await clickExample(b, 'TIFF images');
         await b.wait(async () => (await source()) === tiffExample);
         await ready();
         const tiffed = await state();
         assert.equal(tiffed.renderStatus, 0, tiffed.diagnostic);
         const tiffs = await b.evaluate(
-            `(async()=>{const w=document.querySelector('#native-frame').contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);const at=(u,v)=>[...x.getImageData(Math.floor(c.width*u),Math.floor(c.height*v),1,1).data];out.push({prefix:href.slice(0,22),width:i.naturalWidth,height:i.naturalHeight,sun:at(340/480,110/300),sea:at(20/480,280/300),corner:at(0,0),middle:at(0.5,0.5)});}return out;})()`,
+            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document,out=[];for(const u of d.querySelectorAll('svg[data-image] > use')){const href=d.getElementById(u.getAttribute('href').slice(1)).querySelector('image').getAttribute('href'),i=new w.Image();i.src=href;await i.decode();const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);const at=(u,v)=>[...x.getImageData(Math.floor(c.width*u),Math.floor(c.height*v),1,1).data];out.push({prefix:href.slice(0,22),width:i.naturalWidth,height:i.naturalHeight,sun:at(340/480,110/300),sea:at(20/480,280/300),corner:at(0,0),middle:at(0.5,0.5)});}return out;})()`,
         );
         // Three placements, each an engine-made PNG (no image/tiff reaches the browser).
         assert.equal(tiffs.length, 3, JSON.stringify(tiffs));
@@ -481,18 +529,18 @@ try {
         const scanned = path.join(scratch, 'scanned.tif');
         await fs.copyFile('tests/tiff/refused-jpeg.tif', scanned);
         const unscanned = await source();
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         await placeAt(scanned);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#publishing-canvas-error').textContent.includes("Image refused: This TIFF holds JPEG-compressed data")`,
+                `document.querySelector(${jsHook('canvas.error')}).textContent.includes("Image refused: This TIFF holds JPEG-compressed data")`,
             ),
         );
         assert.equal(await source(), unscanned, 'the refused TIFF changes no source');
 
         // The refusal changed nothing; a TIFF placed next lands and the preview is current again.
         stage = "a TIFF of the user's lands, stored as .tif";
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         const tiled = path.join(scratch, 'tiles.tif');
         await fs.copyFile('tests/tiff/rgba16-packbits-tiles.tif', tiled);
         const tiffCount = imageCount(await source());
@@ -505,15 +553,15 @@ try {
         // changed bytes are accepted, Dependencies names the damage and offers Replace from file…
         // but not Convert to PNG, which a browser cannot make from a TIFF.
         stage = 'a project holding a damaged TIFF opens, and Dependencies names it';
-        await b.evaluate(`document.querySelector('#publishing-canvas-error').textContent=''`);
+        await b.evaluate(`document.querySelector(${jsHook('canvas.error')}).textContent=''`);
         await fs.rm(b.downloadDir, { recursive: true, force: true });
         await fs.mkdir(b.downloadDir);
-        await click('[data-command=save-project]');
+        await click(hook('file.save-project'));
         try {
             await b.wait(async () => !!(await savedProject()));
         } catch (error) {
             const said = await b.evaluate(
-                `JSON.stringify({notice:document.querySelector('#notice')?.textContent,files:${JSON.stringify(b.downloadDir)}})`,
+                `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,files:${JSON.stringify(b.downloadDir)}})`,
             );
             error.message += ` (${said}; ${(await fs.readdir(b.downloadDir)).join(', ')})`;
             throw error;
@@ -537,16 +585,16 @@ try {
         const damagedProject = path.join(scratch, 'damaged.litryn-project');
         await fs.writeFile(damagedProject, await encodeProject(tiffProject));
         const beforeDamaged = await state();
-        await b.files('#open-file', [damagedProject]);
+        await b.files(hook('file.open-input'), [damagedProject]);
         await b.wait(async () => (await state()).document !== beforeDamaged.document);
-        await click('[data-command=dependencies]');
+        await click(hook('file.dependencies'));
         await b.wait(async () => /Changed on disk/.test(await panel()));
         await press('resources/star.tif', 'Accept the changed file');
         await b.wait(async () => (await source()).includes(damagedSha));
-        await click('[data-command=dependencies]');
+        await click(hook('file.dependencies'));
         await b.wait(async () => /Refused: This image's data is damaged/.test(await panel()));
         const offers = await b.evaluate(
-            `(()=>{const rows=[...document.querySelectorAll('#dependency-list [data-project-file]')],row=(p)=>rows.find((r)=>r.dataset.projectFile===p);return{star:[...row('resources/star.tif').querySelectorAll('button')].map((e)=>e.textContent),harbour:row('resources/harbour-cmyk16.tif')?.querySelector('p')?.textContent}})()`,
+            `(()=>{const rows=[...document.querySelectorAll(${jsHook('dependencies.list', ' [data-project-file]')})],row=(p)=>rows.find((r)=>r.dataset.projectFile===p);return{star:[...row('resources/star.tif').querySelectorAll('button')].map((e)=>e.textContent),harbour:row('resources/harbour-cmyk16.tif')?.querySelector('p')?.textContent}})()`,
         );
         assert(offers.star.includes('Replace from file…'), JSON.stringify(offers));
         assert(!offers.star.includes('Convert to PNG'), JSON.stringify(offers));
@@ -554,7 +602,7 @@ try {
             /^TIFF · 320 × 200 pixels · natural 160 ppi · CMYK/.test(offers.harbour),
             offers.harbour,
         );
-        await b.evaluate(`document.querySelector('#dependencies-close').click()`);
+        await b.evaluate(`document.querySelector(${jsHook('dependencies.close')}).click()`);
 
         await fs.rm(scratch, { recursive: true, force: true });
         assert.deepEqual(b.errors, []);

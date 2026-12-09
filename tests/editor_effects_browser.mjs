@@ -1,4 +1,4 @@
-// Shadows and glows in the running editor (LANGUAGE_12 §5). The Shadows and glows example opens
+// Shadows and glows in the running editor (LANGUAGE §5). The Shadows and glows example opens
 // from the gallery: each effect is a PNG the engine computed, in an outer scope holding the group's
 // opacity and blend, before the group's own scope, and its data-image digest is its bytes'. The
 // Layers form shows each part as merged over the defaults; a part typed there is one Undo step
@@ -11,7 +11,10 @@
 // use draws its glow again and leaves the other's. A blurred shadow in CMYK is a mask of its pixels
 // over a rectangle of its inks. A figure or object set in shaded text is the group's content: the
 // heading's hard shadow copies its dot, a glow covers an object in its text, and an object with an
-// effect of its own is problem 3131 at the option. A mask's body glows in the coordinates of the
+// effect of its own glows with it, its own shadow among what the glow covers. Effects come from
+// whatever a group paints: a group's own mask, a use of an artwork that glows itself and stroked
+// text each cast theirs, and a hard shadow copies the use's glow through a mask of it. A mask's
+// body glows in the coordinates of the
 // group it masks (turning that group in Layers draws the glow again), and an artwork set in text
 // casts its shadow where it stands in its line. A stroke whose map skews its pen glows (the
 // ribbon's); a swatch writes a named gradient into a glow's paint, filled across its pixels through
@@ -24,8 +27,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { chooseSplit, clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import { openSourcePane, clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -37,7 +42,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/shadows-and-glows.litryn', 'utf8');
@@ -45,7 +50,7 @@ const star = crypto
     .createHash('sha256')
     .update(await fs.readFile('examples/resources/star.png'))
     .digest('hex');
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-effects-'));
+const directory = temporaryDirectory('litryn-effects-');
 let stage = 'startup';
 try {
     await withEditorBrowser(browser, async (b) => {
@@ -54,11 +59,13 @@ try {
                 '(async()=>{const r=await fetch("state");if(!r.ok)throw Error(await r.text());return r.json()})()',
             );
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
-                ),
+        const ready = (attempts) =>
+            b.wait(
+                () =>
+                    b.evaluate(
+                        `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    ),
+                attempts,
             );
         const click = async (selector) => {
             await b.reveal(selector);
@@ -93,7 +100,7 @@ try {
         };
         const undo = async (expected) => {
             const before = (await state()).cursor;
-            await click('[data-menu-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).cursor !== before);
             await until(expected);
         };
@@ -105,42 +112,49 @@ try {
         const effects = async (masked = false) =>
             (
                 await b.evaluate(
-                    `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg[data-image]')].filter(e=>e.querySelector(':scope > image')?.getAttribute('href').startsWith('data:image/png;base64,')&&!!e.closest('mask')===${masked}).map(e=>({tuple:e.getAttribute('data-image'),png:e.querySelector('image').getAttribute('href').slice(22),outer:(p=>p.getAttribute('data-scope')==='1'&&p.lastElementChild.tagName==='g')(e.parentElement.childElementCount===1&&e.parentElement.hasAttribute('transform')?e.parentElement.parentElement:e.parentElement)}))`,
+                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg[data-image]')].filter(e=>e.querySelector(':scope > image')?.getAttribute('href').startsWith('data:image/png;base64,')&&!!e.closest('mask')===${masked}).map(e=>({tuple:e.getAttribute('data-image'),png:e.querySelector('image').getAttribute('href').slice(22),outer:(p=>p.getAttribute('data-scope')==='1'&&p.lastElementChild.tagName==='g')(e.parentElement.childElementCount===1&&e.parentElement.hasAttribute('transform')?e.parentElement.parentElement:e.parentElement)}))`,
                 )
             ).filter((e) => e.tuple.split(' ')[2] !== star);
         // The Layers row of the backmost group whose badges include `name` (rows list front first),
         // or of the frontmost.
         const groupWith = (name, front = false) =>
             b.evaluate(
-                `(()=>{let k=null;for(const e of document.querySelectorAll('#layers-list li'))if([...e.querySelectorAll('.layer-badge')].some(s=>s.textContent===${JSON.stringify(name)})){k=e.dataset.layer;if(${front})break}return k})()`,
+                `(()=>{let k=null;for(const e of document.querySelectorAll(${jsHook('layers.list', ' li')}))if([...e.querySelectorAll(${jsHook('layers.badge')})].some(s=>s.textContent===${JSON.stringify(name)})){k=e.dataset.layer;if(${front})break}return k})()`,
             );
         const pick = async (name, front = false) => {
             await b.wait(async () => !!(await groupWith(name, front)));
             const key = await groupWith(name, front);
-            await click(`#layers-list [data-layer=${JSON.stringify(key)}] .layer-name`);
-            await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+            await click(
+                `${hook('layers.list')} [data-layer=${JSON.stringify(key)}] ${hook('layers.select')}`,
+            );
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`),
+            );
         };
-        const value = (id) => b.evaluate(`document.querySelector('#layers-group-${id}').value`);
+        const value = (selector) =>
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
 
         await b.viewport(1500, 1100);
         await b.navigate(app.url);
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
+        await b.wait(() =>
+            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
+        );
         await ready();
 
         stage = 'the Shadows and glows example opens with its effects';
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await clickExample(b, 'Shadows and glows');
         await b.wait(async () => (await source()) === example);
         await ready();
@@ -163,7 +177,7 @@ try {
         // A gradient through a mask: a rectangle filled by an SVG gradient.
         const graded = () =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentDocument.querySelectorAll('g[mask] > path[data-graphic][fill^="url(#litryn-gradient-"]').length`,
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('g[mask] > path[data-graphic][fill^="url(#litryn-gradient-"]').length`,
             );
         assert.equal(await graded(), 1, "the ribbon's glow, a gradient spanning its pixels");
         for (const e of first) {
@@ -175,48 +189,48 @@ try {
         }
 
         stage = 'Layers shows the shadow as merged over the defaults';
-        await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
-        await click('#page-list button');
+        await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        await click(`${hook('pages.list')} button`);
         await pick('shadow');
         assert.equal(
-            await b.evaluate(`document.querySelector('#layers-group-shadow-on').checked`),
+            await b.evaluate(`document.querySelector(${jsHook('group.shadow-on')}).checked`),
             true,
         );
         // The card's, behind the photograph's: `shadow: black`, every part its default.
-        assert.equal(await value('shadow-blur'), '1');
-        assert.equal(await value('shadow-x'), '1');
-        assert.equal(await value('shadow-y'), '1');
-        assert.equal(await value('shadow-opacity'), '75');
-        assert.equal(await value('shadow-paint'), '#000000');
+        assert.equal(await value(hook('group.shadow-blur')), '1');
+        assert.equal(await value(hook('group.shadow-x')), '1');
+        assert.equal(await value(hook('group.shadow-y')), '1');
+        assert.equal(await value(hook('group.shadow-opacity')), '75');
+        assert.equal(await value(hook('group.shadow-paint')), '#000000');
 
         stage = 'a part typed in the form is one Undo step that writes that part alone';
-        await fill('#layers-group-shadow-blur', '3');
+        await fill(hook('group.shadow-blur'), '3');
         await until(example.replace('shadow: black', 'shadow: (paint: black, blur: 3mm)'));
         const softer = await effects();
         assert.notEqual(softer[0].png, first[0].png, 'new pixels for the softer shadow');
-        assert.equal(await value('shadow-blur'), '3');
+        assert.equal(await value(hook('group.shadow-blur')), '3');
 
         stage = 'blur 0 is a hard shadow, drawn as vector with no pixels';
-        await fill('#layers-group-shadow-blur', '0');
+        await fill(hook('group.shadow-blur'), '0');
         const hard = example.replace('shadow: black', 'shadow: (paint: black, blur: 0mm)');
         await until(hard);
         assert.equal((await effects()).length, 8, 'no pixels for a hard shadow');
         // The tag's hard shadow is its CMYK paint's preview: (c 60%, m 50%, y 30%, k 80%).
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 20 26 36')).length`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 20 26 36')).length`,
             ),
             1,
             "the tag's shadow in its ink's preview",
         );
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('g[data-scope][opacity="0.750000000"] path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 0 0 0')).length`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('g[data-scope][opacity="0.750000000"] path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 0 0 0')).length`,
             ),
             3,
             "the card's three shapes again, in the shadow's paint at its opacity",
         );
-        await fill('#layers-group-shadow-blur', '');
+        await fill(hook('group.shadow-blur'), '');
         await until(example);
         assert.equal((await effects())[0].png, first[0].png, 'the default shadow again, exactly');
         await undo(hard);
@@ -226,19 +240,19 @@ try {
         stage = 'the glow: a colour changes its paint alone; unticking removes it';
         await pick('glow');
         assert.equal(
-            await b.evaluate(`document.querySelector('#layers-group-glow-on').checked`),
+            await b.evaluate(`document.querySelector(${jsHook('group.glow-on')}).checked`),
             true,
         );
-        assert.equal(await value('glow-paint'), '#ffc83c');
-        assert.equal(await value('glow-blur'), '3');
-        assert.equal(await value('glow-opacity'), '90');
-        await choose('#layers-group-glow-paint', '#ff0000');
+        assert.equal(await value(hook('group.glow-paint')), '#ffc83c');
+        assert.equal(await value(hook('group.glow-blur')), '3');
+        assert.equal(await value(hook('group.glow-opacity')), '90');
+        await choose(hook('group.glow-paint'), '#ff0000');
         const red = example.replace(
             'glow: (paint: (r: 255, g: 200, b: 60),',
             'glow: (paint: (r: 255, g: 0, b: 0),',
         );
         await until(red);
-        await choose('#layers-group-glow-on', false);
+        await choose(hook('group.glow-on'), false);
         // The badge's glow goes; the arrow's, the word's, the spark's and the leaf mask's stay.
         await b.wait(async () => (await source()).split('glow:').length === 6);
         await ready();
@@ -250,11 +264,11 @@ try {
         await pick('glow');
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#layers-group-glow-swatch').options].map(o=>o.value).includes('dusk')`,
+                `[...document.querySelector(${jsHook('group.glow-swatch')}).options].map(o=>o.value).includes('dusk')`,
             ),
             true,
         );
-        await choose('#layers-group-glow-swatch', 'dusk');
+        await choose(hook('group.glow-swatch'), 'dusk');
         const dusky = example.replace(
             'glow: (paint: (r: 255, g: 200, b: 60),',
             'glow: (paint: dusk,',
@@ -270,7 +284,7 @@ try {
             'glow: (paint: dusk, blur: 0mm,',
         );
         const typedAt = (await state()).cursor;
-        await chooseSplit(b);
+        await openSourcePane(b);
         await caretAtOffset(
             b,
             dusky.indexOf('paint: dusk, blur: 3mm') + 'paint: dusk, blur: 3'.length,
@@ -288,7 +302,7 @@ try {
         // Back through each typed step, then the swatch.
         while ((await state()).cursor > typedAt) {
             const was = (await state()).cursor;
-            await click('[data-menu-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).cursor < was);
         }
         await until(dusky);
@@ -296,12 +310,12 @@ try {
 
         stage = 'the feather: a length in millimetres, one Undo step; empty removes it';
         await pick('feather');
-        assert.equal(await value('feather'), '4');
-        await fill('#layers-group-feather', '6');
+        assert.equal(await value(hook('group.feather')), '4');
+        await fill(hook('group.feather'), '6');
         const softer6 = example.replace('feather: 4mm', 'feather: 6mm');
         await until(softer6);
         assert.notEqual((await effects(true))[0].png, feathers[0].png, 'a new mask');
-        await fill('#layers-group-feather', '');
+        await fill(hook('group.feather'), '');
         await until(
             example.replace(
                 '\\group(x: 0.6in, y: 2.75in, feather: 4mm)',
@@ -320,19 +334,26 @@ try {
         // The tag's group: the shadowed group whose shadow has no blur and moves 3/2 mm (the
         // heading's, in front, moves 0.6 mm).
         const shadowed = await b.evaluate(
-            `[...document.querySelectorAll('#layers-list li')].filter(e=>[...e.querySelectorAll('.layer-badge')].some(s=>s.textContent==='shadow')).map(e=>e.dataset.layer)`,
+            `[...document.querySelectorAll(${jsHook('layers.list', ' li')})].filter(e=>[...e.querySelectorAll(${jsHook('layers.badge')})].some(s=>s.textContent==='shadow')).map(e=>e.dataset.layer)`,
         );
         let tag = null;
         for (const key of shadowed) {
-            await click(`#layers-list [data-layer=${JSON.stringify(key)}] .layer-name`);
-            await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
-            if ((await value('shadow-blur')) === '0' && (await value('shadow-x')) === '3/2') {
+            await click(
+                `${hook('layers.list')} [data-layer=${JSON.stringify(key)}] ${hook('layers.select')}`,
+            );
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`),
+            );
+            if (
+                (await value(hook('group.shadow-blur'))) === '0' &&
+                (await value(hook('group.shadow-x'))) === '3/2'
+            ) {
                 tag = key;
                 break;
             }
         }
         assert(tag, "the tag's group in Layers");
-        await fill('#layers-group-shadow-blur', '1');
+        await fill(hook('group.shadow-blur'), '1');
         // The record written whole, as Layers writes a part.
         const inked = example.replace(
             'offset: (x: 1.5mm, y: 1.5mm),\n         blur: 0mm, opacity: 100%)',
@@ -347,7 +368,7 @@ try {
         );
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('g[mask] > path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 20 26 36')).length`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('g[mask] > path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 20 26 36')).length`,
             ),
             1,
             'one rectangle in the CMYK preview, through the mask',
@@ -357,39 +378,40 @@ try {
         stage = "text glows from its letters' outlines; blur 0 copies them as filled outlines";
         const neon = 'glow: (paint: (r: 255, g: 80, b: 170), blur: 2mm, opacity: 100%)';
         await pick('glow', true);
-        assert.equal(await value('glow-paint'), '#ff50aa');
-        assert.equal(await value('glow-blur'), '2');
+        assert.equal(await value(hook('group.glow-paint')), '#ff50aa');
+        assert.equal(await value(hook('group.glow-blur')), '2');
         // Its PNG, after the arrow's: the word's letters as the engine drew them, the same bytes on
         // the native and the Wasm route (the provider's floats read alike), as the CLI writes them.
         assert.equal(
             first[4].tuple.split(' ')[2],
-            'e8fee3524c4f72647ccfc5a75a587a99b37f3e6b2444ea828ca73d68955de4cd',
+            '5fb87e769956584e8fbaf4a96ebdbac3e5659ca07cac9ef68e0166ec235301cd',
         );
-        await fill('#layers-group-glow-blur', '1');
+        await fill(hook('group.glow-blur'), '1');
         const tighter = example.replace(neon, neon.replace('blur: 2mm', 'blur: 1mm'));
         await until(tighter);
         const tight = await effects();
         assert.equal(tight.length, 9);
         assert.notEqual(tight[4].png, first[4].png, "new pixels for the word's tighter glow");
         assert.equal(tight[3].png, first[3].png, "the arrow's glow untouched");
-        await fill('#layers-group-glow-blur', '0');
+        await fill(hook('group.glow-blur'), '0');
         const flat = example.replace(neon, neon.replace('blur: 2mm', 'blur: 0mm'));
         await until(flat);
         assert.equal((await state()).renderStatus, 0);
         assert.equal((await effects()).length, 8, "no pixels for the word's hard glow");
-        // The four letters of "Glow" again, each one filled outline in the glow's paint.
+        // The four letters of "Glow" again, each one filled outline and its stroke in the glow's
+        // paint.
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 255 80 170')).length`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 255 80 170')).length`,
             ),
-            4,
-            "the word's letters copied in its glow's paint",
+            8,
+            "the word's stroked letters copied in its glow's paint",
         );
         await undo(tighter);
         await undo(example);
         assert.equal((await effects())[4].png, first[4].png, "the word's glow again, exactly");
         // Typing in the word draws its glow again for the new letter, and only its glow.
-        await chooseSplit(b);
+        await openSourcePane(b);
         await caretAtOffset(b, example.indexOf('{Glow}') + 5);
         await b.type('s');
         const glows = example.replace('{Glow}', '{Glows}');
@@ -405,19 +427,21 @@ try {
         // The turned use's image stands in page space, in a scope back to its group's coordinates.
         assert.equal(
             await b.evaluate(
-                `(()=>{const i=[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg[data-image]')].find(e=>e.getAttribute('data-image').split(' ')[2]===${JSON.stringify(first[6].tuple.split(' ')[2])});return i.parentElement.getAttribute('transform')?.startsWith('matrix(')&&i.parentElement.childElementCount===1})()`,
+                `(()=>{const i=[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg[data-image]')].find(e=>e.getAttribute('data-image').split(' ')[2]===${JSON.stringify(first[6].tuple.split(' ')[2])});return i.parentElement.getAttribute('transform')?.startsWith('matrix(')&&i.parentElement.childElementCount===1})()`,
             ),
             true,
         );
         // The turned spark's own group: a transform and nothing else.
         const turned = await b.evaluate(
-            `(()=>{let k=null;for(const e of document.querySelectorAll('#layers-list li'))if([...e.querySelectorAll('.layer-badge')].map(s=>s.textContent).join()==='transform'){k=e.dataset.layer;break}return k})()`,
+            `(()=>{let k=null;for(const e of document.querySelectorAll(${jsHook('layers.list', ' li')}))if([...e.querySelectorAll(${jsHook('layers.badge')})].map(s=>s.textContent).join()==='transform'){k=e.dataset.layer;break}return k})()`,
         );
         assert(turned, 'the turned spark in Layers');
-        await click(`#layers-list [data-layer=${JSON.stringify(turned)}] .layer-name`);
-        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
-        assert.equal(await value('rotation'), '30');
-        await fill('#layers-group-rotation', '45');
+        await click(
+            `${hook('layers.list')} [data-layer=${JSON.stringify(turned)}] ${hook('layers.select')}`,
+        );
+        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
+        assert.equal(await value(hook('group.rotation')), '30');
+        await fill(hook('group.rotation'), '45');
         const turned45 = example.replace(
             'rotation: 30deg, scale: 120%',
             'rotation: 45deg, scale: 120%',
@@ -435,13 +459,13 @@ try {
         // coordinates; the chip's shadow, set in the notes' text, in a scope back to its line's.
         const wrapped = (digest) =>
             b.evaluate(
-                `(()=>{const i=[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg[data-image]')].find(e=>e.getAttribute('data-image').split(' ')[2]===${JSON.stringify(digest)});return !!i&&i.parentElement.getAttribute('transform')?.startsWith('matrix(')&&i.parentElement.childElementCount===1})()`,
+                `(()=>{const i=[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg[data-image]')].find(e=>e.getAttribute('data-image').split(' ')[2]===${JSON.stringify(digest)});return !!i&&i.parentElement.getAttribute('transform')?.startsWith('matrix(')&&i.parentElement.childElementCount===1})()`,
             );
         assert.equal(await wrapped(feathers[2].tuple.split(' ')[2]), true, "the leaf mask's glow");
         assert.equal(await wrapped(first[8].tuple.split(' ')[2]), true, "the chip's shadow");
         await pick('mask');
-        assert.equal(await value('rotation'), '-6');
-        await fill('#layers-group-rotation', '20');
+        assert.equal(await value(hook('group.rotation')), '-6');
+        await fill(hook('group.rotation'), '20');
         const leaf20 = example.replace(
             'rotation: -6deg, mask: halo',
             'rotation: 20deg, mask: halo',
@@ -458,13 +482,13 @@ try {
         stage = "the heading's hard shadow copies its letters and the dot set in its text";
         assert.equal(
             await b.evaluate(
-                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 190 200 225')).length`,
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('path[data-graphic]')].filter(e=>e.getAttribute('data-graphic').endsWith(' 190 200 225')).length`,
             ),
             25,
             "the heading's 24 letters and its dot, in the shadow's paint",
         );
 
-        stage = 'an object in glowing text glows with it; one with an effect of its own is refused';
+        stage = 'an object in glowing text glows with it, one with an effect of its own too';
         const objected = [
             '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 4mm, height: 4mm, fill: black)}',
             '\\story(s, through: [f]){Words \\group(width: 4mm, height: 4mm){\\dot} after.}',
@@ -473,7 +497,7 @@ try {
             '}',
             '',
         ].join('\n');
-        await b.files('#open-file', [
+        await b.files(hook('file.open-input'), [
             await (async () => {
                 const at = path.join(directory, 'objected.litryn');
                 await fs.writeFile(at, objected);
@@ -487,7 +511,7 @@ try {
         // The dot's records are the group's: inside its outer scope, after the glow's image.
         assert.equal(
             await b.evaluate(
-                `(()=>{const i=document.querySelector('#native-frame').contentDocument.querySelector('svg[data-image]');return !!i.parentElement.querySelector('path[data-graphic]')})()`,
+                `(()=>{const i=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg[data-image]');return !!i.parentElement.querySelector('path[data-graphic]')})()`,
             ),
             true,
         );
@@ -495,7 +519,7 @@ try {
             '{\\rectangle(x: 0in, y: 0in, width: 4mm, height: 4mm, fill: black)}',
             '{\\group(shadow: black){\\rectangle(x: 0in, y: 0in, width: 4mm, height: 4mm, fill: black)}}',
         );
-        await b.files('#open-file', [
+        await b.files(hook('file.open-input'), [
             await (async () => {
                 const at = path.join(directory, 'nested.litryn');
                 await fs.writeFile(at, nested);
@@ -503,9 +527,96 @@ try {
             })(),
         ]);
         await b.wait(async () => (await source()) === nested);
+        await ready();
+        assert.equal((await state()).renderStatus, 0);
+        assert.equal(
+            (await effects()).length,
+            2,
+            "the glow, and the object's own shadow inside it",
+        );
+
+        stage = 'effects from a mask, a use that glows and stroked text';
+        const sources = [
+            '\\artwork(m){\\ellipse(x: 0in, y: 0in, width: 1in, height: 0.5in, fill: black)}',
+            '\\artwork(sq){\\group(glow: (paint: (r: 0, g: 160, b: 250), blur: 1mm)){\\rectangle(x: 0in, y: 0in, width: 0.5in, height: 0.5in, fill: black)}}',
+            '\\story(s, through: [f]){\\format(text-stroke: (paint: black, width: 1pt)){Stroked}}',
+            '\\page(p, width: 6in, height: 9in){',
+            '  \\group(x: 1in, y: 1in, shadow: black, mask: m){\\rectangle(x: 0in, y: 0in, width: 1in, height: 0.5in, fill: black)}',
+            '  \\group(x: 3in, y: 1in, shadow: black){\\sq}',
+            '  \\group(x: 1in, y: 5in, glow: (paint: black, blur: 1mm)){\\frame(f, x: 0in, y: 0in, width: 4in, height: 1in)}',
+            '}',
+            '',
+        ].join('\n');
+        await b.files(hook('file.open-input'), [
+            await (async () => {
+                const at = path.join(directory, 'sources.litryn');
+                await fs.writeFile(at, sources);
+                return at;
+            })(),
+        ]);
+        await b.wait(async () => (await source()) === sources);
+        await ready();
+        assert.equal((await state()).renderStatus, 0);
+        // The masked group's shadow, the use's shadow and its own glow, the text's glow: four
+        // images, none in a mask.
+        assert.equal((await effects()).length, 4);
+        assert.equal((await effects(true)).length, 0);
+        // Under a hard shadow, the use's glow is copied through a mask of its pixels.
+        await openSourcePane(b);
+        await caretAtOffset(b, sources.indexOf('shadow: black){\\sq}') + 'shadow: '.length);
+        for (let k = 0; k < 'black'.length; ++k) await b.key('Delete');
+        await b.type('(blur: 0mm)');
+        const hardUse = sources.replace('shadow: black){\\sq}', 'shadow: (blur: 0mm)){\\sq}');
+        await until(hardUse);
+        assert.equal((await state()).renderStatus, 0);
+        assert.equal((await effects()).length, 3, 'no pixels of its own for the hard shadow');
+        assert.equal((await effects(true)).length, 1, "the use's glow copied inside a mask");
+
+        stage = "no count of pixels: a card as large as the page, and the raster's side";
+        // A tight shadow under a card as large as the page: 4.2 million pixels at 300 per inch,
+        // past the 4 million an effect once had, composes; 230 inches across is problem 3133.
+        const large = [
+            '\\story(s, through: [f]){A card as large as the page.}',
+            '\\page(p, width: 6in, height: 8in){',
+            '  \\group(x: 0.1in, y: 0.1in, shadow: (blur: 0.3mm)){\\rectangle(x: 0in, y: 0in, width: 5.8in, height: 7.8in, fill: (r: 250, g: 246, b: 236))}',
+            '  \\frame(f, x: 0.5in, y: 0.5in, width: 4in, height: 1in)',
+            '}',
+            '',
+        ].join('\n');
+        // The same card's shadow at a 2mm blur, 50 pixels an inch: installed and drawn.
+        const coarse = large.replace('blur: 0.3mm', 'blur: 2mm');
+        await b.files(hook('file.open-input'), [
+            await (async () => {
+                const at = path.join(directory, 'coarse.litryn');
+                await fs.writeFile(at, coarse);
+                return at;
+            })(),
+        ]);
+        await b.wait(async () => (await source()) === coarse);
+        await ready();
+        assert.equal((await effects()).length, 1, 'the coarse shadow is drawn');
+        await b.files(hook('file.open-input'), [
+            await (async () => {
+                const at = path.join(directory, 'large.litryn');
+                await fs.writeFile(at, large);
+                return at;
+            })(),
+        ]);
+        await b.wait(async () => (await source()) === large);
+        // 4.2 million pixels computed (and verified) in the worker and a 22 MB page to install:
+        // bounded work, so up to a minute.
+        await ready(2400);
+        assert.equal((await state()).renderStatus, 0);
+        assert.equal((await effects()).length, 1, 'the page-size shadow is drawn');
+        await openSourcePane(b);
+        await caretAtOffset(b, large.indexOf('width: 5.8in') + 'width: '.length);
+        await b.type('22');
+        const wide = large.replace('width: 5.8in', 'width: 225.8in');
+        await b.wait(async () => (await source()) === wide);
         await b.wait(async () =>
             (await state()).problems?.some(
-                (problem) => problem.code === 3131 && problem.from === nested.indexOf('glow:'),
+                (problem) =>
+                    problem.code === 3133 && problem.from === wide.indexOf('shadow: (blur: 0.3mm)'),
             ),
         );
         assert.deepEqual(b.errors, []);
@@ -515,7 +626,9 @@ try {
                 'default, blur 0 draws a hard shadow as vector, and unticking removes the effect; a ' +
                 'feather is its own mask, set and ' +
                 "removed from Layers; text glows from its letters' outlines, copies them at blur 0, " +
-                'an object in it glows with it, one with its own effect refused there by paint; ' +
+                'an object in it glows with it, one with its own effect too; a mask, a use that ' +
+                'glows and stroked text cast effects, a hard one copying the glow in a mask; a ' +
+                'shadow under a page-size card composes and 225 inches across is 3133; ' +
                 "the heading's hard shadow copies its letters and its dot; a mask's body glows where " +
                 'the mask stands and an artwork set in text casts its shadow where it stands; each use of an artwork glows ' +
                 'in page space and turning one draws its glow again alone; a blurred CMYK shadow is a ' +

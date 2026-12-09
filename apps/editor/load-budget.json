@@ -1,0 +1,56 @@
+{
+    "bytes-native": {
+        "html": 185344,
+        "script": 960512,
+        "style": 49152,
+        "fonts": 96256,
+        "total": 1230848
+    },
+    "native-chrome": {
+        "firstPaintMs": 1300,
+        "firstEditableMs": 1900,
+        "repeatPaintMs": 1100,
+        "repeatEditableMs": 1400
+    },
+    "native-firefox": {
+        "firstPaintMs": 1400,
+        "firstEditableMs": 1800,
+        "repeatPaintMs": 1300,
+        "repeatEditableMs": 1600
+    },
+    "bytes-wasm": {
+        "html": 12288,
+        "script": 236544,
+        "style": 8192,
+        "fonts": 96256,
+        "total": 352256
+    },
+    "wasm-chrome": {
+        "firstPaintMs": 1100,
+        "firstEditableMs": 1300,
+        "repeatPaintMs": 1100,
+        "repeatEditableMs": 1300
+    },
+    "wasm-firefox": {
+        "firstPaintMs": 1300,
+        "firstEditableMs": 2700,
+        "repeatPaintMs": 1800,
+        "repeatEditableMs": 2100
+    },
+    "wasm-chrome-throttled": {
+        "firstPaintMs": 1200,
+        "firstEditableMs": 7300,
+        "repeatPaintMs": 1200,
+        "repeatEditableMs": 3000,
+        "firstWireBytes": 3217408,
+        "repeatWireBytes": 1024
+    },
+    "wasm-firefox-throttled": {
+        "firstPaintMs": 1900,
+        "firstEditableMs": 17800,
+        "repeatPaintMs": 1600,
+        "repeatEditableMs": 14300,
+        "firstWireBytes": 3246080,
+        "repeatWireBytes": 1024
+    }
+}

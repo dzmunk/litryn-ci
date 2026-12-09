@@ -19,33 +19,33 @@ static inline bool litryn_tab_length(uint64_t numerator, uint64_t denominator,
 
 /* The first stop past pen, its alignment and which explicit stop it is: an explicit one (`at: end`
  * is the line's measure), else the next multiple of the interval, start-aligned, numbered
- * LITRYN_TAB_STOP_COUNT; pen itself when there is no interval. False on overflow. */
+ * SIZE_MAX; pen itself when there is no interval. False on overflow. */
 static inline bool litryn_tab_stop_next(const litryn_tab_stops *stops, litryn_layout_unit space,
                                         litryn_layout_unit measure, litryn_layout_unit pen,
-                                        litryn_layout_unit *out, unsigned *align, unsigned *index)
+                                        litryn_layout_unit *out, unsigned *align, size_t *index)
 {
     *align = LITRYN_TAB_ALIGN_START;
-    *index = LITRYN_TAB_STOP_COUNT;
-    for (unsigned i = 0; i < stops->count && i < LITRYN_TAB_STOP_COUNT; ++i)
+    *index = SIZE_MAX;
+    for (size_t i = 0; i < stops->count; ++i)
     {
+        const litryn_tab_stop *t = &stops->stop[i];
         litryn_layout_unit at = measure;
-        if (!stops->end[i] &&
-            !litryn_tab_length(stops->at_numerator[i], stops->at_denominator[i], &at))
+        if (!t->end && !litryn_tab_length(t->at_numerator, t->at_denominator, &at))
         {
             return false;
         }
         /* An end stop with a share: that share of the measure (an equation's centre, half). */
-        if (stops->end[i] && stops->at_numerator[i] &&
-            (!stops->at_denominator[i] || stops->at_numerator[i] > stops->at_denominator[i] ||
-             litryn_layout_scale_ratio(measure, stops->at_numerator[i], stops->at_denominator[i],
-                                       &at) != LITRYN_OK))
+        if (t->end && t->at_numerator &&
+            (!t->at_denominator || t->at_numerator > t->at_denominator ||
+             litryn_layout_scale_ratio(measure, t->at_numerator, t->at_denominator, &at) !=
+                 LITRYN_OK))
         {
             return false;
         }
         if (at > pen)
         {
             *out = at;
-            *align = stops->align[i];
+            *align = t->align;
             *index = i;
             return true;
         }

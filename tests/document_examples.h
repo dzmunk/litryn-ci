@@ -10,7 +10,7 @@ static const char document_setup[] =
 static const char document_prose[] =
     "Opening paragraph.\n\nThis is \\important{one sentence}.\n\n"
     "\\important(prefix: \"Note: \" ){First paragraph.\n\nSecond paragraph.}\n\n"
-    /* One body; the group after it is the paragraph's own Content (LANGUAGE_12 §12). */
+    /* One body; the group after it is the paragraph's own Content (LANGUAGE §12). */
     "\\versus{\\b{A}}{\\important(prefix: \"\"){B}}\n\nClosing paragraph.";
 
 #endif

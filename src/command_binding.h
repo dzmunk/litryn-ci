@@ -23,7 +23,7 @@ typedef enum litryn_command_type
     LITRYN_COMMAND_ANGLE, /* SCALAR + LITRYN_QUANTITY_ANGLE, as LENGTH and RATIO are. */
     LITRYN_COMMAND_CONTENT,
     LITRYN_COMMAND_SYMBOL, /* A bare name from `enum` or free, never a quoted String. */
-    /* A colour, a paint (a colour or a gradient) or an outline (LANGUAGE_12 §12 "Inputs"): the
+    /* A colour, a paint (a colour or a gradient) or an outline (LANGUAGE §12 "Inputs"): the
      * calling document's name for it, as written (`rust`, `house.rust`, a built-in colour), or,
      * for a colour or paint written as an RGB colour, empty bytes and `rgb`. */
     LITRYN_COMMAND_COLOR,
@@ -51,17 +51,14 @@ typedef struct litryn_command_value
 /* Whether a value of `type` is held in `as.string`'s bytes: strings, symbols, names and lists. */
 bool litryn_command_type_bytes(litryn_command_type type);
 
-/* A list's items, each a number, length, percentage, angle, string, symbol or boolean; a list holds
- * no list or record. Its bytes are their encoding, which only these functions read or write. */
-#define LITRYN_COMMAND_MAX_LIST_ITEMS 256u
+/* A list's items, any number of them, each a number, length, percentage, angle, string, symbol or
+ * boolean; a list holds no list or record. Its bytes are their encoding, which only these functions
+ * read or write. */
 litryn_result litryn_command_list_append(litryn_vector *bytes, const litryn_command_value *item);
 /* The item at `*cursor` of `list`, advancing it; false at the end or on bytes no list holds. A
  * string item's bytes point into the list's. */
 bool litryn_command_list_next(litryn_command_bytes list, size_t *cursor, litryn_command_value *out);
 size_t litryn_command_list_count(litryn_command_bytes list);
-
-/* A finite enumeration is short enough to read in a completion list. */
-#define LITRYN_COMMAND_MAX_CHOICES 64u
 
 typedef struct litryn_command_field
 {
@@ -75,6 +72,8 @@ typedef struct litryn_command_field
      * reduced denominator is 1. A default must satisfy them. */
     const litryn_command_bytes *choices;
     size_t choice_count;
+    /* Where its `\\choice` is written, for a problem with its entries (LANGUAGE §12 "Names"). */
+    litryn_authored_origin choice_at;
     bool integer;
 } litryn_command_field;
 

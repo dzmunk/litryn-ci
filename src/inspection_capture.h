@@ -4,6 +4,27 @@
 #include "native_inspection.h"
 #include "render_frame.h"
 
+/* Piece k of n's part [*piece_left, *piece_right) of a cluster's box [left, right), split evenly,
+ * the first piece leftmost unless rtl: a grapheme across texts shaped as one cluster
+ * (litryn_forward_text_pieces) gives each text a part of its box, its inspection region and its
+ * editing cell. False where the box is too narrow for every part to have a width. */
+static inline bool litryn_text_piece_box(litryn_i64 left, litryn_i64 right, size_t k, size_t n,
+                                         bool rtl, litryn_i64 *piece_left, litryn_i64 *piece_right)
+{
+    if (left >= right || (left < 0 && right > INT64_MAX + left) || !n || k >= n || n > UINT32_MAX ||
+        (litryn_u64)(right - left) < n)
+    {
+        return false;
+    }
+    const litryn_u64 width = (litryn_u64)(right - left);
+    const size_t from = rtl ? n - 1 - k : k;
+    /* width / n * i + width % n * i / n, exact and without overflow for i <= n < 2^32. */
+    const litryn_u64 q = width / n, m = width % n;
+    *piece_left = left + (litryn_i64)(q * from + m * from / n);
+    *piece_right = left + (litryn_i64)(q * (from + 1) + m * (from + 1) / n);
+    return true;
+}
+
 /* Provider-produced page-local bounds for each draw, in the same dense order.
  * Empty is a proved empty outline, not a provider failure. Provider work happens
  * before capture, never while inspecting an immutable result. */
@@ -54,7 +75,7 @@ typedef struct litryn_inspection_reuse
  * page references its chunk instead of copying it): it must outlive every inspection that may
  * reference them. A zero allocator allocates them with the first and shares nothing. */
 /* A band of a frame column holding paint and no text of the display's (a table's header or footer
- * rows repeated after a break, LANGUAGE_12 §8): from `top` to `bottom` across the column of display
+ * rows repeated after a break, LANGUAGE §8): from `top` to `bottom` across the column of display
  * line `line`, which it is recorded on. Bands are in line order. */
 typedef struct litryn_inspection_band
 {
@@ -62,20 +83,19 @@ typedef struct litryn_inspection_band
     litryn_i64 top, bottom;
 } litryn_inspection_band;
 
-litryn_result litryn_inspection_capture(litryn_allocator, litryn_allocator records,
-                                        const litryn_render_frame *,
-                                        const litryn_inspection_outline *, size_t outline_count,
-                                        const litryn_forward_targets *,
-                                        const litryn_native_gap_placements *,
-                                        const litryn_inspection_reuse *, litryn_inspection_limits,
-                                        litryn_native_inspection **, size_t *capture_visits);
-/* litryn_inspection_capture with bands: each is a blank region of its line, across its line's
- * column, generated and read-only (EDIT_REPEATED, no edit target), so a point there is no caret
- * and grants no edit. A page holding a band is built, never taken from the last capture. */
+/* A frame's inspection, with bands (optional): each is a blank region of its line, across its
+ * line's column, generated and read-only (EDIT_REPEATED, no edit target), so a point there is no
+ * caret and grants no edit. A page holding a band is built, never taken from the last capture. */
 litryn_result litryn_inspection_capture_bands(
     litryn_allocator, litryn_allocator records, const litryn_render_frame *,
     const litryn_inspection_outline *, size_t outline_count, const litryn_forward_targets *,
     const litryn_native_gap_placements *, const litryn_inspection_reuse *,
     const litryn_inspection_band *, size_t band_count, litryn_inspection_limits,
     litryn_native_inspection **, size_t *capture_visits);
+
+/* Per exact line of reuse->display, whether its regions pass on from the last capture as a moved
+ * line's (reuse->lines): the capture then reads none of its glyphs' outlines, which need not be
+ * bounded. Every other line is false. */
+litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *reuse, bool *passes,
+                                              size_t line_count);
 #endif

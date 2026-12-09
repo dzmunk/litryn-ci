@@ -9,8 +9,8 @@ static bool story_document(const fixture *f, size_t story, litryn_publishing_rep
                            litryn_document_report *document)
 {
     *graph = (litryn_publishing_report){0};
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f->source, source_id, f->authored,
-                                  graph) == LITRYN_OK);
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f->source, source_id,
+                                            f->authored, NULL, NULL, graph) == LITRYN_OK);
     if (graph->outcome != LITRYN_PUBLISHING_READY)
     {
         fprintf(stderr, "graph outcome %u hint %u at %zu\n", (unsigned)graph->outcome,
