@@ -5585,14 +5585,17 @@ static bool taken_pages_stay_exact(void)
     CHECK(stopping_edit(t, 1, "Paragraph 2 ", "Paragraph 8 ", whole));
     CHECK(stopped_at(whole, &was, &stop, &changed) && pages - stop == pending);
     CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0] == pending);
+    const size_t stopped_units = t[1].report.kept_units;
     litryn_vector_destroy(&was);
     litryn_vector_destroy(&whole[1]);
     was = whole[0];
-    /* Completed from the last whole capture, it equals a cold open. */
+    /* Completed from the last whole capture, it equals a cold open, and keeps the packet units
+     * that capture's publication wrote for the lines it moves, the pending pages' among them. */
     t[1].native.exact_pages = 0;
     CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
           t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
     CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0]);
+    CHECK(t[1].report.kept_units > stopped_units);
     CHECK(equals_cold(t[1].s, &t[1].report));
     litryn_vector_destroy(&was);
     session_close(&t[0]);
