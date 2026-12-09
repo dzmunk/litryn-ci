@@ -1,0 +1,58 @@
+-- Tabs: \tab starts the text after it at its paragraph's next stop. The programme's style sets
+-- the stops, tab-stops: [18mm, 55mm]; past the last one, stops fall every tab-size. Spaces
+-- beside a \tab merge into it, so the source can stay readable. A stop with a leader fills the
+-- gap before it with that text repeated, as the timetable's dots.
+\document(font-size: 11pt, size: a5, margin: 20mm)
+\style(programme, tab-stops: [18mm, 55mm])
+\style(steps, tab-size: 10mm)
+\style(costs, tab-stops: [(at: 60mm, align: center), (at: 95mm, align: decimal)])
+\style(timetable, tab-stops: [(at: end, align: end, leader: ". ")])
+
+\paginate(guide){
+\heading{Saturday on the river}
+
+\block(programme){
+9:00 \tab The weir \tab Meet at the footbridge
+
+10:30 \tab The ford \tab Cattle crossing, boots advised
+
+12:00 \tab Lunch \tab Mill Reach bench
+
+14:15 \tab The estuary \tab Tide turns at 15:00
+}
+
+The plan above is one paragraph per entry, each with two tabs. The steps below use no stops of
+their own: every tab advances to the next multiple of ten millimetres.
+
+\block(steps){
+1 \tab Leave the path at the stile.
+
+2 \tab \tab Follow the hedge to the gate.
+
+3 \tab \tab \tab Cross the ford downstream of the posts.
+}
+
+The costs stand on their decimal points at 95 millimetres, and the middle column is centred on
+60 millimetres.
+
+\block(costs){
+Boat hire \tab per day \tab 12.00
+
+Guide \tab per walk \tab 4.50
+
+Map of the river \tab once \tab 125.00
+}
+
+The timetable's one stop is at the end with a leader: each time ends at the right edge, and the
+gap before it is filled with dots in the text's own font, lined up from row to row.
+
+\block(timetable){
+Footbridge \tab 9:00
+
+The weir \tab 9:20
+
+Mill Reach bench \tab 12:00
+
+Sea wall gate \tab 16:45
+}
+}

@@ -1,0 +1,46 @@
+#ifndef LITRYN_PARSER_CURSOR_H
+#define LITRYN_PARSER_CURSOR_H
+
+#include "source_cursor.h"
+
+/* Parse-local source cursor. Copies provide bounded lookahead/restore without
+ * allocating or retaining source-node identity beyond the parse operation. */
+typedef struct litryn_parser_cursor
+{
+    litryn_source_cursor source;
+    size_t length;
+    size_t position;
+    size_t line_start;
+    size_t indentation;
+    bool line_prefix;
+    bool code; /* Parser-set context: root, options and visual bodies are code, not text. */
+    bool row;  /* Parser-set context: directly in a \\row's body, where a `|` ends a cell. */
+    unsigned char previous;
+} litryn_parser_cursor;
+
+litryn_result litryn_parser_cursor_init(const litryn_source *source, litryn_u64 revision,
+                                        litryn_parser_cursor *out_cursor);
+litryn_result litryn_parser_cursor_seek(litryn_parser_cursor *cursor, size_t position);
+int litryn_parser_peek(const litryn_parser_cursor *cursor, size_t ahead);
+void litryn_parser_advance(litryn_parser_cursor *cursor, size_t length);
+bool litryn_parser_matches(litryn_parser_cursor cursor, const char *ascii);
+size_t litryn_parser_newline(const litryn_parser_cursor *cursor);
+
+/* Name continuation after a proved name start. Two adjacent hyphens end a name;
+ * qualification dots are caller-owned. */
+bool litryn_parser_name_continues(int byte, int following);
+
+/* In code (the root, option lists and visual bodies) -- opens a comment anywhere.
+ * In text it opens one only as the first non-horizontal text of a physical line
+ * and only when a space, tab, line ending or end of input follows; any other --
+ * in text is ordinary punctuation. Every comment ends with its line
+ * (LANGUAGE §2: there are no long comments). */
+bool litryn_parser_comment_opens(litryn_parser_cursor cursor);
+
+/* Consume a -- document comment through the end of its line; caller first
+ * proves its opener. The line ending is not consumed. */
+void litryn_parser_comment(litryn_parser_cursor *cursor);
+void litryn_parser_comment_stream(void *state, int (*peek)(void *, size_t),
+                                  void (*advance)(void *, size_t));
+
+#endif

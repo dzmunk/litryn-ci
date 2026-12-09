@@ -1,0 +1,121 @@
+# Properties and Pages: frames, images, shapes, decorations, page order and export.
+
+# A length or number typed in a field.
+publishing.number Write a number zero or more, such as 1.5 or 3/2.
+publishing.number-too-large That number is too large.
+publishing.size-positive A size must be more than 0.
+publishing.negative-line Only a line's width and height may be negative.
+publishing.rgb-value Write {channel} as a whole number from 0 to {max}.
+publishing.edit-in-source Edit in Source
+publishing.edit-in-library Edit in its library
+
+# Each story's room in its frames.
+publishing.capacity {overset} overset · {unplaced} unplaced
+publishing.capacity-composing {overset} overset · {unplaced} unplaced · still composing
+publishing.story-unplaced {story}: not placed; its text is kept.
+publishing.story-overset {story}: overset; add or enlarge its frames.
+publishing.story-fits {story}: fits its frames.
+publishing.story-composing {story}: still composing.
+publishing.repeat-overset {story}: overset; enlarge its text in the artwork. Repeated text, read-only.
+publishing.repeat-fits {story}: fits its frame. Repeated text, read-only.
+publishing.repeat-composing {story}: still composing. Repeated text, read-only.
+
+# Pages a paginate could not make, and stories with no page.
+publishing.unplaced-one A story has no place on a page: its text is kept. Add a paginate or a frame to export it.
+publishing.unplaced-many {count} stories have no place on a page: their text is kept. Add a paginate or a frame to export them.
+publishing.flow-unplaceable Pages stopped: a line does not fit the text area of its pages. The rest of the story is overset; no text is lost.
+publishing.flow-unplaceable-in Paginate {paginate} stopped: a line does not fit the text area of its pages. The rest of the story is overset; no text is lost.
+publishing.flow-limit Pages stopped at the most pages a page number can count. The rest of the story is overset; no text is lost.
+publishing.flow-limit-in Paginate {paginate} stopped at the most pages a page number can count. The rest of the story is overset; no text is lost.
+publishing.graph-refused The pages cannot be laid out ({reason}): fix it under Problems, or Undo.
+
+# Export and preflight.
+publishing.preflight {pages} pages · {blocked} blocking stories.
+publishing.preflight-no-pages No pages: this document places nothing, so PDF and SVG have nothing to hold · {blocked} blocking stories.
+publishing.preflight-stale The document changed since this preflight: run it again.
+publishing.export-stale The document changed since this export: export again.
+publishing.export-changed The document changed during export, so nothing was downloaded. Export again.
+publishing.export-problem This document has 1 problem.
+publishing.export-problems This document has {count} problems.
+publishing.proof-refused-one {kind} cannot be made, for the reason below.
+publishing.proof-refused {kind} cannot be made, for the {count} reasons below.
+publishing.exported Exported {file}.
+publishing.exported-warning Exported {file}, with the warning below.
+publishing.exported-warnings Exported {file}, with the {count} warnings below.
+
+# A frame, its text and its thread.
+publishing.height-grows Fits its text, growing {direction} from Y: set each time it composes.
+publishing.frame-styled From its style: {fields}. A change here is written on this frame.
+publishing.frame-no-caret This frame's text cannot be edited on the page: use Show in Source to edit it there.
+publishing.frame-no-text-place This frame has no text to put the caret in.
+publishing.select-again The document changed meanwhile: select the frame again.
+publishing.choose-story Choose a story first.
+publishing.choose-frame Choose a frame first.
+publishing.thread-order Write the frames' ids in order, separated by commas.
+publishing.new-frame Give the new frame an id that starts with a letter, a page, and 1 or more columns.
+publishing.fit-unchanged The frame is already the height that just fits.
+publishing.extend-unchanged This thread has no overset text.
+publishing.fit-done The thread's last frame now has the height that fits. Undo restores it.
+publishing.extend-done-one Added a page with a linked frame. Undo removes it.
+publishing.extend-done Added {count} pages with linked frames. Undo removes them.
+
+# A frame's or a shape's box, paint, stroke and wrap, refused.
+publishing.column-rule-refused Choose a colour by its name, or None to remove the rule.
+publishing.first-baseline-refused A frame on a path has no first baseline to set, and a length is in points, up to four decimals. A value reading a shared value is changed under Shared values, and one holding a comment in Source.
+publishing.vertical-align-refused A frame on a path has no box to align in. A value reading a shared value is changed under Shared values, and one holding a comment in Source.
+publishing.path-option-refused Only a frame on a path takes a side, an alignment or an effect. A value holding a comment is changed in Source.
+publishing.shape-refused Only a frame in a page's tree or its groups takes a shape, in place of its width and height; a frame with area: keeps its box. A value holding a comment is changed in Source.
+publishing.box-refused Write an inset in points (0 removes it), and a box width as Column, Text or a length in points. A value reading a shared value is changed under Shared values.
+publishing.paint-refused A stroke named by \let is changed at its \let, and a stroke by edge is changed edge by edge.
+publishing.stroke-width-refused Give the frame a stroke first, then a width in points, up to four decimals.
+publishing.edge-refused An edge needs a paint before a width, and a line named by \let is changed at its \let.
+publishing.corner-refused Write a radius in points, up to four decimals, or 0 for square corners. A corner reading a shared value is changed under Shared values.
+publishing.cmyk-values Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.
+publishing.cmyk-refused A shape drawn from an artwork takes its colour there, and a stroke named by \let is changed at its \let.
+publishing.overprint-refused A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.
+publishing.wrap-refused A shape drawn from an artwork cannot wrap text.
+publishing.wrap-side-refused Set a wrap around its box first; towards and away from the spine need a binding.
+publishing.wrap-gap-value Enter the wrap gap in points, such as 6 or 4.5.
+publishing.wrap-gap-refused Set a wrap first, then its gap in points.
+publishing.stroke-refused Write a width in points, up to four decimals, or choose a part this shape draws. A stroke named by \let is changed at its \let.
+publishing.colour-refused A shape drawn from an artwork takes its colour there, and a paint written as a value is changed under Shared values.
+
+# Shapes and images, made or changed in Properties.
+publishing.choose-graphic Choose a shape first.
+publishing.choose-shape Choose a rectangle, an ellipse or a line.
+publishing.shape-kept A shape keeps its kind: draw a new one to change it.
+publishing.choose-page Choose a page.
+publishing.choose-image Choose an image first.
+publishing.image-one-size An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit.
+publishing.choose-image-file Choose a PNG, JPEG, TIFF, PDF or SVG.
+publishing.choose-image-file-or-copy Choose a PNG, JPEG, TIFF, PDF or SVG, or select an image to copy.
+publishing.file-changed The file changed while it was read: choose it again.
+publishing.place-cancelled The document or tool changed, so the image was not placed. Place it again.
+publishing.choose-object Select an object first.
+publishing.duplicate-transformed This image turns or scales on its own, so a copy cannot be offset here. Duplicate it in Source.
+publishing.duplicate-tree This object cannot be copied with an offset here. Duplicate it in Source.
+
+# Decorations: the artworks a page or paginate paints before its content.
+publishing.decorations-no-owner No page or paginate chosen.
+publishing.decorations-inherited Paints the decorations of paginate {paginate}, having none of its own. Adding one here gives this page its own list instead.
+publishing.decorations-by-page Decorations by page (first:, rest:) are edited in Source.
+publishing.decorations-list Paints {artworks} before its content.
+publishing.decorations-none No decorations.
+publishing.detach-designed Detach works on a page you designed, not on one a paginate makes.
+publishing.choose-artwork Choose an artwork first.
+
+# Pages: their order and their titles.
+publishing.page-move-empty-paginate A paginate with no pages has no place in this order: move its declaration in Source.
+publishing.page-no-neighbour This page has no neighbour there.
+publishing.page-not-added No page was added.
+publishing.page-not-deleted No page was deleted.
+publishing.page-delete-made A paginate makes this page from its text, or a spread or break leaves it blank: change the paginate's text or settings instead.
+publishing.page-made-by Made by {maker}: its pages are set in Properties.
+publishing.page-made-by-paginate Made by paginate {paginate}: its pages are set in Properties.
+publishing.page-blank-spread A blank page, so that the spread after it starts on a left page.
+publishing.page-blank-break A blank page, so that the page after it starts on the side its break asks for (break-before: left or right).
+
+# Shared values: a change that would replace a field reading one.
+publishing.shared-field {field}, which reads {value} ({spelled})
+publishing.shared-prompt This would replace {fields}, so nothing moved. Change the shared value below for every reader, or use fixed values for this object.
+publishing.licence-assertion You are saying that you hold a licence that allows {path} to be embedded in PDF and SVG output, although the font says its licence does not. Litryn remembers this on this computer for this exact file (SHA-256 {sha256}…), never in the document or a project; File › Dependencies can withdraw it.

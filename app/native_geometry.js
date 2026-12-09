@@ -1,0 +1,1155 @@
+'use strict';
+// The packet's bytes: base64 text in a complete page, or the bytes themselves from sections.
+window.litrynDecodePacket = (native) => {
+    const fail = () => {
+        throw Error('Invalid native packet encoding');
+    };
+    if (
+        !native ||
+        !['base64-v1', 'bytes-v1'].includes(native.packetEncoding) ||
+        !Number.isSafeInteger(native.packetLength) ||
+        native.packetLength <= 0
+    )
+        fail();
+    const text = native.packet,
+        size = native.packetLength;
+    if (native.packetEncoding === 'bytes-v1') {
+        if (
+            !ArrayBuffer.isView(text) ||
+            Object.prototype.toString.call(text) !== '[object Uint8Array]' ||
+            text.length !== size
+        )
+            fail();
+        return text;
+    }
+    if (typeof text !== 'string' || !text.length || text.length % 4) fail();
+    const digit = (c) =>
+        c >= 65 && c <= 90
+            ? c - 65
+            : c >= 97 && c <= 122
+              ? c - 71
+              : c >= 48 && c <= 57
+                ? c + 4
+                : c === 43
+                  ? 62
+                  : c === 47
+                    ? 63
+                    : -1;
+    const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+    const meaningful = text.length - padding;
+    if (/[^A-Za-z0-9+/]/.test(text.slice(0, meaningful))) fail();
+    if (padding && digit(text.charCodeAt(meaningful - 1)) & (padding === 2 ? 15 : 3)) fail();
+    // The declared size is checked against the text before anything is decoded or allocated.
+    if ((text.length / 4) * 3 - padding !== size) fail();
+    let binary;
+    try {
+        binary = atob(text);
+    } catch {
+        fail();
+    }
+    if (binary.length !== size) fail();
+    const out = new Uint8Array(size);
+    for (let i = 0; i < size; i++) out[i] = binary.charCodeAt(i);
+    return out;
+};
+// The pages of a publication's packet, as the units that carried them: bytes only, never a
+// reader, owner or authority. A fresh reader still imports the complete packet.
+window.litrynDecodedPages = (native) => {
+    const pages = native.packetUnits.map(({ bytes }) => bytes),
+        size = pages.reduce((n, page) => n + page.length, 0);
+    if (size !== native.packetLength) throw Error('Invalid native packet encoding');
+    return { pages, size };
+};
+// The pages of a publication packet's units (packet v18): bindings, components, then per page its
+// head unit (its line count at byte 64) and a unit per line. Each page's head unit and line count,
+// or null when the units are not laid out so.
+const litrynPacketPages = (units) => {
+    if (units.length < 2 || units[0].length < 160) return null;
+    const bindings = new DataView(units[0].buffer, units[0].byteOffset, units[0].byteLength),
+        pages = Number(bindings.getBigUint64(64, true)),
+        out = [];
+    let unit = 2;
+    for (let i = 0; i < pages; i++) {
+        const head = units[unit];
+        if (!head || head.length < 68) return null;
+        const lines = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(
+            64,
+            true,
+        );
+        out.push({ head: unit, lines });
+        unit += 1 + lines;
+    }
+    return unit === units.length ? out : null;
+};
+// For each line's unit key, the base line whose unit had it, or 0xffffffff. Lines are looked for
+// where the last one was found, one line on (the lines an edit inserted or removed move the rest
+// alike), then within a few lines of it; only when many are not found so is every base line
+// indexed by key, and the lines not found before looked for again. A typed character's lines are found in step: nothing is indexed.
+window.litrynReusedLines = (keys, baseKeys) => {
+    const reused = new Uint32Array(keys.length),
+        near = 64;
+    const missed = [];
+    let shift = 0,
+        index = null;
+    for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        let j = i + shift;
+        if (baseKeys[j] !== key) {
+            j = -1;
+            if (index) j = index.get(key) ?? -1;
+            else {
+                for (let d = 1; d <= near && j < 0; d++)
+                    if (baseKeys[i + shift + d] === key) j = i + shift + d;
+                    else if (baseKeys[i + shift - d] === key) j = i + shift - d;
+                if (j < 0 && missed.push(i) > near) {
+                    index = new Map();
+                    baseKeys.forEach((k, b) => index.has(k) || index.set(k, b));
+                    for (const m of missed) reused[m] = index.get(keys[m]) ?? 0xffffffff;
+                    j = index.get(key) ?? -1;
+                }
+            }
+            if (j >= 0) shift = j - i;
+        }
+        reused[i] = j < 0 ? 0xffffffff : j;
+    }
+    return reused;
+};
+// One generation of a reader whose module may serve other publications too (OUTPUT,
+// changed-page loads): every query names it, so once retired it answers nothing. It neither
+// loads nor names another generation; memory views are the module's, read when used.
+const litrynReaderGeneration = (module, generation) => {
+    const bound = new Map();
+    return new Proxy(module, {
+        get(target, name) {
+            if (typeof name !== 'string' || !name.startsWith('_litryn_')) return target[name];
+            if (
+                name === '_litryn_inspection_load' ||
+                name === '_litryn_inspection_load_changed' ||
+                name === '_litryn_inspection_same' ||
+                name === '_litryn_inspection_generation' ||
+                name === '_litryn_inspection_abi_version'
+            )
+                return undefined;
+            let f = bound.get(name);
+            if (!f) {
+                const value = target[name];
+                if (typeof value !== 'function') return value;
+                f =
+                    name === '_litryn_inspection_retire'
+                        ? () => value.call(target, generation)
+                        : (...args) => value.call(target, generation, ...args);
+                bound.set(name, f);
+            }
+            return f;
+        },
+    });
+};
+// Geometry adapter only. Contributor/ambiguity/coverage decisions are C queries.
+window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
+    const host =
+        document.documentElement.dataset.litrynEditor === 'true' && window.parent !== window
+            ? window.parent.litrynEditorFrame
+            : null;
+    let engine;
+    if (host) {
+        engine = await host.createInspectionEngine();
+    } else {
+        const { default: create } = await import(new URL('../../../inspection.mjs', location.href));
+        if (lifetime.retired) return null;
+        engine = await create({
+            locateFile: (name) => {
+                if (name !== 'litryn_inspection.wasm') throw Error('Unexpected engine asset');
+                return new URL('../../../inspection.wasm', location.href).href;
+            },
+        });
+    }
+    performance.mark('litryn-geometry-wasm');
+    if (lifetime.retired) return null;
+    const module = engine;
+    try {
+        // The reader's interface version is written in from app/inspection_abi.h when the
+        // worker embeds this file.
+        if (
+            engine._litryn_inspection_abi_version() !== LITRYN_INSPECTION_ABI ||
+            typeof engine._litryn_edit_pointer !== 'function' ||
+            typeof engine._litryn_edit_frame_pointer !== 'function'
+        )
+            throw Error('Inspection engine version mismatch');
+        const decoded = data.native.packetUnits
+            ? window.litrynDecodedPages(data.native)
+            : (() => {
+                  const packet = window.litrynDecodePacket(data.native);
+                  return { pages: [packet], size: packet.length };
+              })();
+        performance.mark('litryn-geometry-bytes');
+        // Copies units into the module and loads them: every page, or (with a base generation of
+        // this module) the bindings, components and only the pages whose units changed.
+        const load = (units, reused) => {
+            const size = units.reduce((n, unit) => n + unit.length, 0),
+                pointer = engine._malloc(size),
+                map = reused ? engine._malloc(reused.length * 4 || 4) : 0;
+            if (!pointer || (reused && !map)) {
+                if (pointer) engine._free(pointer);
+                if (map) engine._free(map);
+                throw Error('Inspection packet storage refused');
+            }
+            try {
+                let at = pointer;
+                for (const unit of units) {
+                    engine.HEAPU8.set(unit, at);
+                    at += unit.length;
+                }
+                if (!reused) return engine._litryn_inspection_load(pointer, size);
+                new Uint32Array(engine.HEAPU8.buffer, map, reused.length).set(reused);
+                return engine._litryn_inspection_load_changed(
+                    base.generation,
+                    pointer,
+                    size,
+                    map,
+                    reused.length,
+                );
+            } finally {
+                engine._free(pointer);
+                if (map) engine._free(map);
+            }
+        };
+        // The units are the packet's: bindings, components (empty without any), then per page its
+        // head unit and a unit per line.
+        const layout = data.native.packetUnits ? litrynPacketPages(decoded.pages) : null,
+            base = window.litrynReaderBase,
+            incremental = layout && base && base.module === module;
+        let keys;
+        if (layout) {
+            keys = new Array(layout.reduce((n, page) => n + page.lines, 0));
+            let line = 0;
+            for (const page of layout)
+                for (let k = 0; k < page.lines; k++)
+                    keys[line++] = data.native.packetUnits[page.head + 1 + k].key;
+        }
+        let status = 1,
+            changed = false;
+        if (incremental) {
+            // A line whose unit has a digest the base had is that line of the base: the reader
+            // moves its records to the new head's place. Every head unit is loaded.
+            const reused = window.litrynReusedLines(keys, base.keys);
+            const units = [decoded.pages[0], decoded.pages[1]];
+            let line = 0;
+            for (const page of layout) {
+                units.push(decoded.pages[page.head]);
+                for (let k = 0; k < page.lines; k++, line++)
+                    if (reused[line] === 0xffffffff) units.push(decoded.pages[page.head + 1 + k]);
+            }
+            status = load(units, reused);
+            changed = !status;
+        }
+        // Without a usable base, or when it refused: the complete packet.
+        if (status) status = load(decoded.pages, null);
+        performance.mark('litryn-geometry-owner');
+        if (status) throw Error(`Native inspection import refused (${status})`);
+        const generation = module._litryn_inspection_generation();
+        if (changed && host?.readerVerify) {
+            // Verify: a complete import beside it must hold the very same records.
+            if (load(decoded.pages, null)) throw Error('Native inspection verify import refused');
+            const complete = module._litryn_inspection_generation(),
+                same = module._litryn_inspection_same(generation, complete);
+            module._litryn_inspection_retire(complete);
+            if (!same) {
+                module._litryn_inspection_retire(generation);
+                throw Error('Native inspection changed pages differ from the complete packet');
+            }
+        }
+        window.litrynReaderBase = keys ? { module, generation, keys } : null;
+        engine = litrynReaderGeneration(module, generation);
+        // The validated native owner is independent. Keep the immutable snapshot DOM
+        // for inspection, but release the parsed object's duplicate transport string.
+        data.native.packet = null;
+        const expected = [
+            data.publication,
+            data.native.resources,
+            data.evaluation,
+            data.sourceId,
+            data.revision,
+            data.sourceLength,
+        ];
+        if (
+            expected.some(
+                (id, i) =>
+                    BigInt.asUintN(64, engine._litryn_inspection_identity_field(i)) !== BigInt(id),
+            )
+        ) {
+            engine._litryn_inspection_retire();
+            throw Error('Native inspection association mismatch');
+        }
+        if (engine._litryn_inspection_count_field(5) !== (data.native.edits?.length || 0))
+            throw Error('Edit target count mismatch');
+        if (engine._litryn_inspection_count_field(3) !== data.components.length)
+            throw Error('Native component count mismatch');
+        for (let i = 0; i < data.components.length; ++i) {
+            if (
+                engine._litryn_inspection_component_field(i, 0) >>> 0 !==
+                    (data.components[i][1] ?? 4294967295) ||
+                engine._litryn_inspection_component_field(i, 1) !== data.components[i][3]
+            )
+                throw Error('Native component topology mismatch');
+        }
+        let active = true,
+            queries = 0,
+            visits = 0,
+            navigationQueries = 0,
+            horizontalVisits = 0,
+            verticalVisits = 0;
+        // Each page's record: a page the installer retained (`lifetime.retained`, an unchanged
+        // page of the publication shown) keeps its section, svg and overlays, checked against the
+        // section tag's attributes the installer read from its unit; every other page is a fresh
+        // section of the candidate, in order. Retained pages are touched only when bound.
+        // A pending page (PUBLISHING "Update transport") keeps the shown publication's
+        // paint, retained as it stands with the tag and viewport it was last given; it holds no hit
+        // region, caret, selection, mark or match, and a point on it is answered `pending`.
+        const retained = lifetime?.retained ?? null,
+            pendingPages = lifetime?.pendingPages ?? null,
+            fresh = [...pane.querySelectorAll('section[data-page]')];
+        let freshUsed = 0;
+        const pages = Array.from({ length: retained ? retained.length : fresh.length }, (_, i) => {
+            const keep = retained?.[i] ?? null,
+                section = keep ? keep.record.section : fresh[freshUsed++];
+            const attribute = keep
+                ? (name) => keep.attributes.get(name)
+                : (name) => section?.getAttribute(name) ?? undefined;
+            const pending = !!pendingPages?.[i];
+            if (
+                !section ||
+                attribute('data-page') !== String(i) ||
+                attribute('data-resource') !== data.native.resources
+            )
+                throw Error('Native paint association mismatch');
+            const pageBox = (n) => engine._litryn_inspection_page_box_field(i, n);
+            if (
+                !pending &&
+                (pageBox(0) !== BigInt(attribute('data-measure')) ||
+                    pageBox(1) !== BigInt(attribute('data-extent')))
+            )
+                throw Error('Native page rectangle association mismatch');
+            const svg = keep ? keep.record.svg : section.querySelector('svg.page');
+            if (!svg) throw Error('Missing native page');
+            // Allocate host space for actual native overflow. This viewport change
+            // leaves glyph origins and page/line membership untouched.
+            const field = (n) => engine._litryn_inspection_page_field(i, n);
+            const min = (a, b) => (a < b ? a : b),
+                max = (a, b) => (a > b ? a : b);
+            const left = min(0n, field(0)),
+                top = min(0n, field(1));
+            const right = max(pageBox(0), field(2)),
+                bottom = max(pageBox(1), field(3));
+            const display = (n) => {
+                const x = Number(n) / 4294967296;
+                if (!Number.isFinite(x) || Math.abs(x) > 1000000)
+                    throw Error('Page overflow display limit');
+                return x;
+            };
+            const viewport = [
+                ['viewBox', [left, top, right - left, bottom - top].map(display).join(' ')],
+                ['width', String(display(right - left) * 96)],
+                ['height', String(display(bottom - top) * 96)],
+            ];
+            if (keep) {
+                const { overlay, findOverlay, problemOverlay, editOverlay } = keep.record;
+                return {
+                    section,
+                    svg,
+                    overlay,
+                    findOverlay,
+                    problemOverlay,
+                    editOverlay,
+                    // What the section and svg were last given, the shown reader's record of it.
+                    attributes: keep.record.attributes,
+                    viewport: keep.record.viewport,
+                    pending,
+                    unbound: {
+                        attributes: keep.attributes,
+                        viewport: pending ? keep.record.viewport : viewport,
+                        release: keep.record.release,
+                    },
+                };
+            }
+            for (const [name, value] of viewport) svg.setAttribute(name, value);
+            const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            overlay.setAttribute('pointer-events', 'none');
+            svg.append(overlay);
+            // Find's matches, under the selection and its caret.
+            const findOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            findOverlay.setAttribute('pointer-events', 'none');
+            svg.append(findOverlay);
+            const problemOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            problemOverlay.setAttribute('pointer-events', 'none');
+            problemOverlay.dataset.problems = '';
+            svg.append(problemOverlay);
+            const editOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            editOverlay.setAttribute('pointer-events', 'none');
+            svg.append(editOverlay);
+            // A fresh section's attributes are the parser's: unknown as a map until bound kept.
+            return {
+                section,
+                svg,
+                overlay,
+                findOverlay,
+                problemOverlay,
+                editOverlay,
+                attributes: null,
+                viewport,
+                pending,
+            };
+        });
+        if (freshUsed !== fresh.length || pages.length !== engine._litryn_inspection_count_field(0))
+            throw Error('Native page count mismatch');
+        performance.mark('litryn-geometry-pages');
+        const pageIndex = new WeakMap(pages.map((p, i) => [p.svg, i]));
+        // Until bound, a retained page's section, svg and overlays are the shown publication's: this
+        // reader draws on none of them, and retiring unbound leaves them as they are. Binding, in the
+        // task that adopts this reader, takes them from the shown reader, empties its overlays and
+        // writes the section's attributes and the svg's viewport where they differ from what they
+        // were last given: a page whose tag is the one it was bound with (the same attributes) and
+        // whose viewport is the same reads and writes neither.
+        let bound = !retained,
+            released = null;
+        const bindRetained = () => {
+            if (!active || bound) throw Error('Retired page adoption');
+            bound = true;
+            for (const page of pages) {
+                if (!page.unbound) continue;
+                const { section, svg } = page,
+                    { attributes, viewport } = page.unbound;
+                page.unbound.release();
+                page.unbound = null;
+                // What the shown reader drew (a caret it kept, its marks) goes, as with new pages.
+                for (const group of [
+                    page.overlay,
+                    page.findOverlay,
+                    page.problemOverlay,
+                    page.editOverlay,
+                ])
+                    if (group.firstChild) group.replaceChildren();
+                if (attributes !== page.attributes) {
+                    for (const a of [...section.attributes])
+                        if (!attributes.has(a.name)) section.removeAttribute(a.name);
+                    for (const [name, value] of attributes)
+                        if (section.getAttribute(name) !== value) section.setAttribute(name, value);
+                    page.attributes = attributes;
+                }
+                viewport.forEach(([name, value], k) => {
+                    if (page.viewport?.[k]?.[1] !== value) svg.setAttribute(name, value);
+                });
+                page.viewport = viewport;
+            }
+        };
+        const componentPages = new Set(),
+            problemPages = new Set(),
+            editPages = new Set(),
+            findPages = new Set();
+        // Where each frame paints, from the parent's graph of this revision. Native stops, lines
+        // and cells are in a frame's local coordinates, so a pointer maps through the frame's
+        // inverse matrix into a native query narrowed to that frame, and carets and highlights
+        // draw under its matrix. The native query stays the authority for every position. A
+        // singular frame is `refused`, and drawn nowhere.
+        let frames = null,
+            transformedPaint = null;
+        // Whether any page paints a transformed frame, read once from the pages' own svgs (a kept
+        // page's svg is the shown one, never in the candidate's pane).
+        const unmapped = () =>
+            frames === null &&
+            (transformedPaint === null
+                ? (transformedPaint = pages.some(
+                      (page) => !!page.svg.querySelector('g[data-scope][transform]'),
+                  ))
+                : transformedPaint);
+        const IDENTITY = [4294967296n, 0n, 0n, 4294967296n, 0n, 0n];
+        const moved = (frame) => frame.matrix.some((value, i) => value !== IDENTITY[i]);
+        // The page's frames are all in page coordinates only when none of them is mapped.
+        const pageMapped = (page) =>
+            (frames ?? []).some((frame) => frame.page === page && moved(frame));
+        const toLocal = (frame, x, y) => {
+            const [a, b, c, d, e, f] = frame.matrix.map((value) => Number(value) / 4294967296);
+            const det = a * d - b * c;
+            if (!det) return null;
+            const dx = x - e,
+                dy = y - f;
+            return { x: (d * dx - c * dy) / det, y: (a * dy - b * dx) / det };
+        };
+        // Page-space distance from a point to a frame's mapped box, zero inside it.
+        const reach = (frame, x, y) => {
+            const local = toLocal(frame, x, y);
+            if (!local) return Infinity;
+            const left = Number(frame.left) / 4294967296,
+                top = Number(frame.top) / 4294967296,
+                right = Number(frame.right) / 4294967296,
+                bottom = Number(frame.bottom) / 4294967296;
+            return (
+                Math.max(left - local.x, 0, local.x - right) +
+                Math.max(top - local.y, 0, local.y - bottom)
+            );
+        };
+        // The frontmost frame painting at a page point, else the nearest one on that page.
+        const frameFor = (page, x, y) => {
+            let best = null,
+                distance = Infinity;
+            for (const frame of frames ?? []) {
+                if (frame.page !== page || frame.state === 'refused') continue;
+                const d = reach(frame, x, y);
+                if (d < distance || (d === distance && best && frame.paint > best.paint)) {
+                    best = frame;
+                    distance = d;
+                }
+            }
+            return best;
+        };
+        // Wraps a frame's highlights and caret in its matrix. An unmapped frame needs no wrapper.
+        const underFrame = (parent, frame) => {
+            if (!frame || !moved(frame)) return parent;
+            const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            const [a, b, c, d, e, f] = frame.matrix.map((value) => Number(value) / 4294967296);
+            group.setAttribute('transform', `matrix(${a} ${b} ${c} ${d} ${e} ${f})`);
+            parent.append(group);
+            return group;
+        };
+        const frameByIndex = (index) => (frames ?? [])[Number(index)] ?? null;
+        const fragment = (staged, page) => {
+            if (!pages[page]) throw Error('Invalid overlay page');
+            if (!staged.has(page)) staged.set(page, document.createDocumentFragment());
+            return staged.get(page);
+        };
+        const clear = () => {
+            for (const page of componentPages) pages[page].overlay.replaceChildren();
+            componentPages.clear();
+        };
+        const values = () => {
+            const count = engine._litryn_inspection_count();
+            return Array.from({ length: count }, (_, i) => engine._litryn_inspection_value(i));
+        };
+        const charged = () => {
+            ++queries;
+            visits += engine._litryn_inspection_visits();
+            if (!Number.isSafeInteger(visits)) throw Error('Inspection work counter exhausted');
+        };
+        // A component's coverage as rectangles of `className`, staged per page, unless `held`
+        // (given its boxes, page-relative in its frame's coordinates) holds it back.
+        const coverage = (component, className, staged, held = null) => {
+            const raw = engine._litryn_inspection_select(component);
+            charged();
+            if (raw) throw Error(`Native coverage refused (${raw})`);
+            const regions = values();
+            if (
+                held?.(
+                    component,
+                    regions.map((region) => {
+                        const field = (i) => engine._litryn_inspection_region_field(region, i);
+                        const [left, top, right, bottom] = [0, 1, 2, 3].map((n) =>
+                            BigInt.asIntN(64, field(n)),
+                        );
+                        return { page: Number(field(4)), left, top, right, bottom };
+                    }),
+                )
+            )
+                return 0;
+            for (const region of regions) {
+                const field = (i) => engine._litryn_inspection_region_field(region, i);
+                const page = Number(field(4));
+                if (!pages[page]) throw Error('Invalid coverage page');
+                if (pages[page].pending) continue;
+                const [left, top, right, bottom] = [0, 1, 2, 3].map((n) =>
+                    BigInt.asIntN(64, field(n)),
+                );
+                const owner = frameByIndex(field(9));
+                if (owner?.state === 'refused') continue;
+                const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                const value = (x) => {
+                    const n = Number(x) / 4294967296;
+                    if (!Number.isFinite(n) || Math.abs(n) > 1000000)
+                        throw Error('Overlay display range refused');
+                    return String(n);
+                };
+                rect.setAttribute('x', value(left));
+                rect.setAttribute('y', value(top));
+                rect.setAttribute('width', value(right - left));
+                rect.setAttribute('height', value(bottom - top));
+                rect.setAttribute('class', className);
+                rect.dataset.region = String(region);
+                rect.dataset.shared = String(field(8) !== 0n);
+                underFrame(fragment(staged, page), owner).append(rect);
+            }
+            return regions.length;
+        };
+        const select = (component) => {
+            if (!active) return false;
+            const staged = new Map(),
+                count = coverage(component, 'native-highlight', staged);
+            clear();
+            for (const [page, content] of staged) {
+                pages[page].overlay.append(content);
+                componentPages.add(page);
+            }
+            return count;
+        };
+        // The marks of problems no text stands in for, as drawn, each with its source range.
+        let boxMarks = [];
+        // The problem marks (LANGUAGE "Problems and their stand-ins"): each listed component's
+        // coverage, boxed in the problem colour on its own layer, never in output, except those
+        // `held` holds back. Each mark keeps its component. Then each of `boxes`, a problem's box
+        // (a left-out object's, a paragraph's set without what it could not take) in its frame's
+        // coordinates or its page's, boxed alike, a point as a small square. Replaces the marks
+        // drawn before.
+        const marks = (components, held = null, boxes = []) => {
+            if (!active) return 0;
+            const staged = new Map();
+            boxMarks = [];
+            for (const mark of boxes) {
+                const [left, top, right, bottom] = mark.box,
+                    point = right <= left || bottom <= top,
+                    half = 0.04;
+                if (
+                    !pages[mark.page] ||
+                    pages[mark.page].pending ||
+                    !mark.box.every((n) => Number.isFinite(n) && Math.abs(n) <= 1000000)
+                )
+                    continue;
+                const owner = mark.frame === null ? null : frameByIndex(mark.frame);
+                if (mark.frame !== null && !owner) continue;
+                const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                rect.setAttribute('x', String(point ? left - half : left));
+                rect.setAttribute('y', String(point ? top - half : top));
+                rect.setAttribute('width', String(point ? 2 * half : right - left));
+                rect.setAttribute('height', String(point ? 2 * half : bottom - top));
+                rect.setAttribute('class', 'native-problem');
+                rect.dataset.problemBox = '';
+                underFrame(fragment(staged, mark.page), owner).append(rect);
+                boxMarks.push({ rect, invocation: mark.invocation });
+            }
+            let count = boxMarks.length;
+            for (const component of components) {
+                const before = new Map([...staged].map(([page, f]) => [page, f.childNodes.length]));
+                count += coverage(component, 'native-problem', staged, held);
+                for (const [page, f] of staged)
+                    for (const node of [...f.childNodes].slice(before.get(page) ?? 0))
+                        for (const rect of node.tagName === 'rect'
+                            ? [node]
+                            : node.querySelectorAll('rect'))
+                            rect.dataset.component = String(component);
+            }
+            for (const page of problemPages)
+                if (!staged.has(page)) pages[page].problemOverlay.replaceChildren();
+            problemPages.clear();
+            for (const [page, marks] of staged) {
+                pages[page].problemOverlay.replaceChildren(marks);
+                problemPages.add(page);
+            }
+            return count;
+        };
+        // The source range of the box mark under client point (x, y), else null.
+        const boxAt = (x, y) => {
+            for (const { rect, invocation } of boxMarks) {
+                const r = rect.getBoundingClientRect();
+                if (rect.isConnected && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+                    return invocation;
+            }
+            return null;
+        };
+        const stillPending = 'This page is still being laid out: it takes a caret once it is.';
+        const editClear = () => {
+            for (const page of editPages) pages[page].editOverlay.replaceChildren();
+            editPages.clear();
+            window.litrynCaret?.place(null);
+        };
+        const stop = (id) => {
+            if (
+                !active ||
+                !Number.isSafeInteger(id) ||
+                id < 0 ||
+                id >= engine._litryn_edit_stop_count()
+            )
+                throw Error('Invalid native stop');
+            const field = (n) => engine._litryn_edit_stop_field(id, n);
+            if (BigInt.asUintN(64, field(0)) === 18446744073709551615n)
+                throw Error('Unavailable native stop');
+            return {
+                id,
+                target: Number(field(0)),
+                page: Number(field(1)),
+                line: Number(field(2)),
+                cluster: Number(field(3)),
+                x: BigInt.asIntN(64, field(4)),
+                top: BigInt.asIntN(64, field(5)),
+                bottom: BigInt.asIntN(64, field(6)),
+                logical: field(7),
+                after: field(8) !== 0n,
+                frame: field(9),
+                // Where its caret stands: (x, top) to (x, bottom), turned with its glyph on a
+                // turned line (text on a path, a turned table cell).
+                ends: [10, 11, 12, 13].map((n) => BigInt.asIntN(64, field(n))),
+            };
+        };
+        // Explicit creation focus uses an already validated story target interval.
+        // The reader, never the UI rectangle, supplies the editable stop.
+        const firstEditable = (first, count, accept = null) => {
+            if (
+                !active ||
+                !Number.isSafeInteger(first) ||
+                !Number.isSafeInteger(count) ||
+                first < 0 ||
+                count < 1 ||
+                !Number.isSafeInteger(first + count)
+            )
+                return null;
+            let found = null;
+            for (let id = 0; id < engine._litryn_edit_stop_count(); id++) {
+                if (
+                    BigInt.asUintN(64, engine._litryn_edit_stop_field(id, 0)) ===
+                    18446744073709551615n
+                )
+                    continue;
+                const s = stop(id);
+                if (
+                    !pages[s.page]?.pending &&
+                    s.target >= first &&
+                    s.target < first + count &&
+                    (!accept || accept(s)) &&
+                    (!found ||
+                        s.target < found.target ||
+                        (s.target === found.target && s.logical < found.logical))
+                )
+                    found = s;
+            }
+            return found?.id ?? null;
+        };
+        // The first editable stop in page order: reading order starts on the first page with text.
+        const firstInPageOrder = () => {
+            if (!active) return null;
+            let found = null;
+            for (let id = 0; id < engine._litryn_edit_stop_count(); id++) {
+                if (
+                    BigInt.asUintN(64, engine._litryn_edit_stop_field(id, 0)) ===
+                    18446744073709551615n
+                )
+                    continue;
+                const s = stop(id);
+                if (pages[s.page]?.pending) continue;
+                if (
+                    !found ||
+                    s.page < found.page ||
+                    (s.page === found.page &&
+                        (s.target < found.target ||
+                            (s.target === found.target && s.logical < found.logical)))
+                )
+                    found = s;
+            }
+            return found?.id ?? null;
+        };
+        const frameOfStop = (s) => frameByIndex(s.frame);
+        const value = (n) => {
+            const x = Number(n) / 4294967296;
+            if (!Number.isFinite(x) || Math.abs(x) > 1000000) throw Error('Edit overlay range');
+            return String(x);
+        };
+        // A turned cell's highlight: its four corners as native placement turned them.
+        const quad = (parent, corners) => {
+            const el = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+            const points = [];
+            for (let k = 0; k < 4; k++)
+                points.push(`${value(corners[2 * k])},${value(corners[2 * k + 1])}`);
+            el.setAttribute('points', points.join(' '));
+            el.setAttribute('fill', '#3388dd');
+            el.setAttribute('fill-opacity', '0.3');
+            el.dataset.nativeEdit = 'range';
+            parent.append(el);
+        };
+        // `caret`: true for the caret's line, 'anchor' for a range's other end, as a line too.
+        const rect = (parent, left, top, right, bottom, caret = false) => {
+            const el = document.createElementNS(
+                'http://www.w3.org/2000/svg',
+                caret ? 'line' : 'rect',
+            );
+            if (caret) {
+                // From (left, top) to (right, bottom): the caret's two ends.
+                el.setAttribute('x1', value(left));
+                el.setAttribute('x2', value(right));
+                el.setAttribute('y1', value(top));
+                el.setAttribute('y2', value(bottom));
+                // The caret's geometry; the caret layer (native_caret.js) paints it.
+                el.setAttribute('stroke', 'transparent');
+                el.setAttribute('stroke-width', '1.5');
+                el.setAttribute('vector-effect', 'non-scaling-stroke');
+            } else {
+                el.setAttribute('x', value(left));
+                el.setAttribute('y', value(top));
+                el.setAttribute('width', value(right - left));
+                el.setAttribute('height', value(bottom - top));
+                el.setAttribute('fill', '#3388dd');
+                el.setAttribute('fill-opacity', '0.3');
+            }
+            el.dataset.nativeEdit = caret === 'anchor' ? 'anchor' : caret ? 'caret' : 'range';
+            parent.append(el);
+        };
+        const editRange = (anchor, focus, paint = true) => {
+            if (!active) throw Error('Retired geometry');
+            const a = stop(anchor),
+                f = stop(focus);
+            if (pages[a.page]?.pending || pages[f.page]?.pending) throw Error(stillPending);
+            const r = engine._litryn_edit_range(anchor, focus);
+            charged();
+            if (r) throw Error(`Native range refused (${r})`);
+            const selection = {
+                target: a.target,
+                anchor,
+                focus,
+                anchorTarget: a.target,
+                focusTarget: f.target,
+                collapsed: a.target === f.target && a.logical === f.logical,
+            };
+            if (!paint) return selection;
+            // A transform with no graph yet: nothing is drawn until setFrames places it.
+            if (unmapped()) {
+                editClear();
+                return selection;
+            }
+            const ids = values(),
+                staged = new Map();
+            for (const id of ids) {
+                const v = (n) => BigInt.asIntN(64, engine._litryn_edit_cell_field(id, n));
+                const page = Number(v(4));
+                if (pages[page]?.pending) throw Error(stillPending);
+                const owner = frameByIndex(engine._litryn_edit_cell_field(id, 7));
+                if (owner?.state === 'refused') throw Error('This range enters a refused frame');
+                const parent = underFrame(fragment(staged, page), owner);
+                if (engine._litryn_edit_cell_field(id, 8) === 1n)
+                    quad(
+                        parent,
+                        [9, 10, 11, 12, 13, 14, 15, 16].map((n) => v(n)),
+                    );
+                else rect(parent, v(0), v(1), v(2), v(3));
+            }
+            const owner = frameOfStop(f);
+            if (owner?.state === 'refused') throw Error('This position is in a refused frame');
+            const [x0, y0, x1, y1] = f.ends;
+            rect(underFrame(fragment(staged, f.page), owner), x0, y0, x1, y1, true);
+            // A range's other end, where a finger's handle stands (EDITOR_APP "Touch selection").
+            if (!selection.collapsed) {
+                const [ax0, ay0, ax1, ay1] = a.ends;
+                rect(
+                    underFrame(fragment(staged, a.page), frameOfStop(a)),
+                    ax0,
+                    ay0,
+                    ax1,
+                    ay1,
+                    'anchor',
+                );
+            }
+            editClear();
+            for (const [page, content] of staged) {
+                // Selected text in a calm highlight that suits the page's paper.
+                const [fill, opacity] = window.litrynCaret?.selection(pages[page].svg) ?? [
+                    '#2a5fcc',
+                    '0.2',
+                ];
+                for (const range of content.querySelectorAll('[data-native-edit=range]')) {
+                    range.setAttribute('fill', fill);
+                    range.setAttribute('fill-opacity', opacity);
+                }
+                pages[page].editOverlay.append(content);
+                editPages.add(page);
+            }
+            window.litrynCaret?.place(
+                pages[f.page]?.editOverlay.querySelector('[data-native-edit=caret]') ?? null,
+            );
+            return selection;
+        };
+        const findClear = () => {
+            for (const page of findPages) pages[page].findOverlay.replaceChildren();
+            findPages.clear();
+        };
+        // Find's matches, each a range of two stops, painted under the selection; a range the
+        // engine refuses, or one entering a refused frame, is left unpainted. How many it painted.
+        const findRanges = (ranges) => {
+            if (!active) throw Error('Retired geometry');
+            findClear();
+            if (unmapped()) return 0;
+            const staged = new Map();
+            let painted = 0;
+            for (const [anchor, focus] of ranges) {
+                const r = engine._litryn_edit_range(anchor, focus);
+                charged();
+                if (r) continue;
+                for (const id of values()) {
+                    const v = (n) => BigInt.asIntN(64, engine._litryn_edit_cell_field(id, n));
+                    const owner = frameByIndex(engine._litryn_edit_cell_field(id, 7));
+                    if (owner?.state === 'refused' || pages[Number(v(4))]?.pending) continue;
+                    const el = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    el.setAttribute('x', value(v(0)));
+                    el.setAttribute('y', value(v(1)));
+                    el.setAttribute('width', value(v(2) - v(0)));
+                    el.setAttribute('height', value(v(3) - v(1)));
+                    el.setAttribute('fill', '#f2b705');
+                    el.setAttribute('fill-opacity', '0.35');
+                    el.dataset.nativeEdit = 'found';
+                    underFrame(fragment(staged, Number(v(4))), owner).append(el);
+                }
+                ++painted;
+            }
+            for (const [page, content] of staged) {
+                pages[page].findOverlay.append(content);
+                findPages.add(page);
+            }
+            return painted;
+        };
+        const adjacent = (id, next) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_adjacent(id, next ? 1 : 0);
+            charged();
+            if (r) throw Error(`Native adjacency refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        const wordMove = (id, direction) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_word_move(id, direction);
+            charged();
+            ++navigationQueries;
+            if (r) throw Error(`Native word move refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        // The word (unit 0), sentence (1) or paragraph (2) holding the stop's text: its start and
+        // end stops, by the native cells' word, sentence and paragraph edges; null at a stop of no
+        // text or when an edge is not held.
+        const unitRange = (id, unit) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_unit(id, unit);
+            charged();
+            ++navigationQueries;
+            if (r) throw Error(`Native selection unit refused (${r})`);
+            if (engine._litryn_edit_outcome() !== 1) return null;
+            const end = engine._litryn_edit_unit_end();
+            return { start: engine._litryn_edit_stop(), end };
+        };
+        // Ctrl+Down (forward) and Ctrl+Up by unit: the start of the next unit, or of this one or
+        // the one before.
+        const unitStep = (id, unit, forward) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_unit_step(id, unit, forward ? 1 : 0);
+            charged();
+            ++navigationQueries;
+            if (r) throw Error(`Native selection unit refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        // The first (end false) or last stop of a target's text; null when it holds none.
+        const targetEdge = (target, end) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_target_edge(target, end ? 1 : 0);
+            charged();
+            if (r) throw Error(`Native target edge refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        // Home (end false) and End (end true): the first or last caret position of the stop's
+        // native line, by the movement index's line records.
+        const lineEdge = (id, end) => {
+            if (!active) throw Error('Retired geometry');
+            const r = engine._litryn_edit_line_edge(id, end ? 1 : 0);
+            charged();
+            ++navigationQueries;
+            if (r) throw Error(`Native line edge refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        const move = (id, direction, preferredX) => {
+            if (!active) throw Error('Retired geometry');
+            if (typeof preferredX !== 'bigint' || BigInt.asIntN(64, preferredX) !== preferredX)
+                throw Error('Invalid preferred x');
+            const r = engine._litryn_edit_move(id, direction, preferredX);
+            charged();
+            ++navigationQueries;
+            if (direction < 2) horizontalVisits += engine._litryn_inspection_visits();
+            else verticalVisits += engine._litryn_inspection_visits();
+            if (r) throw Error(`Native navigation refused (${r})`);
+            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        const point = (event) => {
+            if (!active) return null;
+            const svg = event.target.closest?.('svg.page'),
+                page = svg ? pageIndex.get(svg) : undefined;
+            if (page === undefined) return { ids: [], ordinary: false };
+            if (pages[page].pending) return { ids: [], ordinary: false, pending: page };
+            let ancestor = svg,
+                depth = 0;
+            while (ancestor) {
+                if (++depth > 128) throw Error('Page transform ancestry limit');
+                const style = getComputedStyle(ancestor);
+                if (
+                    style.perspective !== 'none' ||
+                    (style.transform !== 'none' && !new DOMMatrixReadOnly(style.transform).is2D)
+                )
+                    throw Error('Unsupported 3D page transform');
+                ancestor = ancestor.parentElement;
+            }
+            const matrix = svg.getScreenCTM();
+            // SVGMatrix implementations expose only the six 2D coefficients, while
+            // DOMMatrix additionally exposes is2D. Admit both actual API shapes.
+            if (
+                !matrix ||
+                matrix.is2D === false ||
+                ![matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)
+            )
+                throw Error('Unsupported page transform');
+            const inverse = new DOMMatrix([
+                matrix.a,
+                matrix.b,
+                matrix.c,
+                matrix.d,
+                matrix.e,
+                matrix.f,
+            ]).inverse();
+            if (
+                ![inverse.a, inverse.b, inverse.c, inverse.d, inverse.e, inverse.f].every(
+                    Number.isFinite,
+                )
+            )
+                throw Error('Noninvertible page transform');
+            const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+            // On a page with a mapped frame the query goes to one frame, in its local coordinates:
+            // the frontmost painting here, else the nearest. Local boxes can overlap there without
+            // being confused. A page with none keeps the page-wide query.
+            const mapped = data.native.edits && pageMapped(page) ? frameFor(page, p.x, p.y) : null;
+            const local = mapped ? toLocal(mapped, p.x, p.y) : null;
+            const qx = local ? local.x : p.x,
+                qy = local ? local.y : p.y;
+            const result = !data.native.edits
+                ? engine._litryn_inspection_point(page, qx, qy)
+                : mapped
+                  ? engine._litryn_edit_frame_pointer(mapped.index, page, qx, qy)
+                  : engine._litryn_edit_pointer(page, qx, qy);
+            charged();
+            if (result) throw Error(`Native point query refused (${result})`);
+            const ids = values();
+            const count = engine._litryn_inspection_hit_field(1),
+                first = engine._litryn_inspection_hit_field(0);
+            const native = count
+                ? `Page ${page}; line ${engine._litryn_inspection_region_field(first, 5)}; cluster ${engine._litryn_inspection_region_field(first, 6)}; ${count} matching rectangular regions. ${engine._litryn_inspection_hit_field(3) ? 'Includes layout-generated material.' : ''} Coverage may be shared; rectangles are not exact ink contours or carets.`
+                : 'No matching native region.';
+            let caret = null;
+            if (data.native.edits && engine._litryn_edit_outcome() === 1)
+                caret = stop(engine._litryn_edit_stop());
+            // A hit on a refused frame's regions is answered with that frame's refusal, never
+            // another frame's caret.
+            const owner =
+                !caret && count && data.native.edits
+                    ? frameByIndex(engine._litryn_inspection_region_field(first, 9))
+                    : null;
+            return {
+                ids,
+                caret,
+                editState: engine._litryn_inspection_hit_field(4),
+                editTarget: engine._litryn_inspection_hit_field(5),
+                ordinary: engine._litryn_inspection_hit_field(2) !== 0,
+                refused: owner?.state === 'refused' ? owner.id : null,
+                native,
+            };
+        };
+        return Object.freeze({
+            pageCount: pages.length,
+            // Whether page i is pending: its paint the shown publication's, nothing on it answered.
+            pagePending: (i) => !!pages[i]?.pending,
+            bindRetained,
+            // A page's section, svg and overlays, for the next publication to retain, retired or
+            // not; `release` hands them over when that publication binds them, and this reader
+            // draws on detached groups from then on, so retiring it later clears nothing shown.
+            pageRecord: (i) => {
+                if (!pages[i] || pages[i].unbound) return null;
+                const {
+                    section,
+                    svg,
+                    overlay,
+                    findOverlay,
+                    problemOverlay,
+                    editOverlay,
+                    attributes,
+                    viewport,
+                } = pages[i];
+                return {
+                    section,
+                    svg,
+                    overlay,
+                    findOverlay,
+                    problemOverlay,
+                    editOverlay,
+                    attributes,
+                    viewport,
+                    release: () => {
+                        if (!released) {
+                            const group = () =>
+                                document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                            released = {
+                                overlay: group(),
+                                findOverlay: group(),
+                                problemOverlay: group(),
+                                editOverlay: group(),
+                            };
+                        }
+                        pages[i] = { ...pages[i], ...released };
+                    },
+                };
+            },
+            clear,
+            select,
+            marks,
+            boxAt,
+            point,
+            editClear,
+            editRange,
+            findClear,
+            findRanges,
+            adjacent,
+            move,
+            lineEdge,
+            targetEdge,
+            unitRange,
+            unitStep,
+            wordMove,
+            stop,
+            firstEditable,
+            firstInPageOrder,
+            frameOfStop,
+            setFrames: (list) => {
+                frames = list;
+            },
+            retire: (keepEditPaint = false) => {
+                if (active) {
+                    clear();
+                    for (const page of problemPages) pages[page].problemOverlay.replaceChildren();
+                    problemPages.clear();
+                    if (!keepEditPaint) editClear();
+                    active = false;
+                    engine._litryn_inspection_retire();
+                    engine = null;
+                }
+            },
+            storage: () => ({
+                active,
+                importedRegions: engine ? engine._litryn_inspection_count_field(4) : 0,
+                packetBytes: data.native.packetLength,
+                wasmHeapBytes: engine?.HEAPU8.byteLength || 0,
+            }),
+            observe: () => ({
+                queries,
+                visits,
+                navigationQueries,
+                horizontalVisits,
+                verticalVisits,
+                pages: pages.length,
+                regions: pages.flatMap((p) =>
+                    [...p.overlay.children].map((r) => ({
+                        page: Number(p.section.dataset.page),
+                        region: Number(r.dataset.region),
+                        shared: r.dataset.shared === 'true',
+                    })),
+                ),
+            }),
+        });
+    } catch (error) {
+        // A bound generation retires; a trap leaves a module no generation can trust.
+        if (engine !== module) engine._litryn_inspection_retire();
+        if (error instanceof WebAssembly.RuntimeError) host?.discardInspectionEngine?.(module);
+        throw error;
+    }
+};
