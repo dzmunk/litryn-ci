@@ -1,0 +1,2330 @@
+<!doctype html>
+<html lang="en">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Litryn Editor</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link
+        rel="preload"
+        href="inter-latin-400-normal.woff2"
+        as="font"
+        type="font/woff2"
+        crossorigin
+    />
+    <link
+        rel="preload"
+        href="jetbrains-mono-latin-400-normal.woff2"
+        as="font"
+        type="font/woff2"
+        crossorigin
+    />
+    <link rel="stylesheet" href="style.css" />
+    <body>
+        <div id="shell-menu-bar"></div>
+        <div id="shell-action-bar"></div>
+        <div
+            data-test="problem.popover"
+            id="problem-popover"
+            role="dialog"
+            aria-label="Problem"
+            hidden
+        >
+            <div id="problem-popover-list"></div>
+        </div>
+
+        <button data-test="project.extract-source" id="project-extract-source" hidden>
+            Download exact source from refused project
+        </button>
+        <div data-test="workspace.authoring" id="authoring-workspace">
+            <nav data-test="tool.palette" id="publishing-tools" aria-label="Canvas tools">
+                <button
+                    data-test="tool.select"
+                    id="publishing-frame-tool"
+                    aria-label="Select objects"
+                    title="Select objects"
+                    aria-pressed="false"
+                >
+                    ↖
+                </button>
+                <button
+                    data-test="tool.text"
+                    id="publishing-text-tool"
+                    aria-label="Edit text"
+                    title="Edit text"
+                    aria-pressed="true"
+                >
+                    T
+                </button>
+                <button
+                    data-test="tool.frame"
+                    id="tool-frame"
+                    aria-label="Draw text frame"
+                    title="Draw text frame"
+                >
+                    T▢
+                </button>
+                <button
+                    data-test="tool.image"
+                    id="tool-image"
+                    aria-label="Place PNG image"
+                    title="Place PNG image"
+                >
+                    ▧
+                </button>
+                <button
+                    data-test="tool.crop"
+                    id="tool-crop"
+                    aria-label="Crop"
+                    title="Crop the selected image"
+                >
+                    ⌗
+                </button>
+                <button
+                    data-test="tool.rectangle"
+                    id="tool-rectangle"
+                    aria-label="Draw rectangle"
+                    title="Draw rectangle"
+                >
+                    ▢
+                </button>
+                <button
+                    data-test="tool.ellipse"
+                    id="tool-ellipse"
+                    aria-label="Draw ellipse"
+                    title="Draw ellipse"
+                >
+                    ◯
+                </button>
+                <button
+                    data-test="tool.line"
+                    id="tool-line"
+                    aria-label="Draw line"
+                    title="Draw line"
+                >
+                    ╱
+                </button>
+                <input
+                    data-test="image.place-file"
+                    id="place-image-file"
+                    type="file"
+                    accept="image/png,image/jpeg,image/tiff,application/pdf,image/svg+xml,image/webp,image/gif,image/bmp,image/avif,.png,.jpg,.jpeg,.tif,.tiff,.pdf,.svg,.webp,.gif,.bmp,.avif"
+                    hidden
+                />
+            </nav>
+            <aside data-test="pages.panel" id="pages-panel" aria-label="Pages" hidden>
+                <div id="left-pages">
+                    <ol data-test="pages.list" id="page-list"></ol>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Page actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add"
+                            id="pages-add"
+                            data-icon="file-plus"
+                            aria-label="Add Page"
+                            title="Add Page"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add-paginate"
+                            data-run="page-menu.add-paginate"
+                            data-icon="files"
+                            aria-label="Add Paginate"
+                            title="Add Paginate"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.settings"
+                            data-run="page-menu.settings"
+                            data-icon="sliders-horizontal"
+                            aria-label="Page Settings"
+                            title="Page Settings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="decoration.open"
+                            id="decorations-open"
+                            data-icon="layers"
+                            aria-label="Decorations"
+                            title="Decorations"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.delete"
+                            data-run="page-menu.delete"
+                            data-icon="trash-2"
+                            aria-label="Delete Page"
+                            title="Delete Page"
+                        ></button>
+                    </div>
+                    <form data-test="pages.parent-form" id="pages-master-form">
+                        <label
+                            >Master page
+                            <select data-test="pages.parent" id="pages-master"></select></label
+                        ><button
+                            data-test="pages.parent-apply"
+                            type="submit"
+                            id="pages-master-apply"
+                            title="Copies the master's frames, objects and own decorations into the selected page once; nothing stays linked"
+                        >
+                            Apply to this page
+                        </button>
+                    </form>
+                </div>
+                <section
+                    data-test="layers.panel"
+                    id="layers"
+                    aria-label="Layers"
+                    inert
+                    title="Front at the top. Order, groups and names are source; hide, isolate and lock stay in this workspace."
+                >
+                    <small data-test="layers.page" id="layers-page"></small>
+                    <section
+                        data-test="document-layers.panel"
+                        title="Top first. A non-printing layer lays out and shows here, and is left out of every export, tag and reference."
+                        id="document-layers-section"
+                        hidden
+                        aria-label="Document layers"
+                    >
+                        <h4>Document layers</h4>
+                        <ul data-test="document-layers.list" id="document-layers"></ul>
+                    </section>
+                    <section
+                        data-test="layers.sources-panel"
+                        id="layers-sources-section"
+                        hidden
+                        aria-label="Shapes and artwork"
+                    >
+                        <h4>Shapes and artwork</h4>
+                        <ul data-test="layers.sources" id="layers-sources"></ul>
+                    </section>
+                    <div data-test="layers.drop" id="layers-drop" hidden></div>
+                    <ul
+                        data-test="layers.list"
+                        id="layers-list"
+                        role="tree"
+                        aria-label="Paint order of this page"
+                    ></ul>
+                    <p data-test="layers.drop-label" id="layers-drop-label" role="status"></p>
+                    <div
+                        data-test="layers.actions"
+                        id="layers-actions"
+                        class="left-panel__icons"
+                        role="toolbar"
+                        aria-label="Layer actions"
+                    >
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.group"
+                            id="layers-group"
+                            data-icon="group"
+                            aria-label="Group"
+                            title="Group: contiguous siblings; leaf order is unchanged"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.ungroup"
+                            id="layers-ungroup"
+                            data-icon="ungroup"
+                            aria-label="Ungroup"
+                            title="Ungroup: the children replace the group, in order"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.forward"
+                            id="layers-forward"
+                            data-icon="arrow-up"
+                            aria-label="Bring Forward"
+                            title="Bring forward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.backward"
+                            id="layers-backward"
+                            data-icon="arrow-down"
+                            aria-label="Send Backward"
+                            title="Send backward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only kit-button--toggle"
+                            data-test="object.isolate"
+                            id="layers-isolate"
+                            data-icon="focus"
+                            aria-label="Isolate"
+                            title="Isolate: show only the selection on this page, in this workspace"
+                            aria-pressed="false"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.delete-selection"
+                            id="layers-delete"
+                            data-icon="trash-2"
+                            aria-label="Delete"
+                            title="Delete the selected objects; story text stays"
+                        ></button>
+                    </div>
+                    <form data-test="layers.rename-form" id="layers-rename-form">
+                        <label
+                            >Name<input
+                                data-test="object.name"
+                                id="layers-name"
+                                maxlength="63"
+                                autocomplete="off" /></label
+                        ><button data-test="object.rename" id="layers-rename" type="submit">
+                            Rename
+                        </button>
+                    </form>
+                    <form data-test="layers.move-form" id="layers-move-form">
+                        <label
+                            >Move ΔX (in)<input
+                                data-test="object.move-x"
+                                id="layers-dx"
+                                maxlength="45"
+                                value="0" /></label
+                        ><label
+                            >ΔY (in)<input
+                                data-test="object.move-y"
+                                id="layers-dy"
+                                maxlength="45"
+                                value="0" /></label
+                        ><button data-test="object.move" id="layers-move" type="submit">
+                            Move
+                        </button>
+                    </form>
+                    <form
+                        data-test="layers.reparent-form"
+                        title="Lands at the front of the target; its paint order may change."
+                        id="layers-reparent-form"
+                    >
+                        <label
+                            >Into<select
+                                data-test="object.reparent-target"
+                                id="layers-target"
+                            ></select></label
+                        ><button data-test="object.reparent" id="layers-reparent" type="submit">
+                            Reparent, keep coordinates
+                        </button>
+                    </form>
+                    <p data-test="layers.status" id="layers-status" role="status"></p>
+                    <form
+                        data-test="group.form"
+                        title="Each field is one source edit. Empty removes it. Scale below zero reflects."
+                        id="layers-group-form"
+                        hidden
+                        aria-label="Composition"
+                    >
+                        <strong data-test="group.title" id="layers-group-title">Group</strong>
+                        <div class="publishing-lengths">
+                            <label
+                                >X (in)<input
+                                    data-test="group.x"
+                                    id="layers-group-x"
+                                    maxlength="45" /></label
+                            ><label
+                                >Y (in)<input
+                                    data-test="group.y"
+                                    id="layers-group-y"
+                                    maxlength="45" /></label
+                            ><label
+                                >Rotation (degrees, counter-clockwise)<input
+                                    data-test="group.rotation"
+                                    id="layers-group-rotation"
+                                    maxlength="45" /></label
+                            ><label
+                                >Skew (degrees)<input
+                                    data-test="group.skew"
+                                    id="layers-group-skew"
+                                    maxlength="45"
+                                    placeholder="as written" /></label
+                            ><label
+                                >Scale X (%)<input
+                                    data-test="group.scale-x"
+                                    id="layers-group-scale-x"
+                                    maxlength="45" /></label
+                            ><label
+                                >Scale Y (%)<input
+                                    data-test="group.scale-y"
+                                    id="layers-group-scale-y"
+                                    maxlength="45" /></label
+                            ><label
+                                >Origin X (in)<input
+                                    data-test="group.origin-x"
+                                    id="layers-group-origin-x"
+                                    maxlength="45" /></label
+                            ><label
+                                >Origin Y (in)<input
+                                    data-test="group.origin-y"
+                                    id="layers-group-origin-y"
+                                    maxlength="45" /></label
+                            ><label
+                                >Opacity (%)<input
+                                    data-test="group.opacity"
+                                    id="layers-group-opacity"
+                                    maxlength="45" /></label
+                            ><label
+                                >Blend<select data-test="group.blend" id="layers-group-blend">
+                                    <option value="">Normal</option>
+                                    <option value="multiply">Multiply</option>
+                                    <option value="screen">Screen</option>
+                                    <option value="overlay">Overlay</option>
+                                    <option value="darken">Darken</option>
+                                    <option value="lighten">Lighten</option>
+                                    <option value="color-dodge">Color dodge</option>
+                                    <option value="color-burn">Color burn</option>
+                                    <option value="hard-light">Hard light</option>
+                                    <option value="soft-light">Soft light</option>
+                                    <option value="difference">Difference</option>
+                                    <option value="exclusion">Exclusion</option>
+                                    <option value="hue">Hue</option>
+                                    <option value="saturation">Saturation</option>
+                                    <option value="color">Color</option>
+                                    <option value="luminosity">Luminosity</option>
+                                </select></label
+                            >
+                            <fieldset
+                                data-test="group.shadow"
+                                id="layers-group-shadow"
+                                class="layers-effect"
+                            >
+                                <legend>
+                                    <label
+                                        ><input
+                                            data-test="group.shadow-on"
+                                            type="checkbox"
+                                            id="layers-group-shadow-on"
+                                        />
+                                        Shadow</label
+                                    >
+                                </legend>
+                                <label
+                                    >Colour<input
+                                        data-test="group.shadow-paint"
+                                        type="color"
+                                        id="layers-group-shadow-paint" /></label
+                                ><label
+                                    >Swatch<select
+                                        data-test="group.shadow-swatch"
+                                        id="layers-group-shadow-swatch"
+                                    ></select></label
+                                ><label
+                                    >Offset X (mm)<input
+                                        data-test="group.shadow-x"
+                                        id="layers-group-shadow-x"
+                                        maxlength="45" /></label
+                                ><label
+                                    >Offset Y (mm)<input
+                                        data-test="group.shadow-y"
+                                        id="layers-group-shadow-y"
+                                        maxlength="45" /></label
+                                ><label
+                                    >Blur (mm)<input
+                                        data-test="group.shadow-blur"
+                                        id="layers-group-shadow-blur"
+                                        maxlength="45" /></label
+                                ><label
+                                    >Opacity (%)<input
+                                        data-test="group.shadow-opacity"
+                                        id="layers-group-shadow-opacity"
+                                        maxlength="45"
+                                /></label>
+                            </fieldset>
+                            <fieldset
+                                data-test="group.glow"
+                                id="layers-group-glow"
+                                class="layers-effect"
+                            >
+                                <legend>
+                                    <label
+                                        ><input
+                                            data-test="group.glow-on"
+                                            type="checkbox"
+                                            id="layers-group-glow-on"
+                                        />
+                                        Glow</label
+                                    >
+                                </legend>
+                                <label
+                                    >Colour<input
+                                        data-test="group.glow-paint"
+                                        type="color"
+                                        id="layers-group-glow-paint" /></label
+                                ><label
+                                    >Swatch<select
+                                        data-test="group.glow-swatch"
+                                        id="layers-group-glow-swatch"
+                                    ></select></label
+                                ><label
+                                    >Blur (mm)<input
+                                        data-test="group.glow-blur"
+                                        id="layers-group-glow-blur"
+                                        maxlength="45" /></label
+                                ><label
+                                    >Opacity (%)<input
+                                        data-test="group.glow-opacity"
+                                        id="layers-group-glow-opacity"
+                                        maxlength="45"
+                                /></label>
+                            </fieldset>
+                            <label
+                                >Feather (mm)<input
+                                    data-test="group.feather"
+                                    id="layers-group-feather"
+                                    maxlength="45" /></label
+                            ><label
+                                >Width (in)<input
+                                    data-test="group.width"
+                                    id="layers-group-width"
+                                    maxlength="45" /></label
+                            ><label
+                                >Height (in)<input
+                                    data-test="group.height"
+                                    id="layers-group-height"
+                                    maxlength="45" /></label
+                            ><label
+                                >Fit<select data-test="group.fit" id="layers-group-fit">
+                                    <option value="">None</option>
+                                    <option value="contain">Contain</option>
+                                    <option value="cover">Cover</option>
+                                    <option value="stretch">Stretch</option>
+                                </select></label
+                            ><label
+                                >Arrange<select data-test="group.arrange" id="layers-group-arrange">
+                                    <option value="">None</option>
+                                    <option value="row">Row</option>
+                                    <option value="column">Column</option>
+                                    <option value="grid">Grid</option>
+                                </select></label
+                            ><label
+                                >Columns<input
+                                    data-test="group.columns"
+                                    id="layers-group-columns"
+                                    maxlength="5"
+                                    inputmode="numeric" /></label
+                            ><label
+                                >Rows<input
+                                    data-test="group.rows"
+                                    id="layers-group-rows"
+                                    maxlength="5"
+                                    inputmode="numeric" /></label
+                            ><label
+                                >Gap (mm)<input
+                                    data-test="group.gap"
+                                    id="layers-group-gap"
+                                    maxlength="45"
+                                    placeholder="0" /></label
+                            ><label
+                                >Content align<select
+                                    data-test="group.content-align"
+                                    id="layers-group-content-align"
+                                >
+                                    <option value="top-left">Top left</option>
+                                    <option value="top">Top</option>
+                                    <option value="top-right">Top right</option>
+                                    <option value="left">Left</option>
+                                    <option value="center">Centre</option>
+                                    <option value="right">Right</option>
+                                    <option value="bottom-left">Bottom left</option>
+                                    <option value="bottom">Bottom</option>
+                                    <option value="bottom-right">Bottom right</option>
+                                </select></label
+                            ><label
+                                >Clip<select
+                                    data-test="group.clip"
+                                    id="layers-group-clip"
+                                ></select></label
+                            ><label
+                                >Mask<select data-test="group.mask" id="layers-group-mask"></select
+                            ></label>
+                        </div>
+                        <button
+                            data-test="group.matrix"
+                            id="layers-group-matrix"
+                            type="button"
+                            hidden
+                        >
+                            Remove transform matrix
+                        </button>
+                    </form>
+                    <form
+                        data-test="wrap.form"
+                        title="The text on this page goes around what it shows. Each field is one source edit."
+                        id="layers-wrap-form"
+                        hidden
+                        aria-label="Text wrap"
+                    >
+                        <strong>Text wrap</strong>
+                        <div class="publishing-lengths">
+                            <label
+                                >Wrap<select data-test="wrap.choice" id="layers-wrap">
+                                    <option value="none">None</option>
+                                    <option value="outline">Around its outline</option>
+                                    <option value="bounds">Around what it shows</option>
+                                    <option value="jump">Jump over it</option>
+                                    <option value="jump-column">Jump to next column</option>
+                                </select></label
+                            ><label
+                                >Wrap gap (pt)<input
+                                    data-test="wrap.gap"
+                                    id="layers-wrap-gap"
+                                    maxlength="45"
+                                    inputmode="decimal"
+                                    placeholder="0" /></label
+                            ><label
+                                >Wrap side<select data-test="wrap.side" id="layers-wrap-side">
+                                    <option value="largest">Largest side</option>
+                                    <option value="both">Both sides</option>
+                                    <option value="left">Left</option>
+                                    <option value="right">Right</option>
+                                    <option value="inside">Inside</option>
+                                    <option value="outside">Outside</option>
+                                </select></label
+                            >
+                        </div>
+                    </form>
+                    <section
+                        data-test="artwork-use.panel"
+                        id="layers-instance"
+                        hidden
+                        aria-label="Use of an artwork"
+                    >
+                        <p data-test="artwork-use.scope" id="layers-instance-scope"></p>
+                        <form
+                            data-test="artwork-use.size"
+                            title="One length scales the artwork in proportion, written as in Source (30mm, 2in); the other follows. Empty is its natural size."
+                            id="layers-instance-size"
+                            class="publishing-lengths"
+                            aria-label="Size of this use"
+                        >
+                            <label
+                                >Width<input
+                                    data-test="artwork-use.width"
+                                    data-size="width"
+                                    autocomplete="off"
+                                    maxlength="64" /></label
+                            ><label
+                                >Height<input
+                                    data-test="artwork-use.height"
+                                    data-size="height"
+                                    autocomplete="off"
+                                    maxlength="64"
+                            /></label>
+                        </form>
+                        <form
+                            data-test="artwork-use.inputs"
+                            title="Each input is one source edit for this use alone: a length, a colour or a paint written as in Source (2.5in, rust, (r: 160, g: 70, b: 40)). Empty takes the artwork's default."
+                            id="layers-instance-inputs"
+                            class="publishing-lengths"
+                            aria-label="Inputs of this use"
+                        ></form>
+                        <datalist id="layers-instance-names"></datalist>
+                    </section>
+                </section>
+                <div data-test="outline.panel" id="outline-panel">
+                    <p data-test="outline.note" id="outline-note"></p>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Outline actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.promote"
+                            id="outline-promote"
+                            data-run="heading.promote"
+                            data-icon="list-indent-decrease"
+                            aria-label="Promote Heading"
+                            title="Promote Heading: one level up"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.demote"
+                            data-run="heading.demote"
+                            data-icon="list-indent-increase"
+                            aria-label="Demote Heading"
+                            title="Demote Heading: one level down"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="insert.contents"
+                            data-run="insert.contents"
+                            data-icon="list-tree"
+                            aria-label="Insert Contents"
+                            title="Insert Contents: generated, read-only, from the headings, at the source caret"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.cross-reference"
+                            data-run="insert.reference"
+                            data-icon="at-sign"
+                            aria-label="Cross-reference"
+                            title="Cross-reference: a reference to a heading, figure or table"
+                        ></button>
+                    </div>
+                    <form data-test="list-numbering.form" id="list-numbering-form">
+                        <label
+                            >List numbering
+                            <select data-test="list-numbering.choice" id="list-numbering">
+                                <option value="">As its styles say</option>
+                                <option value="arabic">1, 2, 3</option>
+                                <option value="roman">i, ii, iii</option>
+                                <option value="upper-roman">I, II, III</option>
+                                <option value="alpha">a, b, c</option>
+                                <option value="upper-alpha">A, B, C</option>
+                                <option value="format">Format…</option>
+                            </select></label
+                        ><label id="list-numbering-format-label" hidden
+                            >Format
+                            <input
+                                data-test="list-numbering.format"
+                                id="list-numbering-format"
+                                placeholder="({n})" /></label
+                        ><button
+                            data-test="list-numbering.apply"
+                            type="submit"
+                            id="list-numbering-apply"
+                        >
+                            Number list at source caret</button
+                        ><label
+                            >Marker
+                            <input
+                                data-test="list.marker"
+                                id="list-marker"
+                                maxlength="15"
+                                placeholder="•" /></label
+                        ><button data-test="list.marker-apply" type="button" id="list-marker-apply">
+                            Set marker</button
+                        ><label
+                            >Marker gap (pt or em)
+                            <input
+                                data-test="list.marker-gap"
+                                id="list-marker-gap"
+                                maxlength="12"
+                                inputmode="decimal"
+                                placeholder="0.5em" /></label
+                        ><button
+                            data-test="list.marker-gap-apply"
+                            type="button"
+                            id="list-marker-gap-apply"
+                        >
+                            Set marker gap
+                        </button>
+                        <p
+                            data-test="list-numbering.error"
+                            id="list-numbering-error"
+                            role="alert"
+                        ></p>
+                    </form>
+                </div>
+            </aside>
+            <main data-test="workspace.main" id="workspace" data-source-pane="closed">
+                <div id="source-pane-slot"></div>
+                <div id="source-splitter"></div>
+                <section data-test="preview.pane" id="document-pane" aria-label="Document pages">
+                    <div class="pane-label">
+                        Document
+                        <span data-test="preview.state" id="preview-state"
+                            >Waiting for the pages</span
+                        >
+                    </div>
+                    <div
+                        class="kit-notice"
+                        data-tone="warning"
+                        role="status"
+                        data-test="preview.stale"
+                        id="stale-banner"
+                        hidden
+                    >
+                        <span
+                            class="kit-notice__text"
+                            data-test="preview.stale-text"
+                            id="stale-text"
+                            >Preview out of date. Edit source to repair the document.</span
+                        ><button
+                            class="kit-button"
+                            data-test="preview.retry"
+                            data-run="session.render"
+                        >
+                            Retry rendering</button
+                        ><button
+                            class="kit-button"
+                            data-test="scripts.trust"
+                            data-run="session.trust"
+                            hidden
+                        >
+                            Trust and run this document
+                        </button>
+                    </div>
+                    <iframe
+                        data-test="preview.frame"
+                        id="native-frame"
+                        title="Document pages"
+                        sandbox="allow-scripts allow-same-origin"
+                    ></iframe>
+                    <div data-test="preview.empty" id="empty-state" hidden>
+                        This source places nothing, so it has no pages.
+                        <button data-test="start.new" data-run="file.new">New…</button>
+                        <button data-test="source.show" data-run="view.show-source">
+                            Show source
+                        </button>
+                    </div>
+                </section>
+            </main>
+            <aside
+                data-test="properties.panel"
+                id="publishing-panel"
+                aria-label="Contextual properties"
+            >
+                <div id="properties-body">
+                    <div id="properties-header-slot"></div>
+                    <p
+                        data-test="properties.query-error"
+                        id="publishing-query-error"
+                        role="alert"
+                    ></p>
+                    <section
+                        data-test="structure.panel"
+                        id="semantic-inspector"
+                        data-context="page text"
+                        aria-label="Structure"
+                    >
+                        <p data-test="structure.subject" id="semantic-subject"></p>
+                        <p data-test="structure.placement" id="semantic-placement"></p>
+                        <button data-test="structure.goto" id="semantic-goto" hidden>
+                            Go to target
+                        </button>
+                        <form data-test="structure.figure-form" id="semantic-figure-form" hidden>
+                            <label
+                                >Width
+                                <input
+                                    data-test="figure.width"
+                                    id="figure-width"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Height
+                                <input
+                                    data-test="figure.height"
+                                    id="figure-height"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Alternative text
+                                <input
+                                    data-test="figure.alt"
+                                    id="figure-alt"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Anchor
+                                <select data-test="figure.anchor" id="figure-anchor">
+                                    <option value="above">Above, on its own lines</option>
+                                    <option value="inline" disabled>Inline (not yet)</option>
+                                    <option value="top">Top of column</option>
+                                    <option value="bottom">Bottom of column</option>
+                                    <option value="outside">Outside margin</option>
+                                    <option value="inside">Inside margin</option>
+                                </select></label
+                            ><label
+                                >Align
+                                <select data-test="figure.align" id="figure-align">
+                                    <option value="start">Start</option>
+                                    <option value="center">Center</option>
+                                    <option value="end">End</option>
+                                </select></label
+                            ><label
+                                >Span
+                                <select data-test="figure.span" id="figure-span">
+                                    <option value="">Its column</option>
+                                    <option value="all">All columns</option>
+                                    <option value="2">2 columns</option>
+                                    <option value="3">3 columns</option>
+                                    <option value="4">4 columns</option>
+                                </select></label
+                            ><button data-test="figure.apply" id="figure-apply">
+                                Apply figure properties
+                            </button>
+                        </form>
+                        <form
+                            data-test="structure.numbering-form"
+                            id="semantic-numbering-form"
+                            hidden
+                        >
+                            <label
+                                ><span data-test="structure.numbering-of" id="semantic-numbering-of"
+                                    >Numbering</span
+                                >
+                                <select data-test="structure.numbering" id="semantic-numbering">
+                                    <option value="">Choose…</option>
+                                    <option value="arabic">1, 2, 3</option>
+                                    <option value="roman">i, ii, iii</option>
+                                    <option value="upper-roman">I, II, III</option>
+                                    <option value="alpha">a, b, c</option>
+                                    <option value="upper-alpha">A, B, C</option>
+                                    <option value="symbols">*, †, ‡</option>
+                                    <option value="none">None</option>
+                                    <option value="format">Format…</option>
+                                </select></label
+                            ><label id="semantic-numbering-format-label" hidden
+                                >Format
+                                <input
+                                    data-test="structure.numbering-format"
+                                    id="semantic-numbering-format"
+                                    placeholder="Chapter {n}"
+                                    autocomplete="off" /></label
+                            ><button
+                                data-test="structure.numbering-apply"
+                                id="semantic-numbering-apply"
+                            >
+                                Apply numbering
+                            </button>
+                        </form>
+                        <form data-test="structure.label-form" id="semantic-label-form" hidden>
+                            <label
+                                >Id
+                                <input
+                                    data-test="structure.label"
+                                    id="semantic-label"
+                                    autocomplete="off"
+                                    spellcheck="false" /></label
+                            ><button data-test="structure.label-rename" id="semantic-label-rename">
+                                Rename id
+                            </button>
+                        </form>
+                        <button data-test="structure.why" id="semantic-why">Why here?</button>
+                        <div data-test="structure.why-result" id="semantic-why-result"></div>
+                        <p data-test="structure.error" id="semantic-error" role="alert"></p>
+                    </section>
+
+                    <form
+                        data-test="composer.form"
+                        data-context="page text frame"
+                        id="publishing-composer-form"
+                        aria-describedby="publishing-action-error"
+                    >
+                        <label for="publishing-composer" id="publishing-composer-label"
+                            >Story composer</label
+                        >
+                        <select data-test="composer.choice" id="publishing-composer" disabled>
+                            <option value="paragraph">Paragraph-wide</option>
+                            <option value="line">Line-oriented</option>
+                        </select>
+                    </form>
+
+                    <p data-test="paginate.summary" id="publishing-flow" role="status"></p>
+                    <p
+                        data-test="properties.action-error"
+                        id="publishing-action-error"
+                        role="alert"
+                        aria-atomic="true"
+                    ></p>
+
+                    <div id="properties-slot"></div>
+                    <section data-context="page">
+                        <form
+                            data-test="page-order.form"
+                            id="publishing-page-form"
+                            aria-describedby="publishing-action-error"
+                        >
+                            <fieldset
+                                data-test="page-order.controls"
+                                id="publishing-page-controls"
+                                disabled
+                            >
+                                <legend>Page order</legend>
+                                <label for="publishing-page-order">Page</label
+                                ><select
+                                    data-test="page-order.choice"
+                                    id="publishing-page-order"
+                                ></select>
+                                <button
+                                    data-test="page-order.earlier"
+                                    type="submit"
+                                    id="publishing-page-earlier"
+                                    value="earlier"
+                                >
+                                    Move earlier
+                                </button>
+                                <button
+                                    data-test="page-order.later"
+                                    type="submit"
+                                    id="publishing-page-later"
+                                    value="later"
+                                >
+                                    Move later
+                                </button>
+                                <p>
+                                    Moves the exact page or paginate declaration; a paginate moves
+                                    with all its generated pages. Frame references and story threads
+                                    keep their stable IDs. Undo restores the previous order.
+                                </p>
+                            </fieldset>
+                        </form>
+                        <form
+                            data-test="decoration.form"
+                            id="publishing-decorations-form"
+                            novalidate
+                            aria-describedby="publishing-action-error"
+                        >
+                            <fieldset
+                                data-test="decoration.controls"
+                                id="publishing-decorations-controls"
+                                disabled
+                            >
+                                <legend>Decorations</legend>
+                                <label
+                                    >Page or paginate<select
+                                        data-test="decoration.owner"
+                                        id="publishing-decorations-owner"
+                                    ></select
+                                ></label>
+                                <p
+                                    data-test="decoration.current"
+                                    id="publishing-decorations-current"
+                                ></p>
+                                <label
+                                    >Artwork<select
+                                        data-test="decoration.artwork"
+                                        id="publishing-decorations-artwork"
+                                    ></select
+                                ></label>
+                                <button
+                                    data-test="decoration.add"
+                                    type="submit"
+                                    id="publishing-decorations-add"
+                                >
+                                    Add decoration
+                                </button>
+                                <button
+                                    data-test="decoration.remove-last"
+                                    type="submit"
+                                    id="publishing-decorations-remove"
+                                >
+                                    Remove last decoration
+                                </button>
+                                <button
+                                    data-test="decoration.detach"
+                                    type="submit"
+                                    id="publishing-decorations-detach"
+                                    title="Copy this artwork into the page where it painted, then remove it from the list: the copy no longer follows the artwork"
+                                >
+                                    Detach a copy
+                                </button>
+                                <p>
+                                    Decorations are whole artworks painted on every page before its
+                                    content, in this order. Edit an artwork's source to change every
+                                    page that uses it; decorations by page (first:, rest:) are
+                                    edited in Source.
+                                </p>
+                                <label
+                                    >Text frame<select
+                                        data-test="decoration.frame"
+                                        id="publishing-decorations-frame"
+                                    ></select
+                                ></label>
+                                <label
+                                    >Heading level<select
+                                        data-test="decoration.level"
+                                        id="publishing-decorations-level"
+                                    >
+                                        <option value="1">1</option>
+                                        <option value="2">2</option>
+                                        <option value="3">3</option>
+                                        <option value="4">4</option>
+                                        <option value="5">5</option>
+                                        <option value="6">6</option>
+                                        <option value="0">Any</option>
+                                    </select></label
+                                >
+                                <label
+                                    >Which heading<select
+                                        data-test="decoration.which"
+                                        id="publishing-decorations-which"
+                                    >
+                                        <option value="">Last on an earlier page</option>
+                                        <option value="first">First on the page</option>
+                                        <option value="last">Last on the page</option>
+                                    </select></label
+                                >
+                                <label
+                                    >Shows<select
+                                        data-test="decoration.show"
+                                        id="publishing-decorations-show"
+                                    >
+                                        <option value="title">Title</option>
+                                        <option value="label-title">Label and title</option>
+                                        <option value="label">Label</option>
+                                        <option value="number">Number</option>
+                                    </select></label
+                                >
+                                <button
+                                    data-test="decoration.insert-running-head"
+                                    type="submit"
+                                    id="publishing-decorations-head"
+                                >
+                                    Insert running head
+                                </button>
+                                <button
+                                    data-test="decoration.insert-page-count"
+                                    type="submit"
+                                    id="publishing-decorations-count"
+                                >
+                                    Insert page count
+                                </button>
+                                <p>
+                                    A running head shows the heading current on each page the
+                                    artwork decorates, and the page count the last page's number;
+                                    both are written at the end of the frame's text and read-only on
+                                    the page.
+                                </p>
+                            </fieldset>
+                        </form>
+                        <button data-test="pages.add-page" id="page-add">Add page</button>
+                    </section>
+
+                    <section data-context="frame">
+                        <form
+                            data-test="frame.form"
+                            id="publishing-frame-form"
+                            novalidate
+                            aria-describedby="publishing-action-error"
+                        >
+                            <fieldset
+                                data-test="frame.controls"
+                                id="publishing-frame-controls"
+                                disabled
+                            >
+                                <legend>Text frames in this story</legend>
+                                <label for="publishing-frame">Frame</label
+                                ><select data-test="frame.choice" id="publishing-frame"></select>
+
+                                <div class="publishing-lengths">
+                                    <label
+                                        >X (in)<input
+                                            data-test="frame.x"
+                                            id="publishing-x"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Y (in)<input
+                                            data-test="frame.y"
+                                            id="publishing-y"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Width (in)<input
+                                            data-test="frame.width"
+                                            id="publishing-width"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Height (in)<input
+                                            data-test="frame.height"
+                                            id="publishing-height"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Inset (in)<input
+                                            data-test="frame.inset"
+                                            id="publishing-inset"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Gutter (in)<input
+                                            data-test="frame.gutter"
+                                            id="publishing-gutter"
+                                            maxlength="45"
+                                            inputmode="decimal"
+                                            value="0"
+                                    /></label>
+                                </div>
+                                <label
+                                    >Columns<input
+                                        data-test="frame.columns"
+                                        id="publishing-columns"
+                                        type="number"
+                                        min="1"
+                                        value="1"
+                                /></label>
+                                <label
+                                    title="When this frame holds its text's end, its columns are filled to an even height"
+                                    ><input
+                                        data-test="frame.column-balance"
+                                        id="publishing-column-balance"
+                                        type="checkbox"
+                                    />
+                                    Balance columns</label
+                                >
+                                <div
+                                    data-test="frame.box"
+                                    id="publishing-frame-box"
+                                    class="publishing-lengths"
+                                    role="group"
+                                    aria-label="Frame paint: each change is one edit of the chosen frame"
+                                >
+                                    <label
+                                        >Shape<select
+                                            data-test="frame.shape"
+                                            id="publishing-frame-shape"
+                                        >
+                                            <option value="rectangle">Rectangle</option>
+                                            <option value="ellipse">Ellipse</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        title="Which side of its path a frame on a path sets its line"
+                                        >Path side<select
+                                            data-test="frame.path-side"
+                                            id="publishing-frame-path-side"
+                                        >
+                                            <option value="top">Top</option>
+                                            <option value="bottom">Bottom</option>
+                                        </select></label
+                                    ><label
+                                        title="Which line of a frame on a path stands on the path: its baseline, its ascender line, its descender line or midway"
+                                        >Path align<select
+                                            data-test="frame.path-align"
+                                            id="publishing-frame-path-align"
+                                        >
+                                            <option value="baseline">Baseline</option>
+                                            <option value="center">Center</option>
+                                            <option value="ascender">Ascender</option>
+                                            <option value="descender">Descender</option>
+                                        </select></label
+                                    ><label
+                                        title="How each letter of a frame on a path stands: turned to the path (rainbow), its verticals vertical (skew), its horizontals horizontal (ribbon), upright (stair) or turned toward the centre of the path's bounds (gravity)"
+                                        >Path effect<select
+                                            data-test="frame.path-effect"
+                                            id="publishing-frame-path-effect"
+                                        >
+                                            <option value="rainbow">Rainbow</option>
+                                            <option value="skew">Skew</option>
+                                            <option value="ribbon">Ribbon</option>
+                                            <option value="stair">Stair</option>
+                                            <option value="gravity">Gravity</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        title="Where the frame's composed text stands in its box: at the top, centred, at the bottom, or spread down to its foot"
+                                        >Vertical align<select
+                                            data-test="frame.vertical-align"
+                                            id="publishing-frame-vertical-align"
+                                        >
+                                            <option value="top">Top</option>
+                                            <option value="center">Center</option>
+                                            <option value="bottom">Bottom</option>
+                                            <option value="justify">Justify</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        title="How far below the frame's top inset each column's first baseline stands: its line's own height above the baseline (Ascent), the cap height or x-height of its face, its leading, or a fixed length"
+                                        >First baseline<select
+                                            data-test="frame.first-baseline"
+                                            id="publishing-frame-first-baseline"
+                                        >
+                                            <option value="ascent">Ascent</option>
+                                            <option value="cap-height">Cap height</option>
+                                            <option value="x-height">x-height</option>
+                                            <option value="leading">Leading</option>
+                                            <option value="length">Fixed</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >First baseline (pt)<input
+                                            data-test="frame.first-baseline-length"
+                                            id="publishing-frame-first-baseline-length"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="12"
+                                    /></label>
+                                    <label
+                                        >Fill<select
+                                            data-test="frame.fill"
+                                            id="publishing-frame-fill"
+                                        >
+                                            <option value="none">None</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Stroke<select
+                                            data-test="frame.stroke"
+                                            id="publishing-frame-stroke"
+                                        >
+                                            <option value="none">None</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Column rule<select
+                                            data-test="frame.column-rule"
+                                            id="publishing-frame-column-rule"
+                                        >
+                                            <option value="">Choose…</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Stroke width (pt)<input
+                                            data-test="frame.stroke-width"
+                                            id="publishing-frame-stroke-width"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Corners<select
+                                            data-test="frame.corner-which"
+                                            id="publishing-frame-corner-which"
+                                            title="All four corners, or one of them"
+                                        >
+                                            <option value="all">All</option>
+                                            <option value="top-left">Top left</option>
+                                            <option value="top-right">Top right</option>
+                                            <option value="bottom-right">Bottom right</option>
+                                            <option value="bottom-left">Bottom left</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Corner (pt)<input
+                                            data-test="frame.corner"
+                                            id="publishing-frame-corner"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="0"
+                                    /></label>
+                                    <p
+                                        data-test="frame.styled"
+                                        id="publishing-frame-styled"
+                                        role="status"
+                                    ></p>
+                                    <label
+                                        >Edge<select
+                                            data-test="frame.edge"
+                                            id="publishing-frame-edge"
+                                        >
+                                            <option value="top">Top</option>
+                                            <option value="right">Right</option>
+                                            <option value="bottom">Bottom</option>
+                                            <option value="left">Left</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Edge stroke<select
+                                            data-test="frame.edge-paint"
+                                            id="publishing-frame-edge-paint"
+                                        >
+                                            <option value="none">None</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Edge width (pt)<input
+                                            data-test="frame.edge-width"
+                                            id="publishing-frame-edge-width"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="1"
+                                    /></label>
+                                </div>
+                                <button
+                                    data-test="frame.apply"
+                                    id="publishing-frame-apply"
+                                    type="submit"
+                                    value="geometry"
+                                >
+                                    Apply geometry
+                                </button>
+                                <button
+                                    data-test="frame.delete"
+                                    id="publishing-frame-delete"
+                                    type="submit"
+                                    value="delete"
+                                >
+                                    Delete frame, keep story
+                                </button>
+                                <div
+                                    class="publishing-fit"
+                                    role="group"
+                                    aria-label="Thread capacity"
+                                >
+                                    <button
+                                        data-test="story.fit-frame"
+                                        id="publishing-fit"
+                                        type="button"
+                                        title="Measure once and write a fixed height on this thread's last frame"
+                                    >
+                                        Fit frame to text
+                                    </button>
+                                    <button
+                                        data-test="story.extend"
+                                        id="publishing-extend"
+                                        type="button"
+                                        title="Measure once and add pages and linked frames copying this thread's last frame"
+                                    >
+                                        Extend to fit
+                                    </button>
+                                    <p
+                                        data-test="story.fit-status"
+                                        id="publishing-fit-status"
+                                        role="status"
+                                    ></p>
+                                </div>
+                                <details class="object-advanced">
+                                    <summary>Advanced object records</summary>
+                                    <label
+                                        >New frame ID<input
+                                            data-test="frame.new-id"
+                                            id="publishing-new-id"
+                                            maxlength="63"
+                                            autocomplete="off"
+                                    /></label>
+                                    <label
+                                        >Page<select
+                                            data-test="frame.page"
+                                            id="publishing-page"
+                                        ></select
+                                    ></label>
+                                    <label
+                                        >Insert after<select
+                                            data-test="frame.after"
+                                            id="publishing-after"
+                                        ></select
+                                    ></label>
+
+                                    <button
+                                        data-test="frame.create"
+                                        id="publishing-frame-create"
+                                        type="submit"
+                                        value="create"
+                                    >
+                                        Create from these properties
+                                    </button>
+
+                                    <hr />
+                                    <label
+                                        >Complete thread order (comma-separated IDs)<input
+                                            data-test="frame.order"
+                                            id="publishing-order"
+                                            maxlength="32768"
+                                            autocomplete="off"
+                                    /></label>
+                                    <button
+                                        data-test="frame.thread"
+                                        id="publishing-frame-thread"
+                                        type="submit"
+                                        value="thread"
+                                    >
+                                        Apply thread order
+                                    </button>
+                                </details>
+                            </fieldset>
+                        </form>
+                        <button data-test="frame.columns-apply" id="frame-columns-apply">
+                            Apply columns</button
+                        ><button data-test="thread.draw-next" id="thread-draw">
+                            Draw next frame →
+                        </button>
+                        <ol
+                            data-test="thread.list"
+                            id="thread-list"
+                            aria-label="Frame reading order"
+                        ></ol>
+                    </section>
+                    <section data-context="image">
+                        <p data-test="image.placement" id="image-placement"></p>
+                        <form
+                            data-test="image.form"
+                            id="publishing-image-form"
+                            novalidate
+                            aria-describedby="publishing-action-error"
+                        >
+                            <fieldset
+                                data-test="image.controls"
+                                id="publishing-image-controls"
+                                disabled
+                            >
+                                <legend>Images</legend>
+                                <label
+                                    >Image<select
+                                        data-test="image.choice"
+                                        id="publishing-image"
+                                    ></select
+                                ></label>
+                                <label
+                                    >Page<select
+                                        data-test="image.page"
+                                        id="publishing-image-page"
+                                    ></select
+                                ></label>
+                                <label
+                                    >PNG, JPEG, TIFF, PDF or SVG file (WebP, GIF, BMP or AVIF become
+                                    a PNG)<input
+                                        data-test="image.file"
+                                        id="publishing-image-file"
+                                        type="file"
+                                        accept="image/png,image/jpeg,image/tiff,application/pdf,image/svg+xml,image/webp,image/gif,image/bmp,image/avif,.png,.jpg,.jpeg,.tif,.tiff,.pdf,.svg,.webp,.gif,.bmp,.avif"
+                                /></label>
+
+                                <label class="object-internal"
+                                    >Exact file identity (SHA-256)<input
+                                        data-test="image.digest"
+                                        id="publishing-image-digest"
+                                        readonly
+                                /></label>
+                                <div class="publishing-lengths">
+                                    <label
+                                        >X (inches)<input
+                                            data-test="image.x"
+                                            id="publishing-image-x"
+                                            maxlength="45"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Y (inches)<input
+                                            data-test="image.y"
+                                            id="publishing-image-y"
+                                            maxlength="45"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Width (inches)<input
+                                            data-test="image.width"
+                                            id="publishing-image-width"
+                                            maxlength="45"
+                                            value="2"
+                                    /></label>
+                                    <label
+                                        >Height (inches)<input
+                                            data-test="image.height"
+                                            id="publishing-image-height"
+                                            maxlength="45"
+                                    /></label>
+                                </div>
+                                <p class="publishing-note">
+                                    Width or height scales the image and the other follows its
+                                    proportions. Leave both empty for its natural size.
+                                </p>
+                                <div class="publishing-lengths">
+                                    <label
+                                        >Fit<select data-test="image.fit" id="publishing-image-fit">
+                                            <option value="none">None: placed as written</option>
+                                            <option value="contain">Contain</option>
+                                            <option value="cover">Cover</option>
+                                            <option value="stretch">Stretch</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Content align<select
+                                            data-test="image.content-align"
+                                            id="publishing-image-content-align"
+                                        >
+                                            <option value="top-left">Top left</option>
+                                            <option value="top">Top</option>
+                                            <option value="top-right">Top right</option>
+                                            <option value="left">Left</option>
+                                            <option value="center" selected>Centre</option>
+                                            <option value="right">Right</option>
+                                            <option value="bottom-left">Bottom left</option>
+                                            <option value="bottom">Bottom</option>
+                                            <option value="bottom-right">Bottom right</option>
+                                        </select></label
+                                    >
+                                </div>
+                                <p
+                                    data-test="image.group-state"
+                                    id="publishing-image-group-state"
+                                    class="publishing-note"
+                                ></p>
+                                <button
+                                    data-test="image.fit-apply"
+                                    id="publishing-image-fit-apply"
+                                    type="button"
+                                    title="Fit the image into the box of the group holding it, or into the box it fills now"
+                                >
+                                    Apply fit
+                                </button>
+                                <button
+                                    data-test="image.fit-once"
+                                    id="publishing-image-fit-once"
+                                    type="button"
+                                    title="Write the group's fit as the image's own x, y and width, and stop fitting"
+                                >
+                                    Fit once
+                                </button>
+                                <button
+                                    data-test="image.apply"
+                                    id="publishing-image-apply"
+                                    type="submit"
+                                >
+                                    Apply image properties
+                                </button>
+                                <button
+                                    data-test="image.delete"
+                                    id="publishing-image-delete"
+                                    type="submit"
+                                >
+                                    Delete image frame
+                                </button>
+                                <button
+                                    data-test="image.create"
+                                    class="object-internal"
+                                    id="publishing-image-create"
+                                    type="submit"
+                                >
+                                    Create from these properties
+                                </button>
+                            </fieldset>
+                        </form>
+                    </section>
+                    <section data-context="graphic">
+                        <form
+                            data-test="graphic.form"
+                            id="publishing-graphic-form"
+                            novalidate
+                            aria-describedby="publishing-action-error"
+                        >
+                            <fieldset
+                                data-test="graphic.controls"
+                                id="publishing-graphic-controls"
+                                disabled
+                            >
+                                <legend>Graphics</legend>
+                                <label
+                                    >Graphic<select
+                                        data-test="graphic.choice"
+                                        id="publishing-graphic"
+                                    ></select
+                                ></label>
+                                <label
+                                    >Shape<select
+                                        data-test="graphic.shape"
+                                        id="publishing-graphic-shape"
+                                    >
+                                        <option value="rectangle">Rectangle</option>
+                                        <option value="ellipse">Ellipse</option>
+                                        <option value="line">Line</option>
+                                    </select></label
+                                >
+                                <label
+                                    >Page<select
+                                        data-test="graphic.page"
+                                        id="publishing-graphic-page"
+                                    ></select
+                                ></label>
+
+                                <div class="publishing-lengths">
+                                    <label
+                                        >X<input
+                                            data-test="graphic.x"
+                                            id="publishing-graphic-x"
+                                            maxlength="45"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Y<input
+                                            data-test="graphic.y"
+                                            id="publishing-graphic-y"
+                                            maxlength="45"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Width / line ΔX<input
+                                            data-test="graphic.width"
+                                            id="publishing-graphic-width"
+                                            maxlength="45"
+                                            value="2"
+                                    /></label>
+                                    <label
+                                        >Height / line ΔY<input
+                                            data-test="graphic.height"
+                                            id="publishing-graphic-height"
+                                            maxlength="45"
+                                            value="2"
+                                    /></label>
+                                    <label
+                                        >Line stroke width<input
+                                            data-test="graphic.stroke"
+                                            id="publishing-graphic-stroke"
+                                            maxlength="45"
+                                            value="1/72"
+                                    /></label>
+                                    <label
+                                        >Red<input
+                                            data-test="graphic.r"
+                                            id="publishing-graphic-r"
+                                            type="number"
+                                            min="0"
+                                            max="255"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Green<input
+                                            data-test="graphic.g"
+                                            id="publishing-graphic-g"
+                                            type="number"
+                                            min="0"
+                                            max="255"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Blue<input
+                                            data-test="graphic.b"
+                                            id="publishing-graphic-b"
+                                            type="number"
+                                            min="0"
+                                            max="255"
+                                            value="0"
+                                    /></label>
+                                </div>
+                                <div
+                                    data-test="graphic.swatches"
+                                    id="publishing-graphic-swatches"
+                                    role="group"
+                                    aria-label="Swatches: the document's named colours"
+                                ></div>
+                                <div
+                                    data-test="graphic.print"
+                                    id="publishing-graphic-print"
+                                    class="publishing-lengths"
+                                    role="group"
+                                    aria-label="Print colour: the shape's fill, or a line's stroke, as CMYK, and what overprints; each change is one edit"
+                                >
+                                    <label
+                                        >C %<input
+                                            data-test="graphic.c"
+                                            id="publishing-graphic-c"
+                                            inputmode="decimal"
+                                            maxlength="6"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >M %<input
+                                            data-test="graphic.m"
+                                            id="publishing-graphic-m"
+                                            inputmode="decimal"
+                                            maxlength="6"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >Y %<input
+                                            data-test="graphic.y-ink"
+                                            id="publishing-graphic-y-ink"
+                                            inputmode="decimal"
+                                            maxlength="6"
+                                            value="0"
+                                    /></label>
+                                    <label
+                                        >K %<input
+                                            data-test="graphic.k"
+                                            id="publishing-graphic-k"
+                                            inputmode="decimal"
+                                            maxlength="6"
+                                            value="100"
+                                    /></label>
+                                    <button
+                                        data-test="graphic.cmyk"
+                                        id="publishing-graphic-cmyk"
+                                        type="button"
+                                    >
+                                        Use CMYK
+                                    </button>
+                                    <label
+                                        >Overprint<select
+                                            data-test="graphic.overprint"
+                                            id="publishing-graphic-overprint"
+                                        >
+                                            <option value="none">None</option>
+                                            <option value="fill">Fill</option>
+                                            <option value="stroke">Stroke</option>
+                                            <option value="both">Both</option>
+                                        </select></label
+                                    ><label
+                                        >Wrap
+                                        <select
+                                            data-test="graphic.wrap"
+                                            id="publishing-graphic-wrap"
+                                        >
+                                            <option value="none">None</option>
+                                            <option value="outline">Around its outline</option>
+                                            <option value="bounds">Around its box</option>
+                                            <option value="jump">Jump over it</option>
+                                            <option value="jump-column">Jump to next column</option>
+                                        </select></label
+                                    ><label
+                                        >Wrap gap (pt)
+                                        <input
+                                            data-test="graphic.wrap-gap"
+                                            id="publishing-graphic-wrap-gap"
+                                            autocomplete="off"
+                                            inputmode="decimal"
+                                            placeholder="0" /></label
+                                    ><label
+                                        >Wrap side
+                                        <select
+                                            data-test="graphic.wrap-side"
+                                            id="publishing-graphic-wrap-side"
+                                        >
+                                            <option value="largest">Largest side</option>
+                                            <option value="both">Both sides</option>
+                                            <option value="left">Left</option>
+                                            <option value="right">Right</option>
+                                            <option value="inside">Inside</option>
+                                            <option value="outside">Outside</option>
+                                        </select></label
+                                    >
+                                </div>
+                                <label
+                                    >Corners<select
+                                        data-test="graphic.corner-which"
+                                        id="publishing-graphic-corner-which"
+                                        title="All four corners, or one of them"
+                                    >
+                                        <option value="all">All</option>
+                                        <option value="top-left">Top left</option>
+                                        <option value="top-right">Top right</option>
+                                        <option value="bottom-right">Bottom right</option>
+                                        <option value="bottom-left">Bottom left</option>
+                                    </select></label
+                                >
+                                <label
+                                    >Corner (pt)<input
+                                        data-test="graphic.corner"
+                                        id="publishing-graphic-corner"
+                                        inputmode="decimal"
+                                        maxlength="9"
+                                        value="0"
+                                        title="A rectangle's corner radius; 0 is square"
+                                /></label>
+                                <div
+                                    data-test="graphic.edges"
+                                    id="publishing-graphic-edges"
+                                    class="publishing-lengths"
+                                    role="group"
+                                    aria-label="Stroke by edge: each change is one edit of the chosen rectangle's stroke"
+                                >
+                                    <label
+                                        >Edge<select
+                                            data-test="graphic.edge"
+                                            id="publishing-graphic-edge"
+                                        >
+                                            <option value="top">Top</option>
+                                            <option value="right">Right</option>
+                                            <option value="bottom">Bottom</option>
+                                            <option value="left">Left</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Edge stroke<select
+                                            data-test="graphic.edge-paint"
+                                            id="publishing-graphic-edge-paint"
+                                        >
+                                            <option value="none">None</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Edge width (pt)<input
+                                            data-test="graphic.edge-width"
+                                            id="publishing-graphic-edge-width"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="1"
+                                    /></label>
+                                </div>
+                                <div
+                                    data-test="graphic.line"
+                                    id="publishing-graphic-line"
+                                    class="publishing-lengths"
+                                    role="group"
+                                    aria-label="Stroke: each change is one edit of the chosen shape's stroke"
+                                >
+                                    <label
+                                        >Stroke<select
+                                            data-test="graphic.stroke-paint"
+                                            id="publishing-graphic-stroke-paint"
+                                            title="A rectangle's or ellipse's whole stroke: a colour or gradient by name; None removes it"
+                                        >
+                                            <option value="none">None</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Stroke width (pt)<input
+                                            data-test="graphic.line-width"
+                                            id="publishing-graphic-line-width"
+                                            inputmode="decimal"
+                                            maxlength="9"
+                                            value="1"
+                                    /></label>
+                                    <label
+                                        >Dash<select
+                                            data-test="graphic.line-dash"
+                                            id="publishing-graphic-line-dash"
+                                        >
+                                            <option value="solid">Solid</option>
+                                            <option value="dashed">Dashed</option>
+                                            <option value="dotted">Dotted</option>
+                                            <option value="custom" disabled>Custom</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Cap<select
+                                            data-test="graphic.line-cap"
+                                            id="publishing-graphic-line-cap"
+                                        >
+                                            <option value="butt">Butt</option>
+                                            <option value="round">Round</option>
+                                            <option value="square">Square</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Join<select
+                                            data-test="graphic.line-join"
+                                            id="publishing-graphic-line-join"
+                                        >
+                                            <option value="miter">Miter</option>
+                                            <option value="round">Round</option>
+                                            <option value="bevel">Bevel</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Position<select
+                                            data-test="graphic.line-position"
+                                            id="publishing-graphic-line-position"
+                                        >
+                                            <option value="center">Center</option>
+                                            <option value="inside">Inside</option>
+                                            <option value="outside">Outside</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >Start<select
+                                            data-test="graphic.line-start"
+                                            id="publishing-graphic-line-start"
+                                        >
+                                            <option value="none">None</option>
+                                            <option value="arrow">Arrow</option>
+                                            <option value="triangle">Triangle</option>
+                                            <option value="circle">Circle</option>
+                                            <option value="bar">Bar</option>
+                                        </select></label
+                                    >
+                                    <label
+                                        >End<select
+                                            data-test="graphic.line-end"
+                                            id="publishing-graphic-line-end"
+                                        >
+                                            <option value="none">None</option>
+                                            <option value="arrow">Arrow</option>
+                                            <option value="triangle">Triangle</option>
+                                            <option value="circle">Circle</option>
+                                            <option value="bar">Bar</option>
+                                        </select></label
+                                    >
+                                </div>
+
+                                <button
+                                    data-test="graphic.apply"
+                                    id="publishing-graphic-apply"
+                                    type="submit"
+                                >
+                                    Apply graphic properties
+                                </button>
+                                <button
+                                    data-test="graphic.delete"
+                                    id="publishing-graphic-delete"
+                                    type="submit"
+                                >
+                                    Delete graphic
+                                </button>
+                                <button
+                                    data-test="graphic.create"
+                                    class="object-internal"
+                                    id="publishing-graphic-create"
+                                    type="submit"
+                                >
+                                    Create from these properties
+                                </button>
+                            </fieldset>
+                        </form>
+                    </section>
+                    <section
+                        data-test="shared-value.panel"
+                        id="relationships"
+                        data-context="page text frame image graphic"
+                        aria-label="Shared values"
+                        hidden
+                    >
+                        <div
+                            data-test="shared-value.prompt"
+                            id="relationship-prompt"
+                            role="alert"
+                            hidden
+                        >
+                            <p
+                                data-test="shared-value.prompt-text"
+                                id="relationship-prompt-text"
+                            ></p>
+                            <button
+                                data-test="shared-value.fix"
+                                id="relationship-fix"
+                                type="button"
+                                title="Replace these fields with their exact values here, then apply the change"
+                            >
+                                Use fixed values and apply
+                            </button>
+                            <button
+                                data-test="shared-value.keep"
+                                id="relationship-keep"
+                                type="button"
+                            >
+                                Keep the relationship
+                            </button>
+                        </div>
+                        <h3 id="relationship-object-heading" hidden>This object reads</h3>
+                        <ul data-test="shared-value.fields" id="relationship-fields"></ul>
+                        <h3>Shared values</h3>
+                        <ul data-test="shared-value.list" id="shared-values"></ul>
+                        <p data-test="shared-value.error" id="relationship-error" role="status"></p>
+                    </section>
+                    <section data-test="object.actions" id="object-actions" hidden>
+                        <label
+                            >Object style
+                            <select
+                                data-test="object-style.choice"
+                                id="object-style"
+                            ></select></label
+                        ><button data-test="object-style.apply" id="object-style-apply">
+                            Apply style</button
+                        ><button data-test="object-style.edit" id="object-style-edit">
+                            Edit style</button
+                        ><button data-test="object.duplicate" id="object-duplicate">
+                            Duplicate</button
+                        ><button data-test="object.delete" id="object-delete">Delete</button
+                        ><button data-test="object.send-to-back" id="object-back">
+                            Send to back</button
+                        ><button data-test="object.bring-to-front" id="object-front">
+                            Bring to front</button
+                        ><label
+                            >Mask
+                            <select data-test="object.mask" id="object-mask"></select></label
+                        ><button
+                            data-test="object.mask-apply"
+                            id="object-mask-apply"
+                            title="Paint this object through an artwork's alpha: its group takes mask:, or a new group wraps it"
+                        >
+                            Apply mask
+                        </button>
+                    </section>
+                    <details data-test="properties.advanced" id="publication-advanced">
+                        <summary>Advanced publication</summary>
+                        <div
+                            data-test="story.capacity"
+                            id="publishing-capacity"
+                            aria-live="polite"
+                        ></div>
+                        <ul
+                            data-test="story.status"
+                            id="publishing-story-status"
+                            aria-label="Story capacity and placement"
+                        ></ul>
+                        <form
+                            data-test="story.form"
+                            id="publishing-story-form"
+                            aria-describedby="publishing-action-error"
+                        >
+                            <label for="publishing-story">Story</label
+                            ><select
+                                data-test="story.choice"
+                                id="publishing-story"
+                                disabled
+                            ></select>
+                            <button
+                                data-test="story.show"
+                                id="publishing-select"
+                                type="submit"
+                                disabled
+                            >
+                                Show story
+                            </button>
+                        </form>
+                        <button
+                            data-test="view.all-pages"
+                            id="publishing-canvas"
+                            type="button"
+                            aria-describedby="publishing-action-error"
+                            disabled
+                        >
+                            Show all pages</button
+                        ><button
+                            data-test="properties.refresh"
+                            id="publishing-refresh"
+                            type="button"
+                        >
+                            Refresh declarations
+                        </button>
+                    </details>
+                </div>
+                <div id="dock-slot"></div>
+            </aside>
+        </div>
+        <div
+            data-test="canvas.error"
+            id="publishing-canvas-error"
+            role="alert"
+            aria-atomic="true"
+        ></div>
+        <dialog
+            class="kit-dialog kit-dialog--wide"
+            data-test="export.dialog"
+            id="export-dialog"
+            aria-labelledby="export-title"
+        >
+            <header class="kit-dialog__head">
+                <h2 class="kit-dialog__title" id="export-title">Export</h2>
+                <button
+                    class="kit-button kit-button--quiet kit-button--icon-only"
+                    data-test="export.close"
+                    id="export-close"
+                    data-icon="x"
+                    aria-label="Close"
+                    title="Close"
+                ></button>
+            </header>
+            <div class="kit-dialog__body">
+                <fieldset
+                    class="export-group"
+                    data-test="export.controls"
+                    id="publishing-proof-controls"
+                    disabled
+                    aria-describedby="publishing-proof-error publishing-proof-help"
+                >
+                    <legend class="export-group__title">Proof of the current pages</legend>
+                    <div class="export-buttons">
+                        <button
+                            class="kit-button"
+                            data-test="export.preflight"
+                            id="publishing-preflight"
+                            type="button"
+                        >
+                            Preflight</button
+                        ><button
+                            class="kit-button kit-button--primary"
+                            data-test="export.pdf-proof"
+                            id="publishing-proof-pdf"
+                            type="button"
+                        >
+                            Download PDF proof</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.pdf-x4"
+                            id="publishing-proof-pdfx"
+                            type="button"
+                            title="PDF/X-4 for a press: its output intent is the document's CMYK profile, and it needs a title"
+                        >
+                            Download PDF/X-4
+                        </button>
+                    </div>
+                    <div class="kit-field">
+                        <label class="kit-field__label" for="publishing-proof-page">SVG page</label>
+                        <div class="kit-field__row">
+                            <input
+                                class="kit-field__input kit-field__input--number"
+                                data-test="export.svg-page-number"
+                                id="publishing-proof-page"
+                                type="number"
+                                min="1"
+                                value="1"
+                            /><button
+                                class="kit-button"
+                                data-test="export.svg-page"
+                                id="publishing-proof-svg"
+                                type="button"
+                            >
+                                Download SVG page
+                            </button>
+                        </div>
+                    </div>
+                    <p class="export-help" data-test="export.help" id="publishing-proof-help">
+                        Overset, unplaced and overfull stories block export. PDF/X-4 needs the
+                        document's CMYK profile and a title; no press certification is claimed.
+                    </p>
+                </fieldset>
+                <div
+                    data-test="export.problems"
+                    id="publishing-proof-problems"
+                    role="alertdialog"
+                    aria-labelledby="publishing-proof-problems-text"
+                    hidden
+                >
+                    <p class="kit-dialog__status" id="publishing-proof-problems-text"></p>
+                    <ul
+                        class="export-problems"
+                        data-test="export.problem-list"
+                        id="publishing-proof-problem-list"
+                    ></ul>
+                    <div class="export-buttons">
+                        <button
+                            class="kit-button kit-button--primary"
+                            data-test="export.show-problems"
+                            id="publishing-proof-show-problems"
+                            type="button"
+                        >
+                            Show problems</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.anyway"
+                            id="publishing-proof-anyway"
+                            type="button"
+                            title="Write the document as it composes, each problem standing in where it is"
+                        >
+                            Export anyway
+                        </button>
+                    </div>
+                </div>
+                <p
+                    class="kit-dialog__error"
+                    data-test="export.error"
+                    id="publishing-proof-error"
+                    role="alert"
+                ></p>
+                <p
+                    class="kit-dialog__status"
+                    data-test="export.result"
+                    id="publishing-proof-result"
+                    role="status"
+                ></p>
+                <ul
+                    class="export-blockers"
+                    data-test="export.preflight-blockers"
+                    id="publishing-preflight-stories"
+                    aria-label="Preflight blockers"
+                ></ul>
+            </div>
+            <footer class="kit-dialog__actions">
+                <button class="kit-button" data-test="export.project" data-run="file.save-project">
+                    Download editable project</button
+                ><button class="kit-button" data-test="export.source" data-run="file.save">
+                    Download exact source
+                </button>
+            </footer>
+        </dialog>
+
+        <aside data-test="problems.panel" id="problems" aria-label="Problems" hidden>
+            <header>
+                <strong>Problems</strong
+                ><button
+                    data-test="problems.close"
+                    data-run="window.problems"
+                    aria-label="Close Problems"
+                >
+                    Close
+                </button>
+            </header>
+            <div data-test="problems.list" id="problem-list"></div>
+            <button data-test="problems.recovery-bundle" data-run="file.recovery-bundle">
+                Download recovery bundle
+            </button>
+            <details>
+                <summary>Developer diagnostics</summary>
+                <label
+                    >Line (first 16)<select
+                        data-test="problems.diagnostic-line"
+                        id="diagnostic-line"
+                    ></select
+                ></label>
+                <pre data-test="problems.diagnostic-line-facts" id="diagnostic-line-facts"></pre>
+                <pre data-test="problems.diagnostics" id="diagnostics"></pre>
+            </details>
+        </aside>
+        <div id="shell-status-bar"></div>
+        <dialog data-test="new.dialog" id="new-publication" aria-labelledby="new-title">
+            <h2 id="new-title">New document</h2>
+            <p>
+                A blank story on its first A4 page, ready to type. Text continues onto new pages
+                automatically; add pages and frames when you need them.
+            </p>
+            <button data-test="new.create" data-run="file.new-document" autofocus>
+                Create document
+            </button>
+            <h3>Start from a starter file</h3>
+            <p>
+                Copies an ordinary source file and its declared resources into a new, independent
+                document. It keeps no link to the starter.
+            </p>
+            <div data-test="new.starters" id="starter-list"></div>
+            <button data-test="new.cancel" data-close-dialog="new-publication">Cancel</button>
+        </dialog>
+        <dialog data-test="about.dialog" id="about">
+            <h2>Litryn Editor</h2>
+            <p>Write Litryn source and edit its pages, side by side.</p>
+            <p data-test="about.build" id="build-info"></p>
+            <p><a href="LICENSES.txt" target="_blank" rel="noopener">Dependency licenses</a></p>
+            <button data-test="about.close" data-close-dialog="about">Close</button>
+        </dialog>
+        <dialog
+            data-test="dependencies.dialog"
+            id="dependencies-dialog"
+            aria-labelledby="dependencies-title"
+        >
+            <header>
+                <h2 id="dependencies-title">Dependencies</h2>
+                <button data-test="dependencies.close" id="dependencies-close">Close</button>
+            </header>
+            <div class="dependency-font" id="dependency-font"></div>
+            <p>
+                Each library this document uses, with the exact bytes it resolves to. Library edits
+                have their own scope and never enter this document's Undo; Download or Download
+                project keeps them.
+            </p>
+            <p
+                class="kit-notice"
+                data-tone="warning"
+                data-test="dependencies.trust"
+                id="dependencies-trust"
+                hidden
+            >
+                A used library contains Lua. It runs only after you trust this document.
+            </p>
+            <div data-test="dependencies.list" id="dependency-list"></div>
+            <p data-test="dependencies.message" id="dependencies-message" role="status"></p>
+            <form data-test="dependencies.editor" id="dependency-editor" hidden>
+                <label
+                    ><span data-test="dependencies.editing" id="dependency-editing"></span
+                    ><textarea
+                        data-test="dependencies.text"
+                        id="dependency-text"
+                        spellcheck="false"
+                        rows="16"
+                    ></textarea></label
+                ><button type="submit">Apply to this library</button
+                ><button data-test="dependencies.cancel" type="button" id="dependency-cancel">
+                    Cancel
+                </button>
+            </form>
+            <input
+                data-test="dependencies.file"
+                type="file"
+                id="dependency-file"
+                accept=".litryn"
+                hidden
+            />
+        </dialog>
+        <dialog data-test="examples.dialog" id="examples">
+            <h2>Examples</h2>
+            <p>
+                Bundled local source. Opening an example replaces the document through the normal
+                Open lifecycle.
+            </p>
+            <div data-test="examples.list" id="example-list"></div>
+            <button data-test="examples.close" data-close-dialog="examples">Close</button>
+        </dialog>
+        <div id="recovery-panel-slot" hidden></div>
+        <input
+            data-test="file.open-input"
+            type="file"
+            id="open-file"
+            accept=".litryn,.litryn-project"
+            hidden
+        />
+        <script type="module" src="app.js"></script>
+    </body>
+</html>

@@ -1,0 +1,10 @@
+Hyphenation patterns for Russian (ru), version 2003/03/10.
+Copyright (C) 1999-2003 Alexander I. Lebedev
+Authors: Alexander I. Lebedev.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-ru.tex is the original source, and upstream/hyph-ru.pat.txt and upstream/hyph-ru.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/ru.hyph is generated from hyph-ru.pat.txt and hyph-ru.hyp.txt by tools/compile_hyphenation.py,
+leaving out the 2213 patterns over the hyphen-minus (docs/TEXT_COMPOSITION.md "Alphabets").
+
+Licence: LPPL-1.3c; see LICENSE.
