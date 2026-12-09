@@ -168,12 +168,12 @@ export async function dragChrome(call, a, b) {
         clickCount: 1,
     });
 }
-// Controls inside closed menus or disclosure sections are opened through real clicks on what
-// opens them, outermost first, as a person would; this grants no authority. A closed container
-// is a `details` that is not open (opened by its summary) or a hidden menu (`role=menu`, opened
-// by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
-// button's list).
-const CLOSED_OPENER = `(e)=>{let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;}if(!closed)return null;return closed.matches('details')?closed.querySelector(':scope>summary'):[...document.querySelectorAll('[aria-haspopup]')].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
+// Controls inside closed menus, disclosure sections or tabs are opened through real clicks on
+// what opens them, outermost first, as a person would; this grants no authority. A closed
+// container is a `details` that is not open (opened by its summary), a hidden menu (`role=menu`,
+// opened by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
+// button's list) or a hidden tab panel (opened by its tab).
+const CLOSED_OPENER = `(e)=>{let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;else if(n.matches('[role=tabpanel]')&&n.hidden)closed=n;}if(!closed)return null;if(closed.matches('details'))return closed.querySelector(':scope>summary');const opener=closed.matches('[role=tabpanel]')?'[role=tab]':'[aria-haspopup]';return [...document.querySelectorAll(opener)].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
 // The events an opener's click delivers, recorded from before it until it opens what it opens:
 // what a reveal that never opens reports.
 const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
@@ -579,7 +579,10 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 if (m.error) p.reject(Error(redactBrowserText(JSON.stringify(m))));
                 else p.resolve(m.result);
             } else if (firefox) {
-                if (m.method === 'log.entryAdded' && m.params.level === 'error') errors.push(m);
+                if (m.method === 'log.entryAdded' && m.params.level === 'error') {
+                    errors.push(m);
+                    console.log('BROWSER-ERROR', m.params.text.slice(0, 100), JSON.stringify((globalThis.__ring ?? []).slice(-10)));
+                }
             } else {
                 if (m.method === 'Target.attachedToTarget') watch(m.params, m.sessionId);
                 else if (m.method === 'Target.detachedFromTarget')
@@ -591,6 +594,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         // `sessionId` addresses a Chrome target attached to the page (a frame or a worker).
         const call = (method, params = {}, deadline = 30000, sessionId) =>
             new Promise((resolve, reject) => {
+                (globalThis.__ring ??= []).push([method, JSON.stringify(params).slice(0, 400)]);
                 const id = ++serial,
                     timer = setTimeout(() => {
                         pending.delete(id);
