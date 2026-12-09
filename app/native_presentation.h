@@ -209,6 +209,8 @@ typedef struct litryn_native_figure
     const char *resource;
     unsigned char digest[32];
     bool artwork;
+    /* Its own options size it (litryn_text_paragraph.object_sized). */
+    bool sized;
     /* An image's group: fit, content-align position (0 to 8) and `clip: bounds`. */
     unsigned fit, align;
     bool clip;

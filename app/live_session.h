@@ -259,13 +259,33 @@ litryn_result litryn_live_free_anchor(litryn_live_session *, litryn_u64 revision
                                       const litryn_publishing *graph, size_t page,
                                       const litryn_quantity_length point[2],
                                       litryn_live_free_place *out);
-/* The source byte the free object (`anchor: free`) that is figure `figure` of story `story` is
- * written at, and its command in the current authored result, a drawn shape the editor moves
- * (EDITOR_APP "Drawing on a paginate's page"): REVISION_MISMATCH when the last good publication
- * was not composed from `revision`; INVALID_ARGUMENT, *at and *command unchanged, where that
- * figure is no free object written in this document's source. */
-litryn_result litryn_live_free_at(litryn_live_session *, litryn_u64 revision, size_t story,
-                                  size_t figure, size_t *at, litryn_authored_handle *command);
+
+/* An object written in a story's text (LANGUAGE "Anchored objects"): a drawn shape, a group, a
+ * bare \\image, an artwork's use or a visual call, as the editor selects, moves and edits it
+ * (EDITOR_APP "Objects in text"). */
+typedef struct litryn_live_text_object
+{
+    size_t at, length;              /* Its whole command's bytes in this document's source. */
+    litryn_authored_handle command; /* Its command in the current authored result. */
+    bool free;                      /* `anchor: free`. */
+    bool in_line; /* Written after text of its paragraph, standing in that line. */
+    litryn_quantity_length size[2]; /* Its box's width and height as laid out. */
+    /* Its own options size what it draws (litryn_text_paragraph.object_sized): Select resizes
+     * it. Not a path, whose points do, or a call, which takes no option. */
+    bool sized;
+    size_t frame; /* The frame of the publication its line stands in. */
+} litryn_live_text_object;
+
+/* How many figures story `story` of the last good publication holds, of every kind: the range of
+ * litryn_live_text_object_at's `figure`. Zero for a story it does not hold. */
+size_t litryn_live_figure_count(const litryn_live_session *, size_t story);
+
+/* Figure `figure` of story `story` of the last good publication, an object written in its text in
+ * this document's source: REVISION_MISMATCH when that publication was not composed from
+ * `revision`; INVALID_ARGUMENT, *out unchanged, for a figure that is none (a \\figure, another
+ * file's object or a generated one). */
+litryn_result litryn_live_text_object_at(litryn_live_session *, litryn_u64 revision, size_t story,
+                                         size_t figure, litryn_live_text_object *out);
 /* The files the last composition from `revision` found missing or differing from their pins,
  * once Lua in text had run, a picture's that only Lua makes among them (LANGUAGE §9): their count,
  * *out the session's, valid until it composes again; 0 when it found none or the files changed. */

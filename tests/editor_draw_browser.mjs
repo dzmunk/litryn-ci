@@ -1,7 +1,9 @@
 // The drawing tools on the documents a person starts from. On the Blank starter's paginate, whose
 // page its text lays out, a drag with Rectangle, Ellipse or Line writes the shape into that text,
-// free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and a
-// Frame there says why it draws nothing, naming Page › Add Page. On a designed page, the one Add
+// free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step. Layers
+// lists each, named; chosen there, Properties shows its options and Width writes its one, a step;
+// Anchor: Above converts it, its x and y gone, one step Undo takes back; its row's Show in Source
+// selects its whole command. A Frame there says why it draws nothing, naming Page › Add Page. On a designed page, the one Add
 // Page writes and the Fixed page starter's, each tool draws its shape, one Undo step each.
 //
 //   node tests/editor_draw_browser.mjs <worker> <browser>
@@ -11,11 +13,12 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
     awaitEditorLoaded,
+    commitChoice,
     queriesQuiet,
     withEditorBrowser,
     awaitPublication,
 } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -152,6 +155,88 @@ try {
         assert.equal(moved[2], rectangle[2], 'y stays');
         assert.equal(moved[3], rectangle[3], 'size stays');
         assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
+        // Layers lists each shape written in the text; choosing one shows its options in
+        // Properties, and a field writes its one option, one step.
+        stage = 'objects in text in Layers and Properties';
+        const placed = await source();
+        await click(hook('left.layers'));
+        const listed = jsHook('layers.in-text-select');
+        await b.wait(
+            async () =>
+                (await b.evaluate(`document.querySelectorAll(${listed}).length`)) === SHAPES.length,
+        );
+        const rowKey = await b.evaluate(
+            `[...document.querySelectorAll(${listed})].find((e)=>e.textContent.startsWith('Rectangle · free'))?.dataset.object??''`,
+        );
+        assert(rowKey, 'the rectangle is listed, named and free');
+        const row = `${hook('layers.in-text-select')}[data-object=${JSON.stringify(rowKey)}]`;
+        await click(row);
+        const value = (control) =>
+            b.evaluate(`document.querySelector(${JSON.stringify(control)})?.value`);
+        await b
+            .wait(async () => (await value(fieldControl('in-text.x'))) === moved[1])
+            .catch(async (error) => {
+                // What Properties and the row show when it is not the rectangle's X.
+                const shown = await b.evaluate(
+                    `(()=>{const t=(h)=>document.querySelector('[data-test="'+h+'"]');return{x:t('in-text.x')?.outerHTML.slice(0,200)??null,title:t('properties.title')?.textContent??null,row:document.querySelector(${JSON.stringify(row)})?.getAttribute('aria-pressed')??null,notice:t('status.notice')?.textContent??null}})()`,
+                );
+                throw Error(`${error.message}: ${JSON.stringify({ want: moved[1], shown })}`);
+            });
+        assert.equal(
+            await value(fieldControl('in-text.anchor')),
+            'free',
+            'Properties shows its anchor',
+        );
+        // Typed and committed with Enter, as a person does (enterField opens Composition).
+        const width = JSON.stringify(fieldControl('in-text.width'));
+        await b.reveal(fieldControl('in-text.width'));
+        await b.evaluate(
+            `(()=>{const e=document.querySelector(${width});e.focus();e.value='90pt'})()`,
+        );
+        await b.key('Enter');
+        await b.wait(async () =>
+            /\\rectangle\(anchor: free, [^)]*width: 90pt/.test(await source()),
+        );
+        await ready();
+        const widened = await source();
+        assert.equal((await state()).steps, SHAPES.length + 2, 'a field is one step');
+        // Anchor: Above takes it out of the free place: its x and y go, one step, and Undo
+        // brings them back.
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('in-text.anchor'))}).value='above'`,
+        );
+        await commitChoice(b, fieldControl('in-text.anchor'));
+        await b.wait(async () => /\\rectangle\(anchor: above, width: 90pt/.test(await source()));
+        await ready();
+        assert.equal((await state()).steps, SHAPES.length + 3, 'the conversion is one step');
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === widened);
+        await ready();
+        // Show in Source, from its row's menu (Shift+F10), selects its whole command.
+        await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(row)})`));
+        await b.reveal(row);
+        await b.evaluate(`document.querySelector(${JSON.stringify(row)}).focus()`);
+        await b.key('F10', ['Shift']);
+        await click(hook('layers.in-text-reveal'));
+        const selected = () =>
+            b.evaluate(
+                `document.querySelector('.cm-content')?.ownerDocument.getSelection()?.toString()??''`,
+            );
+        await b
+            .wait(async () => {
+                const text = await selected();
+                return (
+                    text.startsWith('\\rectangle(anchor: free, ') &&
+                    text.includes('width: 90pt') &&
+                    text.endsWith(')')
+                );
+            })
+            .catch(async (error) => {
+                throw Error(`${error.message}: selected ${JSON.stringify(await selected())}`);
+            });
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === placed);
+        await ready();
         // A frame takes a page of its own: the paginate's page says so.
         stage = "a frame on the paginate's page";
         await choose(hook('tool.frame'));
@@ -186,7 +271,8 @@ try {
         await click(hook('view.workspace-design'));
         await drawEach(0, 9);
         console.log(
-            "PASS shapes drawn on a paginate's page stand free in its text and move with Select; " +
+            "PASS shapes drawn on a paginate's page stand free in its text, move with Select, " +
+                'list in Layers and take their options and anchor from Properties; ' +
                 'a frame there refuses with its reason; shapes draw on pages',
         );
     });

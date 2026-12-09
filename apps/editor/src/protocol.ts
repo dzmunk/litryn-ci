@@ -356,6 +356,9 @@ export type PublishingChange =
     // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
     // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
     | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
+    // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
+    // text"): one source edit, an anchor's change converting what it reads otherwise.
+    | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
@@ -1044,6 +1047,8 @@ export type Snapshot = {
      * expression's UTF-16 range in the source; null where none. */
     given?: readonly (readonly [value: string, from: number, to: number] | null)[];
     outline?: string | null;
+    /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
+    objects?: string | null;
     explanation?: string | null;
     libraryGeneration?: number;
     // The book this document is one file of (LANGUAGE §7): its main file's project path and
