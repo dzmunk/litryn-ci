@@ -1,5 +1,6 @@
 #ifndef LITRYN_DOCUMENT_CONFIG_H
 #define LITRYN_DOCUMENT_CONFIG_H
+#include "protrusion_table.h"
 #include "publishing.h"
 #include "quantity.h"
 
@@ -102,7 +103,7 @@ litryn_result litryn_page_spec_validate(const litryn_page_spec *);
  * glyph scaling and letter spacing, each `(min:, desired:, max:)`; a part writes only itself, and
  * every resolved record keeps min <= desired <= max. Every line is set at the desired values; a
  * justified line then adjusts within min and max. Optical margin alignment (protrusion) accepts
- * off or on. */
+ * off or on; `protrusion-amounts` is a list of entries replaced whole, never merged. */
 typedef enum litryn_composition_field
 {
     LITRYN_COMPOSITION_ALIGNMENT,
@@ -125,6 +126,8 @@ typedef enum litryn_composition_field
     LITRYN_COMPOSITION_AUTOMATIC_PENALTY,
     LITRYN_COMPOSITION_DIRECTION, /* `direction` (LANGUAGE §6): 1 ltr, 2 rtl. */
     LITRYN_COMPOSITION_COMPOSER,  /* `composer` (LANGUAGE §6): 0 paragraph, 1 line. */
+    /* `protrusion-amounts` (LANGUAGE §6): a list, its value in a spec its table's digest. */
+    LITRYN_COMPOSITION_PROTRUSION_AMOUNTS,
     LITRYN_COMPOSITION_FIELD_COUNT
 } litryn_composition_field;
 
@@ -158,13 +161,15 @@ typedef enum litryn_composition_placement
 typedef struct litryn_composition_spec
 {
     bool present, optimized, justify, hyphenation, protrusion;
+    /* Whether a supplier wrote the automatic hyphen penalty (scoring[1]), as a resolution's
+     * `specified` records each field; where none did, scoring[1] is its default by alignment
+     * (litryn_composition_settle). */
+    bool hyphen_penalty_written;
     litryn_composition_placement placement; /* Where an unjustified line sits in its measure. */
     litryn_composition_direction direction;
     litryn_composer composer;
     /* Line penalty and automatic hyphen penalty, nonnegative exact integers, each at most
-     * 1,000,000; the hyphen penalty LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET where no supplier
-     * writes it, which litryn_composition_hyphen_penalty reads by alignment. The formula's other
-     * terms follow from them (TEXT_COMPOSITION "Scoring"). */
+     * 1,000,000. The formula's other terms follow from them (TEXT_COMPOSITION "Scoring"). */
     unsigned scoring[2];
     /* Each range's absolute min, desired and max (LITRYN_RANGE_MIN, _DESIRED, _MAX): word spacing
      * in whole percents of a space's natural advance (50% to 200%), glyph scaling in parts per
@@ -174,6 +179,9 @@ typedef struct litryn_composition_spec
      * fit 16 bits, so the spec is no larger than its parts need. */
     litryn_i16 word_spacing[3], letter_spacing[3];
     litryn_i32 glyph_scaling[3];
+    /* Its `protrusion-amounts` table's digest (litryn_protrusion_digest), 0 for none: the table
+     * is held in its resolver's store (litryn_composition_amounts_intern) and compared by it. */
+    litryn_u64 protrusion_amounts;
 } litryn_composition_spec;
 
 enum
@@ -271,6 +279,21 @@ typedef struct litryn_composition_resolution
     size_t refused_parent, refused_field;
     bool disordered;
     char unknown[40];
+
+    /* `protrusion-amounts` as written where its winner wrote it, a library's source included (its
+     * value is null where the spec's table came from elsewhere: a base or a script's scope, or
+     * none); and, refused, the part of one of its entries refused (1 `characters`, 2 `left`, 3
+     * `right`, 4 an entry setting neither side), 0 for the list itself. */
+    struct
+    {
+        const litryn_source *source;
+        litryn_source_id id;
+        const litryn_authored_result *authored;
+        const litryn_publishing *publishing; /* Whose left-out entries are passed over. */
+        litryn_authored_handle value;
+    } amounts;
+
+    unsigned amounts_part;
 } litryn_composition_resolution;
 
 /* One bounded sentence naming the refused field, its expected kind and range or the
@@ -305,10 +328,15 @@ litryn_document_config_outcome litryn_composition_apply(litryn_composition_spec 
                                                         const unsigned char *symbol, size_t length,
                                                         const litryn_quantity *quantity);
 litryn_composition_spec litryn_composition_defaults(void);
-/* The hyphen penalty no supplier writes: 50 for a justified paragraph, 5 otherwise. */
-#define LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET 0xffffffffu
-/* A paragraph's automatic hyphen penalty, its engine default where none is written. */
-unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *);
+/* Holds a resolved spec's `protrusion-amounts` table in `tables`, as the resolution read it where
+ * its winner wrote it; nothing where the spec names none or names one of a base or scope already
+ * held. The table is read again from its source and must give the spec's digest. */
+litryn_result litryn_composition_amounts_intern(litryn_allocator,
+                                                const litryn_composition_resolution *,
+                                                litryn_flow_budget *, litryn_protrusion_tables *);
+/* Gives a hyphen penalty no supplier wrote its default by the spec's alignment: 100 justified, 5
+ * otherwise. Whatever sets the alignment settles the spec; a written penalty is kept. */
+void litryn_composition_settle(litryn_composition_spec *);
 litryn_document_config_outcome litryn_composition_validate(const litryn_composition_spec *);
 litryn_result litryn_composition_resolve(litryn_allocator, const litryn_source *, litryn_source_id,
                                          const litryn_authored_result *, litryn_flow_budget *,
@@ -441,6 +469,15 @@ litryn_result litryn_options_plan(litryn_allocator, const litryn_source *, litry
                                   litryn_authored_handle call, const char *subject,
                                   const litryn_option_change *, size_t count, litryn_vector *bytes,
                                   litryn_source_edit *out);
+
+/* A `protrusion-amounts` list (LANGUAGE §6) spelled from the editor's entries, appended to `out`:
+ * each entry is a u64 left and a u64 right amount, thousandths from 0 to 1000 or
+ * LITRYN_PROTRUSION_UNSET (one at least set), a u64 byte length and that many bytes of its
+ * characters, strict UTF-8 without control characters, zero padded to a multiple of eight, all
+ * words big-endian. `[(characters: ".,", right: 70%), …]`, the characters' `"` and `\` escaped;
+ * no entries give no spelling. Anything else refuses, `out` as it was. */
+litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size_t length,
+                                              litryn_vector *out);
 
 /* One language's hyphenation exceptions (LANGUAGE §6) written as the part of the \\document's
  * `hyphenate-exceptions:` record its tag names: `words` as typed, separated by commas or spaces,

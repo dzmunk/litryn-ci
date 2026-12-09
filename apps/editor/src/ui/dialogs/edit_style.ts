@@ -13,6 +13,7 @@ import { languageList } from '../properties/language_list';
 import { STYLE_FIELDS, STYLE_SECTIONS, type StyleField } from '../../edits/style_fields';
 import { DOCUMENT_STYLE } from '../../edits/styles';
 import { dialog } from '../kit/dialog';
+import { checkField } from '../kit/check_field';
 import { make, uid } from '../kit/dom';
 import { type KitField, textField } from '../kit/field';
 import { type KitProvenance, provenance } from '../kit/provenance';
@@ -27,6 +28,7 @@ import {
     showValue,
 } from '../properties/field_commit';
 import { type LinkMark, linkMark } from '../properties/shared_links';
+import { amountsField } from '../properties/protrusion_amounts';
 import { type StyleFacts, type StyleView, sameStyleView, styleView } from './style_facts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
@@ -73,6 +75,10 @@ function replaceOptions(
 
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void): Field {
+    if (spec.kind === 'check')
+        return checkField({ label: spec.label, test: 'edit-style.field', onChange: commit });
+    if (spec.kind === 'amounts')
+        return amountsField({ label: spec.label, test: 'edit-style.field', onCommit: commit });
     if (spec.choices)
         return selectField({
             label: spec.label,
@@ -133,8 +139,10 @@ function bindFields(
 }
 
 /** Shows one field's value and mark; a field being edited keeps its text. */
-function showBound(bound: Bound, facts: StyleFacts | null) {
+function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
     const { field, spec } = bound;
+    // The document writes no `indent-after` (LANGUAGE §4): a heading or block does.
+    field.element.hidden = spec.name === 'indent-after' && style === DOCUMENT_STYLE;
     field.setDisabled(!facts || !!facts.blocked);
     if (!facts) return bound.link.set(undefined);
     if (spec.name === 'first-line-style') {
@@ -159,7 +167,12 @@ function showBound(bound: Bound, facts: StyleFacts | null) {
     }
     const value = facts.values[spec.name] ?? '';
     if (field.value !== undefined) showValue(field as Field & { value: string }, value);
-    else if (document.activeElement !== field.control) field.control.value = value;
+    // A checkbox holds no typing in progress: it shows the value read even while focused.
+    else if (
+        document.activeElement !== field.control ||
+        (field.control instanceof HTMLInputElement && field.control.type === 'checkbox')
+    )
+        field.control.value = value;
     const origin = facts.origins[spec.name]!;
     bound.origin.set(origin.origin, origin.source);
     bound.link.set(facts.links[spec.name], facts.computed[spec.name]);
@@ -269,7 +282,7 @@ export function createEditStyle(ui: UiContext): EditStyle {
         for (const section of elements)
             section.hidden =
                 section.dataset.testKey === 'Paragraph box' && style === DOCUMENT_STYLE;
-        for (const b of bound) showBound(b, facts);
+        for (const b of bound) showBound(b, facts, style);
     };
     const unwatch = [
         ui.store.watch(styleView, show, sameStyleView),

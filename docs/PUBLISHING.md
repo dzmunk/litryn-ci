@@ -534,8 +534,10 @@ with `litryn compile`, and no editor state supplies meaning ([EDITOR_APP](EDITOR
   only the last frame's `height` (an auto-size frame already fits) to the least, in 0.01in steps by
   binary search between its inset and its page's foot, at which nothing is overset; the height written
   was composed. *Extend* adds the fewest `\page` and `\frame` declarations, each page after the last
-  frame's with its paper, each frame copying its box and its own `fill:`, `stroke:`, `corner:`,
-  `overprint:`, `column-rule:` and `style:`, its id the first free `frameN`, at most 16 pages
+  frame's with its paper and bleed where they are not the document's, each frame copying its box
+  (`x:` and `y:` only where not zero) and the `inset:`, `gutter:`, `columns:`, `column-balance:`,
+  `fill:`, `stroke:`, `corner:`, `overprint:`, `column-rule:` and `style:` it writes itself (what its
+  style gives, the copied style gives), its id the first free `frameN`, at most 16 pages
   (`LITRYN_PUBLISHING_EXTEND_PAGES`) or nothing. Both refuse with a reason and no change when the last
   frame would receive no text, the text does not fit its page's tallest height, the last frame is on a
   generated page (Extend), a proposal does not compose, trust is needed, 24 compositions were reached
@@ -833,14 +835,29 @@ inputs, and warm and cold runs give the same layout.
   spacing accumulates. Spacing values replace the defaults, zero included, and adjacent spacing adds.
   Leading is a minimum extent split 10:3 about the baseline, ties-even Q31.32; text is never clipped, and
   a positive leading rounding to zero refuses.
-- **Keeps** inherit independently; a paragraph wholly in one region is exempt and the last demands no
-  successor. The composer tries the current position, then moves the whole violating keep group
-  monotonically through finite regions, recomposing at their widths: a bounded deterministic rule that
-  never relaxes a constraint, explicit breaks restricting destinations. Impossible groups stay overset;
+- **Keeps** inherit independently; `orphans` and `widows` are 2 where no style writes them, 0 or 1 for
+  none. A paragraph wholly in one region is exempt and the last demands no successor. The composer
+  tries the current position. A widow is mended first by a *cut*: the paragraph's line that would
+  start the run before the widow's late enough to leave it its lines starts the widow's region
+  instead, so the run before ends early and the paragraph, not its group, is set again
+  (`work.widow_cuts`); a paragraph's cuts only move earlier. Where the run before could not spare the
+  lines and keep its own rule, and for orphans, keep-with-next and keep-together, the whole violating
+  keep group moves monotonically through finite regions, recomposing at their widths, explicit breaks
+  restricting destinations; a move clears the group's cuts. Orphans and widows stand aside where
+  the region holds fewer lines than the rule asks (a path's one, a small frame's), for the widow
+  after such a region's run, and for a group at its region's top whose next region is no taller;
+  the paragraph records what it does not keep (`unkept`), for composition warnings, and placement's
+  own check of the lines applies the same exemptions. Keep floors and cuts are placement: a
+  position-free plan's key holds neither, its stored placement both, and a local edit's later
+  paragraphs, placed from the cursor it leaves, restore with theirs. Impossible groups stay overset;
   in a paginate a pass placing no more lines than the one before stops growth, the group set from the
   end of the pages the text before it uses and the rest left out, problem 3091 at the paragraph holding
   its first unplaced line. Missing destinations leave the rest overset; nothing restarts the suffix or
   invents paint.
+- **Hyphens across regions**: a paragraph with `hyphenate-across` whose placed lines end at an
+  automatic hyphen before a later column, frame or page (only before a page turn for `spread`, from
+  `region_starts`) is composed again without that hyphen, a bounded number of times; its plan is never
+  position-free, so it is keyed where it stands (PARAGRAPH_OPTIMIZATION "Ragged lines").
 - **Balanced columns**: after its paragraph loop the optimizer balances the frame holding the last line
   when it balances, has two or more columns and nothing is overset. Its columns share one measure (the
   column width rounded once), so balancing re-places the selected lines and never re-breaks them: a
@@ -872,7 +889,10 @@ inputs, and warm and cold runs give the same layout.
 - **Frame alignment and first baseline.** `vertical-align` moves a frame's placed lines once, after
   every check, and no consumer moves them again; the column boxes stay. `first-baseline` is composition:
   a column's first line may stand above its top, which the check accepts only there; hit regions, cells
-  and gap placements stop at the column's top.
+  and gap placements stop at the column's top. With `ascent`, the default, a column's first line drops
+  its own extra leading (`first_floors`, per paragraph, in the reuse key; TEXT_COMPOSITION "Line
+  geometry"), so every body column's first baseline stands alike; column balance bounds its search
+  below by the most any band's first lines rise.
 
 The finite-region optimizer selects widths jointly with candidate height and flow state, with a
 complete-path oracle, keeping virtual overset lines and verifying them on replay. One measure throughout
@@ -1196,7 +1216,7 @@ clipboard write and submits one checked deletion. Shift-Enter inserts no hard br
 
 ### Scoped publication snapshot
 
-The complete publication serializes HTML snapshot 4 (flat control 3): one exact source, one native
+The complete publication serializes HTML snapshot 5 (flat control 3): one exact source, one native
 query packet and one page set, semantic metadata scoped by story id and evaluation identity;
 selected-story snapshots are version 2. The inspector adapter validates bounded story records and
 concatenates only its read-only transcript; overlapping mapping ranges refuse before traversal.
@@ -1219,15 +1239,17 @@ copies; a retained story, several stories or any reordering builds its own.
   step 1/8 inch; numeric fields keep any exact fraction; Escape cancels. A gesture captures document,
   revision, publication and graph, has one pointer, and submits one checked transaction on release;
   nothing changes during motion. Source, graph or document replacement retires the controls and any
-  pending gesture. While the canvas has no current graph, handles from the last one stand inert; a
-  press waits, shown busy, and takes the object of the same key when a current graph arrives (an `#N`
-  object only in a graph of the same tree shape), taking the keyboard too unless the person moved it
-  outside the page meanwhile; one the graph cannot take (gone, another tool, none within ten
-  seconds) is said on the canvas line, never dropped silently. Images, rectangles and
-  lines move through their own transactions (an image keeps resource, clip and fit; a line's handle
-  moves its signed end, coincident ends refusing). Inch rulers and grid lines (at most 33 ticks per
-  axis, power-of-two intervals no finer than 1/4 inch) capture no input and never enter source,
-  recovery or output; there is no magnetic alignment, custom guide or pointer threading.
+  pending gesture; a read never does (a press's own, the selection's typography read once typing
+  rests): the gesture goes on, and its transaction waits the read out. While the canvas has no
+  current graph, handles from the last one stand inert; a press waits, shown busy, and takes the
+  object of the same key when a current graph arrives (an `#N` object only in a graph of the same
+  tree shape), taking the keyboard too unless the person moved it outside the page meanwhile; one
+  the graph cannot take (gone, another tool, none within ten seconds) is said on the canvas line,
+  never dropped silently. Images, rectangles and lines move through their own transactions (an image
+  keeps resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
+  Inch rulers and grid lines (at most 33 ticks per axis, power-of-two intervals no finer than 1/4
+  inch) capture no input and never enter source, recovery or output; there is no magnetic
+  alignment, custom guide or pointer threading.
 - **Story capacity.** The status bar reports each story's overset in the adopted publication:
   text beyond its frames, never discarded bytes or an overfull line. Capacity comes from the
   immutable snapshot; a stale or failed composition is shown unavailable, never assumed to fit.
@@ -1254,6 +1276,9 @@ control in which a wrong base or difference refuses under verify. A failed proof
 allocation discards what it built, and the full build runs from the same inputs, unobservably.
 `litryn.editor_reuse_oracle`, `tests/editor_paragraph_edits.mjs` and
 `tests/editor_publication_reuse.mjs` drive edits under verify against the control and cold routes.
+In `litryn.publication_locality` each allocation of a paragraph's edit in a paginate's story fails
+in turn: nothing leaks, the next publication equals cold, and the next edit in that paragraph takes
+the paragraph-local edit again.
 
 - **Units.** Paint and packet units are per page, numbered relative to their page, run and line, so
   an unchanged page encodes to the same bytes after an edit before it, and a moved line keeps its
@@ -1317,29 +1342,51 @@ allocation discards what it built, and the full build runs from the same inputs,
 
 #### The paragraph-local edit
 
-The common keystroke, a character typed or deleted inside one
-paragraph P whose lines keep their count and extents, is taken without visiting other paragraphs'
-records. Two exact proofs; when either fails the full build runs unchanged:
+The common keystroke, a character typed or deleted inside one paragraph, or a paragraph split or
+two joined, is taken without visiting other paragraphs' records when the paragraphs it replaced,
+[p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
+inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1) and their lines
+keep their count and places. Two exact proofs; when either fails the full build runs unchanged:
 
-1. *Structural*: the authored update replaced bytes inside one Text of P, every other paragraph's
-   locators are the last build's, and P before and after holds nothing another paragraph or page
-   reads or that reads it (no generated mapping, marker, heading, note mark, label, link, object,
-   maths, drop cap, tab, lane, span or first-line style), in a story with no links, maths, spans,
-   labels, headings, figures, tables or paragraph boxes. The evaluated views differ in exactly P's
-   chunk, later chunks moved by P's differences.
-2. *Placement*: P has as many lines, each with the same page, frame, column and block extents, and
-   passes on exactly the last build's flow state (block position, pending spacing, keep and widow
-   state, `after_break`), so every later line stands where it stood and page count, references and
-   running heads are unchanged. A space typed beside a space changes no line.
+1. *Structural*: every paragraph outside the range has the last build's records, at its index
+   before the range and moved by n − m after it, and the range before and after holds nothing
+   another paragraph or page reads or that reads it (no generated mapping, marker, heading, note
+   mark, label, link, object, maths, drop cap, tab, lane, span or first-line style), in a story with
+   no links, maths, spans, labels, headings, figures, tables or paragraph boxes. The evaluated views
+   differ in exactly the range's chunks, later chunks moved by its differences
+   (`litryn_snapshot_chunks_range`); when m ≠ n every context and occurrence outside the range is
+   the last one, moved past it by its growth, with each index it holds mapped alike
+   (`litryn_snapshot_range_match`).
+2. *Placement*: the range has as many lines as before, each with the same page, frame, column and
+   block extents, and passes on exactly the last build's flow state (block position, pending
+   spacing, keep and widow state, `after_break`), so every later line stands where it stood and
+   page count, references and running heads are unchanged. A space typed beside a space changes no
+   line; a split or join keeps the lines only in text with no space between paragraphs, where the
+   two parts' lines are the one paragraph's.
 
-Every record past P then equals the last build's moved by one difference per kind, and realization,
-the evaluated view, the composer (earlier paragraphs restored unkeyed, P searched from its cursor,
-later ones restored when P leaves the same cursor), geometry and display, inspection targets, page
-semantics, the face selection's fallback marks and the sections take that statement. The snapshot's
-`paragraphEdits` counts each story's outcome (`litryn_paragraph_edit_outcome`: none, taken, or the
-first failed part), the composer's (`litryn_paragraph_splice`) and each stage that took it
-(`litryn_paragraph_stage`). A Text's kept admission answer is no authority: a text edit re-runs the
-scoped query when planned, and verify queries every Text.
+Every record past the range then equals the last build's moved by one difference per kind, and the
+composer (earlier paragraphs restored unkeyed, the range searched from its cursor, later ones
+restored at their index moved when the range leaves the same cursor), geometry and display,
+inspection targets, page semantics, the face selection's fallback marks and the sections take that
+statement. With m = n = 1 realization and the evaluated view take it too, and the semantic lists are
+the last ones; a split or join realizes the story and collects its lists again. The snapshot's `paragraphEdits` counts each story's outcome
+(`litryn_paragraph_edit_outcome`: none, taken, or the first failed part), the composer's
+(`litryn_paragraph_splice`) and each stage that took it (`litryn_paragraph_stage`). A Text's kept
+admission answer is no authority: a text edit re-runs the scoped query when planned, and verify
+queries every Text.
+
+The compile builds one graph (`litryn_publication_compile_request.counted`). When the last ready
+composition continued a flow, grew a frame or placed text written in text, stood no object with a
+wrap and evaluated no calls, the session selects faces on the graph at the occurrences the
+speculation tries first (`litryn_publication_compile_expected`), since declared faces do not depend
+on occurrence counts, and the compile composes with it as the speculation's first attempt. What the
+route reads of the minimum graph (whether a story has calls, whether a flow continues, the uses of
+artworks holding text, the pages written in paginate text) the counted graph gives as well. When a
+story has calls, or neither the speculation nor its estimate is kept, the minimum graph is built.
+`paragraphEdits` counts the route (graph); under verify the minimum graph is built as well and must
+declare the same faces and read the same. A graph computes a frame's column boxes once per
+geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
+facing pages cost two computations.
 
 #### Not built
 
@@ -1370,21 +1417,49 @@ holds each row against the cold route.
 ### Update transport
 
 Operation 19 prepares the current trusted revision without a mutation and returns
-`native-sections-v2` (`LITRYNU2`); operation 6 returns complete standalone HTML, a document's first
+`native-sections-v2` (`LITRYNU3`); operation 6 returns complete standalone HTML, a document's first
 publication. The browser application manifest (version 13) pins the worker and reader assets and names
 that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 
 - **Sections** (`litryn_evaluated_native_html`): a 48-byte header (magic, then big-endian u64 lengths
-  of body, snapshot, packet, complete equivalent HTML and directory), the three sections and the
-  directory, contiguous. The packet is [packet v18](OUTPUT.md#publication-packet-version-18)'s bytes.
-  The directory partitions the sections into units of a kind and length: 0 never reused, 1 paint (the
-  outline definitions, each placed file's picture definition, each page's paint), 2 a packet unit
-  (table, components, each page head, each line), 3 a snapshot unit; each unit's bytes depend on it
-  alone. The snapshot (version 4) is position-relative, per paragraph chunks with bases bound per unit;
-  the reader rebinds it to version 3 first (`litrynExpandSnapshot`), and `LITRYN_SNAPSHOT_SEGMENTS=off`
-  emits version 3 as the same-build control. A page's section tag never names the publication, so a
+  of body, snapshot, packet, complete equivalent HTML and directory), the three sections, the page
+  table and the directory, contiguous. The packet is
+  [packet v18](OUTPUT.md#publication-packet-version-18)'s bytes. The directory partitions the
+  sections and the page table into units of a kind and length: 0 never reused, 1 paint (the outline
+  definitions, each placed file's picture definition, each page's paint), 2 a packet unit (table,
+  components, each page head, each line), 3 a snapshot unit, 4 the page table, the last unit and the
+  only one of its kind; each unit's bytes depend on it alone. The snapshot (version 5) is
+  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
+  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
+  value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
+  changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.
+  The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
+  `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
+  never names the publication, so a
   kept page keeps its tag. The producer charges the omitted shell and base64 to the caller's aggregate
   allowance, with no allowance per section; failure leaves output unchanged.
+- **Page table** (`cli/evaluated_html.c`): a big-endian u64 page count and base generation,
+  then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
+  marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
+  fields (a folio's page count) are pending while its story text is exact; any other bit, or bit 1
+  alone, refuses. The host checks the count against the length; the worker's reply refers to an
+  unchanged table as to a plain unit. A page is pending when the publication left it so
+  ([Pending pages](#pending-pages)).
+- **Pending pages on the page.** The installer reads the states (`section_head.ts`) over a body
+  holding every page; a table of another page count refuses. A pending page keeps the shown
+  publication's section, svg and paint as they stand, marked (`data-pending`), or, when the shown
+  publication was loaded whole into its frame, lacks the page or drew it under other outlines,
+  shows what this publication carries, marked alike. The geometry answers a point on a pending page `pending` without a native query,
+  refuses a range with a stop on it, offers no stop on it and draws no hit region, mark or match
+  there: caret, selection and hover stand on exact pages only. A press on a pending page waits in
+  that page's own coordinates, the pointer shown busy, and the first publication in which the page
+  is exact takes it as it is adopted; a newer press replaces it, and a key pressed meanwhile acts at
+  the caret shown, the editor saying the press was not taken. `tests/native_packet.mjs` runs the
+  geometry over a pending page; `editor_publication_reuse_browser` installs a synthetic page table
+  with completion held (`window.litrynCompletionHeld`), then lets the quiet session complete it and
+  take the waiting press; `editor_sections_native.mjs` completes a stopped publication through
+  operation 101.
 - **The complete page** is written by reference, a buffer and pieces at logical offsets
   (`litryn_native_publication_pieces`), the packet's base64 encoded only as the response is written;
   `litryn_native_publication_one_buffer` is the one-buffer control (`test_editor_response`). The host
@@ -1414,8 +1489,17 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   ([rendering ahead](EDITOR_APP.md#rendering-ahead)); the host has one current artifact and at most two
   transfers, on loopback, uncompressed.
 - **Installation.** Only body and snapshot become strings; the packet stays a byte view (`bytes-v1`)
-  until import. Staging decodes only units that arrived; a page whose paint and outline units are the
-  installed ones is taken unread (`litrynPaintUnits`). Each publication is a new reader
+  until import. The page holds a publication's units as columns, as the host does
+  (`section_units.ts`): each unit's start, kind, digest, key and decoded form. A unit a delta copied
+  whole from a unit of the verified base, at the same distance into the copy and with the same kind
+  and length, is that unit: its digests are copied by run, and its key and decoded unit are the
+  base's own objects, so verification and decoding hash, decode and allocate only for units that
+  arrived (a packet unit, a view of the sections, only while the delta moved none of the base's
+  views). When most of the sections arrived (complete sections, or a megabyte or more), a unit that
+  arrived equal to a base unit takes its text by key. `tests/editor_sections.mjs` requires every
+  delta's units to equal a cold verification and decoding of the complete sections. A page whose
+  paint and outline units are the installed ones is taken unread (`litrynPaintUnits`), keeping its
+  section tag and the attributes it was last given. Each publication is a new reader
   generation loading changed pages ([OUTPUT](OUTPUT.md#changed-page-loads)). Adoption keeps the
   synchronous contract: nothing changes source or activates old interaction.
   `LITRYN_PUBLICATION_UPDATE=full` requests full HTML, the same-build control; values other than
@@ -1427,6 +1511,94 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   base it did not send; replays, the state route and the service worker get whole source. Arbitrary
   bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
   `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.
+
+### Pending pages
+
+A publication may be made exact up to a page (`litryn_native_publication_request.exact_pages`,
+from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page exact) and leave
+every later page *pending*. Composition and placement stay whole: the page count and every keep,
+widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
+the last line of the last exact page: display records, outlines, gaps, inspection regions, editing
+cells, page semantics and paint. A pending page holds no records and blank page and line
+signatures, so no later capture takes anything from it; its packet head has no lines; its paint is
+the paint, frames and key it was last painted with, referred to, with the outlines that paint used
+kept defined first; the page table marks it pending. A pending page
+never paints less than it last did: the publication keeps the pictures the last one defined (each
+file held), and while a page is pending defines each one no current graphic places, since that
+page's kept paint may place it; a picture's definition is decided by its digest, so the wire refers
+to the one already sent. A page past the stop that the capture takes whole from an exact page of
+the story's last capture (its geometry and records referenced, not built) is exact too, at no cost:
+an edit that leaves the later pages as they stood, such as a character typed inside a line, leaves
+none pending and needs no completion. When the pages an edit changed end before the last page and
+every page after them is taken whole, as when a typed character's paragraph runs on to the next page,
+every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
+none for a completion to build again. A kept story
+result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
+story's last whole one beside it, and a capture asked for more pages than the stopped one holds
+(a completion, or a stop raised for another text) takes its pages and lines from that whole one,
+since the stopped one has no records past its stop. Output (PDF, a standalone
+page, facts) is of whole stories and refuses a stopped one.
+
+Pending pages are completed by operation 101 `complete`: a sections publication of the current
+revision exact through the pages it states (at least the viewport's, the edit's and the caret's), or
+through every page when it states 0, each one a new publication identity. Once the session has been
+quiet for 250 ms (no input, request, render or query waiting, no press, drag or crop under way on
+the canvas, which a new publication would end, and no field of the publishing controls in use, whose
+fieldset work in flight disables, taking its focus), the page asks for the next batch (while pages
+are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
+activity starts the wait again),
+which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
+requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
+it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
+and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
+its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
+on a pending page stays where it was taken. Output and Find, which read every page, complete every
+page first and wait until the page shows them with the session idle (`completePages`, the commands'
+`whole` wait), on the session's transitions and the installation's end, never by looking again;
+Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
+for the completion they asked for; a publication on its way to the page never disables them. Show on
+Page waits for the publication its place was found in to reach the page. Show on Page and going to a
+place on the page wait only for the revision; when the place is on a page still pending, they
+complete every page and ask again. Saving reads no page and does not wait.
+
+The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
+which the worker gives every sections publication as `exact_pages`), the page of the edit's end and
+the pages of the caret's ends. The last two are byte offsets of the session's Source
+(`litryn_native_publication_request.exact_sources`): a story's display finds the furthest line
+holding each one's logical position through its mappings of that Source (an offset in markup takes
+the text before it; one outside the story's own origins adds none) and stops no earlier than that
+line's page. They are looked for only while some page would be pending, or when a later text's stop
+reads them. A story so stopped later raises the stop of every story captured after it; when an
+earlier one was stopped short of it, the compile composes again with the raised stop, the stories
+that hold it kept (`litryn_native_publication_stops`).
+
+A line past the stop may be read before an exact one: a note set at an exact page's foot is read
+after its paragraph, which runs on to a pending page. The exact lines then keep their reading order
+by rank: each exact line's order (`litryn_line_box.order`) is its rank among the exact lines'
+orders, so they run over the exact lines alone, as every reader of a stopped display requires, and
+the stop stands.
+
+A capture asked to stop is made whole instead where an exact page would read past the stop, each
+case counted by cause (`litryn_native_report.stops_refused`, summed over the publication's stories):
+a table's footer rows repeated on an exact page that stand on a pending one (the capture is made
+again whole). A page with no last paint to keep is never pending: a capture whose text runs past
+the pages the session last painted with the same font resources
+(`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
+a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
+left pending, the compositions made again for a raised stop, and the two causes' counts.
+
+Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
+records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;
+page semantics, regions, cells), and the cold serialization copies each pending page's last paint where the warm one
+refers to it. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
+against an always-whole session, pending pages against their last paint, and the publication made
+whole again against a cold open; `pending_pages_keep_their_pictures` checks that every picture a
+pending page's paint places is defined after the only other use is deleted;
+`exact_pages_follow_the_edit` holds the stop to the edit's page past the viewport and to a second
+text's edit, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
+pages pending past a typed character while they are, and completes them from the last whole capture
+equal to a cold open, and `stops_refused_by_cause` counts each cause and holds the stop of a note read after
+its paragraph.
 
 ## Images and project bytes
 

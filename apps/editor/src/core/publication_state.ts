@@ -3,7 +3,7 @@
 import type { NativePreview } from '../native_bridge';
 import type { Snapshot } from '../protocol';
 import type { CarriedUpdate } from '../exchange';
-import type { SectionBytes } from '../publication';
+import type { SectionBytes, SectionUnits } from '../publication';
 import { type StageTiming, reuseStatistics } from './stage_timing';
 import type { MessageKind } from '../messages/say';
 
@@ -37,8 +37,7 @@ interface InstalledBase {
     document: string;
     publication: string;
     sections: SectionBytes;
-    units?: Map<number, Uint8Array>;
-    decoded?: Map<string, string>;
+    units?: SectionUnits;
 }
 
 export interface PublicationState {
@@ -64,6 +63,8 @@ export interface PublicationState {
     adoptingFrame: boolean;
     // At most one obsolete transfer drains outside the serial installation owner.
     draining: Promise<void> | null;
+    // What waits for the installation or frame load in progress to end (PublicationService.installed).
+    readonly installedWaiters: (() => void)[];
     readonly frameResize: ResizeObserver;
 }
 
@@ -85,11 +86,22 @@ export function discardFrame(target: HTMLIFrameElement) {
     target.remove();
 }
 
-export function cancelInstallation({ state }: Publication) {
+export function cancelInstallation(p: Publication) {
+    const { state } = p;
     state.installation?.abort();
     state.frame.contentWindow?.litrynPreviewInstallation?.cancel();
     state.installation = null;
     state.installationUrl = '';
+    installationEnded(p);
+}
+
+/** Whether a publication is on its way to the frame: installed in place or loading in a new one. */
+export const installing = ({ state }: Publication) => !!state.installation || !!state.preparedFrame;
+
+/** An installation or frame load ended (shown, stale, cancelled or failed): what waits for it
+ * goes on once none is in progress. */
+export function installationEnded(p: Publication) {
+    if (!installing(p)) p.state.installedWaiters.splice(0).forEach((resolve) => resolve());
 }
 
 /** Gives a document New made its caret, once its first publication is shown. */

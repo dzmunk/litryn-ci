@@ -255,8 +255,10 @@ qualification remain separate acceptance requirements.
 `{kind:'style-composition',style:'Body',field:'scoring.auto-hyphen-penalty',inherit:false,value:20000}`.
 `field` is the property's path in the [value matrix](VALUE_MATRIX.md): `composer`, `align`,
 `direction`, `hyphenate`, the `min`, `desired` and `max` of `word-spacing`, `glyph-scaling` and
-`letter-spacing` (`glyph-scaling.desired` only 100%), `protrusion`, `scoring.line-penalty` and
-`scoring.auto-hyphen-penalty`. Numeric field IDs and the record names `word-spacing`,
+`letter-spacing` (`glyph-scaling.desired` only 100%), `protrusion`, `scoring.line-penalty`,
+`scoring.auto-hyphen-penalty` and `protrusion-amounts`, whose `value` is its entries
+(`[{characters:'.,',right:'70%'},{characters:'“',left:'50%',right:'0%'}]`, each Ratio 0%–100% to
+0.1%) or 0 for the empty list, spelled natively; `style:'#document'` writes `\document`'s own. Numeric field IDs and the record names `word-spacing`,
 `glyph-scaling`, `letter-spacing` and `scoring` refuse. A range part's `value` is its exact source
 spelling, a Ratio (`{field:'word-spacing.max',value:'150%'}`,
 `{field:'glyph-scaling.min',value:'99.9999%'}`, `{field:'letter-spacing.min',value:'-0.4%'}`);
@@ -448,7 +450,7 @@ input beyond the identities below. **Trace:** `editor_project`, `compile_refusal
 | Profile `format`, `version` | Reject an unsupported profile |
 | `language` `version` | Source language identity, the only one that refuses |
 | `layout`: `profile`, `coordinates`, `rounding`, `defaults` | Layout semantics identity; a difference warns |
-| `defaults`: `family`, `fontSize`, `language`, `fontStyle`, `fontWeight`, `minimumStrut`, `paragraph`, `flowBody`, `composition`, `images`, `color`, `orientation` | States engine defaults as data; compared, never read for meaning |
+| `defaults`: `family`, `fontSize`, `language`, `fontStyle`, `fontWeight`, `leading`, `paragraph`, `flowBody`, `composition`, `images`, `color`, `orientation` | States engine defaults as data; compared, never read for meaning |
 | `composition`: `scoring`, `alignment`, `hyphenation`, `protrusion`, `wordSpacing`, `glyphScaling`, `letterSpacing` (each `min`, `desired`, `max`), `overrides` and `scoring`'s `linePenalty`, `autoHyphenPenalty` | Same; range parts are exact source values |
 | `resources`: `fonts` (`role`, `sha256`, `face`, `instance`), `fontLicense`, `hyphenation`, `words` (`script`, `sha256`), `providers` (`harfbuzz`, `liang`, `png`), `evaluation` (`language`, `quantities`, `trust`, `ambientInputs`, `scripts`) | Resource identity; a difference warns |
 | `build` `inputs` | Exact build identity for proof reproduction |

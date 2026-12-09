@@ -2,6 +2,7 @@
 #include "authored_value.h"
 #include "library.h"
 #include "presentation_value.h"
+#include "utf8.h"
 #include "value_matrix.h"
 #include <stdio.h>
 #include <string.h>
@@ -407,24 +408,24 @@ litryn_result litryn_page_spec_validate(const litryn_page_spec *spec)
     return LITRYN_OK;
 }
 
-unsigned litryn_composition_hyphen_penalty(const litryn_composition_spec *s)
+void litryn_composition_settle(litryn_composition_spec *s)
 {
     /* Squared at each hyphen (TEXT_COMPOSITION "Scoring"): 5 lets ragged text hyphenate where that
-     * saves a line about a quarter of its measure short, 50 (TeX's) keeps justified text from
-     * hyphenating where its ranges set the lines well without (PARAGRAPH_OPTIMIZATION "Hyphen
-     * frequency"). */
-    return s->scoring[1] != LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET ? s->scoring[1]
-           : s->justify                                             ? 50u
-                                                                    : 5u;
+     * saves a line about a quarter of its measure short; 100 sets justified text with the hyphens
+     * TeX's two passes choose, in one (PARAGRAPH_OPTIMIZATION "Hyphen frequency"). */
+    if (!s->hyphen_penalty_written)
+    {
+        s->scoring[1] = s->justify ? 100u : 5u;
+    }
 }
 
 litryn_composition_spec litryn_composition_defaults(void)
 {
     /* Hyphenation on, where the text's language has patterns (LANGUAGE §6); word spacing 80% to
-     * 133%; glyph scaling and letter spacing off; the hyphen penalty by alignment
-     * (litryn_composition_hyphen_penalty). */
+     * 133%; glyph scaling and letter spacing off; the hyphen penalty unwritten, so ragged text's.
+     */
     return (litryn_composition_spec){.hyphenation = true,
-                                     .scoring = {10, LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET},
+                                     .scoring = {10, 5},
                                      .word_spacing = {80, 100, 133},
                                      .glyph_scaling = {1000000, 1000000, 1000000},
                                      .letter_spacing = {0, 0, 0}};
@@ -440,8 +441,7 @@ litryn_document_config_outcome litryn_composition_validate(const litryn_composit
     }
     for (size_t i = 0; i < sizeof(s->scoring) / sizeof(*s->scoring); ++i)
     {
-        if (s->scoring[i] > 1000000 &&
-            !(i == 1 && s->scoring[i] == LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET))
+        if (s->scoring[i] > 1000000)
         {
             return LITRYN_DOCUMENT_CONFIG_BOUNDS;
         }
@@ -471,16 +471,27 @@ typedef struct composition_reader
 
 /* Source spellings; a part's name is unique only within its parent record. The native
  * encodings (distances below and above the desired value) never reach source. */
-static const char *const composition_names[] = {"align",          "hyphenate",
-                                                "word-spacing",   "min",
-                                                "desired",        "max",
-                                                "glyph-scaling",  "min",
-                                                "desired",        "max",
-                                                "letter-spacing", "min",
-                                                "desired",        "max",
-                                                "protrusion",     "scoring",
-                                                "line-penalty",   "auto-hyphen-penalty",
-                                                "direction",      "composer"};
+static const char *const composition_names[] = {"align",
+                                                "hyphenate",
+                                                "word-spacing",
+                                                "min",
+                                                "desired",
+                                                "max",
+                                                "glyph-scaling",
+                                                "min",
+                                                "desired",
+                                                "max",
+                                                "letter-spacing",
+                                                "min",
+                                                "desired",
+                                                "max",
+                                                "protrusion",
+                                                "scoring",
+                                                "line-penalty",
+                                                "auto-hyphen-penalty",
+                                                "direction",
+                                                "composer",
+                                                "protrusion-amounts"};
 
 static bool range_group(size_t key)
 {
@@ -494,7 +505,7 @@ static bool top_field(size_t key)
     return key <= LITRYN_COMPOSITION_WORD_SPACING || key == LITRYN_COMPOSITION_GLYPH_SCALING ||
            key == LITRYN_COMPOSITION_LETTER_SPACING || key == LITRYN_COMPOSITION_PROTRUSION ||
            key == LITRYN_COMPOSITION_SCORING || key == LITRYN_COMPOSITION_DIRECTION ||
-           key == LITRYN_COMPOSITION_COMPOSER;
+           key == LITRYN_COMPOSITION_COMPOSER || key == LITRYN_COMPOSITION_PROTRUSION_AMOUNTS;
 }
 
 /* A part of the `scoring` record. */
@@ -665,7 +676,8 @@ static litryn_result composition_boolean(composition_reader *b, litryn_authored_
 /* An `align` word over one bool and one placement (LANGUAGE §6): `justify` is
  * `start-justify`, its last line at the start; `center-justify` centres a justified paragraph's
  * unjustified lines (its last, and each before a `\newline`); `full-justify` justifies those too;
- * center and end do not justify. True for a word this reads as none. */
+ * center and end do not justify; an unwritten hyphen penalty follows (litryn_composition_settle).
+ * True for a word this reads as none. */
 static bool alignment(const char *word, litryn_composition_spec *s)
 {
     static const struct
@@ -687,6 +699,7 @@ static bool alignment(const char *word, litryn_composition_spec *s)
         {
             s->justify = words[i].justify;
             s->placement = words[i].placement;
+            litryn_composition_settle(s);
             return false;
         }
     }
@@ -747,6 +760,8 @@ static litryn_document_config_outcome composition_quantity(litryn_composition_sp
         return LITRYN_DOCUMENT_CONFIG_BOUNDS;
     }
     s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY] = (unsigned)r.numerator;
+    s->hyphen_penalty_written =
+        s->hyphen_penalty_written || key == LITRYN_COMPOSITION_AUTOMATIC_PENALTY;
     return LITRYN_DOCUMENT_CONFIG_RESOLVED;
 }
 
@@ -861,6 +876,280 @@ litryn_document_config_outcome litryn_composition_apply(litryn_composition_spec 
     }
     *flag = !strcmp(word, one);
     return LITRYN_DOCUMENT_CONFIG_RESOLVED;
+}
+
+/* A `protrusion-amounts` side, `left` or `right`: an exact Ratio from 0% to 100% in tenths of a
+ * percent, its thousandths; a finer or larger one is refused, never rounded. */
+static litryn_result amount_side(composition_reader *b, litryn_authored_handle value,
+                                 unsigned short *out)
+{
+    litryn_authored_node_info n;
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+    TRY(litryn_authored_result_node(b->authored, value, &n));
+    b->result.subject = value;
+    if (!clean(n) || n.kind != LITRYN_AUTHORED_NUMBER_LITERAL)
+    {
+        b->result.outcome = n.kind == LITRYN_AUTHORED_LUA ? LITRYN_DOCUMENT_CONFIG_UNSUPPORTED
+                                                          : LITRYN_DOCUMENT_CONFIG_TYPE;
+        return LITRYN_OK;
+    }
+    litryn_quantity_evaluation q;
+    TRY(litryn_quantity_evaluate(b->allocator, b->source, b->id, b->authored, value, b->budget,
+                                 &q));
+    if (q.outcome != LITRYN_QUANTITY_EVALUATED || q.value.kind != LITRYN_QUANTITY_RATIO)
+    {
+        b->result.outcome = LITRYN_DOCUMENT_CONFIG_TYPE;
+        return LITRYN_OK;
+    }
+    const litryn_quantity_rational r = q.value.as.ratio;
+    if (!r.denominator || 1000 % r.denominator || r.numerator > r.denominator ||
+        (r.negative && r.numerator))
+    {
+        b->result.outcome = LITRYN_DOCUMENT_CONFIG_BOUNDS;
+        return LITRYN_OK;
+    }
+    *out = (unsigned short)(r.numerator * (1000 / r.denominator));
+    return LITRYN_OK;
+}
+
+/* A `protrusion-amounts` entry's `characters`: a nonempty String of valid UTF-8, each scalar of it
+ * appended to `out` with the entry's sides. */
+static litryn_result amount_characters(composition_reader *b, litryn_authored_handle value,
+                                       litryn_protrusion_amount sides, litryn_vector *out)
+{
+    litryn_authored_node_info n;
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+    TRY(litryn_authored_result_node(b->authored, value, &n));
+    b->result.subject = value;
+    if (!clean(n) || n.kind != LITRYN_AUTHORED_STRING_LITERAL)
+    {
+        b->result.outcome = n.kind == LITRYN_AUTHORED_LUA ? LITRYN_DOCUMENT_CONFIG_UNSUPPORTED
+                                                          : LITRYN_DOCUMENT_CONFIG_TYPE;
+        return LITRYN_OK;
+    }
+    litryn_vector text;
+    TRY(litryn_vector_init(&text, b->allocator, 1, 1));
+    size_t read = 0;
+    bool valid = false;
+    litryn_result r = litryn_authored_decode_string(b->source, b->id, b->authored, value, b->budget,
+                                                    &text, &read, &valid);
+    const unsigned char *bytes = text.data;
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; r == LITRYN_OK && valid && i < text.length; ++i)
+    {
+        if (litryn_utf8_decode_byte(&decoder, bytes[i]))
+        {
+            sides.scalar = litryn_utf8_decoded_scalar(&decoder);
+            r = litryn_vector_append(out, &sides, 1);
+        }
+        valid = decoder.valid;
+    }
+    if (r == LITRYN_OK && (!valid || decoder.have || !text.length))
+    {
+        b->result.outcome = LITRYN_DOCUMENT_CONFIG_BOUNDS;
+    }
+    litryn_vector_destroy(&text);
+    return r;
+}
+
+/* `protrusion-amounts: [(characters: ".,", right: 70%), …]` (LANGUAGE §6): each entry's characters
+ * take its sides, at least one written, appended to `out` as written; `[]` is none. A refusal is
+ * located at what it refuses: the list, an entry, or one of its fields. */
+static litryn_result amounts_read(composition_reader *b, litryn_authored_handle list,
+                                  litryn_vector *out)
+{
+    static const char *const names[] = {"characters", "left", "right"};
+    litryn_authored_node_info n;
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+    TRY(litryn_authored_result_node(b->authored, list, &n));
+    b->result.amounts_part = 0;
+    if (!clean(n) || n.kind != LITRYN_AUTHORED_SEQUENCE || n.child_count || n.reference_count)
+    {
+        b->result.outcome = n.kind == LITRYN_AUTHORED_LUA ? LITRYN_DOCUMENT_CONFIG_UNSUPPORTED
+                                                          : LITRYN_DOCUMENT_CONFIG_TYPE;
+        return LITRYN_OK;
+    }
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry item;
+        litryn_authored_node_info entry;
+        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+        TRY(litryn_authored_result_entry(b->authored, list, i, &item));
+        if (litryn_publishing_omits(b->publishing, item.target))
+        {
+            continue;
+        }
+        TRY(litryn_authored_result_node(b->authored, item.target, &entry));
+        b->result.subject = item.target;
+        b->result.amounts_part = 0;
+        if (item.kind != LITRYN_AUTHORED_ENTRY_ELEMENT || entry.kind != LITRYN_AUTHORED_RECORD ||
+            !clean(entry) || entry.child_count || entry.reference_count)
+        {
+            b->result.outcome = entry.kind == LITRYN_AUTHORED_LUA
+                                    ? LITRYN_DOCUMENT_CONFIG_UNSUPPORTED
+                                    : LITRYN_DOCUMENT_CONFIG_TYPE;
+            return LITRYN_OK;
+        }
+        litryn_authored_handle values[3] = {litryn_authored_handle_null(),
+                                            litryn_authored_handle_null(),
+                                            litryn_authored_handle_null()};
+        litryn_protrusion_amount sides = {0, LITRYN_PROTRUSION_UNSET, LITRYN_PROTRUSION_UNSET};
+        for (size_t k = 0; k < entry.entry_count; ++k)
+        {
+            litryn_authored_entry e;
+            TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+            TRY(litryn_authored_result_entry(b->authored, item.target, k, &e));
+            if (litryn_publishing_omits(b->publishing, e.target))
+            {
+                continue;
+            }
+            b->result.subject = e.target;
+            litryn_authored_handle value = litryn_authored_handle_null();
+            TRY(field(b->authored, e, LITRYN_AUTHORED_ENTRY_FIELD, b->budget, &b->result.outcome,
+                      &value));
+            if (b->result.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+            {
+                return LITRYN_OK;
+            }
+            char name[40];
+            TRY(spelling(b->source, b->id, b->authored, e.target, b->budget, name, sizeof(name)));
+            size_t at = 0;
+            while (at < 3 && strcmp(name, names[at]))
+            {
+                ++at;
+            }
+            if (at == 3)
+            {
+                memcpy(b->result.unknown, name, sizeof(name));
+                b->result.refused_parent = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS;
+                b->result.refused_field = LITRYN_COMPOSITION_FIELD_COUNT;
+                b->result.outcome = LITRYN_DOCUMENT_CONFIG_UNSUPPORTED;
+                return LITRYN_OK;
+            }
+            b->result.amounts_part = (unsigned)at + 1;
+            if (litryn_authored_handle_is_valid(values[at]))
+            {
+                b->result.outcome = LITRYN_DOCUMENT_CONFIG_CONFLICT;
+                return LITRYN_OK;
+            }
+            values[at] = value;
+            if (at)
+            {
+                TRY(amount_side(b, value, at == 1 ? &sides.left : &sides.right));
+                if (b->result.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+                {
+                    return LITRYN_OK;
+                }
+            }
+        }
+        b->result.subject = item.target;
+        if (!litryn_authored_handle_is_valid(values[0]))
+        {
+            b->result.amounts_part = 1;
+            b->result.outcome = LITRYN_DOCUMENT_CONFIG_MISSING;
+            return LITRYN_OK;
+        }
+        if (!litryn_authored_handle_is_valid(values[1]) &&
+            !litryn_authored_handle_is_valid(values[2]))
+        {
+            b->result.amounts_part = 4;
+            b->result.outcome = LITRYN_DOCUMENT_CONFIG_MISSING;
+            return LITRYN_OK;
+        }
+        b->result.amounts_part = 1;
+        TRY(amount_characters(b, values[0], sides, out));
+        if (b->result.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
+        {
+            return LITRYN_OK;
+        }
+    }
+    b->result.amounts_part = 0;
+    b->result.subject = list;
+    return LITRYN_OK;
+}
+
+/* A list read settled, and its digest: 0 for an empty one. */
+static litryn_result amounts_settle(litryn_vector *amounts, litryn_u64 *digest)
+{
+    *digest = 0;
+    if (!amounts->length)
+    {
+        return LITRYN_OK;
+    }
+    const size_t written = amounts->length;
+    litryn_protrusion_amount *scratch = NULL;
+    TRY(litryn_allocate(amounts->allocator, written * sizeof(*scratch),
+                        _Alignof(litryn_protrusion_amount), (void **)&scratch));
+    amounts->length = litryn_protrusion_settle(amounts->data, scratch, written);
+    litryn_deallocate(amounts->allocator, scratch, written * sizeof(*scratch),
+                      _Alignof(litryn_protrusion_amount));
+    *digest = litryn_protrusion_digest(amounts->data, amounts->length);
+    return LITRYN_OK;
+}
+
+/* The field `protrusion-amounts`: its table's digest in the spec, and where it is written. */
+static litryn_result composition_amounts(composition_reader *b, litryn_authored_handle value)
+{
+    litryn_vector amounts;
+    TRY(litryn_vector_init(&amounts, b->allocator, sizeof(litryn_protrusion_amount),
+                           _Alignof(litryn_protrusion_amount)));
+    litryn_result r = amounts_read(b, value, &amounts);
+    litryn_u64 digest = 0;
+    if (r == LITRYN_OK && b->result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+    {
+        r = amounts_settle(&amounts, &digest);
+    }
+    litryn_vector_destroy(&amounts);
+    if (r == LITRYN_OK && b->result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+    {
+        b->result.spec.protrusion_amounts = digest;
+        b->result.amounts.source = b->source;
+        b->result.amounts.id = b->id;
+        b->result.amounts.authored = b->authored;
+        b->result.amounts.publishing = b->publishing;
+        b->result.amounts.value = value;
+    }
+    return r;
+}
+
+litryn_result litryn_composition_amounts_intern(litryn_allocator a,
+                                                const litryn_composition_resolution *resolved,
+                                                litryn_flow_budget *budget,
+                                                litryn_protrusion_tables *tables)
+{
+    if (!resolved || !tables || !litryn_allocator_is_valid(a))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!resolved->spec.protrusion_amounts ||
+        !litryn_authored_handle_is_valid(resolved->amounts.value))
+    {
+        return LITRYN_OK;
+    }
+    composition_reader b = {.allocator = a,
+                            .source = resolved->amounts.source,
+                            .id = resolved->amounts.id,
+                            .authored = resolved->amounts.authored,
+                            .budget = budget,
+                            .publishing = resolved->amounts.publishing};
+    litryn_vector amounts;
+    TRY(litryn_vector_init(&amounts, a, sizeof(litryn_protrusion_amount),
+                           _Alignof(litryn_protrusion_amount)));
+    litryn_result r = amounts_read(&b, resolved->amounts.value, &amounts);
+    litryn_u64 digest = 0;
+    if (r == LITRYN_OK)
+    {
+        r = b.result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED ? amounts_settle(&amounts, &digest)
+                                                                : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = digest == resolved->spec.protrusion_amounts
+                ? litryn_protrusion_intern(tables, amounts.data, amounts.length, &digest)
+                : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector_destroy(&amounts);
+    return r;
 }
 
 /* Whether a record writes some composition field: a flat style's own call only where one of its
@@ -1046,6 +1335,10 @@ static litryn_result composition_record(composition_reader *b, litryn_authored_h
                 s->composer = line ? LITRYN_COMPOSER_LINE : LITRYN_COMPOSER_PARAGRAPH;
                 break;
             }
+            case LITRYN_COMPOSITION_PROTRUSION_AMOUNTS:
+                /* Replaced whole: a list never merges with an inherited one. */
+                TRY(composition_amounts(b, value));
+                break;
             case LITRYN_COMPOSITION_SCORING:
             case LITRYN_COMPOSITION_WORD_SPACING:
             case LITRYN_COMPOSITION_GLYPH_SCALING:
@@ -1085,6 +1378,13 @@ size_t litryn_composition_explain(const litryn_composition_resolution *r, unsign
             n = snprintf(text, sizeof(text),
                          "composition must be a record of the fields listed in VALUE_MATRIX");
         }
+        else if (parented && r->refused_parent == LITRYN_COMPOSITION_PROTRUSION_AMOUNTS)
+        {
+            n = snprintf(text, sizeof(text),
+                         "composition `%s` entry has no field `%s`; it accepts characters, left, "
+                         "right",
+                         group, r->unknown);
+        }
         else if (parented)
         {
             n = snprintf(text, sizeof(text),
@@ -1109,13 +1409,30 @@ size_t litryn_composition_explain(const litryn_composition_resolution *r, unsign
     }
     else
     {
+        /* A part of a `protrusion-amounts` entry is named as its row is. */
+        static const char *const pieces[] = {"", ".characters", ".left", ".right", ""};
+        const bool amounts = r->refused_field == LITRYN_COMPOSITION_PROTRUSION_AMOUNTS;
         char property[80];
-        snprintf(property, sizeof(property), "%s%s%s", parented ? group : "", parented ? "." : "",
-                 composition_names[r->refused_field]);
+        snprintf(property, sizeof(property), "%s%s%s%s", parented ? group : "", parented ? "." : "",
+                 composition_names[r->refused_field],
+                 amounts && r->amounts_part < 5 ? pieces[r->amounts_part] : "");
         const litryn_value_row *row = litryn_value_matrix_find("composition", property);
         if (r->outcome == LITRYN_DOCUMENT_CONFIG_CONFLICT)
         {
             n = snprintf(text, sizeof(text), "composition `%s` is supplied more than once",
+                         property);
+        }
+        else if (amounts && r->amounts_part == 0)
+        {
+            n = snprintf(text, sizeof(text),
+                         "composition `%s` expects a list of entries, each with characters and "
+                         "left, right or both",
+                         property);
+        }
+        else if (amounts && r->amounts_part == 4)
+        {
+            n = snprintf(text, sizeof(text),
+                         "composition `%s` entry sets neither left nor right; write one or both",
                          property);
         }
         else if (r->disordered && parented && range_group(r->refused_parent))
@@ -1336,6 +1653,14 @@ static void made_scope(composition_reader *b, const litryn_composition_spec *mad
             b->result.origins[f] = (litryn_authored_origin){0};
         }
     }
+    if (before.protrusion_amounts != made->protrusion_amounts)
+    {
+        const size_t f = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS;
+        b->result.scopes[f] = LITRYN_COMPOSITION_ENCLOSING_SCOPE;
+        b->result.records[f] = b->result.bindings[f] = b->result.values[f] =
+            b->result.amounts.value = litryn_authored_handle_null();
+        b->result.origins[f] = (litryn_authored_origin){0};
+    }
 }
 
 static litryn_result
@@ -1386,6 +1711,7 @@ resolve_composition(litryn_allocator a, const litryn_source *source, litryn_sour
         b.result.records[i] = b.result.bindings[i] = b.result.values[i] =
             litryn_authored_handle_null();
     }
+    b.result.amounts.value = litryn_authored_handle_null();
     if (b.result.outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
         litryn_authored_handle_is_valid(config.declaration) && !publishing && !base)
     {
@@ -1922,6 +2248,14 @@ litryn_result litryn_composition_value_text(litryn_composition_field key, long v
             zero = "paragraph";
             one = "line";
             break;
+        case LITRYN_COMPOSITION_PROTRUSION_AMOUNTS:
+            /* A table is written as its list; the one value a number spells is none. */
+            if (value)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            snprintf(out, 64, "[]");
+            return LITRYN_OK;
         default:
             return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1952,9 +2286,8 @@ long litryn_composition_value(const litryn_composition_spec *s, litryn_compositi
         case LITRYN_COMPOSITION_COMPOSER:
             return (long)s->composer;
         case LITRYN_COMPOSITION_LINE_PENALTY:
-            return (long)s->scoring[0];
         case LITRYN_COMPOSITION_AUTOMATIC_PENALTY:
-            return (long)litryn_composition_hyphen_penalty(s);
+            return (long)s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY];
         default:
             return range_key((size_t)key)
                        ? range_get(s, range_owner((size_t)key), key - range_owner((size_t)key) - 1)
@@ -1978,6 +2311,7 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
                            : value == 4 ? LITRYN_COMPOSITION_PLACE_CENTER
                            : value > 1  ? (litryn_composition_placement)(value - 1)
                                         : LITRYN_COMPOSITION_PLACE_START;
+            litryn_composition_settle(s);
             break;
         case LITRYN_COMPOSITION_HYPHENATION:
             s->hyphenation = value != 0;
@@ -1991,9 +2325,14 @@ litryn_document_config_outcome litryn_composition_set(litryn_composition_spec *s
         case LITRYN_COMPOSITION_COMPOSER:
             s->composer = value ? LITRYN_COMPOSER_LINE : LITRYN_COMPOSER_PARAGRAPH;
             break;
+        case LITRYN_COMPOSITION_PROTRUSION_AMOUNTS:
+            s->protrusion_amounts = 0;
+            break;
         case LITRYN_COMPOSITION_LINE_PENALTY:
         case LITRYN_COMPOSITION_AUTOMATIC_PENALTY:
             s->scoring[key - LITRYN_COMPOSITION_LINE_PENALTY] = (unsigned)value;
+            s->hyphen_penalty_written =
+                s->hyphen_penalty_written || key == LITRYN_COMPOSITION_AUTOMATIC_PENALTY;
             break;
         default:
             return range_part(s, (size_t)key, value);
@@ -3069,6 +3408,86 @@ static litryn_result word_list(const char *words, size_t length, litryn_vector *
         TRY(litryn_vector_append(out, "\"", 1));
     }
     return count ? litryn_vector_append(out, "]", 1) : LITRYN_OK;
+}
+
+/* `t` thousandths as a percentage, `50%` or `50.5%`. */
+static litryn_result percent(litryn_vector *out, unsigned t)
+{
+    char text[16];
+    const int n = t % 10 ? snprintf(text, sizeof(text), "%u.%u%%", t / 10, t % 10)
+                         : snprintf(text, sizeof(text), "%u%%", t / 10);
+    return n > 0 ? litryn_vector_append(out, text, (size_t)n) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size_t length,
+                                              litryn_vector *out)
+{
+    if ((length && !entries) || !out || out->element_size != 1 || length % 8)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t mark = out->length;
+    litryn_result r = length ? litryn_vector_append(out, "[", 1) : LITRYN_OK;
+    for (size_t at = 0; r == LITRYN_OK && at < length;)
+    {
+        litryn_u64 words[3] = {0};
+        for (size_t w = 0; w < 3 && at + 24 <= length; ++w)
+        {
+            for (size_t i = 0; i < 8; ++i)
+            {
+                words[w] = words[w] << 8 | entries[at + w * 8 + i];
+            }
+        }
+        const litryn_u64 room = at + 24 <= length ? length - at - 24 : 0;
+        const bool sided[2] = {words[0] <= 1000, words[1] <= 1000};
+        if (at + 24 > length || words[2] == 0 || words[2] > room ||
+            room - words[2] < (8 - words[2] % 8) % 8 ||
+            (!sided[0] && words[0] != LITRYN_PROTRUSION_UNSET) ||
+            (!sided[1] && words[1] != LITRYN_PROTRUSION_UNSET) || (!sided[0] && !sided[1]))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        const unsigned char *bytes = entries + at + 24;
+        const size_t count = (size_t)words[2];
+        at += 24 + count + (8 - count % 8) % 8;
+        r = litryn_vector_append(out,
+                                 mark + 1 == out->length ? "(characters: \"" : ", (characters: \"",
+                                 mark + 1 == out->length ? 14 : 16);
+        /* Strict UTF-8, no control character; `"` and `\\` escaped. */
+        litryn_utf8_decoder decoder = {.valid = true};
+        for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+        {
+            const unsigned char b = bytes[i];
+            litryn_utf8_decode_byte(&decoder, b);
+            if (!decoder.valid || b < 0x20 || b == 0x7f)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else if (b == '"' || b == '\\')
+            {
+                r = litryn_vector_append(out, "\\", 1);
+            }
+            r = r == LITRYN_OK ? litryn_vector_append(out, &b, 1) : r;
+        }
+        r = r == LITRYN_OK && decoder.have ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+        r = r == LITRYN_OK ? litryn_vector_append(out, "\"", 1) : r;
+        for (size_t side = 0; r == LITRYN_OK && side < 2; ++side)
+        {
+            if (sided[side])
+            {
+                r = litryn_vector_append(out, side ? ", right: " : ", left: ", side ? 9 : 8);
+                r = r == LITRYN_OK ? percent(out, (unsigned)words[side]) : r;
+            }
+        }
+        r = r == LITRYN_OK ? litryn_vector_append(out, ")", 1) : r;
+    }
+    r = r == LITRYN_OK && length ? litryn_vector_append(out, "]", 1) : r;
+    if (r != LITRYN_OK)
+    {
+        out->length = mark;
+    }
+    return r;
 }
 
 litryn_result litryn_exceptions_plan(litryn_allocator allocator, const litryn_source *source,

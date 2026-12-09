@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import { clickExample, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -56,6 +56,12 @@ try {
                     `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.inputReady?.(p.publication)!==false&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
+        // A page past the viewport keeps its last paint until the session is quiet (PUBLISHING
+        // "Pending pages"), so a count over every page is taken once no page is pending.
+        const settled = async (count) => {
+            await queriesQuiet(b);
+            return count();
+        };
         const until = async (expected) => {
             try {
                 await b.wait(async () => (await source()) === expected);
@@ -438,7 +444,7 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')});let width=0,total=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){if(getComputedStyle(e).fill!=='rgb(180, 80, 40)')continue;const r=e.getBoundingClientRect();if(r.width>0){total+=r.width;if(!width||r.width<width)width=r.width}}return{width,total}})()`,
             );
-        const narrow = await rust();
+        const narrow = await settled(rust);
         assert(narrow.width > 0, 'the red can is painted');
         // Source takes focus with the caret, as a click in it does.
         const drawn = '\\artwork(can){\\rectangle(width: 3mm';
@@ -459,7 +465,7 @@ try {
             b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page svg[data-image], svg.page image').length`,
             );
-        const shown = await images();
+        const shown = await settled(images);
         const at = example.indexOf('to starboard') + 'to starboard'.length;
         await caretAtOffset(b, at);
         await click(hook('menu.edit'));
@@ -477,7 +483,7 @@ try {
             b.evaluate(
                 `new Set([...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-figure]')].map((e)=>e.getAttribute('data-figure'))).size`,
             );
-        const counted = await figures();
+        const counted = await settled(figures);
         const end =
             example.indexOf('the deeper water runs along the wall.') +
             'the deeper water runs along the wall.'.length;
@@ -518,7 +524,8 @@ try {
 
         stage = 'Enter just before an artwork use in its line splits its paragraph there';
         // A click in the cone's left quarter puts the caret before it; Enter there is the text's
-        // before it, the space before the cone absorbed into the break.
+        // before it, the space before the cone staying where it is written, ending the paragraph
+        // before (EDITING "Enter").
         const coneBefore = await b.evaluate(
             `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
         );
@@ -527,7 +534,7 @@ try {
         await caretPlaced();
         const split = (await state()).cursor;
         await b.key('Enter');
-        await until(example.replace('cone ' + cone, 'cone\n\n' + cone));
+        await until(example.replace('cone ' + cone, 'cone \n\n' + cone));
         assert.equal((await state()).cursor, split + 1, 'one history step');
         await click(hook('edit.undo'));
         await until(example);
@@ -538,7 +545,7 @@ try {
             b.evaluate(
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path,svg.page rect')].filter((e)=>getComputedStyle(e).fill==='rgb(238, 228, 205)').length`,
             );
-        const sanded = await sand();
+        const sanded = await settled(sand);
         const word = example.indexOf('starboard');
         await caretAtOffset(b, word);
         const inserted = (await state()).cursor;
@@ -557,7 +564,7 @@ try {
             b.evaluate(
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path,svg.page rect')].filter((e)=>getComputedStyle(e).fill==='rgb(0, 0, 0)').length`,
             );
-        const blacked = await black();
+        const blacked = await settled(black);
         const port = example.indexOf('to port');
         await caretAtOffset(b, port);
         const shaped = (await state()).cursor;
@@ -585,7 +592,7 @@ try {
             async () =>
                 (await second('rgb(40, 120, 70)')) >= 2 && (await second('rgb(180, 80, 40)')) >= 2,
         );
-        const headed = await second('rgb(0, 0, 0)');
+        const headed = await settled(() => second('rgb(0, 0, 0)'));
         const inHeading = example.indexOf('The outer harbour') + 'The outer'.length;
         await caretAtOffset(b, inHeading);
         const headingStep = (await state()).cursor;

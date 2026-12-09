@@ -75,6 +75,9 @@ const SESSION = [
     'queryExplanation',
     'queryOutline',
     'queryProof',
+    'completePages',
+    'settled',
+    'holdCompletion',
     'querySourceAt',
     'queryTypography',
 ] as const;

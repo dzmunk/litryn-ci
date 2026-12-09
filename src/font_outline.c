@@ -256,7 +256,7 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip, h
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     size_t page = 0;
-    for (size_t i = 0; i < d->draw_count; ++i)
+    for (size_t i = 0; i < d->exact_draws; ++i)
     {
         const litryn_text_display_page_records *records = litryn_text_display_seek(d, &page, i, 1);
         if (skip && skip[page])
@@ -378,12 +378,13 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
     size_t faces = litryn_font_resources_count(d.resources);
-    /* The cache holds the distinct glyphs of the pages drawn, at most one per draw visited. */
-    size_t drawn = d.draw_count;
+    /* The cache holds the distinct glyphs of the pages drawn, at most one per draw visited: a
+     * pending page's have no records and no outlines. */
+    size_t drawn = d.exact_draws;
     if (skip)
     {
         drawn = 0;
-        for (size_t p = 0; p < d.page_count; ++p)
+        for (size_t p = 0; p < d.exact_pages; ++p)
         {
             drawn += skip[p] ? 0 : d.page_records[p].draw_count;
         }

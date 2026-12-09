@@ -1,4 +1,5 @@
 /* Paragraph composition: composers, hyphenation, keeps, first lines, indents, drop caps, fields. */
+#include "protrusion_table.h"
 #include "test_editor_session.h"
 
 static bool hyphen_typing(void)
@@ -379,7 +380,8 @@ static bool hyphenation_editing(void)
 /* Keeps (LANGUAGE §6) written by Edit style: `keep-with-next` between two line counts and
  * `keep-together` on and off, each step moving the page exactly when its keep binds, and each
  * layout, with and without plan reuse and its verification, equal to composing the same bytes
- * cold. A page holds four lines: "First.", "Kept." and two of the four-line paragraph after. */
+ * cold. A page holds four lines: "First.", "Kept." and two of the four-line paragraph after; no
+ * orphans or widows asked, which would move those two on. */
 static bool keeps_editing(void)
 {
     static const char source[] =
@@ -388,7 +390,8 @@ static bool keeps_editing(void)
         "\\style(t)\n"
         "\\document(style: basic)\n"
         "\\paginate(m,width:2in,height:1.75in,margin:0.5in){"
-        "\\block(composer:line,leading:12pt,font-size:10pt){First.\n\n\\block(k){Kept.}\n\n"
+        "\\block(composer:line,leading:12pt,font-size:10pt,orphans:0,widows:0){First.\n\n"
+        "\\block(k){Kept.}\n\n"
         "\\block(t){The next paragraph runs over several lines of this narrow frame. It goes "
         "on.}}}\n";
     const litryn_live_native_policy saved = session_native;
@@ -999,6 +1002,190 @@ static bool bound_fields_editing(const litryn_live_policy *policy, test_allocato
     return true;
 }
 
+/* One `protrusion-amounts` entry as the editor sends it (litryn_protrusion_amounts_spell): its left
+ * and right in thousandths, LITRYN_PROTRUSION_UNSET for a side left out, then its characters'
+ * length and bytes, padded to eight; the bytes written. */
+static size_t amounts_entry(unsigned char *out, litryn_u64 left, litryn_u64 right,
+                            const char *characters)
+{
+    const size_t length = strlen(characters);
+    const litryn_u64 words[3] = {left, right, length};
+    for (size_t w = 0; w < 3; ++w)
+    {
+        for (size_t i = 0; i < 8; ++i)
+        {
+            out[w * 8 + i] = (unsigned char)(words[w] >> (56 - 8 * i));
+        }
+    }
+    const size_t padded = (length + 7) / 8 * 8;
+    memset(out + 24, 0, padded);
+    memcpy(out + 24, characters, length);
+    return 24 + padded;
+}
+
+/* One style composition command with the editor's entries as its text: whether it committed. */
+static bool amounts_style(litryn_editor_session *session, size_t *sequence, const char *style,
+                          const unsigned char *entries, size_t length, bool inherit,
+                          bool *committed)
+{
+    litryn_editor_command c = {.sequence = (*sequence)++,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                               .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS,
+                               .composition_inherit = inherit,
+                               .text = (const char *)entries,
+                               .length = length};
+    c.style = style;
+    litryn_editor_receipt receipt;
+    const litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
+    CHECK(r == LITRYN_OK || r == LITRYN_ERROR_INVALID_ARGUMENT);
+    *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
+    return true;
+}
+
+/* A `protrusion-amounts` list (LANGUAGE "Justification") written from the editor's entries, which
+ * the session spells: a paragraph's own, a named style's and the document's, the empty list and
+ * its removal, one checked edit and one Undo step each, equal to cold; a side past 100%, an entry
+ * with neither side or no characters, malformed UTF-8 or a control character, an unknown style and
+ * entries with a reset change nothing. */
+static bool protrusion_amounts_editing(const litryn_live_policy *policy,
+                                       test_allocator_state *memory, litryn_u64 identity)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify,protrusion:true)\n"
+        "\\document(style: basic)\n\\style(body,font-size:11pt)\n"
+        "\\paginate(t,width:2in,height:4in,margin:0.5in){\\block(body){The pilots read \u201cthe "
+        "channel\u201d from the colour of the water.}\n\nSecond, with a comma.}\n";
+    static const char list[] =
+        "protrusion-amounts:[(characters: \".,\", right: 70%), (characters: \"\u201c\\\"\", "
+        "left: 50.5%)])";
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    unsigned char entries[256];
+    size_t length = amounts_entry(entries, LITRYN_PROTRUSION_UNSET, 700, ".,");
+    length += amounts_entry(entries + length, 505, LITRYN_PROTRUSION_UNSET, "\u201c\"");
+    /* The paragraph's own. */
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 8,
+                               .text = (const char *)entries,
+                               .length = length};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(session_holds(session, "\\block(body,protrusion-amounts:[") &&
+          session_holds(session, list));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* The paragraph's set to the empty list, then removed, as Properties writes and resets it. */
+    for (unsigned step = 0; step < 2; ++step)
+    {
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        litryn_live_edit_target a, b;
+        CHECK(stop_target(session, 0, false, &a) && stop_target(session, 1, true, &b));
+        a.focus = b.anchor;
+        const litryn_editor_command own = {
+            .sequence = sequence++,
+            .revision = litryn_editor_session_state(session).revision,
+            .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+            .target = a,
+            .format_visual = true,
+            .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS,
+            .composition_inherit = step == 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &own, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(session_holds(session, "\\block(body,protrusion-amounts:[]){") == (step == 0));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+    }
+    CHECK(session_holds(session, "\\block(body){"));
+    CHECK(undo_once(session, &sequence) && undo_once(session, &sequence) &&
+          undo_once(session, &sequence) && bytes_are(session, source));
+    /* A named style's and the document's, the empty list, then the style's removed. */
+    CHECK(amounts_style(session, &sequence, "body", entries, length, false, &committed) &&
+          committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt,protrusion-amounts:[") &&
+          session_holds(session, list));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    unsigned char hyphen[32];
+    const size_t one = amounts_entry(hyphen, 0, 1000, "-");
+    CHECK(amounts_style(session, &sequence, LITRYN_PUBLISHING_DOCUMENT_STYLE, hyphen, one, false,
+                        &committed) &&
+          committed);
+    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: [(characters: "
+                                 "\"-\", left: 0%, right: 100%)])"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    litryn_editor_command empty = {.sequence = sequence++,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                                   .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS};
+    empty.style = "body";
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &empty, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt,protrusion-amounts:[])"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    empty.sequence = sequence++;
+    empty.revision = litryn_editor_session_state(session).revision;
+    empty.composition_inherit = true;
+    CHECK(litryn_editor_session_execute(session, &empty, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt)"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    for (unsigned step = 0; step < 4; ++step)
+    {
+        CHECK(undo_once(session, &sequence));
+    }
+    CHECK(bytes_are(session, source));
+
+    /* Refused, nothing written: a side past 100%, neither side, no characters, malformed UTF-8
+     * (a stray byte, a sequence cut short) and a control character. */
+    static const struct
+    {
+        litryn_u64 left, right;
+        const char *characters;
+    } refused[] = {{1001, LITRYN_PROTRUSION_UNSET, "."},
+                   {LITRYN_PROTRUSION_UNSET, LITRYN_PROTRUSION_UNSET, "."},
+                   {0, 0, ""},
+                   {0, 0, "\xff"},
+                   {0, 0, "\xe2\x80"},
+                   {0, 0, "a\tb"},
+                   {0, 2000, "."}};
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        unsigned char bad[32];
+        c.text = (const char *)bad;
+        c.length = amounts_entry(bad, refused[i].left, refused[i].right, refused[i].characters);
+        CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+        CHECK(amounts_style(session, &sequence, "body", bad, c.length, false, &committed) &&
+              !committed);
+        CHECK(bytes_are(session, source));
+    }
+    /* A list cut short, an unknown style and entries with a reset. */
+    c.text = (const char *)entries;
+    c.length = length - 8;
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    CHECK(amounts_style(session, &sequence, "missing", entries, length, false, &committed) &&
+          !committed);
+    CHECK(amounts_style(session, &sequence, "body", entries, length, true, &committed) &&
+          !committed);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
 /* A paragraph's own values of any length (DEVELOPMENT "No artificial limits"): its colour named
  * by a `\\let` paint of 300 bytes and its space after bound to a `\\let` length of 1100, each
  * written whole in one Undo step. */
@@ -1434,10 +1621,11 @@ static bool list_options_editing(const litryn_live_policy *policy, test_allocato
         CHECK(stop_target(session, item, false, &a));
         litryn_vector json;
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
-        static const char read[] = "{\"scopes\":[{\"own\":true,\"cell\":false,\"style\":\"\","
-                                   "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
-                                   "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
-                                   "\"counted\":null}";
+        static const char read[] =
+            "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":null,\"style\":\"\","
+            "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
+            "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
+            "\"counted\":null}";
         if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
@@ -1510,7 +1698,7 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
         static const char read[] =
             "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
-            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]]}}";
+            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null}}";
         const size_t tail = sizeof(read) - 1;
         if (json.length < tail || memcmp((const char *)json.data + json.length - tail, read, tail))
         {
@@ -1617,6 +1805,112 @@ static bool counted_label_style_editing(const litryn_live_policy *policy,
     CHECK(bytes_are(session, labelled));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* Whether `json` holds `text`. */
+static bool holds(const litryn_vector *json, const char *text)
+{
+    const size_t n = strlen(text);
+    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
+    {
+        if (!memcmp((const char *)json->data + i, text, n))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The first stop whose paragraph's fields hold `read`, which the first paragraph's do not. */
+static bool caption_stop(litryn_editor_session *session, const char *read, size_t *caption)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    *caption = 0;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    for (size_t i = 0; i < geometry.count * 2 && !*caption; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
+                LITRYN_OK ||
+            stop.after)
+        {
+            continue;
+        }
+        litryn_live_edit_target a;
+        CHECK(stop_target(session, stop.logical, false, &a));
+        litryn_vector json;
+        CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
+        const bool shown = holds(&json, read);
+        CHECK(stop.logical || (!shown && holds(&json, "\"counted\":null")));
+        *caption = shown ? stop.logical : 0;
+        litryn_vector_destroy(&json);
+    }
+    CHECK(*caption);
+    return true;
+}
+
+/* A caption's label separator (LANGUAGE §8): read from, and written into, the `for: \\caption`
+ * style, its text spelled as a String; one checked edit, one Undo step. Only in a caption. */
+static bool caption_separator_editing(const litryn_live_policy *policy,
+                                      test_allocator_state *memory, litryn_u64 identity)
+{
+#define HEAD "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+#define TAIL \
+    "\\document(style: basic)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n" \
+    "\\figure{\\rectangle(width:1in,height:1in,fill:black)\\caption{Ford.}}\n\nHigh water.}\n"
+    static const char source[] = HEAD "\\style(for:\\caption,label-separator:\": \")\n" TAIL;
+    static const char dashed[] = HEAD "\\style(for:\\caption,label-separator:\" - \")\n" TAIL;
+    static const char bare[] = HEAD TAIL;
+#undef HEAD
+#undef TAIL
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* The first stop whose paragraph is the caption reads its captions' separator; "Notes."
+     * reads none. */
+    static const char read[] = "\"caption\":[[\"label-separator\",\"\\\": \\\"\",";
+    size_t caption = 0;
+    CHECK(caption_stop(session, read, &caption));
+    litryn_editor_command separator = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                       .frame_fields = 6,
+                                       .frame_columns = 4,
+                                       .text = " - ",
+                                       .length = 3};
+    CHECK(own_fields(session, &sequence, caption, separator, &committed) && committed);
+    CHECK(bytes_are(session, dashed));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Its label is a byte longer now. */
+    CHECK(caption_stop(session, "\"caption\":[[\"label-separator\",\"\\\" - \\\"\",", &caption));
+    /* Outside a caption, or out of range, it changes nothing. */
+    CHECK(own_fields(session, &sequence, 0, separator, &committed) && !committed);
+    litryn_editor_command wrong = separator;
+    wrong.text = "0123456789abcdef";
+    wrong.length = 16;
+    CHECK(own_fields(session, &sequence, caption, wrong, &committed) && !committed);
+    CHECK(bytes_are(session, dashed));
+    litryn_editor_command removed = separator;
+    removed.text = NULL;
+    removed.length = 0;
+    CHECK(own_fields(session, &sequence, caption, removed, &committed) && committed);
+    CHECK(bytes_are(session, bare));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, dashed));
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
@@ -1790,9 +2084,10 @@ static bool paragraph_fields_editing(void)
             CHECK(stop_target(session, 0, false, &a));
             litryn_vector json;
             CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
-            static const char read[] = "{\"scopes\":[{\"own\":true,\"cell\":false,\"style\":"
-                                       "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
-                                       "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
+            static const char read[] =
+                "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
+                "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
+                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
             if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
             {
                 fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
@@ -1863,6 +2158,7 @@ static bool paragraph_fields_editing(void)
         CHECK(list_options_editing(&policy, &memory, 2321 + reuse));
         CHECK(bound_fields_editing(&policy, &memory, 2391 + reuse));
         CHECK(long_fields_editing(&policy, &memory, 2403 + reuse));
+        CHECK(protrusion_amounts_editing(&policy, &memory, 2409 + reuse));
         CHECK(box_stroke_editing(&policy, &memory, 2393 + reuse));
         CHECK(first_line_own_editing(&policy, &memory, 2395 + reuse));
         CHECK(own_style_removal(&policy, &memory, 2397 + reuse));
@@ -1871,12 +2167,13 @@ static bool paragraph_fields_editing(void)
         CHECK(counted_options_editing(&policy, &memory, 2381 + reuse));
         CHECK(counted_label_style_editing(&policy, &memory, 2403 + reuse));
         CHECK(counted_long_value_editing(&policy, &memory, 2405 + reuse));
+        CHECK(caption_separator_editing(&policy, &memory, 2407 + reuse));
     }
     session_native = saved;
     puts("PASS a paragraph's own fields set, moved into its style or a new one and cleared, and "
          "its list's and numbered element's options set and removed, a table's cells merged, a "
-         "language's hyphenation exceptions written, one checked edit and one Undo step each, "
-         "equal to cold");
+         "language's hyphenation exceptions written, protrusion amounts written from entries, "
+         "one checked edit and one Undo step each, equal to cold");
     return true;
 }
 

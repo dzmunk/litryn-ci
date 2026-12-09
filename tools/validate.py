@@ -718,6 +718,8 @@ DISPLAY_CONSUMERS = {
     "text_svg.h",
     "text_svg_internal.h",
     "text_svg_pdf.c",
+    "text_svg_pdf_fonts.c",
+    "text_svg_pdf_order.c",
     "text_svg_publication.c",
     "compile_command.c",
     "publication_compile.c",
@@ -1252,6 +1254,7 @@ def module_check() -> None:
                         "text_svg.c",
                         "text_svg_internal.h",
                         "text_svg_pdf.c",
+                        "text_svg_pdf_fonts.c",
                         "text_svg_publication.c",
                     }
                     if name.startswith("hb")
@@ -2240,6 +2243,11 @@ def module_check() -> None:
         # graph, the typography store, a presentation and a text display each hold one.
         "stop_table.h": {"gradient.h", "litryn/vector.h", "quantity.h"},
         "stop_table.c": {"stop_table.h"},
+        # Content-addressed `protrusion-amounts` tables (LANGUAGE §6), a leaf on the caller's
+        # allocator: a composition spec names its table by digest, typography and a document
+        # result each hold those they resolved.
+        "protrusion_table.h": {"litryn/types.h", "litryn/vector.h"},
+        "protrusion_table.c": {"protrusion_table.h"},
         # Names and other text held whole in blocks that never move, a leaf on the caller's
         # allocator: the semantic index, the graph, typography and their copies each hold one.
         "held_text.h": {"litryn/allocator.h", "litryn/result.h"},
@@ -2259,12 +2267,13 @@ def module_check() -> None:
         # A parsed formula as MathML, a leaf: a tagged PDF's Formula carries it as its file.
         "math_mathml.h": {"litryn/vector.h", "math_parse.h"},
         "math_mathml.c": {"math_mathml.h"},
-        "document_config.h": {"quantity.h", "publishing.h"},
+        "document_config.h": {"protrusion_table.h", "quantity.h", "publishing.h"},
         "document_config.c": {
             "document_config.h",
             "library.h",
             "authored_value.h",
             "presentation_value.h",
+            "utf8.h",
             "value_matrix.h",
         },
         # A table's cells joined as one source edit, its option lists written by options_plan.
@@ -2383,6 +2392,10 @@ def module_check() -> None:
             "effect_raster.h",
             "turn_map.h",
         },
+        # The fonts PDF text is shown in, subset by HarfBuzz, named by their programs' digests.
+        "text_svg_pdf_fonts.c": {"text_svg_internal.h", "resource_digest.h"},
+        # The order a PDF page's content is written in.
+        "text_svg_pdf_order.c": {"text_svg_internal.h"},
         # A publication's fonts, and the PDF objects its pages hold.
         "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
         # The writer the text files share: its PDF objects, Flate streams and font tables.
@@ -2584,6 +2597,8 @@ def module_check() -> None:
             "text_svg.c",
             "text_svg_internal.h",
             "text_svg_pdf.c",
+            "text_svg_pdf_fonts.c",
+            "text_svg_pdf_order.c",
             "text_svg_publication.c",
         } and re.search(r"\bhb_\w+\s*\(", path.read_text()):
             raise SystemExit(f"HarfBuzz calls outside adapter: {path}")

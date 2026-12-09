@@ -1,10 +1,10 @@
 {
     "bytes-native": {
         "html": 185344,
-        "script": 939008,
+        "script": 960512,
         "style": 49152,
         "fonts": 96256,
-        "total": 1209344
+        "total": 1230848
     },
     "native-chrome": {
         "firstPaintMs": 1300,

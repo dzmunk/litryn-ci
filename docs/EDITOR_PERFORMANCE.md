@@ -151,8 +151,15 @@ Each passing visual sample is also partitioned into consecutive top-window inter
 equals its usable-caret latency: dispatch (start to command request), commit (command round trip),
 schedule (command response to render request), layout and capture (render round trip), handoff
 (render response to installation start), queue (installation start to entry), transfer, staging,
-commit (staged to committed), adopt (committed to adopted) and caret (adopted to the usable frame).
-Native CPU phases, host encoding, reader marks and secondary requests (every other POST route, with
+install-commit (staged to committed), adopt (committed to adopted) and caret (adopted to the usable
+frame). A run's last record (`summary`) holds its visual samples' caret median and p95 and each
+interval's median. The order `visual-only` measures the visual edit alone (the other orders pair
+each with a Source edit), and a warm-up count after the extras runs that many untimed samples
+first, each checked as a measured one. Each sample records its journey's own reads and checks
+around it by kind (`checks`), what a lane spends besides typing. Reflow is observed only where it
+is checked, in the editorial samples and the layout controls: the observation fetches and decodes
+the whole current artifact, on the 1,545-paragraph story about 4 s a read natively and 12 to 55 s
+on the browser engine. Native CPU phases, host encoding, reader marks and secondary requests (every other POST route, with
 start and end) are reported inside or beside those intervals without being added to them. The
 nested `phases` name an installation's milliseconds: the host's own account of the render and of
 the transfer (its `Server-Timing` header, below), the transfer's steps (until its headers, the
@@ -230,12 +237,13 @@ node tests/editor_responsiveness_browser.mjs native ASSETS WORKER INSPECTION goo
 with `LITRYN_MEASURE_VISUAL_EDIT=split` for the line-adding edit (Enter at a paragraph start),
 `LITRYN_MEASURE_CPU_PROFILE` and `LITRYN_MEASURE_TRACE` for Chrome CPU profiles (100 µs sampling)
 and performance traces of each keystroke's window, and `LITRYN_MEASURE_BROWSER_METRICS=1` for
-Chrome's cumulative metrics per sample. A Wasm Firefox lane can run out of the journey's 900 s
-before ten keystrokes: a keystroke takes about 0.2 s of a sample's 45, the rest is the journey's
-checks between keystrokes read through the Firefox driver.
+Chrome's cumulative metrics per sample. Timed one by one (`checks`), the reflow observation took
+55 to 110 s of a Wasm Firefox sample and every other check together 2 to 5 s; with reflow observed
+only where it is checked, that lane runs ten keystrokes in 72 s and Wasm Chrome in 61 s (from 720).
 
-**Clocks.** The worker's `usage.cpuUs` stages are its CPU time; the native worker runs one thread,
-so other processes' load moves them only through the caches. In the Emscripten build musl's
+**Clocks.** The worker's `usage.cpuUs` stages and its command's CPU are the worker thread's CPU
+time (`CLOCK_THREAD_CPUTIME_ID`), which other processes' load moves only through the caches and
+the clock frequency. In the Emscripten build musl's
 `clock()` reads `emscripten_get_now()`, so Wasm `cpuUs` values are monotonic elapsed
 microseconds. The native host's `Server-Timing` (`apps/editor/host/protocol_stream.mjs`) names a
 reply's milliseconds: `worker` until the worker's response begins, `stream` until it ends, `read`
@@ -407,7 +415,7 @@ proves a plain one-paragraph edit and takes the other paragraphs' results by it.
 worker alone at 1,545 paragraphs, typing into the middle paragraph two passes of a sentence,
 deleting thirty characters and pressing Enter, the proof takes 93 of 94 letters (one adds a line),
 24 of 24 spaces (a space beside a space included), 30 of 30 deletions and none of the paragraph
-breaks. Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
+breaks (each adds the space between paragraphs, moving every later line). Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
 
 | Worker stage | Fast-path stages | Bound |
 | --- | --- | --- |
@@ -426,15 +434,41 @@ breaks. Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
 54.5 and 64.1 ms in the control, and the renders 72.9 and 49.7 ms against 88.2 and 102.3 ms. The
 stage clocks start after the story's evaluation, so a render's CPU exceeds its stage sum.
 
+The compile builds one graph a keystroke, at the last counts, for the faces and the composition
+([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)). Its thread CPU per typed character, from
+`/proc` (the worker's one thread), paired and interleaved with the commit before it, four rounds of
+twenty characters at 1,545 paragraphs (laptop, loaded): renders 34.3 ms [32.5..36.4] before and
+31.8 [30.3..32.9] after, paired difference −1.9 ms [−5.4..−1.4]; `LITRYN_PARAGRAPH_EDITS=full`
+52.0. At 386 paragraphs 12.6 and 12.0 ms. Two rounds of twenty edits of each kind at 1,545
+paragraphs, loaded, took the fast path for every letter, space and deletion (renders 68, 67 and 75
+ms against 144, 140 and 145 under `LITRYN_PARAGRAPH_EDITS=full`) and for no paragraph break (38
+refused as `records`, 2 as `paragraphs`: 124 against 146 ms). From 386 to 1,545 paragraphs a
+keystroke's render grows by the optimizer 2.4 ms, serialization 1.5, scene 1.2, line geometry 0.9,
+glyph geometry 0.7 and shaping 0.6.
+
 What the worker still spends, by share of its samples with the proof (profiled with frame
 pointers, twenty characters at 1,545 paragraphs, laptop): the line optimizer 15 %, the rest of text
-layout 8 %, the presentation capture 8 %, the graph 6 %, serialization 5 %, the snapshot's HTML
-3 %, the face selection 5 % (its minimum graph and literal walk; the source scan for the release
-fallback's families is 0.03 %), the edit capture, glyph and line geometry, scene and display 4 to
+layout 8 %, the presentation capture 8 %, the graph 2.4 % (built once), serialization 5 %, the
+snapshot's HTML 3 %, the face selection's literal walk (the source scan for the release fallback's
+families is 0.03 %), the edit capture, glyph and line geometry, scene and display 4 to
 5 % each, and shaping 4 %. Each of those visits the whole story; the edited paragraph's own work is
-a small part. A typed character's publication directory is nine runs of the host's last units and
-nine literal units, against 8,042 entries
-([PUBLISHING](PUBLISHING.md#update-transport)).
+a small part. A typed character's publication directory refers to runs of the host's last units and
+holds thirteen literal units, against 8,142 entries
+([PUBLISHING](PUBLISHING.md#update-transport)). Its literal bytes at 1,545 paragraphs are about
+141 KB: the edited page's paint 107 KB, its packet lines 26 KB, its paragraph's chunk 5 KB and
+the snapshot's frame, one unit of edit targets and two of bindings 2.5 KB. With the snapshot's
+bindings and edit targets written whole (version 4) they were 221 KB, 82 KB of it those lists.
+
+A paragraph split or join is taken as a range of paragraphs replaced when its lines keep their
+places, which needs text with no space between paragraphs: a split adds one line wherever space
+separates them, moving every later line. Counted in instructions retired by the worker alone (load
+independent; two runs each differed by under 0.2 %), sixteen splits each joined again at 386
+plain paragraphs, all taken, cost 174.7 M instructions an edit against 223.7 M before the range was
+taken (−22 %); a letter typed and deleted at the same places 121.1 M against 122.2 M; and with
+6pt after each paragraph, every split refused as `lines`, 774.9 M against 782.2 M, so a refused
+range costs no more than the full build it falls back to. Paired, interleaved thread CPU (four
+pairs, laptop at load 5 to 11) agrees with no change for refused splits (−0.4, −0.1, −1.7 and
++38.8 ms, the last pair's control run faster in every kind).
 
 ### The page's part of a keystroke
 
@@ -452,8 +486,20 @@ native lanes, commit `c56261d8`, medians in ms:
 
 The update's verification walks all 8,042 directory entries and fills a digest map by unit start
 (2.7 ms Chrome, 6 Firefox); staging keys the units that arrived and loads the reader's changed lines
-(5.5 to 8.5 ms); the frame after it waits for the browser's next frame (7 to 13 ms). Verification
-and staging by the update's runs, as the host reads them, are not built. A kept page's section, svg
+(5.5 to 8.5 ms); the frame after it waits for the browser's next frame (7 to 13 ms).
+
+Verification and staging go by the update's runs and copies, as the host reads them
+([PUBLISHING](PUBLISHING.md#update-transport)): a unit the delta copies whole from a unit of the
+base takes the base's digest, key and decoded unit, one copy of digests for each run of such
+units, and only the units that arrived are hashed and decoded; staging keeps a kept page's section
+tag and its last attributes, and the reader finds its base lines in step
+([OUTPUT](OUTPUT.md#changed-page-loads)). The page's verification and decoding of each typed
+character's update on the 1,545-paragraph story, in one process over fourteen keystrokes (process
+CPU, median), fell from 22.5 ms to 13.9 ms, about 10 once warm; of the update's 8,042 units 12
+arrive, and the text decoded falls from 1.1 ms to 0.3 (the transfer's counters `units`,
+`arrivedUnits` and `arrivedBytes`). What remains is the units that arrive: 278 KB a keystroke, the
+snapshot's literal parts (its edit targets and story bindings, resent whole), whose hashing is the
+largest self time left in the installation (1.3 ms in Chrome's profile). A kept page's section, svg
 and overlays stay as they stand ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse));
 the caret is drawn in the task that installs its page; while typing on the page lands, the shell is
 rebuilt once after the frame that paints the caret
@@ -469,6 +515,13 @@ moves every later line, measured 5 December 2026 on the second machine shared wi
 journey: 337 / 1,038 ms native Chrome, 535 / 1,659 native Firefox and 482 / 1,707 Wasm Chrome,
 missing the 100 / 200 ms target. Staging (about 100 ms: every later page's units change and are
 decoded), inspection (50 ms) and capture (26 ms) dominate it. It has not been measured again since.
+
+Through the native worker alone on the same story, in one process over ten pairs of keystrokes in
+the middle paragraph (medians, a loaded machine, so the ratios are the evidence): a character that
+keeps its paragraph's lines costs the worker 90 ms of CPU and sends a 338 KB update; a word that
+adds a line costs 350 ms and sends 5.9 MB, because every later page is composed, captured and sent
+again. Leaving the pages past the viewport pending ([ROADMAP](ROADMAP.md#proportionate-publication))
+does the first case's work plus the edited pages' composition, and sends those pages alone.
 
 ### Typing beside a problem
 
@@ -520,6 +573,63 @@ nodes share rows for effects and wraps (376 bytes a node), a graphic's rare part
 bytes), and builders writing into blocks. Lowering's peak is the process's at every size: its
 syntax cache (about 5 KB a call) and scratch vectors (about 4 KB) are live while it builds.
 Constructs nested `d` deep parse in about `d²/2` steps (16 nested groups in 0.03 s).
+
+## Native builds
+
+**Link-time optimization.** CPU of the CLI's cold compile of `numbered-prose-1545` and of a
+1,200-paragraph document (400 sections of a heading and three long paragraphs), and of the native
+worker typing 30 characters (20 on the laptop) into `numbered-prose-1545`, each arm alternated with the other over
+ten rounds (eight on the laptop) in one session, editor profile, commit `aa95137c4`; the paired
+difference of link-time optimization against none, median and range:
+
+| Build | Machine | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- | --- |
+| Clang 21 ThinLTO | aarch64 VM, CPU time | −4.2 % (−4.7 to −3.5) | −4.7 % (−5.4 to −3.9) | −4.1 % (−6.6 to −2.2) |
+| Clang 23 ThinLTO | laptop, user cycles | −4.4 % (−5.9 to −3.1) | −4.9 % (−5.7 to −4.5) | −5.7 % (−9.9 to −4.0) |
+| GCC 15 LTO | aarch64 VM, CPU time | +4.4 % (+3.6 to +5.6) | +4.9 % (+4.4 to +5.4) | +5.3 % (+3.7 to +7.6) |
+| GCC 16 LTO | laptop, user instructions | −1.1 % | −0.4 % | +22.0 % |
+| Clang 21 ThinLTO programs against GCC 15 | aarch64 VM, CPU time, commit `941b8fe42`, 60 keys | −7.8 % (−8.6 to −7.2) | −10.3 % (−10.7 to −9.9) | −2.7 % (−3.1 to −1.1) |
+
+Every Clang round was faster and every GCC round on the VM slower, so a native Clang Release
+build links with ThinLTO (`LITRYN_NATIVE_LTO`, on by default; off links as before) and a GCC build
+does not. The last row is the documented editor and product build against the GCC build with
+tests (3.48 to 3.21 s, 14.20 to 12.73 s, 2.61 to 2.55 s), every round faster. Every PDF is byte-identical. ThinLTO needs Clang for C++ too (`CXX=clang++`, for the
+vendored HarfBuzz) and `llvm-ar`; without them the build links as before and says so at configure.
+It applies only to a build of the programs alone: built with ThinLTO on the VM's four cores, the CLI
+and the worker took 188 s against 127 s and their code is 7 % smaller (8.05 to 7.52 MB for the
+CLI), but the editor profile's every target, tests included, took 1,811 s against 184 s, and a change
+to one source file 1,373 s against 5 s, each test program linking the whole engine again, so
+builds with tests or benchmarks link without it. The programs' link keeps a ThinLTO cache in the
+build tree (the linker's cache directory option, for the GNU linkers, LLD and Apple's): on the
+laptop a change to `src/linebreak.c` then relinks both programs in 7 s and one to `src/vector.c`,
+which the whole engine imports, in 32 s, against 38 s for any change without the cache.
+
+**Appends.** A vector's append checks its capacity before calling growth, and the hottest
+single-element appends (shaping's scalars, glyphs and clusters, line composition's runs, clusters,
+mappings and bidi records, line geometry, the composition signature) use `litryn_vector_push`,
+whose copy has the element's size where it is called. Profiled with call graphs on the VM, the
+appends' own work and copies fell from 4.5 to 1.8 % of the 1,200-paragraph compile and from 6.4 to
+2.1 % of `numbered-prose-1545`'s; paired as above (GCC 15, VM CPU time; laptop instructions):
+
+| Change | 1,545 paragraphs | 1,200 paragraphs | Typing |
+| --- | --- | --- | --- |
+| Capacity checked before growth | −1.4 % (−2.5 to −0.3) | −1.3 % (−2.5 to −0.5) | −1.9 % (−5.1 to 0) |
+| Inline single-element copies | −1.8 % (−2.5 to −1.1) | −1.0 % (−1.9 to −0.1) | none (−0.4 %, −2.3 to +3.8) |
+| Both, laptop user cycles | −1.7 % (−3.1 to −0.3) | −1.7 % (−2.7 to −0.6) | none (+0.1 %, −6.4 to +7.8) |
+| Both, laptop user instructions | −3.6 % | −2.7 % | −3.6 % |
+
+In the editor on the second machine (`numbered-prose-1545`, native route, four alternated rounds,
+GCC build of commit `b1c4d5b0e` against `aa95137c4`), the caret's paired difference was −1.2 ms
+(−4.5 to +0.8) in Chrome and +1.5 ms (−3.0 to +4.0) in Firefox, and the worker's render CPU −0.4
+and 0.0 ms: within the noise of a 55 to 63 ms caret.
+
+A keystroke's copies are a different matter: 9 % of the typing worker's samples are whole-array
+appends of the story's kept results (the paragraph optimizer's splice, kept line-break analyses,
+page semantics, realization splices, the publication's serialization), copies at memory speed
+whose size follows the story rather than the edit. Sorting is under 0.1 % of a compile. Of
+those, the page semantics size their signature bytes and runs from the last capture at once
+rather than growing to them by doubling, which saved 0.7 % (−1.4 to +0.9) of 200 keys' typing,
+faster in 11 of 12 alternated rounds (GCC 15, the VM).
 
 ## Artwork instances
 

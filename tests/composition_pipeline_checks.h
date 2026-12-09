@@ -463,7 +463,8 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                           test_cell(again_edit.geometry, i).logical_after_word ==
                               test_cell(capture.geometry, i).logical_after_word);
                 }
-                CHECK(litryn_native_edit_sources_equal(&capture, &again_edit));
+                CHECK(capture.stop_count == again_edit.stop_count &&
+                      litryn_native_edit_sources_equal(&capture, &again_edit, capture.stop_count));
             }
             litryn_native_edit_capture_destroy(&again_edit);
             litryn_native_inspection_destroy(again);
@@ -2542,6 +2543,34 @@ static bool drop_caps_set_lines(void)
           litryn_layout_scale_design(r->ascent, text, r->units_per_em, &ascent) == LITRYN_OK &&
           pitch == ascent + inch / 24);
 
+    /* Protruded, lines 2 and 3 stand beside the cap and hang nothing toward it: each starts at
+     * its edge, where line 4's opening T hangs into the margin; as in the complete traversal. */
+    snprintf(body, sizeof(body), "\\block(probe){%s}",
+             "Tall Trees Tower With Yews; Tall Willows Turn Toward Valleys Where Two Tired "
+             "Travellers Wait Through Wet Years. Tall Trees Tower With Yews; Tall Willows Turn "
+             "Toward Valleys Where Two Tired Travellers Wait Through Wet Years.");
+    static cap_set reference;
+    for (int traversal = 0; traversal < 2; ++traversal)
+    {
+        cap_reference = traversal;
+        const bool laid = cap_layout("\\style(probe, drop-cap: 3, protrusion: true)",
+                                     "height:4in,columns:1", body, traversal ? &reference : &set);
+        cap_reference = false;
+        CHECK(laid);
+    }
+    CHECK(set.line_count >= 5 && reference.draw_count == set.draw_count);
+    litryn_layout_unit starts[4] = {INT64_MAX, INT64_MAX, INT64_MAX, INT64_MAX};
+    for (size_t i = 1; i < set.draw_count; ++i)
+    {
+        const cap_draw *d = &set.draws[i];
+        CHECK(d->x == reference.draws[i].x && d->y == reference.draws[i].y);
+        if (d->line < 4 && d->x < starts[d->line])
+        {
+            starts[d->line] = d->x;
+        }
+    }
+    CHECK(starts[1] == inch + set.draws[0].advance && starts[2] == starts[1] && starts[3] < inch);
+
     /* Four letters in a style's bold and colour, two lines deep: each its own draw, line 1's text
      * after the last, line 2 after them all; the cap's size from the bold face's cap height. */
     snprintf(body, sizeof(body), "\\block(probe){%s}", words);
@@ -2732,8 +2761,9 @@ static bool drop_caps_set_lines(void)
     CHECK(set.refused == LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY &&
           set.refused_start == 0 && set.refused_length == 2);
     puts("PASS drop caps: size from the faces' cap heights and the line pitch (0.7 em and the "
-         "strut without metrics), on line N's baseline at the start edge, lines 2 to N after it "
-         "and narrowed, short paragraphs take N lines, cap lines never split, styled letters, "
+         "strut without metrics), on line N's baseline at the start edge, lines 2 to N after it, "
+         "narrowed and hanging nothing toward it, short paragraphs take N lines, cap lines never "
+         "split, styled letters, "
          "right to left at the right edge, a cap against its paragraph's direction refused");
     return true;
 }
@@ -3665,9 +3695,9 @@ static bool frame_composition_pipeline(void)
     }
     frames.break_before = NULL;
     frames.break_count = 0;
-    /* Each frame fits one actual native line. Two-line split minima must
-     * leave the complete five-line paragraph honestly overset, under either
-     * composer; no stale glyphs or invented geometry survive the retries. */
+    /* Each frame fits one actual native line. Two-line split minima ask more than a frame holds,
+     * so they stand aside (LANGUAGE §6): each frame takes its line and the rest is overset, under
+     * either composer, never moved off the frames. */
     litryn_publishing_flow_keep keep = {.minimum_before = 2, .minimum_after = 2};
     frames.keeps = &keep;
     frames.keep_count = 1;
@@ -3678,10 +3708,11 @@ static bool frame_composition_pipeline(void)
         frames.composer_count = 1;
         litryn_text_layout_report kept;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &kept) == LITRYN_OK &&
-              kept.display && kept.overset && kept.placed_lines == 0 && kept.selected_lines == 5);
+              kept.display && kept.overset && kept.placed_lines == 2 && kept.selected_lines == 5);
         litryn_text_display_view kv;
         CHECK(litryn_text_display_get(kept.display, &kv) == LITRYN_OK && kv.framed && kv.overset &&
-              kv.line_count == 0 && kv.draw_count == 0 && kv.page_count == 2);
+              kv.line_count == 2 && kv.page_count == 2 && kv.lines[0].page == 0 &&
+              kv.lines[1].page == 1);
         litryn_text_display_destroy(kept.display);
     }
     frames.line_oriented = NULL;
@@ -3840,6 +3871,7 @@ static bool frame_composition_pipeline(void)
           threaded.display && threaded.placed_lines == 2 && threaded.overset);
     CHECK(story_frame_inspection(&f, graph.result, reading.result, threaded.display, 2, true));
     policy.justify = false;
+    litryn_composition_settle(&policy);
     for (unsigned composer = 0; composer < 2; ++composer)
     {
         const bool line = composer != 0;
@@ -3854,6 +3886,7 @@ static bool frame_composition_pipeline(void)
     frames.line_oriented = NULL;
     frames.composer_count = 0;
     policy.justify = true;
+    litryn_composition_settle(&policy);
 
 #ifdef LITRYN_TEST_EDITOR
     CHECK(story_presentation(&f, graph.result, document.result, fonts, 0, true));
@@ -4233,6 +4266,7 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
                                             .provider_user = &liang},
               &hyphens) == LITRYN_OK &&
           hyphens.result);
+    litryn_prose_margins margins = {.spec = policy};
     const litryn_paragraph_optimizer_request request = {
         .hyphenation = hyphens.result,
         .linebreak = breaks.result,
@@ -4245,14 +4279,14 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
         .spacing_policy = litryn_prose_spacing,
         .spacing_user = (void *)policy,
         .fitting = policy->protrusion ? litryn_prose_fitting : NULL,
-        .fitting_user = (void *)policy,
+        .fitting_user = &margins,
         .scoring = {.line_penalty = 10}};
     const litryn_paragraph_interactive_options options = {
         .spacing_intrinsic = litryn_prose_spacing_intrinsic,
         .spacing_intrinsic_user = (void *)policy,
         .discretionary_intrinsic = litryn_prose_hyphen_intrinsic,
         .fitting_intrinsic = policy->protrusion ? litryn_prose_fitting_intrinsic : NULL,
-        .fitting_intrinsic_user = (void *)policy};
+        .fitting_intrinsic_user = &margins};
     litryn_paragraph_optimizer_report exact;
     litryn_paragraph_optimizer_report fast;
     CHECK(litryn_paragraph_optimizer_build(allocator, &request, &exact) == LITRYN_OK &&
@@ -4468,7 +4502,8 @@ static litryn_result probe_fitting(void *user, const litryn_fitting_intrinsic_re
         *out = (litryn_fitting_intrinsic_certificate){0};
         return LITRYN_OK;
     }
-    litryn_result status = litryn_prose_fitting_intrinsic((void *)probe->policy, q, out);
+    litryn_prose_margins margins = {.spec = probe->policy};
+    litryn_result status = litryn_prose_fitting_intrinsic(&margins, q, out);
     if (probe->mode == 3)
         ++out->allowance.left;
     return status;
@@ -4651,6 +4686,7 @@ static bool profiles_pipeline(bool automatic)
     q.measure = LITRYN_LAYOUT_ONE_INCH * 5 / 2;
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.justify = policy.optimized = true;
+    litryn_composition_settle(&policy);
     policy.hyphenation = automatic;
     q.composition = &policy;
     litryn_typesetting_report shape;
@@ -4716,6 +4752,7 @@ static bool profiles_pipeline(bool automatic)
         policy.justify = mask < 16;
         policy.placement =
             last ? LITRYN_COMPOSITION_PLACE_JUSTIFIED : LITRYN_COMPOSITION_PLACE_START;
+        litryn_composition_settle(&policy);
         /* Glyph scaling 99% to 101%; letter spacing -0.4% to 0.8% of Tinos's quarter-em space,
          * exactly 0.001em and 0.002em. */
         policy.glyph_scaling[LITRYN_RANGE_MAX] = (mask & 1) ? 1010000 : 1000000;
@@ -4725,6 +4762,7 @@ static bool profiles_pipeline(bool automatic)
         policy.protrusion = (mask & 4) != 0;
         const bool scales = litryn_composition_scales_glyphs(&policy);
         const bool spaces_letters = litryn_composition_spaces_letters(&policy);
+        litryn_prose_margins margins = {.spec = &policy};
         const litryn_paragraph_optimizer_request request = {
             .hyphenation = hyphens.result,
             .linebreak = breaks.result,
@@ -4743,19 +4781,15 @@ static bool profiles_pipeline(bool automatic)
             .tracking_policy = spaces_letters ? litryn_prose_tracking : NULL,
             .tracking_user = &letters,
             .fitting = policy.protrusion ? litryn_prose_fitting : NULL,
-            .fitting_user = &policy,
+            .fitting_user = &margins,
             /* The document policy's scoring, as text_layout.c reads it. */
             .scoring = {.line_penalty = policy.scoring[0],
-                        .authored_discretionary_penalty =
-                            litryn_composition_hyphen_penalty(&policy),
-                        .automatic_hyphenation_penalty = litryn_composition_hyphen_penalty(&policy),
+                        .authored_discretionary_penalty = policy.scoring[1],
+                        .automatic_hyphenation_penalty = policy.scoring[1],
                         .double_discretionary_demerits =
-                            4 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
-                            litryn_composition_hyphen_penalty(&policy),
+                            4 * (litryn_u64)policy.scoring[1] * policy.scoring[1],
                         .final_discretionary_demerits =
-                            2 * (litryn_u64)litryn_composition_hyphen_penalty(&policy) *
-                            litryn_composition_hyphen_penalty(&policy),
-                        .unhyphenated_first = policy.justify}};
+                            2 * (litryn_u64)policy.scoring[1] * policy.scoring[1]}};
         const litryn_paragraph_interactive_options options = {
             .discretionary_intrinsic = automatic ? litryn_prose_hyphen_intrinsic : NULL,
             .spacing_intrinsic = policy.justify ? litryn_prose_spacing_intrinsic : NULL,
@@ -4764,7 +4798,7 @@ static bool profiles_pipeline(bool automatic)
                 policy.justify ? litryn_prose_spacing_intrinsic : NULL,
             .reconstructed_spacing_intrinsic_user = &policy,
             .fitting_intrinsic = policy.protrusion ? litryn_prose_fitting_intrinsic : NULL,
-            .fitting_intrinsic_user = &policy,
+            .fitting_intrinsic_user = &margins,
             .expansion_intrinsic = scales ? litryn_prose_expansion_intrinsic : NULL,
             .expansion_intrinsic_user = &policy,
             .tracking_intrinsic = spaces_letters ? litryn_prose_tracking_intrinsic : NULL,
@@ -4920,6 +4954,7 @@ static bool profiles_pipeline(bool automatic)
         litryn_text_display_destroy(ranged.display);
     }
     policy.justify = policy.protrusion = true;
+    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     policy.letter_spacing[LITRYN_RANGE_MAX] = 80;

@@ -201,6 +201,13 @@ try {
         }
         await current();
         check(await visible(), 'Fresh caret stays visible after typing reflows across lines/pages');
+        // Pages the typing left pending complete once the session is quiet (PUBLISHING "Pending
+        // pages"); the caret move is measured after.
+        await b.wait(async () =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return !!p&&!p.pendingPages()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+            ),
+        );
         // The page's frame map arrives after it is shown and paints the caret in its frame: the
         // count below is of the caret move's staging alone.
         await b.wait(() =>

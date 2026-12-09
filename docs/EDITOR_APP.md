@@ -69,7 +69,7 @@ supplied Content ([EDITING](EDITING.md#forwarded-editing)). Generic invocation, 
 mixed and unsupported owners acquire none; mutation revalidates ownership and the whole footprint in
 C; the packet carries no source positions, plans or handles
 ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)). The embedded HTML snapshot is version 2 for a
-selected story, 4 for a complete publication and 3 its flat same-build control; other versions are
+selected story, 5 for a complete publication and 3 its flat same-build control; other versions are
 rejected before a reader exists. The asset manifest is version 13, pinning `base64-v1` packets,
 `owned-shell-v1` presentation and `current-metadata-v1` paint reuse; its `workerProtocol` must equal
 the wire version or startup refuses; worker and app hashes bind serializer and shell. Detached
@@ -88,23 +88,31 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (164), operation
-IDs, word positions, record sizes, limits, composition field order and format flags;
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
+word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is eight big-endian u64 words (64
-bytes), a response header 251 (2,008 bytes). Every request names a closed operation and a document
+Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
+bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
+looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
+a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
+request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
+follow), and it is outside every replay identity. Every request names a closed operation and a document
 capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted
 only for frame and page creation and fitting, graphic and image edits, page tree actions, style
 presets, paginate and paragraph fields, table joins, placed uses and newly generated declarations).
 Payloads and counts are checked before allocation; no operation takes a filesystem path, font URL,
-JavaScript or native method name.
+JavaScript or native method name. The host serves one request at a time: one made while another is
+served waits and is served after, in the order made, never refused for it; a command's exchange is
+one turn, its render and update served before the next request (`serve`). A request whose page has
+gone (its connection closed) before its turn is dropped then, never served. The page's session sends
+one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
@@ -138,8 +146,11 @@ reads them.
 A response holds the source, its projection, paint, diagnostics (a call's message whole, within
 the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
 language name is the document's tag, of any length, and line diagnostics at most 16; a problem
-record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
-in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
+record is a listed problem's code, UTF-16 range, where the page marks it with no text standing
+in, its page, frame and box, and its note's length; the notes follow the records, each padded to
+eight bytes (`problem_notes_length` in all). A note is what `litryn compile` says after the
+problem's text where the source before it decides it (`litryn_editor_session_problem_note`): for a
+value its option refuses, what the option takes, from its value matrix row. Other sections are bounded only by the frame's length, checked without
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
@@ -167,7 +178,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | --- | --- |
 | 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
-| 6 `prepare`, 19 `prepare_sections`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
+| 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
@@ -177,8 +188,8 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Document | |
 | --- | --- |
-| 82 `document_identity` | Into `\document`: title, author, description, keywords, `cmyk-profile` (a project `.icc` or `.icm`), `baseline-grid`, `baseline-grid-start`, `paper` or `slug`, of any length; or one language's `hyphenate-exceptions:` (any length; empty removes it; a list the graph refuses is 3260). |
-| 83 `page_numbering`; 84 `counter_style` | `numbering:` or `start:` on a page or paginate; `numbering:`, `reset-at:`, `label-style:` or a note's `mark-style:` in an element kind's `for:` style. |
+| 82 `document_identity` | Into `\document`: title, author, description, keywords (an emptied one removes its option), `cmyk-profile` (a project `.icc` or `.icm`), `baseline-grid`, `baseline-grid-start`, `paper` or `slug`, of any length; or one language's `hyphenate-exceptions:` (any length; empty removes it; a list the graph refuses is 3260). |
+| 83 `page_numbering`; 84 `counter_style` | `numbering:` or `start:` on a page or paginate; `numbering:`, `reset-at:`, `label-style:` or a note's `mark-style:` in an element kind's `for:` style; a value the kind's elements take already (a more general `for:` style's, else unnumbered headings and equations, arabic for the rest) writes nothing and removes the style's own. |
 | 87 `non_printing`; 81 `font_add` | `non-printing: [...]` from layer indices, a word each, bottom first from 0, each once, however many ([layers](PUBLISHING.md#layers)); one `\font` per face of held font files, in one edit, from what each file says: its typographic family (name ID 16, else 1), `font-weight:` its `usWeightClass` unless 400 or covered by a `wght` axis, `font-width:` its `usWidthClass` unless 100% or covered by a `wdth` axis, and `italic: true` when its `fsSelection` marks it italic or oblique (with no OS/2 table, its `macStyle` italic); a collection's file copied once and each face declared with its `index:`. |
 | 79 `value_set`; 80 `value_fix`; 112 `value_given` | A `\let` value for every reader; up to 16 expressions replaced by their values ([relationships](PUBLISHING.md#relationships)); for any number of value starts, each expression's fixed value and range, or null (route `value-given`). |
 | 108 `embedding_licensed` | Replaces the SHA-256 list of font files whose restricted faces the person may embed: the person's decision through the host, as trust is, never the document's ([LANGUAGE](LANGUAGE.md#fonts)), kept in this browser apart from source, projects and recovery (`apps/editor/src/state/embedding_licences.ts`) and sent at every connection (route `embedding-licensed`); the export refusal's **I have a licence that allows embedding FILE…** states what the person asserts and adds the file after confirmation, and Dependencies, which shows each font file's permission, lists it as "Restricted — embedding licensed on this computer" with **Withdraw**. |
@@ -270,8 +281,8 @@ typography shortcuts write through 18 and 59.
 | 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
 | 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
 | 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
-| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options. Mixed selections are read-only. |
-| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style. Mixed selections are read-only. |
+| 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
 
@@ -282,7 +293,7 @@ one takes its own comma.
 | --- | --- |
 | 31 `story_style`; 32 `text_style` | A story's style reference, empty resetting to the document defaults; a style on one current native selection (offsets, generated text, collapsed selections, a stale publication and an unsupported range refuse). |
 | 33 `paragraph_style` | One proved, clean authored Paragraph takes a style: a scope round its bytes, or a style symbol in a scope owning exactly it; inside a scope holding other paragraphs a new scope goes round it. Generated or unproved ranges, hidden siblings and a composition change in a shared scope refuse. |
-| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
+| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; `keep-together` and `balance-lines` 0 or 1; `hyphenate-across` 0 `true`, 1 `false`, 2 `spread`; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
 | 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text of any length, tags validated); a style holding exactly the values carried, an existing name refusing. |
 
 #### Publishing graph
@@ -553,7 +564,8 @@ History decides typed text's Undo steps from the typed characters alone, however
 insertions of one typing run, each where the last ended, are one step until a word ends: spaces and
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
-restores the word typed over.
+restores the word typed over. Text typed at once after a deletion took formatting away is written in
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -720,8 +732,21 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open, or when the one starting
-page asks; a page never mixes releases.
+all its files first and takes over when no page of the old one is open. A page starting from a held
+release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
+held release starts). When there is one and the page is the only one open, it says *Updating
+Litryn…* while the new worker fetches its files, and starts again from the new release, never from
+the held one: one reload after a deploy is enough, whether or not the host kept the old release.
+With other pages open (a window another opened counts; frames do not) it starts the held release,
+which they keep. The old worker answers or ends every request it routes: a request whose page has
+gone (reloaded or closed) ends, and a page whose engine could not start answers 503, so no open
+request keeps the old worker busy and the new one waiting (Chrome activates a worker that skipped
+waiting only once the old one is idle). A page the worker does not
+control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
+only from its own release's manifest, served by its worker or fetched with it from the host, listing
+every hashed file the page names; a page and manifest of two releases (a first visit racing a
+deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
+releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and
@@ -785,7 +810,8 @@ be imported by edits, core, commands and ui. A top-level module other than the w
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts`, `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
+`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
+`publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;
 `apps/editor/src/edits/` pure functions from source and a selection to `ChangeSet`s and intentions;
@@ -803,6 +829,7 @@ The canvas overlay (`apps/editor/src/ui/canvas/`) works from a `CanvasContext` k
 `document:revision:publication` (`null` while anything is unsettled) and reaches the session only
 through `CanvasPorts`, which grant nothing: a gesture sends a change with the context captured at
 pointer-down, refused when the key no longer matches, and the session checks authority at the write.
+The key stands while only a read is in flight (`held`): a gesture under way goes on through it.
 
 ### One state owner
 
@@ -963,9 +990,9 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
 module runs; on the browser-engine route the app loads while the engine starts. A part a first view
 does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
-Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes and notes, with
-the name tables and the value matrix's Expected texts they read, fetched once a source first has a
-problem: until then its Problems row and marks say the problem alone); its styles come with
+Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes, with the name
+tables they read, fetched once a source first has a problem: until then its Problems row offers
+none; a value's note comes with its problem from the worker); its styles come with
 `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
@@ -1031,10 +1058,10 @@ configuration. Numbers name operations.
 
 | Control | DOM | Class | Writes |
 | --- | --- | --- | --- |
-| Properties › Composition (nothing selected), default language | `composition.form` and its fields (`typography.alignment`, `.language`, `.hyphenation`, the word, letter and glyph range parts, `.protrusion`, `.line-penalty`, `.auto-hyphen-penalty`), `composition.starting-sets` (Book, Glyph Scaling and Letter Spacing, Optical Edges, Remove Composition: `typography.preset-book`, `-glyph-scaling`, `-optical-edges`, `-none`), `composition.show-source` | setting | A field by value-matrix path (`word-spacing.min`) at the revision its input lands on (16, 17); a starting set as one record, Remove Composition removing it (18). |
+| Properties › Composition (nothing selected), default language | `composition.form` and its fields (`typography.alignment`, `.language`, `.hyphenation`, the word, letter and glyph range parts, `.protrusion`, `.line-penalty`, `.auto-hyphen-penalty`), `composition.starting-sets` (Book, Glyph Scaling and Letter Spacing, Optical Edges, Remove Composition: `typography.preset-book`, `-glyph-scaling`, `-optical-edges`, `-none`), `composition.show-source` | setting | A field by value-matrix path (`word-spacing.min`) at the revision its input lands on (16, 17); a starting set as one record of the fields that differ from what `\document` inherits, Remove Composition removing it (18). |
 | Styles dock (Window › Styles) | built by `apps/editor/src/ui/dock/dock.ts` and `styles_list.ts`: `dock.panel`, `dock.styles`, `styles.dock` with one `styles.row` per style keyed by its id (No style keyed `''`), `styles.menu` holding `style.apply-paragraph`, `style.apply-selection`, `style.apply-story`, `style.apply-element`, `styles.edit-style`, `styles.new`; `styles.action-error` | setting | A style for the caret's paragraph, the selection, the story, or (`style:`) the heading, list, item or figure at the caret; No style removes an own one. |
 | Edit Style (Type › Edit Style…) | built by `apps/editor/src/ui/dialogs/edit_style.ts`: `edit-style.dialog` (its `data-revision` the reading shown), `edit-style.style`, `edit-style.state`, `edit-style.section`, `edit-style.field`, `edit-style.origin`, `edit-style.reset` and `edit-style.error` (keyed by option), each field's link glyph `properties.link` and its menu as Properties for text's, the Font family list `typography.font-families`; the commands `style.edit`, `style.set`, `style.reset`, `value.set`, `value.fix`, `value.show-source` | setting | One option of Document or a declared style, read along the base chain; Reset removes the style's own. Font lists offer the document's families (Tinos when none), then the catalogue's (`policies.fonts`). |
-| New Style from Preset | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create` | action | A `\style` with Book body's, Narrow column's or Display heading's values (59). |
+| New Style from Preset | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create` | action | A `\style` with those of Book body's, Narrow column's or Display heading's values that change what the document's style gives it (59). |
 | Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), `paragraph.alignment`, `paragraph.direction`, `paragraph.hyphenation`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of the caret's paragraph or its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
 | Bold, Italic, Underline, Strike | `format.strong`, `format.emphasis`, `format.underline`, `format.strike` | setting | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X). |
 | Type → Superscript, Subscript | `format.superscript`, `format.subscript` | setting | `^{…}` or `_{…}` (Ctrl+., Ctrl+,). |
@@ -1043,7 +1070,7 @@ configuration. Numbers name operations.
 | Figure and label | `insert.figure`, `figure-*`, `semantic-*` | setting | A `\figure`, or a label renamed with its references (71, 72). |
 | Insert → Image in Text, Artwork Figure…, Artwork in Text, Shape in Text | `insert.inline-image`, `insert.artwork-figure`, `insert.inline-artwork`, `insert.inline-shape` | action | At the caret, natural size: `\image("file")`, `\figure(id){\name(alt: "")` with a caption, `\name` (`{}` before a name character or bracket), `\rectangle(width: 3mm, height: 3mm, fill: black)`. |
 | New, New from a starter file; Examples | `file.new`, `new-publication`, `new.create`, `new.cancel`, `file.examples`, `examples`, `examples.close` | action | A blank document, or a copy with no relation opened through Open. |
-| Draw frame, rectangle, ellipse, line; Place image; Add page | `tool-frame`, `tool-image`, `tool-rectangle`, `tool-ellipse`, `tool-line`, `place-image-file`, `pages-add`, `page-add` | action | Ordinary declarations without ids for shapes and images; a placed image's drag writes `x`, `y` and `width`, a click its natural size. |
+| Draw frame, rectangle, ellipse, line; Place image; Add page | `tool-frame`, `tool-image`, `tool-rectangle`, `tool-ellipse`, `tool-line`, `place-image-file`, `pages-add`, `page-add` | action | Ordinary declarations without ids for shapes and images; a placed image's drag writes `x`, `y` and `width`, a click its natural size. A new frame writes no zero `x`/`y`, and its inset, gutter and columns only where not 0in, 0in and 1 (all three when a `for: \frame` style may give its own); a new page its paper and bleed only where not what a page takes. |
 | Outline: numbering of headings or figures | `semantic-numbering`, `semantic-numbering-format`, `semantic-numbering-apply` | action | `numbering:` in the `for:` style (84), declaring one if needed. |
 | Shape swatches; print colour | `publishing-graphic-swatches`; `publishing-graphic-c`, `publishing-graphic-m`, `publishing-graphic-y-ink`, `publishing-graphic-k`, `publishing-graphic-cmyk`, `publishing-graphic-overprint` | action | 85; **Use CMYK** and **Overprint** (88). |
 | Properties: Page | `properties.page` (its producer in `data-owner`), `page-numbering.style`, `page-numbering.format`, `page-numbering.start`, `page-numbering.error`; the command `page.set-numbering` | action | `numbering:` or `start:` of the page chosen in Pages (83); the first Numbering choice or an empty Start removes it. |
@@ -1066,7 +1093,7 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |

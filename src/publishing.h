@@ -499,6 +499,18 @@ typedef enum litryn_publishing_hint
      * one in a footnote is 3305). */
     LITRYN_PUBLISHING_HINT_FOOTNOTE_TABLE = 418,
     LITRYN_PUBLISHING_HINT_ANCHOR_CELL,
+    /* A numbering format holding a placeholder its element does not take, or a brace opening or
+     * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
+     * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
+    LITRYN_PUBLISHING_HINT_NUMBERING_FORMAT = 600,
+    LITRYN_PUBLISHING_HINT_LIST_FORMAT,
+    LITRYN_PUBLISHING_HINT_PAGE_FORMAT,
+    /* A style's `label-separator:` that is no String of at most LITRYN_COUNTER_SEPARATOR_MAX
+     * bytes free of control characters (3603), its captions' default standing in. */
+    LITRYN_PUBLISHING_HINT_LABEL_SEPARATOR,
+    /* `\\break(left)` or `\\break(right)` in a document with no binding, where pages have no
+     * sides (LANGUAGE "\\break") (3700). */
+    LITRYN_PUBLISHING_HINT_BREAK_SIDE = 700,
 } litryn_publishing_hint;
 
 #define LITRYN_PUBLISHING_HINT_PROBLEM_BASE 3000u
@@ -591,6 +603,11 @@ typedef enum litryn_publishing_warning_kind
      * keeps its document and asks for a save, then a reload (EDITOR_APP "Serving the browser
      * app"). The app's own; composition never reports it (4068). */
     LITRYN_PUBLISHING_WARNING_RELEASE_GONE = 68,
+    /* An inline format written with nothing in it: `\\emph{}`, `\\strong{}`, `\\strike{}`,
+     * `\\underline{}`, `\\color(…){}`, `\\format(…){}`, `\\nobreak{}` or `\\link(…){}` (LANGUAGE
+     * "Inline and paragraph scope"), which formats nothing: at the whole command, whose removal
+     * is its fix (4600). */
+    LITRYN_PUBLISHING_WARNING_EMPTY_BODY = 600,
 } litryn_publishing_warning_kind;
 
 /* The effective resolution below which a placed picture is warned of. */
@@ -1016,6 +1033,10 @@ typedef enum litryn_publishing_paragraph_field
     LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED,
     LITRYN_PUBLISHING_HYPHENATE_ZONE,
     LITRYN_PUBLISHING_KEEP_TOGETHER, /* Its lines in one column (LANGUAGE §6). */
+    /* Whether the paragraph after its element takes its first indent (LANGUAGE §4). */
+    LITRYN_PUBLISHING_INDENT_AFTER,
+    LITRYN_PUBLISHING_BALANCE_LINES,    /* Its lines as even as its fewest lines allow. */
+    LITRYN_PUBLISHING_HYPHENATE_ACROSS, /* An automatic hyphen ending a column or a page. */
     LITRYN_PUBLISHING_PARAGRAPH_FIELDS
 } litryn_publishing_paragraph_field;
 
@@ -1035,6 +1056,18 @@ typedef struct litryn_publishing_paragraph
      * than its column starts at a column's top and breaks there (InDesign's Keep Lines Together:
      * All Lines). */
     bool keep_together;
+    /* `indent-after` (LANGUAGE §4): false where the paragraph directly after its element takes
+     * no first indent of its own scope's inheriting. Its element's own: it never inherits, and
+     * unset it is false for a heading, true for anything else. */
+    bool indent_after;
+    /* `balance-lines` (LANGUAGE §6): a ragged paragraph's lines, at the fewest it can have, as even
+     * as they can be, its last line too (InDesign's Balance Ragged Lines, CSS text-wrap: balance).
+     */
+    bool balance_lines;
+    /* `hyphenate-across` (LANGUAGE §6): 0 `true`, an automatic hyphen may end any line; 1 `false`,
+     * none ends a column, frame or page; 2 `spread`, none ends the last page before a page turn.
+     */
+    unsigned char hyphenate_across;
     unsigned orphans, widows; /* 0/1 unrestricted; at most 8 physical lines per split segment. */
     litryn_quantity_length start_indent; /* Nonnegative; narrows the measure at the start edge. */
     /* Its first line's indent (LANGUAGE §4), signed, added to the start indent of that line
@@ -1096,6 +1129,23 @@ typedef struct litryn_publishing_paragraph
     size_t box;
 } litryn_publishing_paragraph;
 
+/* Whether an element of `core` takes `indent-after` (LANGUAGE §4): a heading, \\block, \\quote,
+ * \\list, \\figure, \\table, \\equation, \\verbatim or \\contents. */
+static inline bool litryn_publishing_indent_after_element(litryn_authored_core_form core)
+{
+    return core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_BLOCK ||
+           core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
+           core == LITRYN_AUTHORED_CORE_TABLE || core == LITRYN_AUTHORED_CORE_EQUATION ||
+           core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_CONTENTS;
+}
+
+/* A paragraph length nothing writes (no element, style or document), as layout gives it
+ * (VALUE_MATRIX "paragraph"): leading 1.2em of the paragraph's own font size; space before 0pt, a
+ * heading's 12pt; space after 6pt. False for a field without such a length; the one function
+ * layout and the editor's presets read. */
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out);
+
 /* Copies each hyphenation word rule (LANGUAGE §6) whose bit `fields` holds from `from`. */
 static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_paragraph *into,
                                                            const litryn_publishing_paragraph *from,
@@ -1124,6 +1174,10 @@ static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_par
     if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE))
     {
         into->hyphenate_zone = from->hyphenate_zone;
+    }
+    if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))
+    {
+        into->hyphenate_across = from->hyphenate_across;
     }
 }
 
@@ -1232,15 +1286,19 @@ typedef struct litryn_publishing_style
     litryn_semantic_numbering numbering;     /* `numbering:`, for the elements it applies to. */
     litryn_authored_origin numbering_origin; /* Its value as written; empty without one. */
     litryn_authored_origin reset_at_origin;  /* `reset-at:` as written; empty without one. */
-    /* The whole bindings (`name: value`) of `numbering:`, `reset-at:`, `mark-style:` and
-     * `label-style:`, for their removal; empty for one not written. */
-    litryn_authored_origin counter_bindings[4];
+    /* The whole bindings (`name: value`) of `numbering:`, `reset-at:`, `mark-style:`,
+     * `label-style:` and `label-separator:`, for their removal; empty for one not written. */
+    litryn_authored_origin counter_bindings[5];
     /* `mark-style:` (LANGUAGE §8): the style of a note's reference mark, "" without one. */
     const char *mark_style;
     litryn_authored_origin mark_style_origin;
     /* `label-style:` (LANGUAGE §8): the style of a numbered element's label, "" without one. */
     const char *label_style;
     litryn_authored_origin label_style_origin;
+    /* `label-separator:` (LANGUAGE §8): the text between a caption's label and its text, held in
+     * the graph's names; NULL without one, "" when it is written empty. */
+    const char *label_separator;
+    litryn_authored_origin label_separator_origin;
     litryn_authored_origin for_origin;
     /* A style a \use brought in, with the qualified id `house.body`. Its handles are null and
      * its origins are that \use: its values live in the library, and no planner edits it. */
@@ -2677,6 +2735,9 @@ typedef struct litryn_publishing_view
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin;
     const char *paper_name;
+    /* The size a paginate or page that writes none takes (PUBLISHING "Paginate and page
+     * order"): `\document`'s `size:` or `width:` and `height:`, else A4. */
+    litryn_quantity_length page_width, page_height;
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;
@@ -3086,7 +3147,8 @@ litryn_result litryn_publishing_for_styles(const litryn_publishing *, const char
 
 /* Property options written on an element (LANGUAGE §6, resolution step 1): the paragraph
  * properties a \\heading, \\list, \\item, \\caption, \\quote or \\block writes among its own
- * options, read as a style's are when the graph is built. True with *out set when `node` wrote
+ * options, and the `indent-after` of a \\figure, \\table, \\equation, \\verbatim or \\contents,
+ * read as a style's are when the graph is built. True with *out set when `node` wrote
  * any; typography reads the element's text, box and composition options from its call. */
 bool litryn_publishing_element_paragraph(const litryn_publishing *, litryn_authored_handle node,
                                          litryn_publishing_paragraph *out);
@@ -3495,7 +3557,9 @@ typedef struct litryn_publishing_frame_plan
     size_t count;
 } litryn_publishing_frame_plan;
 
-/* Create one canonical readable record and splice it into its story thread.
+/* Create one canonical readable record and splice it into its story thread: its width and height,
+ * its x and y where not zero, and its inset, gutter and columns where not 0in, 0in and 1 (all three
+ * when a `for: \\frame` style may give a frame its own).
  * Existing record formatting/comments and Content remain exact. Duplication uses
  * the same operation with explicit copied properties and a new ID. Delete removes
  * only the selected record (including its own comments), necessary punctuation
@@ -3523,8 +3587,9 @@ litryn_result litryn_publishing_create_frame_auto(const litryn_publishing *, con
                                                   const litryn_publishing_frame_create *, char *,
                                                   size_t, litryn_publishing_frame_plan *,
                                                   bool compact);
-/* Explicitly add a page using a source page's exact paper/parent settings.
- * Local overrides and objects are not duplicated. New native page name is stable. */
+/* Explicitly add a page with no id on the reference page's paper and bleed, written only where
+ * they are not what a page takes (the document's paper, else A4, and the document's bleed), with
+ * its decorations as written. Local overrides and objects are not duplicated. */
 litryn_result litryn_publishing_create_page(const litryn_publishing *, const litryn_source *,
                                             litryn_source_id, litryn_u64 revision,
                                             const char *reference, char *, size_t,
@@ -3584,11 +3649,15 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *, const 
 /* A counter option of the elements a `for:` style selects (LANGUAGE §8), written into the first
  * such style or a new one declared for it: `command` 1 headings of `level` (1-6), 2 figures of
  * `kind` ("" every kind), 3 numbered lists of `level` (0 any), 4 tables, 5 footnotes, 6 endnotes,
- * 7 equations. `field` 0 is `numbering:` (arabic, roman, upper-roman, alpha, upper-alpha, symbols,
- * none, or a format such as `Chapter {n}`), 1 `reset-at:` (`none`, or `1` to `6` for
- * `\heading(level: k)`), 2 `mark-style:` (a declared style's name; notes only), 3 `label-style:` (a
- * declared style's name). An empty value removes the option and declares nothing; an unchanged
- * value is no edit. */
+ * 7 equations, 8 captions. `field` 0 is `numbering:` (arabic, roman, upper-roman, alpha,
+ * upper-alpha, symbols, none, or a format such as `Chapter {n}`), 1 `reset-at:` (`none`, or `1` to
+ * `6` for `\heading(level: k)`), 2 `mark-style:` (a declared style's name; notes only), 3
+ * `label-style:` (a declared style's name), 4 `label-separator:` (a String of at most
+ * LITRYN_COUNTER_SEPARATOR_MAX bytes; captions only, and captions take nothing else). An empty
+ * value removes the option and declares nothing; an unchanged value is no edit; a value the
+ * elements take without the option (from another `for:` style, else the kind's own: none for
+ * headings and equations, ". " for a caption's separator, arabic for the rest) writes nothing and
+ * removes the style's own. */
 litryn_result litryn_publishing_counter_style(const litryn_publishing *, const litryn_source *,
                                               litryn_source_id, litryn_u64 revision,
                                               unsigned command, unsigned level, const char *kind,
@@ -3677,7 +3746,8 @@ litryn_result litryn_publishing_graphic_wrap(const litryn_publishing *, const li
  * colour's name or a built-in other than `paper`, LANGUAGE §5) or its slug (8 `slug`, decimal
  * inches written `0.5in` on every edge, LANGUAGE §7) into \\document, adding the field, or a
  * \\document, when absent. An unchanged value is no edit; an empty profile or grid refuses
- * (remove it in Source); an empty paper or slug removes the option. Field 9 declares `value`, a
+ * (remove it in Source); an empty identity field (keywords of commas and spaces alone), paper or
+ * slug removes the option. Field 9 declares `value`, a
  * `\\document(hyphenate-exceptions: …)` as litryn_exceptions_plan spells it (LANGUAGE §6), of any
  * length, where the source has no \\document; with one it refuses (that plan writes its parts). */
 litryn_result litryn_publishing_document_identity(const litryn_publishing *, const litryn_source *,
@@ -3713,10 +3783,10 @@ typedef struct litryn_publishing_extend_plan
 } litryn_publishing_extend_plan;
 
 /* Continue the finite thread ending in `tail` over `count` new explicit pages: each
- * \page copies the paper of the tail's page and is inserted directly after it, each
- * \frame copies the tail's box and, as written, its own fill, stroke, corner, overprint,
- * column rule and style (a comment in one refuses), and next links chain tail -> first -> ... ->
- * last.
+ * \page copies the paper and bleed of the tail's page where they are not the document's and is
+ * inserted directly after it, each \frame copies the tail's box (x and y where not zero) and, as
+ * written, its own inset, gutter, columns, column balance, fill, stroke, corner, overprint, column
+ * rule and style (a comment in one refuses), and next links chain tail -> first -> ... -> last.
  * IDs are the first free page<N> and frame<N>. Nothing else is rewritten or removed.
  * A tail on a generated page, a story with a flow, and a page, frame or story ceiling
  * refuse. One complete plan; failure leaves *out unchanged. Edits borrow plan bytes. */

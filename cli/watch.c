@@ -51,10 +51,25 @@ size_t litryn_watch_count(const litryn_watch *watch)
     return watch->files.length;
 }
 
+/* The modification time to the nanosecond. POSIX names it st_mtim; macOS has st_mtime and
+ * st_mtimensec under strict POSIX (as this build compiles), st_mtimespec otherwise. */
+static struct timespec modified(const struct stat *status)
+{
+#if defined(__APPLE__) && defined(_POSIX_C_SOURCE) && !defined(_DARWIN_C_SOURCE)
+    return (struct timespec){.tv_sec = status->st_mtime, .tv_nsec = status->st_mtimensec};
+#elif defined(__APPLE__)
+    return status->st_mtimespec;
+#else
+    return status->st_mtim;
+#endif
+}
+
 static bool same(const struct stat *a, const struct stat *b)
 {
+    const struct timespec ta = modified(a);
+    const struct timespec tb = modified(b);
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
-           a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec;
+           ta.tv_sec == tb.tv_sec && ta.tv_nsec == tb.tv_nsec;
 }
 
 /* Reads each file's status again: whether one stands otherwise than last read, which it then

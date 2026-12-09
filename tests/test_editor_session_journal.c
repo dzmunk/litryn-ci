@@ -375,6 +375,73 @@ static bool checkpoints(void)
     return true;
 }
 
+/* A value its option refuses carries what the option takes, as `litryn compile` says it, from its
+ * value matrix row in the first context its command reads options in; any other problem, and a
+ * value written as no built-in command's option, carries none. */
+static bool problem_notes(void)
+{
+    static const struct
+    {
+        const char *source, *value, *note;
+    } cases[] = {
+        {"\\style(s, space-before: -1pt)\n\\paginate(t){\\block(s){A}}\n", "-1pt",
+         "`space-before` takes a nonnegative Length, absolute or in em of the paragraph's own font "
+         "size, inherited as written (LANGUAGE \xc2\xa7"
+         "6)"},
+        {"\\paginate(body, width: 50%){x}\n", "50%", "`width` takes a positive absolute Length"},
+        {"\\style(s, word-spacing: (min: 200%))\n\\paginate(t){\\block(s){A}}\n", "200%",
+         "`min` in `word-spacing` takes a Ratio"},
+        {"\\let(gap: -1pt)\n\\paginate(t){A}\n", "-1pt", ""},
+        {"\\paginate(t){\\nothing{A}}\n", "\\nothing", ""},
+    };
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      cases[k].source, strlen(cases[k].source),
+                                                      NULL, 0, NULL, &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+        litryn_editor_problem out[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        const size_t at = (size_t)(strstr(cases[k].source, cases[k].value) - cases[k].source);
+        bool found = !cases[k].note[0] && !count;
+        for (size_t i = 0; i < count; ++i)
+        {
+            char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
+            const size_t length =
+                litryn_editor_session_problem_note(s, &out[i], note, sizeof(note));
+            CHECK(length == strlen(note));
+            if (out[i].source_start != at)
+            {
+                CHECK(!length || out[i].source_start == SIZE_MAX);
+                continue;
+            }
+            if (strncmp(note, cases[k].note, strlen(cases[k].note)) ||
+                (!cases[k].note[0] && length))
+            {
+                fprintf(stderr, "note %zu: code %zu said \"%s\"\n", k, out[i].code, note);
+                CHECK(false);
+            }
+            found = true;
+        }
+        if (!found)
+            fprintf(stderr, "note %zu: no problem at %zu of %zu\n", k, at, count);
+        CHECK(found);
+        /* Too small a buffer says nothing. */
+        char small[8] = "x";
+        CHECK(!count || litryn_editor_session_problem_note(s, &out[0], small, sizeof(small)) == 0);
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    puts(
+        "PASS a value its option refuses carries what the option takes, any other problem nothing");
+    return true;
+}
+
 static bool problems(void)
 {
     test_allocator_state memory = {0};
@@ -1021,10 +1088,28 @@ static bool settings(void)
                         "\\document(align: justify, protrusion: true, language:\"da\")\n"
                         "\\paginate(s){Body}",
                         LITRYN_COMPOSITION_FIELD_COUNT, 3, true));
+    /* A shortcut writes what changes the engine's defaults, which the record stands on once it
+     * replaces `\\document`'s own options: hyphenation on is theirs. */
     CHECK(settings_case("\\paginate(s){Body}",
-                        "\\document(align: justify, hyphenate: true, "
+                        "\\document(align: justify, "
                         "glyph-scaling: (min: 99%, max: 101%), protrusion: true)\n"
                         "\n"
+                        "\\paginate(s){Body}",
+                        LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
+    CHECK(settings_case("\\document(hyphenate: false)\n"
+                        "\\paginate(s){Body}",
+                        "\\document(align: justify, "
+                        "glyph-scaling: (min: 99%, max: 101%), protrusion: true)\n"
+                        "\\paginate(s){Body}",
+                        LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
+    /* Below the style `\\document` names: its hyphenation off makes hyphenation on a change, and
+     * its optical edges are not. */
+    CHECK(settings_case("\\style(house, hyphenate: false, protrusion: true)\n"
+                        "\\document(style: house)\n"
+                        "\\paginate(s){Body}",
+                        "\\style(house, hyphenate: false, protrusion: true)\n"
+                        "\\document(align: justify, hyphenate: true, "
+                        "glyph-scaling: (min: 99%, max: 101%), style: house)\n"
                         "\\paginate(s){Body}",
                         LITRYN_COMPOSITION_FIELD_COUNT, 1, true));
 
@@ -3366,6 +3451,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(large_commands_replay());
     SESSION_CASE(flow_ids_whole());
     SESSION_CASE(problems());
+    SESSION_CASE(problem_notes());
     SESSION_CASE(problems_stand_in());
     SESSION_CASE(unknown_in_artwork_listed());
     SESSION_CASE(checkpoints());

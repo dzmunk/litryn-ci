@@ -807,21 +807,20 @@ static bool notes(void)
                        3367, "(top: 2pt)"));
 #undef NOTED
     /* A paragraph one line longer than a column with widows: 2, and one that fills a column but
-     * for its last line's footnote, which takes the room that line needs. */
-    CHECK(refused_with(
+     * for its last line's footnote, which takes the room that line needs: the first column ends
+     * early, so the last gets two lines. */
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){"
         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n",
-        3091, "one"));
-    CHECK(refused_with(
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n"));
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
         "\\paginate(a,footnote-space:6pt,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0."
         "2in){"
         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n",
-        3091, "one"));
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n"));
     /* Text wrap: problems 3119, 3121 and 3122, each located; a wrap on an object in its line or
      * on a figure is refused at it, and an object with a wrap and no line after it stands in its
      * own line, listed at it. */
@@ -883,6 +882,7 @@ static bool notes(void)
     "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt " \
     "ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.\n\n"
     CHECK(refused_with(
+        "\\document(orphans:0,widows:0)\n"
         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
         "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)}\n"
@@ -2202,20 +2202,23 @@ static bool hyphenation_rules(void)
 
 /* Keeps (LANGUAGE §6): `keep-with-next: <lines>` keeps a paragraph's last line with the next
  * one's first lines, all of them when it has fewer. Frame a holds three lines: "First.", "Kept."
- * and the first line of the paragraph after, so one line kept fits and two move "Kept." on. */
+ * and the first line of the paragraph after, so one line kept fits and two move "Kept." on; with
+ * no orphans asked, which would move that line on alone. */
 #define KEPT(keep, after) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\page(p, width: 2in, height: 3in){\n" \
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(k){Kept.}\n\n" after "}}\n"
 #define LONG "The next paragraph runs over several lines of this narrow frame."
 #define PAGED(keep) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(k){Kept.}" \
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(k){Kept.}" \
     "\n\n" LONG "}}\n"
 
 /* Relative leading and indents (LANGUAGE §6): an em resolves against each paragraph's own font
@@ -2293,12 +2296,14 @@ static bool relative_lengths(void)
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(t){" text "}}}\n"
 #define TOGETHER_PAGED(flag, text) \
     "\\style(t, keep-together: " flag ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(t){" text "}}}\n"
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(t){" text "}}}\n"
 #define LONGER LONG " It goes on."
 #define MANY LONG " " LONG " " LONG
 
@@ -2725,6 +2730,55 @@ static bool unlabelled_page_reads(void)
     litryn_editor_session_destroy(s);
     CHECK(memory.live_count == 0);
     puts("PASS a page's number read of a page that has none is a located problem at each read");
+    return true;
+}
+
+/* A numbering format's braces and tab (LANGUAGE §8): `{{` and `}}` write a brace and `{tab}` a
+ * tab in the label; a placeholder an element does not take, an unclosed brace or a lone `}` is a
+ * problem at those bytes (3600, a list's 3601), and the default label stands in. */
+static bool numbering_format_braces_and_faults(void)
+{
+    CHECK(semantics(IN_STORY("\\heading(b,numbering:\"{{{n}}}{tab}\"){B}\n"), 1, 0, "b", "{1}\t",
+                    "B"));
+    static const char source[] =
+        "\\paginate(text){\\heading(numbering: \"Part {p}\"){A}\n\n"
+        "\\heading(level: 2, numbering: \"{1}.{n\"){B}\n\n"
+        "\\list(kind: numbered, numbering: \"{n}} {q}\"){\\item{c}}\n\n"
+        "\\figure(f, numbering: \"Plate {{{n}}}\"){\\rectangle(width: 1in, height: 1in, "
+        "fill: black)\\caption{D}}}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_report report;
+    CHECK(compose(source, &memory, &s, &report) == LITRYN_OK && report.status == LITRYN_OK);
+
+    static const struct
+    {
+        const char *at;
+        size_t length;
+        unsigned code;
+    } faults[] = {{"{p}", 3, 3600}, {"{n\"", 2, 3600}, {"} {q}", 1, 3601}};
+
+    bool found[3] = {false};
+    for (size_t i = 0; i < report.semantic_issue_count; ++i)
+    {
+        const litryn_semantic_issue *issue = &report.semantic_issues[i];
+        for (size_t k = 0; k < 3; ++k)
+        {
+            found[k] |= issue->kind == LITRYN_SEMANTIC_LABEL_OPTION &&
+                        litryn_semantic_issue_code(issue) == faults[k].code &&
+                        issue->origin.start == (size_t)(strstr(source, faults[k].at) - source) &&
+                        issue->origin.length == faults[k].length;
+        }
+    }
+    if (report.semantic_issue_count != 3 || !found[0] || !found[1] || !found[2])
+        for (size_t i = 0; i < report.semantic_issue_count; ++i)
+            fprintf(stderr, "issue %u at %zu+%zu\n", (unsigned)report.semantic_issues[i].kind,
+                    report.semantic_issues[i].origin.start,
+                    report.semantic_issues[i].origin.length);
+    CHECK(report.semantic_issue_count == 3 && found[0] && found[1] && found[2]);
+    litryn_editor_session_destroy(s);
+    CHECK(memory.live_count == 0);
+    puts("PASS a numbering format writes braces and a tab, and its faults are located problems");
     return true;
 }
 
@@ -3222,6 +3276,7 @@ int main(void)
     CHECK(outline_and_rename());
     CHECK(headings_where_blocks_stand());
     CHECK(untitled_references_and_unmarked_footnotes());
+    CHECK(numbering_format_braces_and_faults());
     CHECK(non_printing_layers());
     CHECK(unnumbered_references());
     CHECK(unlabelled_page_reads());

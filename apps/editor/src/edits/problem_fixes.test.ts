@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeNames } from './close_names';
 import {
+    EMPTY_BODY,
     MATH_NAME,
     problemFixes,
     problemNote,
@@ -12,7 +13,6 @@ import {
     UNKNOWN_VALUE,
     VALUE_CONTEXT,
     VALUE_KIND,
-    valueNote,
     UNNUMBERED_TARGET,
     UNTITLED_TARGET,
 } from './problem_fixes';
@@ -292,28 +292,34 @@ test('an option no close one renames says which commands take it', () => {
     assert.equal(note('\\frame(zzzzz: 2)', 'zzzzz'), '');
 });
 
-test('a value its option refuses says what the option takes, by the context its command reads', () => {
-    const note = (text: string, value: string, code = VALUE_KIND) => {
-        const at = text.indexOf(value);
-        return problemNote(text, { code, from: at, to: at + value.length }, []);
-    };
+test('a value its option refuses says the note the worker sends with it, unless a name renames it', () => {
+    const takes = '`width` takes a positive absolute Length';
+    const at = '\\paginate(body, width: 50%){x}'.indexOf('50%');
+    const problem = { code: VALUE_CONTEXT, from: at, to: at + 3, note: takes };
+    assert.equal(problemNote('\\paginate(body, width: 50%){x}', problem, []), takes);
     assert.equal(
-        note('\\style(s, space-before: -1pt)', '-1pt'),
-        "`space-before` takes a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as written (LANGUAGE §6)",
+        problemNote('\\paginate(body, width: 50%){x}', { ...problem, note: undefined }, []),
+        '',
     );
+    // A paint naming nothing that a close declared one renames: the rename, not the note.
+    const text = '\\let(sea: #123456)\n\\frame(f, fill: see)';
+    const value = text.indexOf('see');
     assert.equal(
-        note('\\paginate(body, width: 50%){x}', '50%', VALUE_CONTEXT),
-        '`width` takes a positive absolute Length',
+        problemNote(text, { code: VALUE_KIND, from: value, to: value + 3, note: takes }, []),
+        '',
     );
-    assert.match(
-        note('\\style(s, word-spacing: (min: 200%))', '200%'),
-        /^`min` in `word-spacing` takes a Ratio/,
-    );
-    assert.match(note('\\frame(f, stroke: (width: -1pt))', '-1pt'), /^`stroke` takes /);
-    assert.equal(note('\\let(gap: -1pt)', '-1pt'), '');
-    assert.equal(note('\\shout(tone: 2)', '2'), '');
-    assert.equal(
-        valueNote('\\page(p, width: -1in)', { code: VALUE_KIND, from: 16, to: 20 }),
-        note('\\page(p, width: -1in)', '-1in'),
-    );
+});
+
+test('an inline format with nothing in its braces offers Remove, which takes its bytes away', () => {
+    const text = 'A \\color((r: 200, g: 0, b: 0)){} B \\emph{} C';
+    for (const call of ['\\color((r: 200, g: 0, b: 0)){}', '\\emph{}']) {
+        const from = text.indexOf(call);
+        const fixes = problemFixes(text, { code: EMPTY_BODY, from, to: from + call.length }, names);
+        assert.deepEqual(
+            fixes.map((f) => [f.kind, f.label]),
+            [['remove', 'Remove']],
+        );
+        assert.equal(apply(text, fixes[0]!).includes(call), false);
+        assert.equal(fixes[0]!.caret, from);
+    }
 });

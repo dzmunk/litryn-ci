@@ -479,15 +479,15 @@ void litryn_native_edit_capture_destroy(litryn_native_edit_capture *v)
 }
 
 bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *a,
-                                      const litryn_native_edit_capture *b)
+                                      const litryn_native_edit_capture *b, size_t count)
 {
-    if (a->stop_count != b->stop_count)
+    if (a->stop_count < count || b->stop_count < count)
     {
         return false;
     }
     litryn_native_edit_source_reader x = {.capture = a};
     litryn_native_edit_source_reader y = {.capture = b};
-    for (size_t i = 0; i < a->stop_count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
         litryn_native_edit_source p;
         litryn_native_edit_source q;
@@ -1638,8 +1638,8 @@ litryn_result litryn_native_edit_capture_create(
     if (targets->view != litryn_render_frame_semantics(frame) ||
         in.identity.frame != d.publication || in.identity.evaluation != s.identity.evaluation ||
         in.identity.resources != d.resource_namespace ||
-        in.edit_target_count != targets->targets.length || in.clusters != d.cluster_count ||
-        in.pages != d.page_count || in.lines != d.line_count || in.framed != d.framed)
+        in.edit_target_count != targets->targets.length || in.clusters != d.exact_clusters ||
+        in.pages != d.page_count || in.lines != d.exact_lines || in.framed != d.framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1673,7 +1673,8 @@ litryn_result litryn_native_edit_capture_create(
      * Reading only the pages built keeps this pass to the edit's pages. */
     size_t cell_bound = 0;
     size_t passed_cells = 0;
-    for (size_t page = 0; page < d.page_count; ++page)
+    /* A pending page's lines hold no records and get no cells (PUBLISHING "Pending pages"). */
+    for (size_t page = 0; page < d.exact_pages; ++page)
     {
         const litryn_glyph_geometry_page *g = &d.pages[page];
         if (fast && reuse->pages[page] != SIZE_MAX)
@@ -1869,7 +1870,7 @@ litryn_result litryn_native_edit_capture_create(
         r = litryn_vector_init(&passed, a, sizeof(passed_page), _Alignof(passed_page));
     }
     size_t gap_cursor = 0;
-    for (size_t i = 0; r == LITRYN_OK && d.framed && i < d.line_count; ++i)
+    for (size_t i = 0; r == LITRYN_OK && d.framed && i < d.exact_lines; ++i)
     {
         if (visits == limits.construction_visits)
         {
@@ -1884,7 +1885,7 @@ litryn_result litryn_native_edit_capture_create(
             }
         }
     }
-    for (size_t line_id = 0; r == LITRYN_OK && line_id < d.line_count; ++line_id)
+    for (size_t line_id = 0; r == LITRYN_OK && line_id < d.exact_lines; ++line_id)
     {
         if (visits++ == limits.construction_visits)
         {
@@ -3490,14 +3491,14 @@ static litryn_result sign_semantics(
     /* Its lines' extents in logical order. A page's items are those of its runs: lines whose
      * extents no other page's line starts between (a page holding its column's footnotes holds
      * the text's lines and the notes' far after them, which every page between reads). */
-    /* With a paragraph-local edit: whether every line is before the paragraph, or after it. */
+    /* With a paragraph-local edit: whether every line is before its paragraphs, or after them. */
     const litryn_page_semantics_local *local = previous ? previous->local : NULL;
     bool before = !!local, after = !!local;
     for (size_t l = 0; l < page->line_count; ++l)
     {
         const litryn_glyph_geometry_line *line = &d->lines[page->first_line + l];
         before = before && line->paragraph < local->paragraph;
-        after = after && line->paragraph > local->paragraph;
+        after = after && line->paragraph >= local->paragraph + local->count;
         page_extent e = {line->logical_start, line->logical_start + line->logical_length};
         size_t at = l;
         while (at > 0 && extents[at - 1].start > e.start)
@@ -3552,7 +3553,8 @@ static litryn_result sign_semantics(
         bool same = pm->lines == page->line_count && pm->runs == mark->runs &&
                     (pb->logical != 0) == (from != 0);
         /* A page away from a paragraph-local edit is the last one moved by the edit's
-         * differences: nothing but the source moves, and only after the paragraph. */
+         * differences: nothing but the source and the targets move, and only after the
+         * paragraphs. */
         away = same && (before || after) && q == p;
         for (size_t k = 0; away && k < mark->runs; ++k)
         {
@@ -3561,8 +3563,9 @@ static litryn_result sign_semantics(
         }
         if (away)
         {
-            moved_by = (deltas){.have = {true, true, true, true},
-                                .by = {0, 0, 0, after ? local->source : 0}};
+            moved_by =
+                (deltas){.have = {true, true, true, true},
+                         .by = {0, after ? local->targets : 0, 0, after ? local->source : 0}};
         }
         for (size_t k = 0; same && !away && k < mark->runs; ++k)
         {
@@ -3750,6 +3753,18 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         r = litryn_vector_init(&v.runs, a, sizeof(page_run), _Alignof(page_run));
     }
+    /* The last capture's signature bytes and runs, and an eighth more, sized at once: an edit
+     * changes them little, and growing to them by doubling copies them about once more. */
+    if (r == LITRYN_OK && previous && previous->semantics)
+    {
+        const size_t bytes = previous->semantics->bytes.length;
+        const size_t runs = previous->semantics->runs.length;
+        r = litryn_vector_reserve_exact(&v.bytes, bytes + bytes / 8);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_reserve_exact(&v.runs, runs + runs / 8);
+        }
+    }
     /* Every line's logical start, sorted (where runs end), and room for a page's extents. */
     size_t most = 0;
     for (size_t p = 0; p < d.page_count; ++p)
@@ -3784,11 +3799,15 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         semantic_writer w = {.bytes = &v.bytes};
         page_items mark = {0};
-        r = sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
-                           previous && previous->semantics && previous->view && previous->targets
-                               ? previous
-                               : NULL,
-                           v.bytes.length, &mark, &v.copied, &v.taken, starts, extents, &v.runs);
+        /* A pending page holds no items (PUBLISHING "Pending pages"). */
+        r = p >= d.exact_pages
+                ? LITRYN_OK
+                : sign_semantics(
+                      &w, &d, &s, targets, gaps, &gap_cursor, authored, p,
+                      previous && previous->semantics && previous->view && previous->targets
+                          ? previous
+                          : NULL,
+                      v.bytes.length, &mark, &v.copied, &v.taken, starts, extents, &v.runs);
         sem_flush(&w);
         r = r == LITRYN_OK ? w.status : r;
         if (r == LITRYN_OK)

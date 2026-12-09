@@ -611,6 +611,14 @@ typedef struct litryn_typography_context
     litryn_authored_handle local_composition;
     litryn_typography_literal literal; /* Inherited by descendant contexts. */
     bool nobreak; /* Inside \nobreak: no optional line break follows its text. Inherited. */
+    /* An element whose `indent-after` is false, a heading's unless set (LANGUAGE §4): the
+     * paragraph directly after it takes no first indent its scope inherits. */
+    bool unindent_next;
+    /* A figure or a footnote's body: what follows it follows what came before it (LANGUAGE §4). */
+    bool passed_over;
+    /* A paragraph scope whose own options or styles set its first indent, which is then its
+     * paragraphs' own even directly after such an element. */
+    bool first_indent_own;
     /* Inside a table (LANGUAGE §8), inherited (litryn_typography_context_table reads it):
      * table_kind 1 in a table outside its rows (its caption), 2 in a row, 3 in a written \cell,
      * zero outside tables; table_at 1 + the table, the row's part or the cell's part; and the
@@ -673,6 +681,10 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const unsigned char *litryn_typography_store_text(const litryn_typography_store *, size_t *length);
 /* The tab stop lists its paragraph records name by handle (litryn_publishing_tab_stops). */
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *);
+/* The `protrusion-amounts` tables its paragraph compositions name by digest
+ * (litryn_composition_spec.protrusion_amounts). */
+const litryn_protrusion_tables *
+litryn_typography_protrusion_tables(const litryn_typography_result *);
 /* The lists its lines' dashes and its gradients' stops name (litryn_typography_line.dash,
  * litryn_gradient.stops): its graph's, copied, so a handle names the same list in both, and those
  * it reads itself. */
@@ -742,6 +754,10 @@ litryn_result litryn_typography_get_context(const litryn_typography_result *resu
 const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *, size_t box);
 const litryn_typography_context *litryn_typography_context_at(const litryn_typography_result *,
                                                               size_t);
+/* Whether text in context `before` and text in context `after` beside it are inside the same
+ * \\nobreak body (LANGUAGE "its edges stay as they are"), so no optional line break stands between
+ * them: a body's edges are free, only the breaks strictly inside it are removed. */
+bool litryn_typography_nobreak_joins(const litryn_typography_result *, size_t before, size_t after);
 /* A table (an index of the result's tables) and a row's or cell's part (1 + an index, as
  * litryn_typography_table_place holds it); NULL when out of range. */
 /* The gradients of text colours and text lines (values.gradient, a line's gradient), each once,

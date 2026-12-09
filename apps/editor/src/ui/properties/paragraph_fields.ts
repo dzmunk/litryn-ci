@@ -1,14 +1,23 @@
 // The fields Properties for text writes on the caret's paragraph (LANGUAGE §6): Paragraph's
 // alignment and direction, and Composition's hyphenation, word, letter and glyph ranges, optical
-// margins and line-breaking penalties. Each has a provenance mark saying where its value comes
+// margins with their protrusion amounts and line-breaking penalties. Each has a provenance mark saying where its value comes
 // from; its menu's Reset removes what this paragraph writes.
 import { type KitField, type KitTextField } from '../kit/field';
 import { numberField } from '../kit/number_field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { selectField } from '../kit/select_field';
-import { ALIGNMENTS, OFF_ON, PARTS, part, rangeRow } from './composition_properties';
+import { sliderNumber } from '../kit/slider_number';
+import {
+    ALIGNMENTS,
+    HYPHEN_PENALTY_ENDS,
+    OFF_ON,
+    PARTS,
+    part,
+    rangeRow,
+} from './composition_properties';
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
+import { amountsField } from './protrusion_amounts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 export interface Bound {
@@ -83,6 +92,25 @@ export function paragraphFields(actions: FieldActions, bound: Bound[]) {
 }
 
 /** Composition: hyphenation, the ranges, optical margins and the penalties. */
+/** Optical margin alignment, and its own hangs for the characters it lists, before the face's and
+ * microtype's. */
+function opticalEdges(add: ReturnType<typeof binder>) {
+    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
+        selectField({
+            label: 'Optical margin alignment',
+            test: 'paragraph.toggle',
+            choices: OFF_ON('On'),
+            onChange,
+        }),
+    );
+    protrusion.element.dataset.testKey = 'protrusion';
+    const amounts = add('protrusion-amounts', 'Protrusion amounts', (onCommit) =>
+        amountsField({ label: 'Protrusion amounts', test: 'paragraph.amounts', onCommit }),
+    );
+    amounts.element.dataset.testKey = 'protrusion-amounts';
+    return [protrusion.element, amounts.element];
+}
+
 export function compositionFields(actions: FieldActions, bound: Bound[]) {
     const add = binder(actions, bound);
     const hyphenate = add('hyphenate', 'Hyphenation', (onChange) =>
@@ -107,18 +135,17 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
             }),
         ),
     );
-    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
-        selectField({
-            label: 'Optical margin alignment',
-            test: 'paragraph.toggle',
-            choices: OFF_ON('On'),
-            onChange,
-        }),
-    );
-    protrusion.element.dataset.testKey = 'protrusion';
-    const penalty = (name: ParagraphField, label: string) => {
+    const penalty = (name: ParagraphField, label: string, slider = false) => {
         const field = add(name, label, (onCommit) =>
-            numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
+            slider
+                ? sliderNumber({
+                      label,
+                      step: 10,
+                      test: 'paragraph.value',
+                      ...HYPHEN_PENALTY_ENDS,
+                      onCommit,
+                  })
+                : numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
         );
         field.element.dataset.testKey = name;
         return field.element;
@@ -126,16 +153,19 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
     return [
         hyphenate.element,
         ...rows,
-        protrusion.element,
+        ...opticalEdges(add),
         penalty('scoring.line-penalty', 'Line penalty'),
-        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty'),
+        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty', true),
     ];
 }
 
 /** Shows a field's value, mixed state and provenance; a field being edited keeps its text. */
+const isCheck = (e: HTMLElement) => e instanceof HTMLInputElement && e.type === 'checkbox';
+
 export function showField(bound: Bound, value: string, mixed: boolean) {
     const { field } = bound;
-    if (document.activeElement !== field.control) {
+    // A checkbox holds no typing in progress: it shows the value read even while focused.
+    if (document.activeElement !== field.control || isCheck(field.control)) {
         if (field.value !== undefined) (field as KitTextField).value = value;
         else field.control.value = value;
     }

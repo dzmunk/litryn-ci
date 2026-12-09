@@ -1215,10 +1215,32 @@ static litryn_result correction_marker(litryn_allocator allocator,
                                        litryn_authored_edit_capability *capability,
                                        litryn_authored_edit_measurement *measurement)
 {
+    /* A \\break goes whole, its options with it (LANGUAGE "\\break"). */
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(request->result, marker, &info);
+    ++measurement->authored_records_inspected;
+    if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(request->result, marker, &construct);
+        if (status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+        {
+            if (!construct.complete || info.child_count || info.issue_count)
+            {
+                *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+                return LITRYN_OK;
+            }
+            return litryn_edit_node_whole(request->result, marker, out_origin);
+        }
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     litryn_authored_profile_projection *projection = NULL;
     litryn_authored_profile_block block;
     litryn_authored_profile_context context;
-    litryn_result status = litryn_edit_project_edit_content(
+    status = litryn_edit_project_edit_content(
         request->content_scope, allocator, request->source, request->syntax, request->result,
         request->source_id, request->expected_revision, request->expected_length, marker,
         litryn_authored_handle_null(), &projection, &block, &context, measurement, capability);
@@ -1371,6 +1393,45 @@ static litryn_result correction_boundary_start(const litryn_authored_text_edit_r
         *start = position;
     }
     return LITRYN_OK;
+}
+
+/* Whether a paragraph's first (`first`) or last child is a \\block, a \\quote or a heading, which
+ * ends the paragraph before it and starts the one after it wherever it is written (LANGUAGE
+ * "Blocks inside a paragraph"): one line ending sets it apart. */
+static litryn_result correction_block_edge(const litryn_authored_text_edit_request *request,
+                                           litryn_authored_handle paragraph, bool first, bool *out,
+                                           litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(request->result, paragraph, &info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || !info.child_count)
+    {
+        return status;
+    }
+    litryn_authored_handle child = paragraph;
+    if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
+    {
+        status = litryn_authored_result_child(request->result, paragraph,
+                                              first ? 0 : info.child_count - 1, &child);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(request->result, child, &info);
+        }
+        work->authored_records_inspected += 2;
+    }
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return status;
+    }
+    litryn_authored_construct_info construct;
+    status = litryn_authored_result_construct(request->result, child, &construct);
+    ++work->authored_records_inspected;
+    *out = status == LITRYN_OK && construct.complete &&
+           (construct.core_form == LITRYN_AUTHORED_CORE_BLOCK ||
+            construct.core_form == LITRYN_AUTHORED_CORE_HEADING);
+    return status;
 }
 
 litryn_result litryn_authored_paragraph_correction_stage(
@@ -1732,8 +1793,52 @@ litryn_result litryn_authored_paragraph_correction_stage(
                 start = 3;
             }
         }
+        /* The marker goes with the line endings on one side, the other side's staying as they
+         * are written when they set its neighbours apart (two, one beside a block, none at the
+         * body's edge): the fewer, else the shorter. So it takes back exactly the empty paragraph
+         * Enter wrote, beside a block and at the story's ends too (EDITING "Enter"). */
+        bool kept = false;
+        if ((present[0] || present[1]) && !commented[0] && !commented[1] &&
+            !configuration_edges[0] && !configuration_edges[1])
+        {
+            size_t lines[2] = {0, 0};
+            bool blocks[2] = {false, false};
+            status = position_newlines(request, removed.start, body_start, true, &lines[0], &work);
+            if (status == LITRYN_OK)
+            {
+                status = position_newlines(request, removed.start + removed.length, body_end, false,
+                                           &lines[1], &work);
+            }
+            if (status == LITRYN_OK && present[0])
+            {
+                status = correction_block_edge(request, owners[0], false, &blocks[0], &work);
+            }
+            if (status == LITRYN_OK && present[1])
+            {
+                status = correction_block_edge(request, owners[1], true, &blocks[1], &work);
+            }
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            const size_t need = !present[0] || !present[1] ? 0u : blocks[0] || blocks[1] ? 1u : 2u;
+            /* With as many on each side, the shorter side stays. */
+            const bool right = lines[1] < lines[0] ||
+                               (lines[1] == lines[0] &&
+                                end - (removed.start + removed.length) <= removed.start - start);
+            if (right && lines[1] >= need)
+            {
+                end = removed.start + removed.length;
+                kept = true;
+            }
+            else if (lines[0] >= need)
+            {
+                start = removed.start;
+                kept = true;
+            }
+        }
         bool need_separator =
-            !markers[0] && !markers[1] &&
+            !kept && !markers[0] && !markers[1] &&
             ((present[0] && present[1]) ||
              (kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START && (present[0] || present[1])));
         if (need_separator)

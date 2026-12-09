@@ -312,6 +312,143 @@ static bool wrapper_break_deletion(void)
     return true;
 }
 
+/* `text` typed in the typing run `typing` at the caret the last edit left. */
+static bool type_run_at_settled(litryn_editor_session *session, const char *text, size_t sequence,
+                                litryn_u64 typing)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_edit_target at;
+    CHECK(settled_caret(session, &at));
+    litryn_editor_command c = {.sequence = sequence,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .typing = typing,
+                               .target = at,
+                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                               .text = text,
+                               .length = strlen(text)};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    return true;
+}
+
+/* The caret keeps the formatting a deletion takes away with all of its text (EDITING "Inside
+ * fixed formatting"). In `a\W{b}d`, Backspace or Delete on `b`, or a selection of it deleted,
+ * leaves `ad`; text typed at once in the same typing run, the caret unmoved, is written in the
+ * wrapper again (`a\W{Zy}d`), the caret going on inside it; typed in another run (the caret
+ * moved and came back) it is plain (`aZyd`). A link goes with its target and is not kept. Each
+ * equal to cold; one Undo takes the typed word back to `ad`, another restores `b`, Redo exact. */
+static bool kept_style_typing(void)
+{
+#define KS_DOC(body) "\\style(lean,font-size:11pt)\n\\paginate(text){" body "}\n"
+
+    static const struct
+    {
+        const char *open, *close;
+        bool kept;
+    } wrappers[] = {
+        {"\\strong{", "}", true},         {"\\color((r: 160, g: 40, b: 20)){", "}", true},
+        {"\\format(lean){", "}", true},   {"^{", "}", true},
+        {"\\emph{", "}", true},           {"\\strike{", "}", true},
+        {"\\underline{", "}", true},      {"\\nobreak{", "}", true},
+        {"\\strong{\\emph{", "}}", true}, {"\\link(\"https://example.org\"){", "}", false},
+    };
+
+    enum
+    {
+        BACKSPACE,
+        DELETE,
+        SELECTION,
+        MOVED,
+        STEP_COUNT
+    };
+
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        for (size_t w = 0; w < sizeof(wrappers) / sizeof(*wrappers); ++w)
+        {
+            for (int step = 0; step < STEP_COUNT; ++step)
+            {
+                case_line = (int)(w * STEP_COUNT + (size_t)step);
+                const bool kept = wrappers[w].kept && step != MOVED;
+                char source[256], typed[256];
+                snprintf(source, sizeof(source), KS_DOC("a%sb%sd"), wrappers[w].open,
+                         wrappers[w].close);
+                if (kept)
+                {
+                    snprintf(typed, sizeof(typed), KS_DOC("a%sZy%sd"), wrappers[w].open,
+                             wrappers[w].close);
+                }
+                else
+                {
+                    snprintf(typed, sizeof(typed), KS_DOC("aZyd"));
+                }
+                litryn_live_native_policy worker = worker_policy(false);
+                test_allocator_state memory = {0};
+                litryn_live_policy policy = session_policy();
+                policy.editable = true;
+                if (mode)
+                {
+                    policy.native = &worker;
+                }
+                litryn_editor_session *session;
+                CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2035,
+                                                              &policy, source, strlen(source), NULL,
+                                                              0, NULL, &session) == LITRYN_OK);
+                litryn_live_report report;
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+                size_t sequence = 1;
+                bool committed = false;
+                litryn_live_edit_target at;
+                const litryn_u64 run = 7;
+                if (step == SELECTION)
+                {
+                    CHECK(range_edit_run(session, 1, false, 2, true, "", false, sequence++, run,
+                                         &committed));
+                }
+                else
+                {
+                    CHECK(stop_target(session, step == DELETE ? 1 : 2, step != DELETE, &at));
+                    CHECK(key_delete_run(session, at, step == DELETE, sequence++, run, &committed));
+                }
+                CHECK(committed && bytes_are(session, KS_DOC("ad")));
+                const litryn_u64 typing = step == MOVED ? run + 1 : run;
+                CHECK(type_run_at_settled(session, "Z", sequence++, typing));
+                CHECK(type_run_at_settled(session, "y", sequence++, typing));
+                if (!bytes_are(session, typed))
+                {
+                    size_t length = 0;
+                    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                    fprintf(stderr, "kept style: %s step %d typed %.*s\n", wrappers[w].open, step,
+                            (int)length, (const char *)bytes);
+                }
+                CHECK(bytes_are(session, typed));
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                CHECK(undo_step(session, sequence++, false, &report) &&
+                      bytes_are(session, KS_DOC("ad")));
+                CHECK(undo_step(session, sequence++, false, &report) && bytes_are(session, source));
+                CHECK(undo_step(session, sequence++, true, &report) &&
+                      bytes_are(session, KS_DOC("ad")));
+                CHECK(undo_step(session, sequence++, true, &report) && bytes_are(session, typed));
+                litryn_editor_session_destroy(session);
+                CHECK(!memory.live_count);
+            }
+        }
+    }
+    puts("PASS typing at once after Backspace, Delete or a selection's deletion took a wrapper "
+         "away with all of its text writes it again around the typed text, nested ones too, the "
+         "caret going on inside it; typed after the caret moved, or where a link went, it is "
+         "plain; as the session's default and as the worker runs it, equal to cold, one Undo "
+         "step");
+#undef KS_DOC
+    return true;
+}
+
 /* Z typed at the caret the last edit left: where a deletion's caret stands, read from bytes. */
 static bool type_at_settled(litryn_editor_session *session, size_t sequence)
 {
@@ -352,8 +489,9 @@ static bool revealed_edit(litryn_editor_session *session, size_t from, size_t to
     return true;
 }
 
-/* A wrapper's edges and its emptying (EDITING "Inside fixed formatting"), for
- * Strong, a colour, a named format, a prose script and a link, as the session's default and as the
+/* A wrapper's edges and its emptying (EDITING "Inside fixed formatting"), for Strong, a colour,
+ * a named format, a prose script, a link, Emphasis, Strike, Underline and \\nobreak, as the
+ * session's default and as the
  * worker runs it. In `a\W{bc}d` (logical: "a" 0-1, "bc" 1-3, "d" 3-4): Delete after `a`, outside
  * the wrapper, deletes `b` and Backspace before `d` deletes `c`, the caret inside the wrapper,
  * where Z then goes; deleting all of its text, as a selection or one key on its last character,
@@ -366,8 +504,15 @@ static bool wrapper_edges_and_emptying(void)
 
     /* Each wrapper's opening, through its `{`. */
     static const char *const wrappers[] = {
-        "\\strong{", "\\color((r: 160, g: 40, b: 20)){", "\\format(lean){",
-        "^{",        "\\link(\"https://example.org\"){",
+        "\\strong{",
+        "\\color((r: 160, g: 40, b: 20)){",
+        "\\format(lean){",
+        "^{",
+        "\\link(\"https://example.org\"){",
+        "\\emph{",
+        "\\strike{",
+        "\\underline{",
+        "\\nobreak{",
     };
 
     enum
@@ -1406,7 +1551,7 @@ static bool span_bytes(char *out, size_t size, const char *head, const char *out
  * from before it into it, or from it to after it, keep the span on the retained text. Each
  * commits, composes and equals a cold compile as the session's default and with plans, sections
  * and pages reused and verified, the caret where the edit left it, one Undo step back to the
- * exact bytes. In a heading the span splits with the heading, its rest the next paragraph.
+ * exact bytes. In a heading the span splits with the heading, its rest the next heading.
  * Published "it in her own hand.": the span's text from logical 3, "her" 6-8. */
 static bool span_breaks(void)
 {
@@ -1442,7 +1587,7 @@ static bool span_breaks(void)
         bool after; /* The caret on `from`'s after side, the previous cluster's: the span's end. */
     } keys[] = {
         {7, 7, true, NULL, "it \1\2in h\3\4\n\n\1\2er own hand\3\4.", 7, false},
-        {9, 9, true, NULL, "it \1\2in her\3\4\n\n\1\2own hand\3\4.", 9, false},
+        {9, 9, true, NULL, "it \1\2in her\3\4\n\n\1\2 own hand\3\4.", 9, false},
         {3, 3, true, NULL, "it \n\n\1\2in her own hand\3\4.", 2, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, true},
@@ -1601,7 +1746,7 @@ static bool span_breaks(void)
         CHECK(!memory.live_count);
     }
     /* In a heading's text the span closes with the heading, and the rest, the span reopened, is
-     * the next ordinary paragraph (EDITING "Enter in a heading or a list item"). */
+     * the next heading (EDITING "Enter in a heading or a list item"). */
     for (size_t k = 0; k < 2; ++k)
     {
         static const char heading[] =
@@ -1609,9 +1754,9 @@ static bool span_breaks(void)
             "Body.}\n";
         static const char *const split[] = {
             "\\style(lean,font-size:11pt)\n\\paginate(s){\\heading{it \\format(lean){in h}}\n\n"
-            "\\format(lean){er}\n\nBody.}\n",
+            "\\heading{\\format(lean){er}}\n\nBody.}\n",
             "\\style(lean,font-size:11pt)\n\\paginate(s){\\heading{it \\format(lean){in h}}\n\n"
-            "\\format(lean){r}\n\nBody.}\n"};
+            "\\heading{\\format(lean){r}}\n\nBody.}\n"};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         test_allocator_state memory = {0};
@@ -2356,28 +2501,6 @@ static bool history_leaves_the_caret(void)
     return true;
 }
 
-/* `bytes` are `original` but for one run of whitespace at the seam, at most: what a split and
- * its join leave (EDITING "Enter": its separator absorbs the spaces beside it; "Joins": the
- * separator and the whitespace at the seam go; an empty paragraph beside a block leaves its blank
- * line). */
-static bool same_but_whitespace(const char *original, size_t length, const unsigned char *bytes,
-                                size_t now)
-{
-    size_t prefix = 0, suffix = 0;
-    while (prefix < now && prefix < length && bytes[prefix] == (unsigned char)original[prefix])
-        ++prefix;
-    while (suffix < now - prefix && suffix < length - prefix &&
-           bytes[now - 1 - suffix] == (unsigned char)original[length - 1 - suffix])
-        ++suffix;
-    for (size_t i = prefix; i < length - suffix; ++i)
-        if (original[i] != ' ' && original[i] != '\t' && original[i] != '\n')
-            return false;
-    for (size_t i = prefix; i < now - suffix; ++i)
-        if (bytes[i] != ' ' && bytes[i] != '\t' && bytes[i] != '\n')
-            return false;
-    return true;
-}
-
 /* The last stop of the text before `caret`'s: where Delete joins the paragraph Enter made. */
 static bool stop_before(litryn_editor_session *session, litryn_live_edit_target caret,
                         litryn_live_edit_target *out)
@@ -2441,11 +2564,11 @@ static bool key_at(litryn_editor_session *session, litryn_live_edit_target caret
 /* Backspace, Delete, Enter and typing at every caret place of paragraphs holding non-breaking
  * text (`\nobreak{ }`, `\nobreak{1908–1914}`) and curly quotes, of text written beside a `\quote`
  * or `\block` with no blank line between, and of paragraphs beside them with blank lines: each
- * commits, except where EDITING refuses it (`refusals`), and nothing is skipped. Enter then
- * Backspace at the caret it leaves, and Enter then Delete at the end of the paragraph before it,
- * join back to the bytes before the Enter, but for whitespace at the seam (same_but_whitespace).
- * Undo of each restores the bytes, the caret where the key was pressed (or past the spaces Enter
- * absorbed), as the session's default and as the worker runs it, equal to cold. */
+ * commits, except where EDITING refuses it (`refusals`), and nothing is skipped. Enter removes
+ * no byte; Enter then Backspace at the caret it leaves, and Enter then Delete at the end of the
+ * paragraph before it, give back the bytes before the Enter exactly. Undo of each restores the
+ * bytes, the caret where the key was pressed, as the session's default and as the worker runs it,
+ * equal to cold. */
 static bool keys_edit_at_every_stop(void)
 {
     static const char *const documents[] = {
@@ -2465,8 +2588,8 @@ static bool keys_edit_at_every_stop(void)
         "the papers.}\n\nYou will want it.\n\\block{The second box.}\nAfter it.}\n",
     };
 
-    /* Backspace at the story's start and Delete at its end; Enter inside `\nobreak{ }` beside its
-     * space, a run touching its scope's delimiters (EDITING "Enter"); a join across a `\quote`'s or
+    /* Backspace at the story's start and Delete at its end, which change nothing; a join across a
+     * `\quote`'s or
      * `\block`'s edge, which are no ordinary siblings (EDITING "Joins"); and Enter at the edge of a
      * block's text that shares its source paragraph with text, structure the split reaches (EDITING
      * "Presentation flow"). Enter's refusal refuses its joins too. */
@@ -2477,14 +2600,13 @@ static bool keys_edit_at_every_stop(void)
         size_t at;
         bool after;
     } refusals[] = {
-        {0, 0, 0, false},  {0, 2, 45, false}, {0, 2, 46, true},  {1, 0, 0, false},
-        {2, 0, 0, false},  {2, 0, 42, false}, {2, 2, 42, false}, {2, 1, 42, true},
-        {2, 0, 65, false}, {2, 1, 65, true},  {2, 2, 65, true},  {3, 0, 0, false},
-        {3, 0, 21, false}, {3, 1, 21, true},  {3, 0, 44, false}, {3, 1, 44, true},
-        {4, 0, 0, false},  {4, 0, 24, false}, {4, 1, 24, true},  {4, 0, 41, false},
-        {4, 2, 41, false}, {4, 1, 41, true},  {4, 0, 56, false}, {4, 1, 56, true},
-        {4, 2, 56, true},  {1, 1, 84, true},  {2, 1, 95, true},  {3, 1, 60, true},
-        {4, 1, 65, true},  {0, 1, 103, true},
+        {0, 0, 0, false},  {1, 0, 0, false},  {2, 0, 0, false},  {2, 0, 42, false},
+        {2, 2, 42, false}, {2, 1, 42, true},  {2, 0, 65, false}, {2, 1, 65, true},
+        {2, 2, 65, true},  {3, 0, 0, false},  {3, 0, 21, false}, {3, 1, 21, true},
+        {3, 0, 44, false}, {3, 1, 44, true},  {4, 0, 0, false},  {4, 0, 24, false},
+        {4, 1, 24, true},  {4, 0, 41, false}, {4, 2, 41, false}, {4, 1, 41, true},
+        {4, 0, 56, false}, {4, 1, 56, true},  {4, 2, 56, true},  {1, 1, 84, true},
+        {2, 1, 95, true},  {3, 1, 60, true},  {4, 1, 65, true},  {0, 1, 103, true},
     };
 
     static const char *const keys[] = {"Backspace", "Delete",           "Enter",
@@ -2533,12 +2655,12 @@ static bool keys_edit_at_every_stop(void)
                 {
                     CHECK(stop_on(session, at, after, &t));
                     bool committed = false, joined = true;
-                    size_t steps = 0, absorbed = 0;
+                    size_t steps = 0;
                     CHECK(key_at(session, t, key < 4 ? key : 2, sequence++, &committed));
                     steps += committed;
                     if (committed && key >= 2 && key != 3)
                     {
-                        /* The spaces Enter's separator absorbed: the original bytes it removed. */
+                        /* Enter only inserts: every byte of the original stays. */
                         size_t now = 0, prefix = 0, suffix = 0;
                         const unsigned char *bytes = litryn_editor_session_bytes(session, &now);
                         while (prefix < length && prefix < now &&
@@ -2548,9 +2670,7 @@ static bool keys_edit_at_every_stop(void)
                                bytes[now - 1 - suffix] ==
                                    (unsigned char)documents[d][length - 1 - suffix])
                             ++suffix;
-                        absorbed = length - prefix - suffix;
-                        for (size_t i = prefix; i < prefix + absorbed; ++i)
-                            CHECK(documents[d][i] == ' ' || documents[d][i] == '\t');
+                        CHECK(prefix + suffix == length);
                         if (key >= 4)
                         {
                             /* Backspace at the caret Enter left, or Delete at the end of the
@@ -2562,8 +2682,7 @@ static bool keys_edit_at_every_stop(void)
                                 CHECK(key_at(session, caret, key == 5, sequence++, &joined));
                             steps += joined;
                             bytes = litryn_editor_session_bytes(session, &now);
-                            joined =
-                                joined && same_but_whitespace(documents[d], length, bytes, now);
+                            joined = joined && now == length && !memcmp(bytes, documents[d], now);
                         }
                     }
                     bool listed_refusal = false;
@@ -2595,7 +2714,7 @@ static bool keys_edit_at_every_stop(void)
                         }
                     CHECK(bytes_are(session, documents[d]));
                     /* Delete's Undo leaves it past the text it restores. */
-                    if (steps && key != 1 && key != 5 && (undone < at || undone > at + absorbed))
+                    if (steps && key != 1 && key != 5 && undone != at)
                     {
                         fprintf(stderr, "keys: document %zu mode %d %s at %zu: Undo caret %zu\n", d,
                                 mode, keys[key], at, undone);
@@ -2626,6 +2745,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(history_leaves_the_caret());
     SESSION_CASE(keys_edit_at_every_stop());
     SESSION_CASE(wrapper_edges_and_emptying());
+    SESSION_CASE(kept_style_typing());
     SESSION_CASE(link_text_editing());
     SESSION_CASE(block_wrapper_range_deletion());
     SESSION_CASE(grapheme_across_wrapper());
@@ -2649,8 +2769,8 @@ int main(int argc, char **argv)
         const bool passed = block_wrapper_range_deletion() && grapheme_across_wrapper() &&
                             grapheme_across_caret_unit() && link_text_editing() &&
                             wrapper_break_deletion() && wrapper_edges_and_emptying() &&
-                            styled_span_deletion() && span_breaks() && flow_typing_and_seams() &&
-                            marks_in_format_scope();
+                            kept_style_typing() && styled_span_deletion() && span_breaks() &&
+                            flow_typing_and_seams() && marks_in_format_scope();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

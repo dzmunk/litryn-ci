@@ -87,7 +87,12 @@ typedef struct litryn_publication_compile_request
     litryn_story_store *stories; /* Optional retained story results; NULL computes every story. */
     /* Optional kept shadows and glows; NULL computes every effect (native_scene.h). */
     litryn_effect_cache *effects;
-    litryn_publication_reuse pages;   /* See litryn_native_publication_request.pages. */
+    litryn_publication_reuse pages; /* See litryn_native_publication_request.pages. */
+    size_t exact_pages;             /* See litryn_native_publication_request.exact_pages. */
+    const size_t *exact_sources;    /* See litryn_native_publication_request.exact_sources. */
+    size_t exact_source_count;
+    size_t painted_pages;             /* See litryn_native_publication_request.painted_pages. */
+    size_t stop_passes;               /* See litryn_native_publication_request.stop_passes. */
     bool paragraph_edits_full;        /* See litryn_live_native_policy.paragraph_edits_full. */
     litryn_u64 authored_lineage;      /* See litryn_live_native_policy.authored_lineage. */
     litryn_document_local_edit local; /* See litryn_native_publication_request.local. */
@@ -131,10 +136,19 @@ typedef struct litryn_publication_compile_request
     /* The compile's own, for each composition of a settling; a caller leaves them false
      * (litryn_native_publication_request.wraps_settling, wraps_provisional). */
     bool wraps_settling, wraps_provisional;
+    /* The compile's own, while it composes with `counted` (litryn_native_publication_request.
+     * graph_counted); a caller leaves it false. */
+    bool graph_counted;
     /* Optional: this exact source's graph as litryn_publishing_build_libraries gives it with no
      * occurrence counts, already built by the caller. The compile takes its result and zeroes
      * *minimum; NULL builds it. */
     litryn_publishing_report *minimum;
+    /* Optional, in its place: this exact source's graph at the occurrences the speculation tries
+     * first (litryn_publication_compile_expected), already built by the caller. The compile
+     * composes with it, takes its result and zeroes *counted, and builds the minimum graph only
+     * when that composition is not kept or a story has calls (LIVE_PUBLISHING "The
+     * paragraph-local fast path"). */
+    litryn_publishing_report *counted;
 } litryn_publication_compile_request;
 
 typedef enum litryn_publication_compile_stage
@@ -228,6 +242,12 @@ litryn_result litryn_publication_compile(litryn_allocator,
                                          litryn_publication_compiled *out,
                                          litryn_publication_compile_report *);
 void litryn_publication_compiled_destroy(litryn_publication_compiled *);
+
+/* The occurrences the speculation composes at first: the caller's last ready composition's
+ * counts, written pages' places, marks, grown areas and, when expected_placed, text places, beside
+ * no wraps. */
+void litryn_publication_compile_expected(const litryn_publication_compile_request *,
+                                         litryn_publishing_occurrences *out);
 
 /* A composed scene's low-resolution warnings (LANGUAGE §12): one for each PNG or JPEG file that
  * a placement on a printing page shows at fewer than LITRYN_PUBLISHING_LOW_PPI pixels per inch
