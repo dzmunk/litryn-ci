@@ -1903,11 +1903,9 @@ static void figure_story_named(litryn_text_svg_scope *scope, const char *id)
     }
 }
 
-/* Figure `own` of its story's figures (SIZE_MAX for a repeated row's copy); `index` its ordinal
- * among those that are not anchored objects (SIZE_MAX for an anchored object). */
 static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *figure,
                                   const litryn_glyph_geometry_line *line, size_t story,
-                                  size_t index, size_t own)
+                                  size_t index)
 {
     const litryn_publishing_view *model = t->model;
     litryn_layout_unit x, y;
@@ -1930,19 +1928,6 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                        .figure_story = story,
                                        .figure = index == SIZE_MAX ? 0 : index + 1};
         figure_story_named(&scope, model->stories[story].id);
-        /* A free rectangle, ellipse or line, drawn alone: named for the editor to move. */
-        const litryn_publishing_owner *drawn = &model->owners[owner];
-        const litryn_publishing_node *shape =
-            drawn->end == drawn->first + 1 && drawn->first < model->node_count
-                ? &model->nodes[drawn->first]
-                : NULL;
-        if (figure->free && own != SIZE_MAX && drawn->drawn[0] && shape &&
-            shape->kind == LITRYN_PUBLISHING_NODE_GRAPHIC && shape->object < model->graphic_count &&
-            model->graphics[shape->object].kind != LITRYN_PUBLISHING_PATH &&
-            model->graphics[shape->object].shape == SIZE_MAX)
-        {
-            scope.free = own + 1;
-        }
         scope.matrix.e = x;
         scope.matrix.f = y;
         const litryn_affine placed = scope.matrix;
@@ -2130,7 +2115,7 @@ static litryn_result line_figures(paint_stream *t, size_t at, size_t sorted)
             ordinal += !list[k].anchored;
         }
         const litryn_result painted = figure_paint(t, &list[f], line, lines[at].owner.story,
-                                                   list[f].anchored ? SIZE_MAX : ordinal, f);
+                                                   list[f].anchored ? SIZE_MAX : ordinal);
         t->figure = t->in_text = t->non_printing = false;
         TRY(painted);
 #else
@@ -2260,7 +2245,7 @@ static litryn_result repeat_figures(paint_stream *t, size_t story, const size_t 
             }
             t->figure = true;
             t->non_printing = lines[anchor].non_printing;
-            const litryn_result painted = figure_paint(t, &moved, &line, story, SIZE_MAX, SIZE_MAX);
+            const litryn_result painted = figure_paint(t, &moved, &line, story, SIZE_MAX);
             t->figure = t->non_printing = false;
             TRY(painted);
         }

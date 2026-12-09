@@ -6,7 +6,6 @@ import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import { installCrop } from './crop_tool';
 import { installDrawTool } from './draw_tool';
-import { installFreeHandles } from './free_handles';
 import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
@@ -164,7 +163,6 @@ class CanvasOverlay {
             inst.report(say('editor.still-updating'));
             return;
         }
-        installFreeHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;

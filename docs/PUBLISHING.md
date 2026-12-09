@@ -907,11 +907,9 @@ composed one. Overset is line-based. No guess-and-clip route exists.
   text, its bottom on the baseline; at `top` or `bottom` it paints at the top or foot of the column
   holding its anchor line (the line written after it), keeping with it, both moving on together and
   leaving the column short; at `outside` or `inside` it is a margin note, taking no extent, painting
-  one gutter from its frame's columns, its top at its anchor line's, stacked below earlier notes;
-  at `free` it takes no extent either and paints from the left edge of its anchor line's column and
-  that line's top, its `x` and `y` and its wrap with it. A margin note or free object written after
-  text of its paragraph is an object of that line with an empty cell, read as a combining mark by
-  the line breaker. One with `span:` stands across its frame's columns. The plan
+  one gutter from its frame's columns, its top at its anchor line's, stacked below earlier notes. A
+  group written after text of its paragraph is an object of that line with an empty cell, read as a
+  combining mark by the line breaker. One with `span:` stands across its frame's columns. The plan
   carries every line's place; pagination places objects again from the text's own walk and checks each
   line against it. What it refuses is [LANGUAGE's](LANGUAGE.md#anchored-objects).
 - **Text wrap** reaches text from every drawn shape, image, group and artwork use in a page's tree, its

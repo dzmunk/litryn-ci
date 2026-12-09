@@ -1223,9 +1223,10 @@ static litryn_result begin_wrapper(litryn_authored_profile_projection *projectio
     return push_owned_children(projection, tasks, children, context, depth + 1);
 }
 
-/* Whether an anchored visual stands on its own lines (`anchor: above`, `top`, `bottom`, `outside`,
- * `inside` or `free`), as lowering reads it; with no anchor, `inline` or another word it is set in
- * its line (LANGUAGE §5). */
+/* Whether an anchored visual stands on its own lines (`anchor: above`, `top`, `bottom`, `outside`
+ * or `inside`), as
+ * lowering reads it; with no anchor, `inline` or another word it is set in its line
+ * (LANGUAGE §5). */
 static litryn_result anchored_block(litryn_authored_profile_projection *projection,
                                     const litryn_authored_profile_request *request,
                                     litryn_authored_handle node, bool *out)
@@ -1275,7 +1276,6 @@ static litryn_result anchored_block(litryn_authored_profile_projection *projecti
             projection->measurement.source_bytes_inspected += spelled.length;
             *out = status == LITRYN_OK && ((spelled.length == 5 && !memcmp(word, "above", 5)) ||
                                            (spelled.length == 3 && !memcmp(word, "top", 3)) ||
-                                           (spelled.length == 4 && !memcmp(word, "free", 4)) ||
                                            (spelled.length == 6 && (!memcmp(word, "bottom", 6) ||
                                                                     !memcmp(word, "inside", 6))) ||
                                            (spelled.length == 7 && !memcmp(word, "outside", 7)));

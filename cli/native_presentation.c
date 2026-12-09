@@ -1042,60 +1042,6 @@ static litryn_result margin_place(const litryn_publishing *publishing,
     return LITRYN_OK;
 }
 
-/* A free object's place (`anchor: free`, LANGUAGE §5): its box's top left at the left edge of the
- * column its anchor line stands in and at that line's top, paper-local, taking no room; its
- * nudge moves it from there. Its anchor line is a margin note's (margin_place): the line holding
- * it when written in a line of text (`in_line`), else the first line of the paragraph after it on
- * its page, else its own line. The column is its frame's that holds the line's start, not a
- * wrap's stretch, so a wrap moving the line's text leaves it where it stands. */
-static litryn_result free_place(const litryn_publishing *publishing,
-                                const litryn_text_display_view *display, size_t line, bool in_line,
-                                litryn_native_figure *figure)
-{
-    litryn_publishing_view model;
-    TRY(litryn_publishing_get(publishing, &model));
-    if (!display->line_frames || !display->line_boxes ||
-        display->line_frames[line] >= model.frame_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t paragraph = display->lines[line].paragraph;
-    size_t anchor = line;
-    for (size_t j = 0; !in_line && j < display->line_count; ++j)
-    {
-        if (display->lines[j].paragraph == paragraph + 1 &&
-            (anchor == line ||
-             display->lines[j].logical_start < display->lines[anchor].logical_start))
-        {
-            anchor = j;
-        }
-    }
-    if (display->line_frames[anchor] >= model.frame_count ||
-        model.frames[display->line_frames[anchor]].page !=
-            model.frames[display->line_frames[line]].page)
-    {
-        anchor = line;
-    }
-    const size_t frame = display->line_frames[anchor];
-    const litryn_publishing_frame *f = &model.frames[frame];
-    const litryn_line_box *box = &display->line_boxes[anchor];
-    litryn_layout_unit left = box->left;
-    for (size_t k = 0; k < f->columns; ++k)
-    {
-        litryn_publishing_column_box column;
-        TRY(litryn_publishing_column_materialize(publishing, frame, k, &column));
-        if (column.left <= box->left && box->left < column.right)
-        {
-            left = column.left;
-            break;
-        }
-    }
-    figure->margin = figure->free = true;
-    figure->margin_x = left;
-    figure->margin_y = display->lines[anchor].block_start;
-    return LITRYN_OK;
-}
-
 /* Where objects with a wrap at a column's top and foot reach so far (stand_place): per column,
  * the bottom of those at its top and the top of those at its foot, each with its gap. */
 typedef struct column_reach
@@ -1195,7 +1141,8 @@ static litryn_result stand_place(const litryn_text_display_view *display,
             const size_t before = display->lines[k].paragraph;
             const litryn_text_paragraph *b =
                 before < items->paragraph_count ? &items->paragraphs[before] : NULL;
-            if (b && !b->list_marker && !litryn_text_edge_beside(b->edge) &&
+            if (b && !b->list_marker && b->edge != LITRYN_TEXT_EDGE_OUTSIDE &&
+                b->edge != LITRYN_TEXT_EDGE_INSIDE &&
                 !(b->object && b->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE))
             {
                 y = display->lines[k].block_end + above;
@@ -1285,7 +1232,7 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
                                                    : s;
             figure.wrap = q->object_wrap;
             if (s == LITRYN_OK && q->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
-                !litryn_text_edge_beside(q->edge))
+                q->edge != LITRYN_TEXT_EDGE_OUTSIDE && q->edge != LITRYN_TEXT_EDGE_INSIDE)
             {
                 if (paragraph + 1 < items.paragraph_count)
                 {
@@ -1303,12 +1250,6 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
                     figure.wrap = (litryn_publishing_wrap){0};
                     s = litryn_vector_append(&p->stand_ins, &last, 1);
                 }
-            }
-            if (s == LITRYN_OK && q->edge == LITRYN_TEXT_EDGE_FREE)
-            {
-                /* A free object stands at its anchor line, written last in its text at its own
-                 * line, wherever that is on its page. */
-                s = free_place(publishing, &display, i, false, &figure);
             }
             if (s == LITRYN_OK &&
                 (q->edge == LITRYN_TEXT_EDGE_OUTSIDE || q->edge == LITRYN_TEXT_EDGE_INSIDE))
@@ -1394,16 +1335,11 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
                     memcpy(figure.digest, o->digest, sizeof(figure.digest));
                     s = litryn_held_text_copy(&p->names, o->resource, &figure.resource);
                     s = s == LITRYN_OK && o->nudged ? figure_nudge(o->nudge, figure.nudge) : s;
-                    bool fits = o->margin == LITRYN_TEXT_EDGE_FREE;
+                    bool fits = false;
                     litryn_publishing_problem unfit = {.outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                                                        .hint = LITRYN_PUBLISHING_HINT_MARGIN_NOTE,
                                                        .origin = o->margin_origin};
-                    if (s == LITRYN_OK && fits)
-                    {
-                        /* A free object in its line: at that line's column's left edge and top. */
-                        s = free_place(publishing, &display, i, true, &figure);
-                    }
-                    else if (s == LITRYN_OK)
+                    if (s == LITRYN_OK)
                     {
                         s = margin_place(publishing, &display, i, true,
                                          o->margin == LITRYN_TEXT_EDGE_OUTSIDE, &margins, &figure,
@@ -5298,12 +5234,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 hanging = hanging > gap ? hanging - gap : 1;
                 spacing = (litryn_block_layout_spacing){0};
             }
-            /* A margin note (`outside`, `inside`, LANGUAGE §5) or a free object (`free`) is placed
-             * as a marker is: its line, of no extent, shares the next line's place, its anchor's,
-             * and it paints in the page margin beside it or at its column's left edge
-             * (collect_figures). Text after it is its anchor line: one written last in its text
-             * has none. */
-            const bool margin = litryn_text_edge_beside(iv.paragraphs[i].edge);
+            /* A margin note (`outside`, `inside`, LANGUAGE §5) is placed as a marker is: its
+             * line, of no extent, shares the next line's place, its anchor's, and it paints in the
+             * page margin beside it (collect_figures). Text after it is its anchor line: a note
+             * written last in its text has none. */
+            const bool margin = iv.paragraphs[i].edge == LITRYN_TEXT_EDGE_OUTSIDE ||
+                                iv.paragraphs[i].edge == LITRYN_TEXT_EDGE_INSIDE;
             /* An object on lines of its own with a wrap (LANGUAGE "Text wrap") takes no room in
              * its text: its line is placed as a margin note's, sharing its anchor line's place,
              * and its box stands where the text before it ends, or at its column's top or

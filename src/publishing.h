@@ -1741,35 +1741,6 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *, const li
                                              size_t capacity, litryn_publishing_graphic_plan *,
                                              bool compact);
 
-/* A drawn shape written into text at source byte `at`, free beside its anchor line (`anchor:
- * free`, LANGUAGE "Anchored objects"): `\\rectangle` or `\\ellipse` filled with `rgb`, or a
- * `\\line` stroked with it at lengths[4] when that is not 1pt, on one line. lengths[0] and [1] are
- * its `x` and `y` from its anchor line's column's left edge and top, of either sign; [2] and [3]
- * its width and height or a line's `to:`, positive. The request's id and page are not read. Source
- * and revision checked before output; caller storage unchanged on failure; journal commits
- * separately. */
-litryn_result litryn_publishing_free_graphic(const litryn_publishing *, const litryn_source *,
-                                             litryn_source_id, litryn_u64 revision,
-                                             const litryn_publishing_graphic *request, size_t at,
-                                             char *bytes, size_t capacity,
-                                             litryn_publishing_graphic_plan *);
-
-/* The drawn rectangle, ellipse or line spelled at source byte `at`, standing free in text (`anchor:
- * free`), moved by `delta` or, with `resize`, resized by it (its width and height, which stay
- * positive, or a line's `to:`, whose ends stay apart): only those values are written, exactly. Its
- * `x` and `y` are typography's, not its drawing's: a move displaces `place`, their values, whose
- * value origins are `place_origins` (empty where unwritten: a new field is written).
- * INVALID_ARGUMENT where no such shape is spelled there or an origin lies outside it. Source and
- * revision checked before output; caller storage unchanged on failure; journal commits separately.
- */
-litryn_result litryn_publishing_free_graphic_move(const litryn_publishing *, const litryn_source *,
-                                                  litryn_source_id, litryn_u64 revision, size_t at,
-                                                  const litryn_authored_origin place_origins[2],
-                                                  const litryn_quantity_length place[2],
-                                                  const litryn_quantity_length delta[2],
-                                                  bool resize, char *bytes, size_t capacity,
-                                                  litryn_publishing_graphic_plan *);
-
 /* One part of a drawn shape's stroke (LANGUAGE §5), `#N` as for litryn_publishing_graphic_edit:
  * `part` is its index among the line's parts, 1 width to 7 end (LITRYN_LINE_PARTS order), and
  * `value` its word: a width in points, `1.5` written `1.5pt`; a dash `solid`, `dashed`

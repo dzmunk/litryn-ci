@@ -1579,9 +1579,8 @@ static bool generated_page(litryn_editor_session *s, bool own, char *out)
 
 /* A frame with its own story and a new rectangle, created on each file's declared page and on a
  * page its paginate generates. Another file's page refuses `included` with both files unchanged;
- * a generated page holds no frame of its own (LANGUAGE §4), so the session's own refuses one as
- * in one file, unchanged and not as included, and takes the rectangle into its paginate's text,
- * free (EDITOR_APP "Drawing on a paginate's page"); the session's own declared page commits warm
+ * a generated page holds no object of its own (LANGUAGE §4), so the session's own refuses as
+ * in one file, unchanged and not as included; the session's own declared page commits warm
  * equal to cold. */
 static bool new_objects_both_ways(void)
 {
@@ -1642,7 +1641,7 @@ static bool new_objects_both_ways(void)
                 char own_after[8192];
                 char held_after[8192];
                 CHECK(both_files(s, within, own_after, held_after, sizeof(own_after)));
-                if (other || (generated && automatic))
+                if (other || generated)
                 {
                     CHECK(receipt.status != LITRYN_OK && !receipt.update.committed &&
                           (receipt.tree_refusal == LITRYN_PUBLISHING_TREE_INCLUDED) == other &&
