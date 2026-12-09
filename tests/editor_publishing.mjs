@@ -798,6 +798,41 @@ panelPorts.current = state();
 await refresh();
 panelPorts.upToDate = () => false;
 delete panelPorts.frame.contentWindow.litrynPreview;
+// Real frame form captures exact values before the source barrier. Invalid local
+// spellings refuse before dispatch rather than making transport uncertain.
+selectGate = deferred();
+element('publishing-x').value = '1.5';
+element('publishing-width').value = '7/2';
+element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
+assert.deepEqual(composers.at(-1), [
+    {
+        kind: 'frame-geometry',
+        frame: 'f',
+        values: {
+            x: { numerator: '3', denominator: '2' },
+            y: { numerator: '1', denominator: '1' },
+            width: { numerator: '7', denominator: '2' },
+            height: { numerator: '2', denominator: '1' },
+            inset: { numerator: '0', denominator: '1' },
+            gutter: { numerator: '0', denominator: '1' },
+        },
+        unit: 'in',
+    },
+    '1',
+    '1',
+]);
+element('publishing-x').value = '9';
+selectGate.reject(new Refusal('frame source superseded'));
+await drain();
+assert.match(element('publishing-action-error').textContent, /frame source superseded/);
+for (const bad of ['-1', '1/0', '1em', '18446744073709551616', '1.0000000000001']) {
+    const before = composers.length;
+    element('publishing-x').value = bad;
+    element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await drain();
+    assert.equal(composers.length, before);
+    assert(element('publishing-action-error').textContent);
+}
 // An old-document completion cannot write feedback into a newly opened document.
 selectGate = deferred();
 element('publishing-story-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1749,6 +1784,7 @@ assert(!element('publishing-decorations-controls').disabled);
 assert(!element('publishing-page-controls').disabled);
 assert(!element('publishing-canvas').disabled);
 assert(element('publishing-select').disabled);
+assert(element('publishing-frame-controls').disabled);
 graph.stories = savedStories;
 graph.frames = savedFrames;
 console.log(

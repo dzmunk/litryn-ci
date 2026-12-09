@@ -1,46 +1,9 @@
 // The text of each problem the worker reports by code: the source pane's marks, Problems, and the
 // refusals Open, Restore and Dependencies name. One text per code, from the catalogue litryn
-// compile reads (protocol/problems.txt, generated into problem_text.ts). The texts are their own
-// chunk, fetched once something first names a problem: a document without one never loads them
-// (docs/EDITOR_APP.md, Loading).
+// compile reads (protocol/problems.txt, generated into problem_text.ts).
 import type { Problem } from '../protocol';
+import { problemTexts } from '../problem_text';
 
-type Texts = Readonly<Record<number, string>>;
-
-let texts: Texts | undefined;
-let loading: Promise<Texts> | undefined;
-const redraws = new Set<() => void>();
-
-/** The texts, fetched the first time they are asked for; a failed fetch is tried again at the
- * next ask. */
-export function loadProblemTexts(): Promise<Texts> {
-    return (loading ??= import('../problem_text').then(
-        (loaded) => {
-            texts = loaded.problemTexts;
-            const waiting = [...redraws];
-            redraws.clear();
-            for (const redraw of waiting) redraw();
-            return texts;
-        },
-        (error: unknown) => {
-            loading = undefined;
-            throw error;
-        },
-    ));
-}
-
-/** A problem's text; until the texts are fetched, `Problem N`, fetching them and running `redraw`
- * once they arrive, so what was drawn without them is drawn again with them. */
-export function problemName(p: Pick<Problem, 'code'>, redraw?: () => void): string {
-    if (texts) return texts[p.code] ?? `Problem ${p.code}`;
-    if (redraw) redraws.add(redraw);
-    loadProblemTexts().catch(() => undefined); // drawn without them; the next ask fetches again
-    return `Problem ${p.code}`;
-}
-
-/** A problem's text for a refusal naming it, fetched first where need be; `problem N` for a code
- * the catalogue does not hold, or when the texts cannot be fetched. */
-export async function problemText(code: number): Promise<string> {
-    const loaded = await loadProblemTexts().catch(() => undefined);
-    return loaded?.[code] ?? `problem ${code}`;
-}
+export const problemNames: Readonly<Record<number, string>> = problemTexts;
+export const problemName = (p: Pick<Problem, 'code'>) =>
+    problemTexts[p.code] ?? `Problem ${p.code}`;

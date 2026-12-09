@@ -562,7 +562,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
 | push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `product`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
-| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
+| `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys` and `windows`, `assets` and `wasm` for `browser-journeys` |
 
 | Lane | What it runs |
 | --- | --- |
@@ -572,6 +572,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
 | `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers, then its CLI alone built with Clang and ThinLTO, every bundled example typeset byte-identical to the GCC tree's CLI |
 | `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers, then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI; `phases.txt` says how each ended |
+| `windows` | Windows x86-64 with the pinned llvm-mingw Clang (its archive's SHA-256 checked): the native profile and its CTest, LuaJIT's configure refusing Windows with its message, then the editor profile with Lua 5.1 and its CTest without browsers (the output tests' commands run in Git for Windows' `sh`, and read PDFs with Poppler from the runner's MSYS2), then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI, then the editor's app built for that worker with the `assets` lane's inspection reader and the native host's sessions driven over HTTP (`tests/editor_host.mjs`, `tests/editor_update_host.mjs`); `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
@@ -585,7 +586,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `journeys` | the [journey list](#journey-list)'s smoke and acceptance runs on the native route, in six shards |
 | `browser-journeys` | its browser-engine lane, in three shards |
 
-The x86-64 lanes but `portability` run in a Fedora 45 container pinned by digest, the gate machines'
+The x86-64 lanes but `portability` and `windows` run in a Fedora 45 container pinned by digest, the gate machines'
 system: GCC 16, Clang 23, Chrome and Firefox, the browsers in an [owned desktop
 session](#owned-desktop-session). Every compile is fresh: each lane configures new trees with Ninja
 through ccache, whose directory `actions/cache` keeps per lane (Emscripten's through
@@ -595,7 +596,7 @@ longest first: CTest's cost data from the last run, the journey list's `seconds`
 runs once more at once: a pass then is a FLAKE, reported and not a failure; a second failure is
 counted. Every shard runs to its end, so a run counts every failure, and lanes never cancel one
 another; the journey lanes wait only for the assets they run against. Runners fetch only the pinned
-emsdk, Node 24.18.0 with the locked packages, the font bundle (`tools/font_catalogue.py fetch`), the
+emsdk and llvm-mingw, Node 24.18.0 with the locked packages, the font bundle (`tools/font_catalogue.py fetch`), the
 formatters and system packages; configure and build stay offline.
 
 Each job uploads its logs as the artifact `lane-JOB[-PART]`, with `result.json` (outcome, wall

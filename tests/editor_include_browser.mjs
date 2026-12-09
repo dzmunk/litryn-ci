@@ -26,7 +26,6 @@ import {
     queriesQuiet,
     withEditorBrowser,
     openSourcePane,
-    selectObject,
 } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 
@@ -569,7 +568,8 @@ try {
         await b.wait(async () => (await source()) === slipped);
         await ready();
         await openProperties();
-        await selectObject(b, 'note');
+        await chooseIn(hook('story.choice'), 'notes');
+        await chooseIn(hook('frame.choice'), 'note');
         await click(hook('story.fit-frame'));
         const fitted = /height: 5mm\)/;
         await b.wait(async () => {

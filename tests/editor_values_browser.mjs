@@ -13,9 +13,8 @@ import {
     openEditStyle,
     setStyleField,
     withEditorBrowser,
-    selectObject,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -86,11 +85,10 @@ try {
             await b.clickElement(selector);
         };
         // A frame's handle in the page: the rectangle the canvas draws for its selection.
-        // A drawn shape has no id: its handle is found by where it stands, in inches, scrolled
-        // into the canvas's view and pressed where it shows, as `handle` below.
+        // A drawn shape has no id: its handle is found by where it stands, in inches.
         const handleAt = (x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;o.scrollIntoView({block:'nearest',inline:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect(),x0=Math.max(r.left,0),x1=Math.min(r.right,f.clientWidth),y0=Math.max(r.top,0),y1=Math.min(r.bottom,f.clientHeight);if(x1<=x0||y1<=y0)return null;return {x:a.x+(x0+x1)/2,y:a.y+(y0+y1)/2}})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2}})()`,
             );
         // The centre of the part of it the canvas shows: a frame partly below the canvas's visible
         // area (a short window, a taller status bar) is pressed where it can be seen, never at a
@@ -390,9 +388,10 @@ try {
         await click(hook('properties.toggle'));
         if (!(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`)))
             await click(`${hook('properties.advanced')}>summary`);
-        await selectObject(b, 'legend');
-        await choose(fieldControl('frame.edge'), 'top');
-        const edgePaint = fieldControl('frame.edge-paint');
+        await choose(hook('story.choice'), '@legend');
+        await choose(hook('frame.choice'), 'legend');
+        await choose(hook('frame.edge'), 'top');
+        const edgePaint = hook('frame.edge-paint');
         await b.wait(() =>
             b.evaluate(
                 `(()=>{const e=document.querySelector('${edgePaint}');return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='dusk')})()`,

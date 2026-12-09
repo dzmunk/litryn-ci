@@ -147,6 +147,9 @@ class CanvasOverlay {
             kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
+        this.ports.readInText?.(
+            context.root.querySelectorAll('svg.page g[data-object]').length > 0,
+        );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);

@@ -12,11 +12,11 @@ select {
     background: var(--c-panel);
 }
 .pane-label {
-    height: 30px;
+    height: 34px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 var(--s-4);
+    padding: 0 var(--s-5);
     color: var(--c-fg-2);
     font-size: var(--fs-sm);
     flex: none;
@@ -31,7 +31,6 @@ select {
     display: grid;
     grid-template-columns: minmax(260px, var(--split)) 6px minmax(300px, 1fr);
     min-height: 0;
-    min-width: 0;
     flex: 1;
 }
 #document-pane {
@@ -76,6 +75,12 @@ select {
 #workspace[data-source-pane='closed'] .splitter {
     display: none;
 }
+/* The out-of-date and needs-trust notice (a kit notice) spans the pane without rounding. */
+#stale-banner {
+    border-width: 0 0 var(--line-width);
+    border-radius: 0;
+}
+
 #problems {
     flex: none;
     max-height: 25vh;
@@ -177,13 +182,10 @@ dialog::backdrop {
     }
 }
 
-/* The out-of-date and needs-trust notice (a kit notice) spans the pane without rounding, over
-   the top of the workspace: status overlays never change the native page viewport while typing. */
+/* Status overlays never change the native page viewport while typing. */
 #stale-banner {
-    border-width: 0 0 var(--line-width);
-    border-radius: 0;
     position: absolute;
-    top: 30px;
+    top: 34px;
     left: 0;
     right: 0;
     z-index: 2;
@@ -191,6 +193,10 @@ dialog::backdrop {
 }
 
 /* Routine synchronization is a viewport-only corner indicator, not an error. */
+#preview-activity {
+    flex: 0 0 100px;
+    min-height: 16px;
+}
 #preview-progress {
     display: flex;
     align-items: center;
@@ -232,11 +238,26 @@ dialog::backdrop {
     border: var(--line-width) solid var(--c-line);
 }
 
+#publishing-panel {
+    position: absolute;
+    top: 108px;
+    left: 16px;
+    width: min(420px, calc(100vw - 32px));
+    max-height: calc(100vh - 160px);
+    overflow: auto;
+    background: var(--c-panel);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-3);
+    box-shadow: var(--shadow-dialog);
+    padding: var(--s-5) var(--s-6);
+    z-index: 6;
+    font-size: var(--fs-md);
+    line-height: 1.5;
+}
 #properties-body header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: var(--s-4);
 }
 #publishing-story-form {
     display: grid;
@@ -249,10 +270,27 @@ dialog::backdrop {
     color: var(--c-danger);
 }
 
+#publishing-frame-controls {
+    margin: var(--s-5) 0;
+    padding: var(--s-4);
+    border: var(--line-width) solid var(--c-line);
+}
+#publishing-frame-controls > label {
+    display: flex;
+    gap: var(--s-4);
+    align-items: center;
+    margin: var(--s-4) 0;
+}
+#publishing-frame-controls input,
+#publishing-frame-controls select {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1;
+}
 .publishing-lengths {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--s-2) var(--s-4);
+    gap: var(--s-4);
 }
 .publishing-lengths label {
     display: flex;
@@ -277,7 +315,29 @@ dialog::backdrop {
 .publishing-lengths .layers-effect legend input {
     width: auto;
 }
+#publishing-frame-controls button {
+    margin: var(--s-2) 0;
+}
 
+#publishing-tools:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: var(--s-4);
+    padding: var(--s-3) var(--s-5);
+    border-bottom: var(--line-width) solid var(--c-line);
+    font-size: var(--fs-sm);
+}
+#publishing-tools button[aria-pressed='true'] {
+    background: var(--c-accent-weak);
+}
+#publishing-canvas-error {
+    color: var(--c-danger);
+}
+
+.pane-label {
+    height: 30px;
+    padding: 0 var(--s-4);
+}
 .pane-label button {
     min-height: 26px;
     padding: var(--s-1) var(--s-2);
@@ -289,17 +349,20 @@ dialog::backdrop {
     min-height: 0;
     min-width: 0;
 }
+#workspace {
+    flex: 1;
+    min-width: 0;
+}
 #publishing-tools:not([hidden]) {
     width: 44px;
     flex: 0 0 44px;
     display: flex;
     flex-direction: column;
-    align-items: center;
     gap: var(--s-2);
     padding: var(--s-3) var(--s-1);
     border-right: var(--line-width) solid var(--c-line);
+    border-bottom: 0;
     background: var(--c-bar);
-    font-size: var(--fs-sm);
 }
 #publishing-tools button {
     width: 36px;
@@ -312,7 +375,6 @@ dialog::backdrop {
     flex: 0 0 212px;
     padding: var(--s-4);
     overflow: auto;
-    overflow-x: hidden;
     border-right: var(--line-width) solid var(--c-line);
     background: var(--c-bar);
     font-size: var(--fs-sm);
@@ -328,11 +390,10 @@ dialog::backdrop {
 #layers-list li {
     align-items: center;
     display: flex;
-    flex-wrap: wrap;
     gap: var(--s-1);
 }
 #layers-list .layer-name {
-    flex: 1 1 70px;
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-align: start;
@@ -426,9 +487,15 @@ dialog::backdrop {
     background: var(--c-fill-faint);
 }
 #publishing-panel {
+    position: static;
     flex: 0 0 250px;
     width: 250px;
+    max-height: none;
+    border: 0;
     border-left: var(--line-width) solid var(--c-line);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
     overflow: hidden;
     background: var(--c-panel);
     font-size: var(--fs-sm);
@@ -442,6 +509,9 @@ dialog::backdrop {
     min-height: 0;
     overflow: auto;
     padding: var(--s-4);
+}
+#properties-body header {
+    gap: var(--s-4);
 }
 #properties-body header button {
     font-size: var(--fs-xs);
@@ -463,6 +533,7 @@ dialog::backdrop {
     min-width: 0;
     max-width: 100%;
     width: 100%;
+    font: inherit;
     padding: var(--s-2);
     border: var(--line-width) solid var(--c-line);
     border-radius: var(--r-2);
@@ -479,6 +550,9 @@ dialog::backdrop {
     border: var(--line-width) solid var(--c-line);
     margin: var(--s-1) 0;
 }
+.publishing-lengths {
+    gap: var(--s-2) var(--s-4);
+}
 #properties-body .publishing-lengths label {
     margin: var(--s-1) 0;
 }
@@ -491,6 +565,13 @@ dialog::backdrop {
 #publishing-panel:not([data-advanced='true']) .object-internal {
     display: none !important;
 }
+.object-advanced {
+    margin-top: var(--s-5);
+}
+.object-advanced summary {
+    cursor: pointer;
+    color: var(--c-fg-3);
+}
 #publishing-canvas-error:empty {
     display: none;
 }
@@ -499,6 +580,13 @@ dialog::backdrop {
     background: var(--c-danger-weak);
     color: var(--c-danger);
     font-size: var(--fs-sm);
+}
+#thread-list {
+    padding-left: var(--s-7);
+}
+#thread-list button {
+    font-size: var(--fs-xs);
+    margin-left: var(--s-1);
 }
 #export-dialog {
     width: min(580px, 92vw);
@@ -513,6 +601,9 @@ dialog header {
 }
 dialog header h2 {
     margin: var(--s-2) 0 var(--s-5);
+}
+#stale-banner {
+    top: 30px;
 }
 @media (max-width: 1100px) {
     #pages-panel {
@@ -535,6 +626,7 @@ dialog header h2 {
     #publishing-panel[data-open='true'] {
         display: flex;
         position: absolute;
+        left: auto;
         right: 0;
         top: 82px;
         bottom: 26px;
@@ -556,7 +648,16 @@ dialog header h2 {
     }
 }
 #new-publication button {
+    border: var(--line-width) solid var(--c-line);
     margin: var(--s-2) var(--s-4) var(--s-2) 0;
+}
+#new-publication [data-command='new-publication'] {
+    background: var(--c-accent);
+    border-color: var(--c-accent);
+    color: var(--c-panel);
+}
+#new-publication [data-command='new-publication']:hover {
+    background: var(--c-accent-text);
 }
 
 #starter-list {
@@ -569,8 +670,19 @@ dialog header h2 {
 #starter-list p {
     margin: 0;
 }
+.publishing-fit {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin: var(--s-3) 0;
+}
+.publishing-fit p {
+    flex-basis: 100%;
+    margin: 0;
+}
 body[data-workspace='write'] #publishing-tools,
 body[data-workspace='write'] #publishing-panel section[data-context='page'],
+body[data-workspace='write'] #publishing-panel section[data-context='frame'],
 body[data-workspace='write'] #publishing-panel section[data-context='image'],
 body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
     display: none !important;
@@ -713,7 +825,6 @@ body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
 }
 #layers-sources li {
     display: flex;
-    flex-wrap: wrap;
     gap: var(--s-3);
     align-items: center;
     justify-content: space-between;
@@ -722,6 +833,11 @@ body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
     list-style: none;
     margin: 0;
     padding: 0;
+}
+.publishing-check {
+    display: flex;
+    gap: var(--s-2);
+    align-items: center;
 }
 /* The Pages panel is narrow: its composition fields take one column inside it. */
 #layers .publishing-lengths {
@@ -738,7 +854,19 @@ body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
     max-width: 100%;
     box-sizing: border-box;
 }
+#layers-list li {
+    flex-wrap: wrap;
+}
 /* Rows and fields wrap inside the narrow panel: a horizontal scrollbar would cover its last field. */
+#pages-panel {
+    overflow-x: hidden;
+}
+#layers-list .layer-name {
+    flex: 1 1 70px;
+}
+#layers-sources li {
+    flex-wrap: wrap;
+}
 .layer-source-place {
     display: flex;
     flex-wrap: wrap;

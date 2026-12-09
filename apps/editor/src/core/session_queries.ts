@@ -5,7 +5,7 @@ import type { Snapshot } from '../protocol';
 import { adopt } from './session_adopt';
 import { finishQuery, inSlot, pump, scheduleRender } from './session_queue';
 import { type Session, phase, waitQuery, waitTurn } from './session_state';
-import { problemText as named } from './problem_names';
+import { problemNames } from './problem_names';
 import { base64Bytes } from '../edits/base64';
 
 /** Holds the slot for `run`; the slot passes on when it settles. A query made while a request is
@@ -181,6 +181,10 @@ export const queryGiven = (
 export const queryOutline = (s: Session, document: string, revision: string) =>
     asking(s, () => s.deps.post('outline', { document, revision }));
 
+/** The objects written in text, read from the last publication of `revision`. */
+export const queryTextObjects = (s: Session, document: string, revision: string) =>
+    asking(s, () => s.deps.post('text-objects', { document, revision }));
+
 export async function querySourceAt(
     s: Session,
     target: string[],
@@ -248,14 +252,14 @@ export const readLibrary = (s: Session, path: string) =>
     });
 
 /** The problem a file or a value was refused with, by name. */
-export const problemText = async (code: number | null | undefined) =>
-    code ? named(code) : undefined;
+export const problemText = (code: number | null | undefined) =>
+    code ? (problemNames[code] ?? `problem ${code}`) : undefined;
 
 export const supplyLibrary = (s: Session, path: string, bytes: string) =>
     libraryQuery(s, async (document, revision) => {
         const next = await s.deps.post('library-supply', { document, revision, path, bytes });
         if (next.status) {
-            const refused = await problemText(next.refusalProblem);
+            const refused = problemText(next.refusalProblem);
             throw refused
                 ? refusal('session.file-refused-because', { problem: refused })
                 : refusal('session.file-refused');
