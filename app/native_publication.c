@@ -4542,7 +4542,9 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                 search_work_take(&report->search, &layout);
                 const unsigned most = (unsigned)(LITRYN_PUBLISHING_PAGE_NUMBERS - view.page_count +
                                                  view.sequences[t].occurrences);
-                const bool stuck = layout.placed_lines == placed_before;
+                /* Only an overset pass can be stuck: a pass that settles the written pages' places
+                 * places as many lines as the one before because its text all fits. */
+                const bool stuck = layout.overset && layout.placed_lines == placed_before;
                 placed_before = layout.placed_lines;
                 if (r == LITRYN_OK && layout.overset && used >= capacity && capacity < most &&
                     !stuck)
