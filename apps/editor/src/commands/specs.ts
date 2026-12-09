@@ -318,6 +318,16 @@ const windowSpecs: readonly CommandSpec[] = [
         scope: application,
         run: (context, arg) => context.workspace.set({ leftTab: arg as LeftTab }),
     },
+    command(
+        'help.report-problem',
+        'Report a Problem…',
+        async (context) => {
+            const name = await context.services.reportProblem();
+            if (!name) return context.notify(say('commands.problem-report-empty'));
+            context.notify(say('commands.problem-report-saved', { name }), 'confirmation');
+        },
+        { menuTest: 'help.report-problem' },
+    ),
     command('help.about', 'About Litryn', dialog('about'), { menuTest: 'about.open' }),
     command('session.reconnect', 'Retry Connection', (context) => reconnect(context, false)),
     command('session.takeover', 'Take Over This Session', (context) => reconnect(context, true)),

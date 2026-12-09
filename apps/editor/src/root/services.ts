@@ -14,6 +14,7 @@ import { createSessionService, type SessionService } from '../core/session';
 import { createSourceService, type SourceService, type SourceViews } from '../core/source';
 import { createTypingRest, type TypingRest } from '../core/typing_rest';
 import type { StageTiming } from '../core/stage_timing';
+import type { ActionLog } from '../core/action_log';
 import { createVisualInputService, type VisualInputService } from '../core/visual_input';
 import type { Hosts } from '../editor_ports';
 import type { Events } from '../state/events';
@@ -58,6 +59,8 @@ interface ServiceRoot {
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** The person's actions, for a problem report. */
+    readonly actions: ActionLog;
 }
 
 function createSource(root: ServiceRoot, parts: Parts) {
@@ -141,6 +144,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         showFormats: (formats, chosen) => root.showFormats(formats, chosen),
         message: (text, kind) => root.ui().message(text, kind),
         status: () => root.ui().status(),
+        actions: root.actions,
     });
 }
 

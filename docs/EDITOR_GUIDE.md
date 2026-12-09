@@ -43,9 +43,15 @@ back nor overwrites the file you opened.
 4. Source shows the file's bytes, and every byte you did not edit is saved as it was: comments,
    a BOM and line endings included. **File → Document Info…** names the encoding and line endings.
 5. **Help → About Litryn** names the build the editor runs.
+6. When the editor does something you did not expect, choose **Help → Report a Problem…** at
+   once: it saves `litryn-problem-….json`, which holds this document's source as it was before
+   your recent actions, those actions (keys, typed and pasted text, clicks at caret positions and
+   commands) and the source now. Attach it to your report with what you expected; a developer
+   replays it exactly. It holds the document's text, so share it only where the text may go.
 
 Rules: [Application and files](EDITOR_APP.md#application-and-files),
-[browser-owned execution](EDITOR_APP.md#browser-owned-execution).
+[browser-owned execution](EDITOR_APP.md#browser-owned-execution),
+[problem reports](EDITOR_APP.md#problem-reports).
 
 #### The shell
 

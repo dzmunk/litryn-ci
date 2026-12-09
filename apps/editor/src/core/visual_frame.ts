@@ -166,6 +166,7 @@ export function installFrameBridge(v: VisualInput) {
         readerVerify: /(^#|&)reader-verify=1(&|$)/.test(globalThis.location?.hash ?? ''),
         pointer: (win) => {
             if (!shown(v, win)) return;
+            deps.actions.press(win);
             deps.session.sourceBoundary++;
             // A press places the caret: typing rests at once, as a move of the caret does.
             deps.rest.typed('move');
@@ -178,19 +179,29 @@ export function installFrameBridge(v: VisualInput) {
         report: (win, text) => {
             if (shown(v, win)) deps.message(String(text).slice(0, 512));
         },
-        submit: (win, target, action, text, typed) => submit(v, win, target, action, text, typed),
+        submit: (win, target, action, text, typed) => {
+            if (shown(v, win) && action === 0) deps.actions.text(text, !!typed);
+            return submit(v, win, target, action, text, typed);
+        },
         clipboard: (win, target, cut) => clipboard(v, win, target, cut),
         history: (win, redo) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.history(redo);
         },
         selection: (win) => selection(v, win),
-        keydown: (win, event) => shown(v, win) && deps.shortcut(event),
+        keydown: (win, event) => {
+            if (!shown(v, win)) return false;
+            if (deps.shortcut(event)) return true;
+            deps.actions.key(event);
+            return false;
+        },
         problem: (win, invocation, x, y) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
         },
         defer: (win, action) => defer(v, win, action),
         continuing: (win) => shown(v, win) && state.continuation.active,
         pending: (win, kind, value) => {
+            if (shown(v, win) && (kind === 'text' || kind === 'paste') && typeof value === 'string')
+                deps.actions.text(value, kind === 'text');
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
         },
         // The page's field left focus: input it held for the continuation ends there.

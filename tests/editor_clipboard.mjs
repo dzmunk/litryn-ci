@@ -107,6 +107,7 @@ const owner = createVisualInputService({
     showFormats() {},
     message: (text) => ports.message(text),
     status() {},
+    actions: { key() {}, text() {}, press() {} },
 });
 owner.watchInput();
 // Resolves once the copy under way has reached its clipboard write.
