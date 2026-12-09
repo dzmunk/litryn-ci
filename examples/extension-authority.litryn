@@ -1,0 +1,69 @@
+-- Extension authority: what a registered command may do, and what it can never claim. Opening
+-- this document, inspecting its schemas and completing its commands in Source run nothing; the
+-- declarations below are data. Lua runs only after explicit trust, one fresh VM per call. Each
+-- paragraph in the story names the rule it shows: click into each one to see which accept typing.
+\document(font-size: 11pt)
+
+\style(aside-text, font-size: 10pt, italic: true, leading: 14pt, space-after: 6pt, composer: line)
+\style(marked, font-weight: 700)
+
+\command(keep, takes: inline){ return doc.forward(body) }
+\command(aside, inputs: (kind: \choice([Note, Warning])), takes: inline, returns: blocks){
+  return doc.block({
+      style= 'aside-text',
+      body = doc.content({
+          doc.format({style= 'marked', body = doc.text(kind .. ': ')}),
+          doc.forward(body),
+      }),
+  })
+}
+\command(only-if, inputs: (shown: false), takes: inline){
+  if shown then return doc.forward(body) end
+  return doc.text('(withheld)')
+}
+\command(stamp, inputs: (text: string)){ return doc.text(text) }
+\command(twice, takes: inline){ return doc.content({doc.forward(body), doc.forward(body)}) }
+\command(calls){
+  calls = calls + 1
+  return doc.text('Call number ' .. calls .. ' in this VM.')
+}
+\command(measured, inputs: (size: 11pt, share: 1)){
+  local tenth = share == 0.1
+  local third = 1/3 * inch == doc.decimal('0.333333333', 'in')
+  return doc.format({
+      font_size = size + 0.5 * pt,
+      body = (tenth and 'The share is exactly one tenth' or 'The share is another value')
+          .. (third and ', and a Lua third is 0.333333333.' or '.'),
+  })
+}
+
+\lua{
+-- One setup local. Every call gets a fresh VM holding a fresh copy of this setup, so no call can
+-- see what an earlier call did. An input a body does not use is never evaluated, so a call inside
+-- it is never reached. Text from Lua is literal: a backslash in it is a backslash, and nothing
+-- reparses it. A length arrives exact and a number as a Lua number; a Lua number meeting a length
+-- is the nearest decimal with nine fractional digits, and doc.decimal reads its digits exactly.
+calls = 0
+}
+
+\paginate(authority){
+This direct paragraph is authored here and edits like any other text.
+
+\keep{This forwarded input is the caller's own text, so it edits in this source.}
+
+\aside(kind: Warning){Only the words after the generated label edit; the label comes from Lua.}
+
+\only-if{This omitted input calls \never-registered{a command nobody declared} and stays unevaluated.}
+
+\only-if(shown: true){This shown input is forwarded and edits normally.}
+
+\stamp(text: "Generated literal text: \\strong{this is not markup} and takes no caret.")
+
+\twice{Repeated output has no one place to edit. }
+
+\calls
+
+\calls
+
+\measured(size: 0.1in + 3pt, share: 0.1)
+}

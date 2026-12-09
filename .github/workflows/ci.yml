@@ -1,0 +1,1104 @@
+# The release gate's full matrix on hosted runners, in the public CI mirror only
+# (docs/VALIDATION.md "CI mirror"). A push to gate/** runs every lane; a push to agent/** runs what
+# the change from its parent snapshot, the agent's base, can affect (tools/ci_lanes.py scope).
+name: ci
+
+on:
+  push:
+    branches: ["gate/**", "agent/**"]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "full: every lane; auto: what the change from the parent commit can affect"
+        type: choice
+        options: [full, auto]
+        default: full
+      lanes:
+        description: "Only these lanes, space-separated (tools/ci_lanes.py LANES); empty: the scope's"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# A newer push to an agent's branch replaces its run; gates queue, one at a time.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/agent/') }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository == 'dzmunk/litryn-ci'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      lanes: ${{ steps.scope.outputs.lanes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        env:
+          LANES: ${{ inputs.lanes }}
+        run: >-
+          python3 -B tools/ci_lanes.py scope --lanes "$LANES" --scope
+          "${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/agent/')) && 'auto' || inputs.scope || 'full' }}"
+      # The last run's CTest cost data, the same for every shard of this run.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/costs
+          key: ctest-costs-${{ github.run_id }}
+          restore-keys: ctest-costs-
+      - run: mkdir -p "$RUNNER_TEMP/costs" && touch "$RUNNER_TEMP/costs/kept" && ls -l "$RUNNER_TEMP/costs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ctest-costs
+          path: ${{ runner.temp }}/costs
+          retention-days: 3
+
+  checks:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'checks')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 60
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+      - id: run
+        run: |
+          # The formatters at the versions the project formats with.
+          pip install --user -q ruff==0.17.6 clang-format==23.1.5
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -B tools/validate.py modules 2>&1 | tee "$LOGS/modules.log"
+          python3 -B tools/validate.py format 2>&1 | tee "$LOGS/format.log"
+          ! grep -q '^UNRUN' "$LOGS/format.log"
+          python3 -B tools/check_docs.py 2>&1 | tee "$LOGS/check_docs.log"
+          npm --prefix apps/editor run check 2>&1 | tee "$LOGS/tsc.log"
+          python3 -B tools/test_validation.py 2>&1 | tee "$LOGS/test_validation.log"
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "checks" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-checks
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+
+  dead:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'dead')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: dead
+      - id: run
+        run: |
+          python3 -B tools/validate.py --jobs 4 --build-root "$B" dead 2>&1 | tee "$LOGS/dead.log"
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "dead" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-dead
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  native:
+    name: native ${{ matrix.lane }}
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'native')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [gcc-debug, gcc-release, clang-release]
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: native-${{ matrix.lane }}
+      - id: run
+        run: |
+          python3 -B tools/validate.py --jobs 4 --build-root "$B" native --lane "${{ matrix.lane }}" 2>&1 |
+            tee "$LOGS/native-${{ matrix.lane }}.log"
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "native ${{ matrix.lane }}" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-native-${{ matrix.lane }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  sanitizer:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'sanitizer')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 330
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: sanitizer
+      - id: run
+        run: |
+          python3 -B tools/validate.py --jobs 4 --build-root "$B" sanitizer 2>&1 | tee "$LOGS/sanitizer.log"
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "sanitizer" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-sanitizer
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  editor-gcc:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'editor-gcc')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: editor-gcc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ctest-costs
+          path: ${{ runner.temp }}/costs
+      - id: run
+        run: |
+          cmake -S . -B "$B/editor-gcc" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
+            -DLITRYN_BUILD_BENCHMARKS=ON > "$LOGS/configure.log" 2>&1 || { tail -40 "$LOGS/configure.log"; exit 1; }
+          cmake --build "$B/editor-gcc" -j4 > "$LOGS/build.log" 2>&1 ||
+            { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
+          status=0
+          python3 -B tools/ci_lanes.py ctest --build "$B/editor-gcc" --shards 1 --index 1 \
+            --costs "$RUNNER_TEMP/costs/editor-gcc.txt" --log "$LOGS/ctest.log" \
+            --select=-E --select='browser|ime|paragraph_tracking_work' \
+            --run=-j4 --run=--timeout --run=900 --run=--output-on-failure || status=$?
+          cp "$B/editor-gcc/Testing/Temporary/CTestCostData.txt" "$LOGS/costs-editor-gcc.txt" || true
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "editor-gcc" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-editor-gcc
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  editor-clang:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'editor-clang')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: editor-clang
+      - id: run
+        run: |
+          CC=clang cmake -S . -B "$B/editor-clang" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
+            -DLITRYN_BUILD_BENCHMARKS=ON > "$LOGS/configure.log" 2>&1 || { tail -40 "$LOGS/configure.log"; exit 1; }
+          cmake --build "$B/editor-clang" -j4 > "$LOGS/build.log" 2>&1 ||
+            { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "editor-clang" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-editor-clang
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  editor-makefiles:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'editor-makefiles')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: editor-makefiles
+      - id: run
+        run: |
+          # The editor profile again with Unix Makefiles: every other lane configures with Ninja.
+          cmake -G "Unix Makefiles" -S . -B "$B/editor-make" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_BUILD_BENCHMARKS=ON -DLITRYN_BUILD_UNICODE_PROBE=ON \
+            > "$LOGS/configure.log" 2>&1 ||
+            { tail -40 "$LOGS/configure.log"; exit 1; }
+          cmake --build "$B/editor-make" -j4 > "$LOGS/build.log" 2>&1 ||
+            { grep -E 'error|Error' "$LOGS/build.log" | head -40; exit 1; }
+          # The Unicode reference smoke reads Makefiles link.txt, so only this tree registers it
+          # (with the Unicode probe, as the local native gate's gcc-release tree has it).
+          ctest --test-dir "$B/editor-make" -R '^litryn\.unicode_reference_smoke$' \
+            --no-tests=error --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
+            { tail -60 "$LOGS/ctest.log"; exit 1; }
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "editor-makefiles" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-editor-makefiles
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  editor-sanitizer:
+    name: editor-sanitizer ${{ matrix.shard }}/5
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'editor-sanitizer')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          ccache: editor-sanitizer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ctest-costs
+          path: ${{ runner.temp }}/costs
+      - id: run
+        run: |
+          CC=clang cmake -S . -B "$B/esan" -DCMAKE_BUILD_TYPE=Debug -DLITRYN_PROFILE=editor \
+            -DLITRYN_ENABLE_SANITIZERS=ON > "$LOGS/configure.log" 2>&1 || { tail -40 "$LOGS/configure.log"; exit 1; }
+          cmake --build "$B/esan" -j4 > "$LOGS/build.log" 2>&1 ||
+            { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
+          status=0
+          python3 -B tools/ci_lanes.py ctest --build "$B/esan" --shards 5 --index "${{ matrix.shard }}" \
+            --costs "$RUNNER_TEMP/costs/editor-sanitizer.txt" --log "$LOGS/ctest.log" \
+            --select=-E --select='browser|ime|composition_output|native_edit_retries|editor_reuse_oracle|paragraph_tracking_work' \
+            --run=-j4 --run=--timeout --run=3600 --run=--output-on-failure || status=$?
+          cp "$B/esan/Testing/Temporary/CTestCostData.txt" "$LOGS/costs-editor-sanitizer.txt" || true
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "editor-sanitizer" --shard ${{ matrix.shard }} --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-editor-sanitizer-${{ matrix.shard }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always() && matrix.shard == 1
+        run: ccache -s | head -12
+      - if: always() && matrix.shard == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  assets:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'assets')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          emsdk: true
+          ccache: assets
+      - id: run
+        run: |
+          # What the journeys run against: the inspection reader, the native worker and CLI, the app.
+          { emcmake cmake -S wasm/inspection -B "$B/inspection" -DCMAKE_BUILD_TYPE=Release &&
+            cmake --build "$B/inspection" -j4; } > "$LOGS/inspection.log" 2>&1 || { tail -40 "$LOGS/inspection.log"; exit 1; }
+          { cmake -S . -B "$B/sdk-native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
+              -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE -DLITRYN_INSPECTION_ASSETS="$B/inspection" &&
+            cmake --build "$B/sdk-native" -j4 --target litryn_editor_worker litryn; } > "$LOGS/sdk-native.log" 2>&1 ||
+            { grep -E 'error|FAILED' "$LOGS/sdk-native.log" | head -40; exit 1; }
+          node apps/editor/build.mjs "$B/sdk-native-app" "$B/sdk-native/litryn_editor_worker" "$B/inspection" 2>&1 |
+            tee "$LOGS/sdk-app.log"
+          cd "$RUNNER_TEMP"
+          tar -czf assets.tgz b/inspection b/sdk-native-app b/sdk-native/litryn_editor_worker b/sdk-native/litryn \
+            $(find b/sdk-native -maxdepth 1 -name '*.json')
+          ls -l assets.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets
+          path: ${{ runner.temp }}/assets.tgz
+          if-no-files-found: error
+          retention-days: 3
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "assets" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-assets
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  wasm:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'wasm')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 240
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          emsdk: true
+          ccache: wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ctest-costs
+          path: ${{ runner.temp }}/costs
+      - id: run
+        run: |
+          { emcmake cmake -S wasm/inspection -B "$B/inspection" -DCMAKE_BUILD_TYPE=Release &&
+            cmake --build "$B/inspection" -j4; } > "$LOGS/inspection.log" 2>&1 || { tail -40 "$LOGS/inspection.log"; exit 1; }
+          emcmake cmake -S . -B "$B/browser-engine" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
+            -DLITRYN_LUA_PROVIDER=lua51 -DLITRYN_BUILD_TESTS=ON > "$LOGS/configure.log" 2>&1 ||
+            { tail -40 "$LOGS/configure.log"; exit 1; }
+          cmake --build "$B/browser-engine" -j4 > "$LOGS/build.log" 2>&1 ||
+            { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
+          node apps/editor/build.mjs "$B/browser-app" "$B/browser-engine/litryn_editor_worker.mjs" "$B/inspection" \
+            --browser 2>&1 | tee "$LOGS/browser-app.log"
+          (cd "$RUNNER_TEMP" && tar -czf browser-app.tgz b/browser-app && ls -l browser-app.tgz)
+          # The gate's Wasm ctest: the compile_ tests, the editor and publication tests and the oracles.
+          status=0
+          python3 -B tools/ci_lanes.py ctest --build "$B/browser-engine" --shards 1 --index 1 \
+            --costs "$RUNNER_TEMP/costs/wasm.txt" --log "$LOGS/ctest.log" \
+            --select=-R --select='compile_|editor|sections|publication|session|plan_reuse|native_edit|paint|scene|vector|inspection|publishing|library|page_tree|composition|command|luajit|document_evaluate|shared_values|semantic_vocabulary|quantity' \
+            --select=-E --select=paragraph_tracking \
+            --run=-j4 --run=--timeout --run=900 --run=--output-on-failure || status=$?
+          cp "$B/browser-engine/Testing/Temporary/CTestCostData.txt" "$LOGS/costs-wasm.txt" || true
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-app
+          path: ${{ runner.temp }}/browser-app.tgz
+          if-no-files-found: error
+          retention-days: 3
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "wasm" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-wasm
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  smoke:
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'smoke')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          emsdk: true
+          session: true
+          ccache: smoke
+      - id: run
+        run: |
+          status=0
+          python3 -B tools/editor_ci_session.py --output "$LOGS/session" -- \
+            python3 -B tools/validate.py --jobs 4 --build-root "$B/smoke" editor-app --suite smoke --browser both || status=$?
+          grep -E '^(PASS|FAIL|FAILED|ok |not ok|\+ )' "$LOGS/session/command.log" | tail -80 || true
+          [ $status = 0 ] || tail -60 "$LOGS/session/command.log"
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "smoke" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-smoke
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  providers:
+    name: providers ${{ matrix.lane }}
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'providers')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [libraries, luajit-native, hyphenation_liang, paragraph_optimizer_fast, harfbuzz, wasm]
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          emsdk: ${{ matrix.lane == 'wasm' }}
+          ccache: providers-${{ matrix.lane }}
+      - id: run
+        run: |
+          # The release matrix's provider, library-profile and portable Wasm lanes (docs/VALIDATION.md).
+          python3 -B tools/validate.py --jobs 4 --build-root "$B" "${{ matrix.lane }}" 2>&1 | tee "$LOGS/${{ matrix.lane }}.log"
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "providers ${{ matrix.lane }}" --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-providers-${{ matrix.lane }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
+  portability:
+    name: portability ${{ matrix.cc }}
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'portability')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, gcc-16]
+    env:
+      CC: ${{ matrix.cc }}
+      CMAKE_GENERATOR: Ninja
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - id: start
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache "$CC" > /dev/null
+          echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs"
+          "$CC" --version | head -1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-portability-${{ matrix.cc }}-${{ github.run_id }}
+          restore-keys: ccache-portability-${{ matrix.cc }}-
+      - id: run
+        run: |
+          ccache -z > /dev/null
+          status=0
+          for spec in "native Debug -DLITRYN_PROFILE=native" "release Release -DLITRYN_PROFILE=release" \
+                      "editor Release -DLITRYN_PROFILE=editor"; do
+            set -- $spec
+            echo "== $1 ($2)"
+            { cmake -S . -B "$RUNNER_TEMP/b/$1" -DCMAKE_BUILD_TYPE=$2 $3 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE &&
+              cmake --build "$RUNNER_TEMP/b/$1" -j4; } > "$LOGS/$1.log" 2>&1 ||
+              { status=1; grep -E 'error|warning|FAILED' "$LOGS/$1.log" | head -40; }
+          done
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "portability ${{ matrix.cc }}"
+          --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-portability-${{ matrix.cc }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-portability-${{ matrix.cc }}-${{ github.run_id }}
+
+  arm64:
+    name: arm64 ${{ matrix.part }}
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'arm64')
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [native, editor]
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - id: start
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache gcc g++ clang poppler-utils > /dev/null
+          echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+          echo "B=$RUNNER_TEMP/b" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "LITRYN_FONT_BUNDLE=$RUNNER_TEMP/font-bundle" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs"
+          uname -sm; cmake --version | head -1; cc --version | head -1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-arm64-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: ccache-arm64-${{ matrix.part }}-
+      - run: ccache -z > /dev/null
+      - id: run
+        run: |
+          if [ "${{ matrix.part }}" = native ]; then
+            python3 -B tools/validate.py --jobs 4 --build-root "$B" native 2>&1 | tee "$LOGS/native.log"
+          else
+            python3 -B tools/font_catalogue.py fetch > "$LOGS/fonts.log" 2>&1
+            cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 \
+              -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE > "$LOGS/configure.log" 2>&1 || { tail -40 "$LOGS/configure.log"; exit 1; }
+            cmake --build "$B/editor" -j4 > "$LOGS/build.log" 2>&1 || { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
+            ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
+              { grep -E '\*\*\*|tests passed' "$LOGS/ctest.log"; exit 1; }
+            grep -E 'tests passed' "$LOGS/ctest.log"
+          fi
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "arm64 ${{ matrix.part }}"
+          --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-arm64-${{ matrix.part }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-arm64-${{ matrix.part }}-${{ github.run_id }}
+
+  macos:
+    name: macos ${{ matrix.part }}
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'macos')
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [arm64]
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - id: start
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          brew install -q ninja ccache poppler > /dev/null
+          echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+          echo "B=$RUNNER_TEMP/b" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "LITRYN_FONT_BUNDLE=$RUNNER_TEMP/font-bundle" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs"
+          uname -sm; cmake --version | head -1; cc --version | head -1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-macos-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: ccache-macos-${{ matrix.part }}-
+      - run: ccache -z > /dev/null
+      - id: run
+        run: |
+          status=0
+          phase() { local name=$1; shift
+            if "$@" > "$LOGS/$name.log" 2>&1; then echo "$name: pass" | tee -a "$LOGS/phases.txt"
+            else status=1; echo "$name: FAIL" | tee -a "$LOGS/phases.txt"
+              grep -E 'error|Error|\*\*\*|tests passed|refuse' "$LOGS/$name.log" | head -25; fi; }
+          phase native-configure cmake -S . -B "$B/native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=native
+          phase native-build cmake --build "$B/native" -j4 -- -k 0
+          phase native-ctest ctest --test-dir "$B/native" -j4 --timeout 900 --output-on-failure
+          # LuaJIT is admitted on Linux x86-64 only (cmake/LuaJIT.cmake): here its configure must
+          # refuse, with that message.
+          refused() { if "$@" > "$LOGS/refusal.out" 2>&1; then cat "$LOGS/refusal.out"; return 1; fi
+            cat "$LOGS/refusal.out"; grep -q 'supports native Linux x86-64' "$LOGS/refusal.out"; }
+          phase editor-luajit-refused refused cmake -S . -B "$B/editor-luajit" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=luajit -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
+          phase fonts python3 -B tools/font_catalogue.py fetch
+          phase editor-lua51-configure cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
+          phase editor-lua51-build cmake --build "$B/editor" -j4 -- -k 0
+          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure
+          cat "$LOGS/phases.txt"
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "macos"
+          --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-macos-${{ matrix.part }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+      - if: always()
+        run: ccache -s | head -12
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-macos-${{ matrix.part }}-${{ github.run_id }}
+
+  journeys:
+    name: journeys ${{ matrix.shard }}/6
+    needs: [plan, assets]
+    if: always() && needs.assets.result == 'success' && github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'journeys')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          session: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets
+          path: ${{ runner.temp }}
+      - run: tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/assets.tgz"
+      - id: run
+        run: |
+          export LITRYN_EDITOR_ASSETS="$B/sdk-native-app" LITRYN_INSPECTION_ASSETS="$B/inspection"
+          status=0
+          python3 -B tools/editor_ci_session.py --output "$LOGS/session" -- \
+            python3 -B tools/ci_lanes.py journeys --lane smoke --lane acceptance --route native --shards 6 --index "${{ matrix.shard }}" \
+            --worker "$B/sdk-native/litryn_editor_worker" --logs "$LOGS" --jobs 2 || status=$?
+          cat "$LOGS/session/command.log"
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "journeys" --shard ${{ matrix.shard }} --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-journeys-${{ matrix.shard }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+
+  browser-journeys:
+    name: browser-journeys ${{ matrix.shard }}/3
+    needs: [plan, assets, wasm]
+    if: always() && needs.assets.result == 'success' && contains(fromJSON('["success", "failure"]'), needs.wasm.result) && github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'browser-journeys')
+    runs-on: ubuntu-26.04
+    container:
+      image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --privileged --shm-size=2g
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - id: start
+        shell: bash
+        run: |
+          echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # Git first, so that the checkout is a repository.
+          dnf -y -q install git >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          node: true
+          fonts: true
+          session: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets
+          path: ${{ runner.temp }}
+      - run: tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/assets.tgz"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-app
+          path: ${{ runner.temp }}
+      - run: tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/browser-app.tgz"
+      - id: run
+        run: |
+          export LITRYN_EDITOR_ASSETS="$B/sdk-native-app" LITRYN_INSPECTION_ASSETS="$B/inspection"
+          export LITRYN_BROWSER_ASSETS="$B/browser-app"
+          status=0
+          python3 -B tools/editor_ci_session.py --output "$LOGS/session" -- \
+            python3 -B tools/ci_lanes.py journeys --lane browser-engine --shards 3 --index "${{ matrix.shard }}" \
+            --worker "$B/sdk-native/litryn_editor_worker" --logs "$LOGS" --jobs 2 || status=$?
+          cat "$LOGS/session/command.log"
+          exit $status
+      - if: always()
+        run: >-
+          python3 -B tools/ci_lanes.py result --lane "browser-journeys" --shard ${{ matrix.shard }} --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-browser-journeys-${{ matrix.shard }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+
+  summary:
+    needs: [plan, checks, dead, native, portability, arm64, macos, sanitizer, editor-gcc, editor-clang, editor-makefiles, editor-sanitizer, providers, assets, wasm, smoke, journeys, browser-journeys]
+    if: always() && github.repository == 'dzmunk/litryn-ci'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lane-*
+          path: ${{ runner.temp }}/results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ctest-costs
+          path: ${{ runner.temp }}/costs
+      - name: CTest cost data for the next run
+        run: |
+          for lane in editor-gcc editor-sanitizer wasm; do
+            mapfile -t files < <(find "$RUNNER_TEMP/costs" "$RUNNER_TEMP/results" -name "*$lane.txt" | sort)
+            [ ${#files[@]} -eq 0 ] || python3 -B tools/ci_lanes.py costs --out "$RUNNER_TEMP/$lane.txt" "${files[@]}"
+          done
+          for lane in editor-gcc editor-sanitizer wasm; do
+            [ -f "$RUNNER_TEMP/$lane.txt" ] && mv "$RUNNER_TEMP/$lane.txt" "$RUNNER_TEMP/costs/$lane.txt"
+          done
+          ls -l "$RUNNER_TEMP/costs"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/costs
+          key: ctest-costs-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Lanes
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          TITLE: ${{ github.event.head_commit.message || github.ref_name }}
+        run: |
+          status=0
+          python3 -B tools/ci_lanes.py summary --results "$RUNNER_TEMP/results" --needs "$NEEDS" --title "$TITLE" \
+            --out "$RUNNER_TEMP/summary.md" || status=$?
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary
+          path: ${{ runner.temp }}/summary.md

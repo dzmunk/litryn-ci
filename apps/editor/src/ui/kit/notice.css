@@ -1,0 +1,28 @@
+.kit-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-4);
+    padding: var(--s-3) var(--s-5);
+    border: var(--line-width) solid var(--c-accent-line);
+    border-radius: var(--r-2);
+    background: var(--c-accent-faint);
+    color: var(--c-accent-text);
+    font-size: var(--fs-sm);
+}
+.kit-notice[data-tone='warning'] {
+    border-color: var(--c-warn-mark);
+    background: var(--c-warn-weak);
+    color: var(--c-warn);
+}
+.kit-notice[data-tone='danger'] {
+    border-color: var(--c-danger);
+    background: var(--c-danger-weak);
+    color: var(--c-danger);
+}
+.kit-notice__text {
+    flex: 1 1 var(--kit-notice-text);
+}
+.kit-notice button {
+    border-color: currentColor;
+}
