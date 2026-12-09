@@ -17,7 +17,6 @@
 // share of the line, as TeX's do.
 // argv: worker, browser.
 import path from 'node:path';
-import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { launchEditor } from '../tools/editor.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
@@ -29,6 +28,7 @@ import {
     openSourcePane,
     setStyleField,
     sourceTextPoint,
+    pdfCheck,
 } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
@@ -216,20 +216,11 @@ try {
             ),
         );
         await click(hook('export.pdf-proof'));
+        const whole = pdfCheck(b.downloadDir);
         let pdf = null;
-        await b.wait(async () => {
-            for (const name of await fs.readdir(b.downloadDir)) {
-                if (!name.endsWith('.pdf')) continue;
-                const bytes = await fs.readFile(path.join(b.downloadDir, name));
-                if (bytes.subarray(-6).toString().includes('%%EOF')) {
-                    pdf = path.join(b.downloadDir, name);
-                    return true;
-                }
-            }
-            return false;
-        });
+        await b.wait(async () => !!(pdf = await whole()));
         // Spans and MathML are in streams the writer compresses: read them inflated.
-        const bytes = pdfText(await fs.readFile(pdf));
+        const bytes = pdfText(pdf.bytes);
         const formulas = bytes.split('/S /Formula ').length - 1;
         check(formulas === 2, `two Formula elements, not ${formulas}`);
         // x^2 and a+b=c, each in UTF-16BE: its /Alt and its /ActualText span.
@@ -242,7 +233,7 @@ try {
         check(files === 2, `two MathML files, not ${files}`);
         check(bytes.includes('/Subtype /application#2Fmathml+xml'), 'a MathML embedded file');
         check(bytes.includes('<mn>2</mn></msup>'), 'the MathML of x^2');
-        const reader = spawnSync('pdftotext', ['-raw', pdf, '-'], { encoding: 'utf8' });
+        const reader = spawnSync('pdftotext', ['-raw', pdf.at, '-'], { encoding: 'utf8' });
         if (!reader.error) {
             check(reader.stdout.includes('Area is x^2 here.'), reader.stdout);
             check(reader.stdout.includes('a+b=c'), reader.stdout);

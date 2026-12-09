@@ -1,7 +1,7 @@
 // The status bar's zoom: a scale, or the width of the pane, and the Fit Width toggle. A scale
 // the menu does not list (Fit Page's) shows as its own entry. A choice made with the pointer, or
 // confirmed with Enter or Escape, returns the keyboard to the text.
-import { ZOOM_SCALES } from '../../commands/canvas_view_specs';
+import { ZOOM_SCALES } from '../../commands/specs';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
 import { type UiContext, runCommand } from './context';
