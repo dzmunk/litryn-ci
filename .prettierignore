@@ -5,3 +5,4 @@ apps/editor/src/problem_text.ts
 apps/editor/src/messages/catalogue.ts
 apps/editor/src/edits/math_names.ts
 apps/editor/src/edits/scope_names.ts
+apps/editor/src/edits/option_takes.ts

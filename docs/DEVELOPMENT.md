@@ -28,29 +28,6 @@ Configure/build is offline.
 editor host; it requires `LITRYN_BUILD_PARAGRAPH_OPTIMIZER=ON` (configure refuses
 otherwise) because paragraph-wide optimization is the only line breaking. `LITRYN_BUILD_NATIVE_PUBLICATION` builds the native publication stack behind `litryn compile`.
 
-The editor and product build is Clang: a native Clang Release build of the programs alone
-(`CC=clang CXX=clang++`, `LITRYN_BUILD_TESTS=OFF`, no benchmarks, `llvm-ar` installed; Apple Clang
-on macOS) links with ThinLTO. Against the GCC build its CLI's cold compiles took 8 to 10 % and its
-worker's typing 3 % less CPU, and against Clang without ThinLTO 4 to 6 %
-([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#native-builds)). The link keeps a ThinLTO cache in the
-build tree, so a change to one file relinks in seconds unless much of the engine imports it.
-Configure says whether it took ThinLTO; `LITRYN_NATIVE_LTO=OFF` turns it off. GCC remains a
-supported build, gated in CI, and links without link-time optimization, as does every build with
-tests; the `product` CI lane builds the ThinLTO programs and requires every bundled example they
-typeset to be byte-identical to the GCC test tree's. Emscripten Release builds use full link-time
-optimization (`LITRYN_WASM_LTO`).
-
-Every compiler builds every target, upstream libraries, LuaJIT and the Wasm inspection bridge
-included, with `-ffp-contract=off`: a multiply and an add are rounded each on its own, never fused.
-Output is then the same bytes whatever the compiler or target. Clang fuses within an expression by
-default and GCC across expressions in its GNU modes, so on a target with fused multiply-add (aarch64,
-Apple silicon) GCC and Clang wrote different pixels into three examples' raster effects; with it
-off they and x86-64 agree. It costs nothing measurable: on aarch64 Clang's ThinLTO programs took
-0.3 to 0.9 % less CPU for the cold compiles and typing of [Native builds](EDITOR_PERFORMANCE.md#native-builds)
-and GCC's 0.3 to 0.6 % more, each within its rounds' noise, and on x86-64 GCC's code executes the
-same instructions. The arm64 CI lane builds the CLI with both and requires every bundled example
-byte-identical.
-
 Root CMake composes options/warnings, providers, engine targets, host tools,
 EditorHost, TextDisplay, native hosts, tests and benchmarks. Upstream settings stay
 isolated. `Warnings.cmake` applies strict C17 warnings and warnings-as-errors to
@@ -105,7 +82,7 @@ host elements), then the core services with their typed dependencies on one anot
 | `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts` (with `section_units.ts`, `section_head.ts` and `sha256.ts`), `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |
 | `core/visual_input.ts` (with `visual_input_state.ts`, `visual_continue.ts`, `visual_pending.ts`, `visual_frame.ts`, `visual_formats.ts`), `core/visual_continuation.ts` | The visual input service: current native input authority, bounded accepted continuations, the input the page hands over while an edit lands, the page's bridge back to the editor and the selection's format states |
 | `core/recovery.ts` (with `recovery_records.ts`, `recovery_store.ts`), `ui/dialogs/recovery_panel.ts` | The local recovery service: opt-in acknowledged-byte checkpoints, atomic storage ownership and explicit untrusted Restore; its panel lists the kept copies |
-| `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure and code; the native journal remains authoritative |
+| `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/picture_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure, pictures in the text and code; the native journal remains authoritative |
 | `core/files.ts` (with `files_document.ts`, `files_save.ts`, `files_open.ts`) | The files service: Open/New, export snapshots, completed-save acknowledgement, renaming and the recovery bundle |
 | `ui.ts` | Controls and feedback; query status cannot erase action refusals |
 
