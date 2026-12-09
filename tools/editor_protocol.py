@@ -13,7 +13,7 @@ def outputs():
     assert c["wordBytes"] == 8 and c["prefixBytes"] == 4 and c["byteOrder"] == "big-endian"
     assert len(c["response"]) == len(set(c["response"])) == 251
     assert len(c["request"]) == 9 and isinstance(c["version"], int) and c["version"] > 0
-    assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 20
+    assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 21
     groups = {
         "FIELD": dict(zip(c["response"], range(len(c["response"])))),
         "REQUEST": dict(zip(c["request"], range(len(c["request"])))),

@@ -524,7 +524,8 @@ try {
 
         stage = 'Enter just before an artwork use in its line splits its paragraph there';
         // A click in the cone's left quarter puts the caret before it; Enter there is the text's
-        // before it, the space before the cone absorbed into the break.
+        // before it, the space before the cone staying where it is written, ending the paragraph
+        // before (EDITING "Enter").
         const coneBefore = await b.evaluate(
             `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
         );
@@ -533,7 +534,7 @@ try {
         await caretPlaced();
         const split = (await state()).cursor;
         await b.key('Enter');
-        await until(example.replace('cone ' + cone, 'cone\n\n' + cone));
+        await until(example.replace('cone ' + cone, 'cone \n\n' + cone));
         assert.equal((await state()).cursor, split + 1, 'one history step');
         await click(hook('edit.undo'));
         await until(example);

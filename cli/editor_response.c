@@ -2348,9 +2348,11 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_COMPOSITION_COMPOSER * 8, 8, cp->composer);
     for (size_t i = 0; i < LITRYN_COMPOSITION_FIELD_COUNT; ++i)
     {
-        /* Origins 16 and later follow the first sixteen's words elsewhere in the header. */
-        const size_t field = i < 16 ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_0_FROM + 2 * i
-                                    : LITRYN_APP_FIELD_COMPOSITION_ORIGIN_16_FROM + 2 * (i - 16);
+        /* Origins 16 to 19 follow the first sixteen's words elsewhere in the header, and 20 past
+         * the composer's. */
+        const size_t field = i < 16   ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_0_FROM + 2 * i
+                             : i < 20 ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_16_FROM + 2 * (i - 16)
+                                      : LITRYN_APP_FIELD_COMPOSITION_ORIGIN_20_FROM + 2 * (i - 20);
         encode(header + 4 + field * 8, 8, composition.from[i]);
         encode(header + 4 + (field + 1) * 8, 8, composition.to[i]);
     }

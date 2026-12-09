@@ -34,8 +34,6 @@ export interface SessionState {
     saveAs: boolean;
     /** The source's encoding and the line ending new lines get: `UTF-8 · inserted LF`. */
     encoding: string;
-    /** What the document is to the engine: `Publication`, or its continuous view. */
-    kind: string;
     /** The languages the release knows, with what each gives (edits/languages.ts). */
     languages: readonly ReleaseLanguage[];
     /** The release's font catalogue families (edits/fonts.ts). */
@@ -100,8 +98,6 @@ export interface FeedbackState {
 }
 
 export type WorkspaceName = 'write' | 'design' | 'review';
-/** The left panel's tabs. */
-export type LeftTab = 'pages' | 'layers' | 'outline';
 export type ThemeChoice = 'system' | 'light' | 'dark';
 /** How the editor writes the declarations it generates (View › New Declarations). */
 export type SourceFormat = 'readable' | 'compact';
@@ -118,8 +114,6 @@ export interface WorkspaceState {
     /** View › Animate Caret: typing glides the caret and its blink fades (off with reduced
      * motion whatever this says). */
     animateCaret: boolean;
-    /** The left panel's tab: Write opens Outline. */
-    leftTab: LeftTab;
     /** The source pane beside the page; in a narrow window an open pane fills the centre. */
     sourcePane: boolean;
     /** View › Baseline Grid: grid lines drawn over the pages on screen only. */
@@ -249,7 +243,6 @@ export const initialState = (): EditorState => ({
         connection: 'connecting',
         saveAs: false,
         encoding: 'UTF-8 · LF',
-        kind: 'Publication',
         languages: [],
         catalogue: [],
     },
@@ -264,7 +257,6 @@ export const initialState = (): EditorState => ({
         declarations: 'readable',
         steadyCaret: false,
         animateCaret: true,
-        leftTab: 'pages',
         sourcePane: false,
         baselineGrid: false,
         zoom: 1,
