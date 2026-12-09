@@ -46,7 +46,7 @@ try {
                 `(()=>{if(document.querySelector('style[data-views-still]'))return;const s=document.createElement('style');s.dataset.viewsStill='';s.textContent='*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}.cm-cursor{display:none!important}:focus,:focus-visible{outline:none!important}';document.head.append(s);document.activeElement?.blur?.();})()`,
             );
         const shoot = async (name) => {
-            await awaitPublication(b, app);
+            await awaitPublication(b);
             await still();
             await b.evaluate(
                 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)))',
@@ -110,10 +110,12 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&e.getClientRects().length>0;})()`,
             );
-        // Window › Pages shows the left panel on Pages, and hides it once it shows Pages.
-        if (!(await shown(hook('pages.list')))) await click(hook('pages.toggle'));
-        await shoot('pages');
-        await click(hook('pages.toggle'));
+        const panel = async (name, open, close) => {
+            if (!(await shown(close))) await click(open);
+            await shoot(name);
+            if (await shown(close)) await click(close);
+        };
+        await panel('pages', hook('pages.toggle'), hook('pages.close'));
         // Properties has no close button: Window › Properties shows and hides it.
         if (!(await shown(hook('properties.panel')))) await click(hook('properties.toggle'));
         await shoot('properties');

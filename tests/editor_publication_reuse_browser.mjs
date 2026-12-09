@@ -82,7 +82,7 @@ try {
             b
                 .wait(() =>
                     b.evaluate(
-                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                        `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                     ),
                 )
                 .catch(async (error) => {
@@ -128,6 +128,7 @@ try {
         await b.type('S');
         await b.wait(() => app.snapshot().projection === atStoryEnd(row.source, 'S'));
         await ready();
+        // Not a wait for the current page: the retained page, after ready().
         check(
             await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),old=window.__reuse;return f===old.frame&&f.contentWindow===old.realm&&f.contentDocument.querySelector('#document')===old.pane&&f.contentDocument.querySelector('svg.page')===old.svg&&f.contentDocument.querySelector('svg.page use')===old.paint&&f.contentDocument.querySelector('defs path')===old.outline&&!old.preview.isActive()&&old.preview.storage().native.wasmHeapBytes===0&&old.preview.commandSelection(old.preview.publication)===null&&f.contentWindow.litrynPreview!==old.preview;})()`,
@@ -186,6 +187,7 @@ try {
             parts[paragraph + 1] = insertion + parts[paragraph + 1];
             await b.wait(() => app.snapshot().projection === parts.join('\n\n'));
             await ready();
+            // Not a wait for the current page: the retained page, after ready().
             const retained = await b.evaluate(
                 `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,old=window.__pageBefore,pages=[...d.querySelectorAll('svg.page')];const layers=[...d.querySelectorAll('svg.page foreignObject[data-glyphs]')];return {pages:pages.filter((p,i)=>p===old.pages[i]).length,layers:layers.filter(l=>old.layers.includes(l)).length,allLayers:layers.length,oldActive:old.preview.isActive(),oldHeap:old.preview.storage().native.wasmHeapBytes};})()`,
             );

@@ -1,7 +1,6 @@
 // A page's row in Pages (docs/EDITOR_APP.md "GUI controls"): its miniature with each object's
 // place, its number and label, side, what made it (a paginate, a break, a spread) and its
-// accessible name, under a head where a paginate's or a page's run starts; and its context menu,
-// the Page menu's verbs on that page.
+// accessible name; and its context menu, the Page menu's verbs on that page.
 import { say } from '../../messages/say';
 import { producerName } from '../../edits/pages';
 import type { PageAction } from '../../state/events';
@@ -45,31 +44,6 @@ function miniatureOf(miniature: HTMLElement, graph: PublishingState, index: numb
     }
 }
 
-/** What made page `index`: its paginate's id (a page written in its text too), or its own. */
-function producerOf(graph: PublishingState, index: number) {
-    const page = graph.pages[index]!;
-    const flow = page.flow ?? page.written;
-    return flow === null ? page.id : graph.flows[flow].id;
-}
-
-/** The head of a producer's run of pages, on its first: its name, kind and pages. */
-function groupHead(graph: PublishingState, index: number) {
-    const producer = producerOf(graph, index);
-    if (index > 0 && producerOf(graph, index - 1) === producer) return null;
-    let count = 1;
-    while (index + count < graph.pages.length && producerOf(graph, index + count) === producer)
-        ++count;
-    const head = document.createElement('span');
-    head.className = 'page-group';
-    head.dataset.test = 'pages.group';
-    head.textContent =
-        producer === graph.pages[index]!.id
-            ? `${producerName(graph, producer)} · page`
-            : `${producerName(graph, producer)} · paginate · ${count} page${count === 1 ? '' : 's'}`;
-    head.title = head.textContent;
-    return head;
-}
-
 /** Page `index`'s row and its button, read-only where a paginate, a break or a spread made it;
  * `decorationsOf` names the decorations of a page or paginate by id. */
 export function pageRow(
@@ -83,8 +57,6 @@ export function pageRow(
         miniature = document.createElement('span');
     li.dataset.test = 'pages.row';
     li.dataset.testKey = String(index + 1);
-    const head = groupHead(graph, index);
-    if (head) li.append(head);
     button.dataset.test = 'pages.select';
     miniatureOf(miniature, graph, index);
     // With a binding a page has a side (LANGUAGE §7).

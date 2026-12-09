@@ -105,7 +105,7 @@ host elements), then the core services with their typed dependencies on one anot
 | `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts` (with `section_units.ts`, `section_head.ts` and `sha256.ts`), `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |
 | `core/visual_input.ts` (with `visual_input_state.ts`, `visual_continue.ts`, `visual_pending.ts`, `visual_frame.ts`, `visual_formats.ts`), `core/visual_continuation.ts` | The visual input service: current native input authority, bounded accepted continuations, the input the page hands over while an edit lands, the page's bridge back to the editor and the selection's format states |
 | `core/recovery.ts` (with `recovery_records.ts`, `recovery_store.ts`), `ui/dialogs/recovery_panel.ts` | The local recovery service: opt-in acknowledged-byte checkpoints, atomic storage ownership and explicit untrusted Restore; its panel lists the kept copies |
-| `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure and code; the native journal remains authoritative |
+| `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/picture_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure, pictures in the text and code; the native journal remains authoritative |
 | `core/files.ts` (with `files_document.ts`, `files_save.ts`, `files_open.ts`) | The files service: Open/New, export snapshots, completed-save acknowledgement, renaming and the recovery bundle |
 | `ui.ts` | Controls and feedback; query status cannot erase action refusals |
 

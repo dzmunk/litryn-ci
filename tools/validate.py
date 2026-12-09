@@ -445,7 +445,8 @@ def journey_runs(lane: str, browser: str, worker: Path, output: Path) -> list[di
 
 
 def journey_list_check() -> None:
-    """Every journey file is in the one journey list, and the list is well formed."""
+    """Every journey file is in the one journey list, the list is well formed, and every page
+    wait names its publication."""
     run([require("node"), "tests/journeys.mjs", "check"])
 
 
