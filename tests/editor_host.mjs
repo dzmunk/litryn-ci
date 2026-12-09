@@ -13,7 +13,7 @@ const app = await launchEditor({
         path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
-// The session reports the reader's interface version from the one source (cli/inspection_abi.h).
+// The session reports the reader's interface version from the one source (app/inspection_abi.h).
 assert.equal(app.snapshot().protocols.abi, inspectionAbi());
 assert.equal(app.snapshot().protocols.inspection, 16);
 const origin = new URL(app.url).origin,

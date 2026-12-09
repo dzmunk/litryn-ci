@@ -102,12 +102,12 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c
-        cli/native_scene_drawing.c cli/native_scene_tree.c cli/native_scene_effects.c
-        cli/native_scene_build.c cli/native_scene_output.c cli/native_scene_facts.c cli/native_policy.c
-        cli/document_literals.c cli/font_catalogue.c)
+    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_scene.c
+        app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
+        app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
+        app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_live_session PRIVATE cli/native_publication.c cli/publication_compile.c)
+        target_sources(litryn_live_session PRIVATE app/native_publication.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)
@@ -129,7 +129,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     if(LITRYN_BUILD_EDITOR)
         target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_EDITOR)
         target_link_libraries(litryn_native_paint_tests PRIVATE litryn_live_session)
-        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
     endif()
     if(LITRYN_BUILD_RASTER_PNG)
         # PNG fixtures as seeds and the TIFF fixtures (Tests.cmake), whose PDF samples are read

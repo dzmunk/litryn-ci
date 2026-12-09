@@ -9,12 +9,12 @@
         "edits/vocabulary_source.ts": {"function":63},
         "form_draft.ts": {"dom":1},
         "image_repair.ts": {"function":76},
-        "layers_panel.ts": {"lines":1617,"function":1581,"dom":74},
-        "outline_panel.ts": {"lines":571,"function":509,"dom":33},
+        "layers_panel.ts": {"lines":1641,"function":1606,"dom":75,"hooks":1},
+        "outline_panel.ts": {"lines":575,"function":514,"dom":33},
         "publication.ts": {"function":69},
-        "publishing.ts": {"lines":3574,"function":3420,"dom":160},
+        "publishing.ts": {"lines":3585,"function":3431,"dom":164},
         "style.css": {"pixels":69},
         "testing/text_properties_fixture.ts": {"writers":4},
-        "ui.ts": {"lines":685,"function":631,"dom":35}
+        "ui.ts": {"lines":668,"function":616,"dom":34}
     }
 }

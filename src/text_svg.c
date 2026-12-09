@@ -1833,7 +1833,7 @@ static bool rule_skips(const litryn_text_rule *r)
 }
 
 /* The parts of rule i an underline or overline keeps where it skips ink (rule_skips), as an SVG
- * decoration's are cut (cli/native_scene.c svg_band_keep): across each glyph of its line from the
+ * decoration's are cut (app/native_scene.c svg_band_keep): across each glyph of its line from the
  * least to the greatest u where the glyph's own outline meets the rule's band, widened by the
  * band's thickness on either side. Into `spans` (pairs of layout units, ascending and apart, within
  * the rule) the parts kept; *cut false, and `spans` empty, where no glyph meets the band. The

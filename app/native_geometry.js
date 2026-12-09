@@ -167,7 +167,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
     if (lifetime.retired) return null;
     const module = engine;
     try {
-        // The reader's interface version is written in from cli/inspection_abi.h when the
+        // The reader's interface version is written in from app/inspection_abi.h when the
         // worker embeds this file.
         if (
             engine._litryn_inspection_abi_version() !== LITRYN_INSPECTION_ABI ||

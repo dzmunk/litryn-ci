@@ -962,7 +962,7 @@ static inline bool undo_step(litryn_editor_session *session, size_t sequence, bo
     return true;
 }
 
-/* The editor worker's own policy (cli/editor_worker.c): plans, sections and glyph runs reused,
+/* The editor worker's own policy (app/editor_worker.c): plans, sections and glyph runs reused,
  * pages reused without verification, retained bytes on their own allocator, queries answered by
  * the inspection module; `verify` checks each page reused against a fresh one instead. */
 static inline litryn_live_native_policy worker_policy(bool verify)
