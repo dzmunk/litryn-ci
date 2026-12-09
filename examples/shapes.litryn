@@ -1,0 +1,55 @@
+-- Shapes: \rectangle and \ellipse draw a box, x, y, width and height, and \line runs from x and y
+-- to its end, `to:`. A shape's own coordinates start at its x and y: a line's `to:` is measured
+-- from there, and so are the segments of a \path: \move starts an outline, \to draws to a
+-- point, straight or curved through `via:`, and \close closes it. Each paints with `fill:` and
+-- `stroke:`: a colour, a tint, a gradient (a fill only) or none. A stroke is a colour, or a line
+-- record of its paint and width; it is 1pt when no width is written. A line's stroke is black
+-- unless written; any other shape's is none.
+--
+-- A geometry call written as a value is an outline, which paints nothing by itself: \let names
+-- one, and its name written as a command draws it with \path's options, \leaf(x:, y:, fill:).
+-- \union, \intersect and \subtract combine outlines; \subtract cuts the later ones out of the
+-- first, which is how a hole is made (the fill is non-zero). A group's clip: takes a declared
+-- outline by its name, or a geometry call.
+\let(harbour: (r: 31, g: 78, b: 121), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164),
+  dusk: \linear-gradient([harbour, \tint(harbour, amount: 40%)], angle: 90deg))
+\let(leaf: \intersect{
+    \ellipse(width: 16mm, height: 16mm)
+    \ellipse(x: 8mm, width: 16mm, height: 16mm)
+  },
+  porthole: \ellipse(width: 22mm, height: 22mm))
+
+\document(font-size: 11pt)
+
+\page(plate, size: a6){
+  \rectangle(area: page, fill: dusk)
+  \ellipse(x: 62mm, y: 12mm, width: 26mm, height: 26mm, fill: sand)
+  \rectangle(x: 12mm, y: 60mm, width: 81mm, height: 36mm, fill: \tint(sand, amount: 50%),
+    stroke: rust)
+  \ellipse(x: 18mm, y: 104mm, width: 30mm, height: 18mm, stroke: (paint: rust, width: 2pt))
+  \line(x: 12mm, y: 132mm, to: (x: 81mm, y: 0mm), stroke: (paint: sand, width: 0.5pt))
+  \frame(caption, x: 16mm, y: 64mm, width: 73mm, height: 28mm){The sun is an ellipse filled with
+sand; this panel a rectangle filled with a tint of sand and stroked in rust. The sky is a
+rectangle the size of the page, filled with a gradient.}
+  \path(x: 74mm, y: 114mm, fill: sand, stroke: rust){
+    \move(x: 0mm, y: -12mm) \to(x: 2.8mm, y: -3.9mm) \to(x: 11.4mm, y: -3.7mm)
+    \to(x: 4.6mm, y: 1.5mm) \to(x: 7.1mm, y: 9.7mm) \to(x: 0mm, y: 4.8mm)
+    \to(x: -7.1mm, y: 9.7mm) \to(x: -4.6mm, y: 1.5mm) \to(x: -11.4mm, y: -3.7mm)
+    \to(x: -2.8mm, y: -3.9mm) \close
+  }
+  \path(x: 12mm, y: 140mm, stroke: (paint: sand, width: 1.5pt)){
+    \to(x: 27mm, y: 0mm, via: (x: 13.5mm, y: -3mm))
+    \to(x: 54mm, y: 0mm, via: (x: 40.5mm, y: 3mm))
+    \to(x: 81mm, y: 0mm, via: (x: 67.5mm, y: -3mm))
+  }
+  \leaf(x: 4mm, y: 12mm, fill: sand)
+  \leaf(x: 16mm, y: 18mm, fill: rust, stroke: sand)
+  \subtract(x: 38mm, y: 12mm, fill: sand){
+    \ellipse(width: 18mm, height: 18mm)
+    \ellipse(x: 5mm, y: 5mm, width: 8mm, height: 8mm)
+  }
+  \group(x: 12mm, y: 36mm, clip: porthole){
+    \rectangle(width: 22mm, height: 11mm, fill: sand)
+    \rectangle(x: 0mm, y: 11mm, width: 22mm, height: 11mm, fill: rust)
+  }
+}

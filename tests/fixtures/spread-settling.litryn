@@ -1,0 +1,18 @@
+-- A spread written in a paginate's text (LANGUAGE §4 rule 3): with a binding it follows once
+-- a left page is next, the text filling the page before it, and its place decides the sides of the
+-- pages after it, so sizing settles it. editor_publication_reuse.mjs.
+\document(binding: left, width: 4in, height: 4in, bleed: 3mm, decorations: (first: [opener], rest: [folio]))
+\artwork(opener){\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, fill: black)}
+\artwork(folio){\rectangle(x: 3in, y: 3in, width: 1in, height: 1in, fill: black)}
+\style(chapter, break-before: right)
+\paginate(body){
+One.
+
+\spread{\page(spread-left){\rectangle(area: bleed, fill: (r: 230, g: 220, b: 200))}
+\page(spread-right)
+\rectangle(x: 3in, y: 1in, width: 2in, height: 2in, fill: black)}
+
+\block(chapter){Two.}
+
+Three.
+}

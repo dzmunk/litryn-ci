@@ -1,0 +1,454 @@
+# Experimental publishing SDK
+
+The JavaScript SDK under `apps/publishing/` is version **1**, for the current
+source-native publishing subset. It adapts the existing native C session and
+private host protocol; neither that wire nor the C session struct is a stable
+public ABI. The native and browser adapters expose the same operations. There is
+no second JavaScript document model, journal, composer or editing authority.
+Both adapters and the headless `tools/publish.mjs` parse the one
+[authoring language](LANGUAGE.md) natively; Field Notes produces the same
+canonical facts and PDF on both hosts.
+
+## Ownership and admission
+
+`createNativePublishing({worker, assets, fonts, mathFont})` takes a matching native worker,
+an app asset directory and four explicit font paths in Regular/Bold/Italic/BoldItalic
+order. `mathFont`, optional, is the release's maths face (LANGUAGE §7), added to a document
+holding maths or Lua; the browser engine embeds the same face, so a native host agrees with it
+on such a document only when the caller supplies it. A worker that is not the package's refuses;
+fonts differing from the package's Tinos leave the portable project unavailable (`openProject` and
+`saveProject` refuse) while exact source still opens, edits and saves. Path arguments are
+captured before asynchronous reads; the caller must keep file contents immutable
+during startup, as with the normal native launcher. No system fonts are discovered.
+The pinned Tinos profile is the current portable project configuration.
+
+`createBrowserPublishing(baseURL)` loads matching browser assets into a new dedicated
+worker at the same secure origin. It needs no service worker or primary-editor
+controllers. Both adapters own separate sessions; they cannot attach to an existing
+editor's source or steal its lease. Closing an adapter destroys only its session.
+The fixed internal startup prose is trusted; files and projects opened afterward
+always create a new **untrusted** document with empty history. Loading never evaluates
+user Lua. A document holding Lua composes only after the caller explicitly sends `trust`; one
+without composes untrusted.
+
+Only one SDK operation may run at a time. A concurrent call refuses; no queue or
+implicit retry is introduced. Intentions and byte inputs are captured before
+awaiting. Commands are shape-checked before copying, with no size ceiling; native semantic
+validation, allocation limits, revision checks and source planning remain authoritative.
+Closing during an operation rejects delivery and destroys the session. A command may
+already have committed before closure: cancellation is not rollback. Callers needing
+its result must await it before closing. Abrupt worker loss cannot recover a journal.
+
+Snapshots contain copied exact `source` bytes, a UTF-16 source `projection`, document
+and source revision strings, `highWater`, trust, history, current layout/error state
+and exact portable-profile bytes when available. Outputs are detached observations,
+not editing tokens. `layout.publication` is present only for current adopted paint;
+facts themselves grant no interaction permission. Native visual editing continues to
+require the existing native reader/target proof; this small client API does not
+invent targets from glyph coordinates.
+
+## Operations
+
+- `snapshot()` reads the current owner. No rendering or mutation.
+- `openSource(expected, Uint8Array, name)` preserves admitted exact source bytes.
+  `openProject(expected, Uint8Array, name)` verifies the existing project/profile, then
+  opens its source with its libraries and files at their paths as one transaction: the
+  engine builds the new document whole, and a file it refuses (an image or font it cannot
+  read, the storage quota) refuses the Open, leaving the current document, revision and history
+  as they were; the result's `status` is nonzero, `refusedFile` names the file and, for an image
+  or font, `refusalProblem` gives its problem's code. Missing
+  or incompatible dependencies refuse before anything is sent; the separate project tools
+  can extract exact source.
+- `mutate(expected, command)` performs one checked native transaction or explicit
+  refusal/no-op. Supported commands are `source`, `trust`, `undo`, `redo`,
+  `frame-geometry`, `frame-properties`, `frame-create`, `frame-auto`,
+  `frame-thread`, `story-composition`, `style-composition`, `style-create`, `paragraph-style`,
+  `paragraph-composition`, `page-create`, `page-order`, `story-style`, `owner-decorations`,
+  `graphic-edit`, `image-edit`, `page-tree`, `frame-fit`, `value-set`, `value-fix`, `font-add` and
+  `non-printing`. `frame-properties` takes `{frame, columns, columnBalance}`: the column count and
+  whether the frame's columns balance (`column-balance`, written true or removed). `value-set` takes `{value, expression}` and changes a
+  [shared definition](PUBLISHING.md#relationships); `value-fix` takes `{starts}`, the `start` of each
+  relationship in the state's `bindings` to replace with its exact value; a planner asked to overwrite
+  one refuses with `relationship`. `font-add` takes `{paths}`, held font files, each declared by one `\font` as the file describes its face (LANGUAGE "Fonts"), in one edit; a face of a collection is its path, `#` and its index (`fonts/Pair.ttc#1`). `image-edit`'s `operation`
+  is `create`, `update`, `fit-once`, `crop` or `fit`. `create` and `update` take `pageId`, `digest`,
+  `lengths` `[x, y, width, height]` of signed exact inches, at most one size non-null (both null is
+  the natural size; the other follows the picture's proportions), and an optional `png`.
+  `fit-once`, `crop` and `fit` act on the group holding the image alone, or wrap the image in a new
+  one, and refuse as a page tree action does, with `treeRefusal` (`no-fit` when Fit once finds no
+  contain or cover fit or a crop meets a stretch, `coordinates` for a crop under a fitted group): `fit-once` takes only `imageId` and writes that fit as the image's own `x`,
+  `y` and `width`; `crop` takes `window` `[x, y, width, height]` and `placed` `[x, y, width]` in the
+  crop space of the image's row in `graph()` (its `window` and `placed` there), and makes the window
+  the group's box with `clip: bounds`; `fit` takes `fit` `none`, `contain`, `cover` or `stretch` and,
+  except with `none`, an optional `contentAlign` (`top-left` … `bottom-right`, `center` when
+  omitted). An image row states `parent` and `group` (node indices or null): the group holding it
+  alone, and that group when a crop or fit edits it in place. An image has no id: an existing
+  one's `imageId` is `#N`, its node in the state's graph at that revision, and `create` takes an
+  empty `imageId`; a name refuses. A drawn shape has no id either: `graphic-edit` takes
+  `{operation, graphicId, pageId, shape, lengths, rgb}`, `graphicId` empty for `create` and `#N`
+  for `update`, `shape` `rectangle`, `ellipse` or `line`, `lengths` `[x, y, width, height, stroke]`
+  of signed exact inches (a line's width and height its run, its `to:`, its stroke its width; zero for the
+  others), and `rgb` the fill, or a line's stroke. `create` writes `\rectangle`, `\ellipse` or
+  `\line(x:, y:, to: (x:, y:), stroke:)` ([PUBLISHING](PUBLISHING.md#drawn-shapes)). In `graph()` an object
+  with no id has an empty `id` and its `node` gives N; a shared value's binding names it as `#N`.
+  `page-tree` takes `{action, ids, target?, before?, name?, dx?, dy?}`, each id an authored id or
+  `#N`, and its result carries `treeRefusal`; `group` writes a group with no id and refuses a
+  `name` as `name-invalid`, and `rename` refuses an object with no id as `derived`; given a
+  declared outline's name, it renames the `\let` name, where it is drawn, joins a boolean and
+  clips, together. Its
+  action `set` takes `{field, value}` for one field of a group, frame, drawn shape or image: on a group
+  `position` (its `x` and `y`) and `origin` a pair of signed lengths, `rotation` a signed angle in
+  degrees, counter-clockwise, `scale` a pair of ratios, `opacity` a
+  ratio, `mask` an artwork id and `clip` a declared outline's name, `bounds`, or `{rect}`, which
+  writes `\rectangle(x:, y:, width:, height:)` (an image's clip is its group's),
+  with a null value removing the field. A transform, clip, mask or opacity on a frame, drawn shape
+  or image refuses: those are a group's (LANGUAGE §5). `materialize` takes one
+  declared boolean outline's name and writes its rings as its value, a `\path`. `non-printing` takes `{layers}`, the indices in the graph's `documentLayers` of the layers that do not print, each once, however many: it writes
+  `\document(non-printing: [...])`, or removes it for none, as one checked edit and one Undo step,
+  and refuses for a document without layers. Every `proof` leaves content on a non-printing layer
+  out; `graph()` marks it with `nonPrinting` on its nodes.
+  The command vocabulary uses the existing
+  native planners. `frame-fit` takes `{frame, action}` with `action` `fit` or `extend`;
+  its result carries `fit: {outcome, added, probes}`, and a refusal names the outcome.
+  A batch may also hold `{kind:'reveal', from, to}` with `{document, revision}`: it
+  composes, asks for the proved target of that source range and records no history.
+- `graph({document,revision})` reads page/story/frame/style/parent/media declarations and the
+  composition tree (each node's effects, whether it is non-printing, world matrix and a group's
+  authored values), and the document's layers, without execution. Invalid graphs report their native outcome.
+- `typography({document,revision}, {style:'Body'})` returns effective native
+  composition values and field supplier scopes/origins without execution.
+  `{target:[...]}` instead queries the current native selection and reports mixed
+  values/suppliers; `{story:'article'}` a story's, the composition its text starts from (its
+  wrapping `\block`'s, LANGUAGE §6). Observations grant no mutation authority.
+- `selection({document,revision}, {from,to})` asks the current native publication
+  to prove a source-projection range and returns its opaque target, or null for
+  generated/unsupported/stale content. Use that target for paragraph intentions;
+  never construct tokens from source offsets or reuse them after publication changes.
+- `compose({document,revision})` adopts a complete native publication under the
+  document's authored policy. It does not alter source/history or silently grant
+  trust. Failure leaves exact source available.
+- `facts({document,revision}, publication)` returns detached canonical `LTF1LE`
+  bytes, or a native refusal and null bytes. The exact current complete-publication
+  identity is required. Compare with source and profile, not just a digest alone.
+- `preflight({document,revision}, publication)` returns a detached report with
+  `pages`, `blocked` story count and graph-ordered `flags` (overset 1, unplaced 2,
+  overfull 4, including parent instances; 8 on the first story for a duplicate label or a
+  missing reference target). A noncurrent or unavailable complete
+  publication refuses with a null report; that is not a passing preflight.
+- `proof({document,revision}, publication, options)` returns exact detached bytes
+  with `{format:'pdf'}` for all pages or `{format:'svg',page:0}` for a zero-based
+  page. Current native preflight runs inside the export owner; any blocking story
+  refuses with null bytes. A document with problems is refused with null bytes unless the options
+  add `problems: true`, which writes it as it composes, each problem standing in where it is
+  (LANGUAGE "Problems and their stand-ins"), as the editor's Export anyway does. A face drawn in the
+  document whose licence keeps its outlines out of output refuses with null bytes and `refusal`,
+  each reason's `code` (3360) and its UTF-16 `from` and `to` at the face's `\font` (LANGUAGE
+  "Fonts"), unless the caller holds an embedding licence for that file:
+  `embeddingLicensed(['<sha256>', …])` gives the whole list of such files' SHA-256s for every
+  document of the connection, replacing the last (`litryn compile --embedding-licensed`'s peer); it
+  enters no source, history or project. Export never composes or upgrades typography, changes
+  source/history, acknowledges a save or grants editing authority. Options are
+  captured before awaiting. PDF is vector outlines painting each colour in its own space ([OUTPUT](OUTPUT.md#print-colour)) with searchable text, links and a stated tagged profile, not PDF/UA, PDF/X or
+  color-managed commercial-print output; PDF/X-4 is the editor's and `litryn compile`'s export
+  setting (OUTPUT, PDF/X-4). See the native
+  [proof contract](OUTPUT.md#preflight-and-proof).
+- `saveProject(expected)` captures an exact source checkpoint and the files it names
+  independently of render success. It returns package bytes, never writes a file
+  or claims that a download reached durable storage. Its `warnings` name each font file it
+  carries whose licence permits embedding for preview and print only: `{code: 4065, path,
+  family}` (LANGUAGE "Fonts").
+- `close()` is idempotent. Every later operation refuses.
+
+Mutation/Open/Save `expected` is exactly `{document,revision,sequence}`, using
+canonical decimal u64 strings. `nextCommand(snapshot)` computes the next sequence
+from a supplied snapshot; it does not refresh, retry or modify the expectation.
+Identical receipt replay preserves the command identity; changed-payload duplicates
+and stale expectations refuse. Observe `result.status`, `committed`, `replayed`
+and the independent layout status. A query's result never reports a source commit.
+
+A `source` command carries `{changes:[{from,to,text}]}` in UTF-16 projection offsets;
+the native projection maps those into one byte transaction, preserving unaffected
+BOM/comments/endings. It is not whole-model serialization. Frame lengths are reduced
+nonnegative exact inches, for example `{numerator:'5',denominator:'1'}`; no browser
+floating-point layout calculation is involved. See [PUBLISHING](PUBLISHING.md#authoritative-model)
+for graph semantics and [the private host contract](EDITOR_APP.md) for field names.
+Unknown SDK fields refuse rather than acquiring future implicit meaning.
+
+## Independent browser client
+
+Build browser assets using the existing [browser-owned build](VALIDATION.md#browser-owned-engine-1),
+launch them with `node tools/editor_browser.mjs /absolute/browser-assets`, and open
+`publishing.html` relative to the printed URL. This separate minimal client provides
+source editing, explicit trust, checked frame widths, Undo/Redo, project Open/Download,
+exact source download, canonical-facts download, preflight and native PDF/SVG proof download. It is a source/frame SDK example,
+not a replacement for the primary editor's visual text/canvas tools. Unapplied source
+drafts remain visible; other actions explicitly refuse until **Apply source edit**
+acknowledges the draft. A failed application preserves it for correction.
+
+Choose **New**, then **Trust evaluation**. Replace `\blankline` in the source
+projection with prose and click **Apply source edit**. Set the frame width to `5`,
+then Undo and observe exact source restoration. Download the project, open it in a
+fresh client and explicitly trust it. **Compare-ready layout facts** downloads
+`layout.ltf` and shows its digest. Same source/profile/files must yield identical
+canonical bytes independently of publication IDs and edit history. **Preflight** reports
+blocking stories; **Download PDF proof** exports all current pages, while the SVG
+control selects a one-based page. Downloads request browser file delivery, without
+claiming durable storage or a successful OS dialog.
+
+## Headless checked automation
+
+To compile a document, use [`litryn compile`](VALIDATION.md#standalone-compile):
+it is the standalone publisher and needs no assets, session or Node. `tools/publish.mjs`
+is the automation host for checked batch edits. It uses the same SDK without a browser
+or HTTP listener, and composes through the same native route:
+
+```sh
+node tools/publish.mjs \
+  --worker /absolute/native-build/litryn_editor_worker \
+  --assets /absolute/matching-editor-assets \
+  --fonts dependencies/fonts/tinos \
+  --input examples/publishing-blank.litryn \
+  --output /absolute/new-output-directory --evaluate
+```
+
+The output directory must not already exist. Inputs are never overwritten.
+Outputs are exact `source.litryn`, `publication.litryn-project`, current `layout.ltf`
+when available, `proof.pdf` for a current preflight-passing complete publication,
+and `result.json`. Without `--evaluate`, the opened source remains untrusted: a document
+holding Lua is not composed and has no proof, while one without composes and proofs as with it.
+With evaluation requested, unavailable composition, failed
+preflight or refused proof returns a nonzero exit while preserving the source
+checkpoint and explicit result. A fitting publication exports its current native
+PDF without a second composition or hidden policy upgrade.
+
+The qualified Linux file adapter holds the destination directory descriptor,
+copies bounded bytes before awaiting, writes and flushes a private temporary file,
+then exclusively links the complete file into place. Existing files and symlinks
+are never replaced; a competing writer wins explicitly, rather than losing bytes.
+The complete-set `result.json` record is published last. A filesystem failure may
+leave complete individual files in the newly created directory without that
+record; the directory itself does not appear atomically. It cannot replace an
+earlier destination. This is atomic artifact staging, not an all-or-nothing
+filesystem transaction or a guarantee against storage hardware failure.
+
+Optional `--batch file.json` accepts explicitly identified commands, the file read whole
+whatever its size or count. For the command above, a newly opened document is document `2`, revision
+`1`; explicit trust consumes sequence `1`. This example then changes its frame:
+
+```json
+{"version":1,"commands":[{"expected":{"document":"2","revision":"1","sequence":"2"},"command":{"kind":"frame-geometry","frame":"frame","values":{"width":{"numerator":"5","denominator":"1"}}}}]}
+```
+
+Batches cannot grant evaluation trust; the host requires `--evaluate` separately.
+They are a sequence of individually atomic commands, not an all-or-nothing batch.
+The first refusal stops the batch without advancing or retrying its intention.
+The result retains each command outcome and one exact byte difference from the
+initial to final source (`start`, removed byte count, base64 insertion). Successful
+prior commands remain in the native journal. Invalid rendering does not discard source.
+
+Native/Wasm canonical comparisons use exact fonts and resolved project inputs on
+available Linux hosts. Other operating systems and full project reproducibility
+qualification remain separate acceptance requirements.
+
+## Checked shared typography declaration example
+
+`style-composition` updates a named declaration through the native source planner:
+`{kind:'style-composition',style:'Body',field:'scoring.auto-hyphen-penalty',inherit:false,value:20000}`.
+`field` is the property's path in the [value matrix](VALUE_MATRIX.md): `composer`, `align`,
+`direction`, `hyphenate`, the `min`, `desired` and `max` of `word-spacing`, `glyph-scaling` and
+`letter-spacing` (`glyph-scaling.desired` only 100%), `protrusion`, `scoring.line-penalty` and
+`scoring.auto-hyphen-penalty`. Numeric field IDs and the record names `word-spacing`,
+`glyph-scaling`, `letter-spacing` and `scoring` refuse. A range part's `value` is its exact source
+spelling, a Ratio (`{field:'word-spacing.max',value:'150%'}`,
+`{field:'glyph-scaling.min',value:'99.9999%'}`, `{field:'letter-spacing.min',value:'-0.4%'}`);
+outside its range or finer than its encoding refuses, never rounds, and `typography` reports each
+range's min, desired and max the same way. The wire's fixed encodings are private. Toggles take 0
+(off) or 1 (on); scoring values are integral 0–1,000,000. Reset uses `inherit:true,value:null` and removes
+the explicit local declaration. It does not copy the inherited value. The style
+must already exist. This operation grants no trust and never rewrites its uses.
+`composer` takes 0 (`paragraph`) or 1 (`line`), `direction` 1 (`ltr`) or 2 (`rtl`).
+
+`story-composition` takes `{story, field, inherit, value}` with the same fields and values and
+writes a story's composition among the own options of the `\block` wrapping all of its text,
+wrapping the text in a new one when it has none (LANGUAGE §6: a text owner takes no
+composition; `story-style` writes its `text-style:`);
+a reset leaving that block no option removes it, the text inside kept byte for byte. A value its
+story already resolves to is a no-op; a frame's own text refuses:
+`{kind:'story-composition',story:'article',field:'composer',inherit:false,value:1}`.
+
+Run the concrete independent-host demonstration with matching native assets:
+
+```sh
+node tests/publishing_typography.mjs /absolute/litryn_editor_worker \
+  /absolute/editor-assets /absolute/new-evidence-directory
+```
+
+It opens `examples/typography-styles.litryn`, changes Body's penalty while untrusted,
+checks exact source bytes, exact receipt replay and Undo/Redo, explicitly grants
+trust, composes, preflights and exports. A second native session independently
+opens the edited bytes and compares canonical layout facts. Output contains exact
+before/after source, the minimal byte difference, operation results, canonical
+facts and PDF. The separate `tests/publishing_typography_browser.mjs WORKER NATIVE_ASSETS
+BROWSER_ASSETS BROWSER` runs the checked style transaction through an independent
+browser SDK owner, including exact source, replay and Undo/Redo, and compares its
+canonical facts and PDF with native output. Chrome and Firefox witnesses agree
+under the matching files/profile.
+
+A `style-create` intention takes `{style, settings, composition}` and creates one ordinary
+declaration holding exactly those values, refusing an existing name. `settings` may name
+`font-size`, `leading`, `space-before` and `space-after` (exact inches,
+`{numerator:'11', denominator:'72'}`), `language`, `font-weight` (1 to 1000), `italic`,
+`break-before` (`none`, `column`, `frame`, `page`, `left`, `right`), and `keep-with-next`,
+`orphans` and `widows` (0 to 8); `composition` lists `[field, value]` pairs as
+`style-composition` takes them (`['word-spacing.max', '150%']`, `['align', 1]`). The editor's
+Book body, Narrow column and Display heading shortcuts are such values. `paragraph-style` takes `{style,target}`; `paragraph-composition`
+takes `{target,field,inherit,value}`. The selection must prove one nonempty paragraph.
+For inheritance reset use `value:null` in the closed SDK command; the adapter omits
+it before the native host request, matching `style-composition`. The same native
+range/header and declaration planners own GUI and SDK mutations. Each operation
+is one atomic journal step, independent of later render success.
+
+## Operation summary
+
+Shared answers. **Class:** experimental API for checked automation, version 1. **Owner:** `apps/publishing/client.mjs` over the native
+session; no second model. **Type:** exact JSON shape, unknown fields refuse. **Scope:** one open
+document at the expected `{document,revision,sequence}`. **Phase:** native planners at request
+time; output is not composed until asked. **Failure:** a stale revision or refusal changes
+nothing; `result.status` reports it. **Headless:** native and browser adapters are equal.
+
+| Operation | Use case | Interactions | Trace |
+| --- | --- | --- | --- |
+| `createNativePublishing`, `createBrowserPublishing`, `nextCommand`, `close` | Own a session; compute the next expectation | Explicit fonts and assets; no system discovery | `publishing_sdk.mjs`, `publishing_sdk_browser.mjs` |
+| `snapshot`, `graph`, `typography`, `selection` | Observe; `selection` proves a source range | Observations grant no edit | `publishing_sdk.mjs` |
+| `openSource`, `openProject`, `saveProject` | Exact bytes in and out | Open is untrusted, history empty; `openProject` is operation 86, one transaction with its files, and a refusal names `refusedFile` | `publishing_sdk.mjs`, `editor_project`, `editor_publishing_host` |
+| `mutate` with `source`, `undo`, `redo`, `trust` | Edit source, replay journal, grant trust | A batch cannot hold `trust` | `publishing_batch.mjs`, `publishing_sdk_browser.mjs` |
+| `compose`, `facts`, `preflight`, `proof` | Publication, canonical facts, checks, PDF or SVG | Same route as `litryn compile` | `composition_hosts`, `publishing_sdk.mjs` |
+| `embeddingLicensed` | The caller's embedding licences for restricted font files, by SHA-256 | The whole list; never in source, history or a project | `publishing_sdk.mjs`, `editor_library_host` |
+| `value-set`, `value-fix`, `font-add`, `frame-geometry`, `frame-properties`, `frame-thread`, `frame-fit`, `page-create`, `page-order`, `owner-decorations`, `story-style`, `story-composition`, `graphic-edit`, `image-edit`, `paragraph-style` | One checked source edit each | Same planners as the GUI | `publishing_batch.mjs`, `editor_publishing_host.mjs`, `editor_fit_host.mjs`, `editor_flow_host.mjs` |
+| `page-tree` | `move`, `group`, `ungroup`, `rename`, `translate`, `delete`, `front`, `back`, `set`, `materialize`, `copy`, `mask`, `page-copy`, `detach` | Operation 77; reports `treeRefusal` | `page_tree_hosts.mjs` |
+| `style-composition`, `paragraph-composition` | Set one composition property on a style or paragraph | `field` is the property's value-matrix path; a range part's `value` is its exact source Ratio | `publishing_typography.mjs`, `typography_journey.mjs` |
+| `style-create` | Create a style holding the given values and composition fields | Writes values; no identity survives | `publishing_typography.mjs` |
+| `frame-create`, `frame-auto` | Insert a frame with a given or a generated id | Same planner | `publishing_batch.mjs` |
+| `reveal` | Batch-only: proved target of a source range | Composes, records no history | `publishing_batch.mjs` |
+
+### Automation host and project tool
+
+Build or runtime configuration; nothing here supplies document meaning.
+
+| Item | Use case | Failure | Trace |
+| --- | --- | --- | --- |
+| `tools/publish.mjs`: `--worker`, `--assets`, `--fonts`, `--input`, `--output`, `--batch`, `--evaluate` | Checked batch edits and an evidence directory; `--fonts` replaces the release's default family's directory | Output must be new; unknown option throws | `publishing_batch.mjs` |
+| `tools/project.mjs`: `pack`, `unpack`, `extract-source` | Project files on Linux; no evaluation | Refuses links, oversize and changed files | `editor_project`, `tools/project.mjs` |
+| `tools/editor.mjs`: `--worker`, `--editor-assets`, `--inspection-assets` | Launch the native editor with the release's default family; evaluation trust is each document's | All required; unknown refuses | [EDITOR_GUIDE](EDITOR_GUIDE.md#start-the-editor) |
+| `tools/editor_browser.mjs` | Launch the browser-owned editor | HTTPS or loopback | `editor_browser_*` tests |
+
+Record fields of those properties, in the [value matrix](VALUE_MATRIX.md): `translate.x`, `scale.x`, `origin.x`, `align.x`, `matrix.a`.
+
+## Compile flags and rendering entry points
+
+`litryn compile` is the one standalone publisher (`cli/compile_command.c` over
+`cli/publication_compile`). **Class:** build or runtime configuration. **Scope:** one process.
+**Phase:** before anything is read. **Headless:** it is the headless route. **Failure:** usage
+exit 2, an identity or file refusal exit 5.
+
+| Flag | Use case | Type, default | Interactions | Trace |
+| --- | --- | --- | --- | --- |
+| `-o` | Output file, or `-` for standard output | Path; with none, INPUT's name with the format's extension in place of `.litryn` or `.litryn-project`, beside it | Must not name an input; `-` needs `--format` and refuses `--json` (usage exit 2); `--check` writes nothing | `compile_refusals.mjs`, `litryn_cli.mjs` |
+| `--format` | `pdf`, `svg` or `facts` | From `-o`'s extension; PDF with no `-o` | svg needs one page | `compile_refusals.mjs` |
+| `--pdf-standard` | `x4`: write PDF/X-4 (OUTPUT "PDF/X-4"), dated by `SOURCE_DATE_EPOCH` or now | The ordinary PDF | Needs PDF output; any other value is a usage error; what X-4 cannot take refuses, located (3225 to 3233, exit 7); an ICC profile of version 4.3 or 4.4 is written with a located warning (4020, exit 0) | `litryn.pdfx_output` |
+| `--pdf-uncompressed` | Read a PDF's own streams (pages, forms, text maps) as written, for debugging and tests (OUTPUT "PDF output size") | Off: every generated stream compressed | Needs PDF output (usage exit 2); image samples become stored blocks; otherwise the same file | `test_composition_output.c` |
+| `--allow-problems` | Write a document with problems as it composes, each standing in where it is (LANGUAGE "Problems and their stand-ins"), the problems reported as warnings (exit 0) | Off: a document with problems is not written (exit 3) | Any format, `--pdf-standard` and `--check` too; what else blocks output (overset, PDF/X-4's checks) still does; a document with none is written as without it | `compile_refusals.mjs` |
+| `--font-dir` | Replace the release's default family, Tinos, which sets a document declaring no `\font` | A directory of `Tinos-{Regular,Bold,Italic,BoldItalic}.ttf`; the build's `dependencies/fonts/tinos` when absent | Never discovers system fonts; not with a project, which carries its own; a face that cannot be read: exit 5, naming it; bytes differing from the chosen `--release`'s: exit 5 | `compile_refusals.mjs`, `litryn_cli.mjs` |
+| `--hyphenation` | The directory of the release's hyphenation packs, each read the first time text in its language hyphenates | A directory of `<tag>.hyph` files and the word lists `<script>.words` (TEXT_COMPOSITION "Dictionary line breaking"); the build's `dependencies/hyphenation/packs` when absent | Not a directory: exit 5. A language without a pack is set unhyphenated (4041); a pack unreadable or damaged too (4042); a word list not to be had leaves its script's text breaking only at spaces (4066) | `test_hyphenation_liang.c` (packs), `litryn.compile_refusals` |
+| `--embedding-licensed` | A font file the person holds an embedding licence for, though its `OS/2` `fsType` restricts embedding (LANGUAGE "Fonts"); repeatable, this run only | The file's SHA-256, 64 hexadecimal digits | Malformed: usage error, exit 2. A digest naming no restricted file the document declares: a warning. Never written into output identities, source or a project | `litryn.compile_refusals` |
+| `--font-catalogue` | The directory of the release's font catalogue (LANGUAGE "Font catalogue"), each family read when a document names it | `FAMILY-DIRECTORY/FILE` as `dependencies/fonts/catalogue.json` lists them; the build's `dependencies/fonts` when absent | A face missing or differing from the release's digest: exit 5, naming the family and file. Not read when no family is named | `litryn.compile_refusals` |
+| `--font-bundle` | The directory of the release fallback (LANGUAGE "Selection"), the Noto family for each script, each read when the document's text needs it after its `font-family` lists | `FAMILY-DIRECTORY/FILE` as `dependencies/fonts/fallback.json` lists them; the build's own (`tools/font_catalogue.py fetch` writes it) when absent | A face missing or differing from the release's digest: exit 5, naming the family and file and how to fetch the bundle. Not read when no text needs it | `litryn.compile_example_multilingual` |
+| `--math-font` | The release's maths face, added after a document's faces when it holds maths | An OpenType MATH font file; the build's `dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf` when absent, unless a project carries this release's | A file that cannot be read: exit 5, naming it. Bytes differing from the chosen `--release`'s: exit 5 | `test_pdf_reading.h` (`math_evidence`), `litryn.compile_example_maths` |
+| `--library-root` | Where `\use` paths resolve | Input's directory | No leaving it, no symbolic links | `library_hosts.mjs` |
+| `--memory` | The most memory composing and writing may take (DEVELOPMENT "No artificial limits": the platform's own, not a fixed ceiling) | A size in bytes or with K, M, G or T; default the memory available at start (Linux: MemAvailable, or a cgroup's `memory.max` less its use, whichever is less) less an eighth (at least 64 MiB, at most half); a WebAssembly module's maximum | A document needing more is refused, exit 6; a malformed or zero size is a usage error (2); the editor worker reads `LITRYN_MEMORY` alike | `compile_refusals.mjs`, `litryn.live_limits` (`host_memory_quota`) |
+| `--evaluate` | Authorize Lua | Off | No file can grant it | `compile_refusals.mjs` |
+| `--check` | Compose and preflight only | Off | Empty source reports zero pages | `compile_refusals.mjs` |
+| `--watch` | Compose again on each save of INPUT or of a project file the last run read (an included file, a library, an image, a font), printing one line a run on stdout after its problems: the time, INPUT, what it wrote or `not written, exit N`, its pages and how many files it watches; until interrupted | Off | Polls each file's status every 200 ms (`cli/watch.c`: presence, device, inode, size, modification time, so a save in place or by renaming over the file is seen) and runs once the files stand still; the release's own data is not watched; refuses `-o -` and `--json` (2), and in the Wasm build | `litryn_cli.mjs` |
+| `--verbose` | Say what the run used: family, baseline, language, page, composer, pages, stories and bytes written, and the notes naming each release fallback family it set | Off: a run that succeeds prints nothing, and problems and warnings print as they arise | `--json` reports the same whatever it is | `litryn_cli.mjs` |
+| `--json` | Machine-readable report | Off | Includes identities | `compile_refusals.mjs` |
+| `--explain` | Why here, and who supplied each value | Off | Reads what composition recorded | `compile_refusals.mjs` |
+| `--release` | Choose the release whose bundled data composes (LANGUAGE §7) | `2026.1`, the one this build carries and its default | An unknown release refuses (2); a default-family or maths file not the release's bytes refuses (5) | `compile_refusals.mjs` |
+| `--expect-language`, `--expect-layout`, `--expect-resources`, `--expect-build`, `--require-exact-proof` | Reproduce an exact proof | Warn on difference unless required | Source acceptance needs only language | `compile_refusals.mjs` |
+| `--help` | Usage in a user's words: what a run does, then the options grouped as Output, Fonts, Trust, Reproducibility and proof, and Diagnostics, then the exit statuses | | Prints no term of the implementation or path of the source tree | `litryn_cli.mjs`, `compile_refusals.mjs` |
+
+**Messages.** Each problem or warning prints on stderr as `file:line:column: message`, the column
+counted in bytes from 1, as the editor's offsets are. One with a range in a file also prints that
+line and a caret under the range, as compilers do:
+
+```
+notes.litryn:1:17: no command has this name: declare it with \command, or \use the library that does (\strng); did you mean `\strong`?
+    1 | \paginate{Hello \strng{world}.}
+      |                 ^~~~~~~~~~~~~
+```
+
+The excerpt keeps a tab as a tab so the caret lines up under it, gives a wide character two
+places, and shows a malformed byte or control as U+FFFD in one; a range past its line is marked to
+the line's end. A name that names nothing (a call to no command, in text or in a value such as
+`color: \tnit(black, 50%)`, an option its command does not take, a style no `\style` declares, a
+shared value no `\let` declares, a paint option's bare name naming no paint, a name maths has not)
+suggests the closest name in scope, "did you mean …?": the
+search (`src/close_name.h`) admits one edit for a name of up to four letters and two for a longer
+one, letter case aside, and takes the nearest, then the nearest in case, then the first in byte
+order. The names in scope are only current ones (`cli/scope_names.c`): the built-in commands and
+those the document and the libraries it uses declare, the options of the built-in command the name
+is written in or the inputs of the declared one, the styles and shared values the document declares, the built-in colours, the
+names maths knows. The built-in commands' options and the built-in colours are one list each for
+`litryn compile` and the editor, generated by `tools/catalogue.py` from the value matrix and
+`src/color_value.c` into `cli/command_options.h` and `apps/editor/src/edits/scope_names.ts`.
+An option no close name renames says which other commands take it ("`font-weight` is an option
+of `\block`, `\format` and `\style`", at most three named, built-in ones first), and so does its
+Problems row. A value its option refuses (3034, 3035) says, after the problem's text, what the
+option takes, from the first value matrix row its command reads: "`space-before` takes a
+nonnegative Length, absolute or in em of the paragraph's own font size", or "`min` in
+`word-spacing` takes …" for a record's field; the editor's Problems list, a source mark's title
+and a page mark's offer say it the same way. Text whose bytes are not UTF-8 is problem 3380 at the malformed bytes, from the byte
+their sequence starts at, and says what Latin-1 (Windows-1252) reads them as: "did you mean `é`?".
+The editor's Problems list and page marks offer the same names as quick fixes
+(`apps/editor/src/edits/close_names.ts`); `litryn_cli.mjs` and `problem_fixes.test.ts` trace both.
+
+| Entry point | Purpose | Trace |
+| --- | --- | --- |
+| `litryn compile` | Final output, headless | [VALIDATION](VALIDATION.md#standalone-compile) |
+| `litryn_publication_compile` in `cli/publication_compile.h` | The one composition route all hosts call | `composition_hosts` |
+| `litryn_live_prepare` and the session proof | Interactive publication, same route plus reuse | `test_editor_session_publication.c` |
+| SDK `compose`, `proof`; `tools/publish.mjs` | Automation over the session | `publishing_sdk.mjs` |
+| `litryn_editor_worker` | Native and Wasm session process; positional family and fonts, no options (an argument starting with `-` is a usage error, exit 2) | `cli/editor_worker.c` |
+| `litryn_lex_dump`, `litryn_parse_dump`, inspection Wasm reader | Developer inspection, no output | `cli/lex_dump.c`, `cli/parse_dump.c`, `cli/inspection_wasm.c` |
+| `litryn new FILE [--starter NAME]` | FILE made a copy of one of the editor's starters (each `NAME.litryn` in `examples/starters`, the editor's File > New), `blank` unless NAME names another, with each image it names copied beside FILE; `litryn new` alone lists them, each with the description File > New shows: both read `examples/starters/starters.json` (the CLI through `cli/starter_catalogue.h`, generated by `tools/catalogue.py`, which checks it lists every starter file). Never replaces a file (an image already there with the same bytes is kept); a name no starter has suggests the closest (exit 2) | `cli/new_command.c`, `litryn_cli.mjs` |
+| `litryn --version`, `litryn --help` | Identify the binary; list its commands | `cli/main.c`, `litryn_cli.mjs` |
+
+**Runtime switches** are evidence controls, never document inputs: `LITRYN_NATIVE_PLAN_REUSE`,
+`LITRYN_PUBLICATION_REUSE`, `LITRYN_SNAPSHOT_SEGMENTS`, `LITRYN_PUBLICATION_SEGMENTS`,
+`LITRYN_PUBLICATION_UPDATE`, `LITRYN_OPTIMIZER_PROFILE`, `LITRYN_SERIALIZATION_PROFILE`
+(the cache-off and cold controls), `LITRYN_ALLOW_DESKTOP_IME` (consent), `LITRYN_MEMORY`
+(the worker's memory quota, as `litryn compile --memory`).
+
+**Build options** are [DEVELOPMENT](DEVELOPMENT.md) and `cmake/Profiles.cmake`: `LITRYN_PROFILE`
+selects named defaults over the `LITRYN_BUILD_*` switches. They express dependency
+boundaries and refuse invalid combinations.
+
+## Project and profile fields
+
+A `.litryn-project` carries one document and its exact closure. **Class:** build or runtime
+configuration. **Owner:** `apps/editor/host/project.mjs` and `project_profile.mjs`, read by
+`cli/project_reader.c`. **Phase:** Open or compile, before composition. **Failure:** an
+unsupported format or a digest difference refuses with exact source extraction still available;
+nothing migrates. **Editing:** written only by Save or Download project; never a composition
+input beyond the identities below. **Trace:** `editor_project`, `compile_refusals.mjs`.
+
+| Field | Use case |
+| --- | --- |
+| Manifest `format`, `version` | Reject a foreign or older package |
+| Manifest `source`, `profile`, `fonts`, `licenses`, `libraries`, `assets` | Name each entry by digest; a library or file keeps its project path |
+| Manifest `catalogue` (each with `source`, `family`, `version`) | The release's faces the document uses, with their families' versions; one of this release's needs no catalogue or maths file (PUBLISHING "Source-first project bytes") |
+| Profile `format`, `version` | Reject an unsupported profile |
+| `language` `version` | Source language identity, the only one that refuses |
+| `layout`: `profile`, `coordinates`, `rounding`, `defaults` | Layout semantics identity; a difference warns |
+| `defaults`: `family`, `fontSize`, `language`, `fontStyle`, `fontWeight`, `leading`, `paragraph`, `flowBody`, `composition`, `images`, `color`, `orientation` | States engine defaults as data; compared, never read for meaning |
+| `composition`: `scoring`, `alignment`, `hyphenation`, `protrusion`, `wordSpacing`, `glyphScaling`, `letterSpacing` (each `min`, `desired`, `max`), `overrides` and `scoring`'s `linePenalty`, `autoHyphenPenalty` | Same; range parts are exact source values |
+| `resources`: `fonts` (`role`, `sha256`, `face`, `instance`), `fontLicense`, `hyphenation`, `words` (`script`, `sha256`), `providers` (`harfbuzz`, `liang`, `png`), `evaluation` (`language`, `quantities`, `trust`, `ambientInputs`, `scripts`) | Resource identity; a difference warns |
+| `build` `inputs` | Exact build identity for proof reproduction |
