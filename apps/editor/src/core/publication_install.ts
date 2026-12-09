@@ -20,7 +20,6 @@ import {
     placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
-import { revealShell } from './shell_reveal';
 
 type Staged = NonNullable<
     Awaited<ReturnType<NonNullable<Window['litrynPreviewInstallation']>['stage']>>
@@ -247,7 +246,6 @@ function failed(p: Publication, { controller, association, observation }: Attemp
     };
     fault(error);
     p.deps.message(say('editor.pages-unloaded'));
-    revealShell();
 }
 
 // Superseding retires authority at once but never aborts the finite transfer: aborting a

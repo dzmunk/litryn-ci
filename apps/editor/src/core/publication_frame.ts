@@ -13,7 +13,6 @@ import {
     placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
-import { revealShell } from './shell_reveal';
 
 export function prepareFrame(p: Publication, url: string) {
     const { state } = p;
@@ -59,7 +58,6 @@ async function readerReady(p: Publication, candidate: HTMLIFrameElement, win: Wi
             installationEnded(p);
             fault(error);
             p.deps.message(say('editor.pages-unloaded'));
-            revealShell();
             p.deps.status();
         }
         return false;

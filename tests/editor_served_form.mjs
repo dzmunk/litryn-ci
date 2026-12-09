@@ -29,8 +29,6 @@ try {
     const files = {
         'app.js': `export const text = ${JSON.stringify('Litryn '.repeat(400))};\n`,
         'browser-start.js': "await import('./app.js');\n",
-        // A chunk of the app's code, named by esbuild's hash of its content.
-        'chunk-AAAA2345.js': `export const part = ${JSON.stringify('part '.repeat(400))};\n`,
         'face.woff2': 'woff2 bytes that do not compress',
         'engine.wasm': wasm,
     };
@@ -76,11 +74,6 @@ try {
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
         assert.equal(await response.text(), files['app.js']);
-        // A chunk is served under its own content name, as immutable.
-        assert.equal(hashed('chunk-AAAA2345.js'), 'chunk-AAAA2345.js');
-        response = await get('chunk-AAAA2345.js');
-        assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
-        assert.equal(await response.text(), files['chunk-AAAA2345.js']);
         response = await get('');
         assert.equal(response.headers.get('cache-control'), 'no-cache');
         const etag = response.headers.get('etag');
@@ -128,10 +121,6 @@ try {
         ).files;
     const filesA = await listed(out);
     assert(filesA.includes(hashed('app.js')), 'the release lists its hashed files');
-    assert(
-        filesA.includes('chunk-AAAA2345.js') && filesA.includes('chunk-AAAA2345.js.br'),
-        'and its chunks',
-    );
     const other = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-served-b-'));
     const site = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-site-'));
     try {
@@ -139,12 +128,8 @@ try {
             if (!/\.[0-9a-f]{16}|\.(br|gz)$|^release-|^browser-service/.test(name))
                 await fs.copyFile(path.join(out, name), path.join(other, name));
         await fs.writeFile(path.join(other, 'app.js'), 'export const text = "B";\n');
-        await fs.rm(path.join(other, 'chunk-AAAA2345.js'));
-        await fs.writeFile(path.join(other, 'chunk-BBBB2345.js'), 'export const part = "B";\n');
         const manifestB = { ...manifest, files: { ...manifest.files } };
         manifestB.files['app.js'] = sha(await fs.readFile(path.join(other, 'app.js')));
-        delete manifestB.files['chunk-AAAA2345.js'];
-        manifestB.files['chunk-BBBB2345.js'] = sha('export const part = "B";\n');
         await fs.writeFile(path.join(other, 'manifest.json'), JSON.stringify(manifestB));
         await writeServedForm(other, process.cwd(), manifestB);
         const day = 86400000,
@@ -155,7 +140,6 @@ try {
         try {
             const served = async (name) => (await fetch(new URL(name, hosted.url))).status;
             assert.equal(await served(hashed('app.js')), 200, "A's app is still served after B");
-            assert.equal(await served('chunk-AAAA2345.js'), 200, "and A's chunk");
             assert.equal(await served(hashedName('app.js', manifestB.files['app.js'])), 200);
             assert.equal(
                 await (await fetch(new URL('app.js', hosted.url))).text(),
@@ -169,7 +153,6 @@ try {
         const filesB = new Set(await listed(other));
         assert(doomed.length && doomed.every((n) => !filesB.has(n)), 'only what B does not name');
         assert(doomed.includes(hashed('app.js')) && !doomed.includes(hashed('style.css')));
-        assert(doomed.includes('chunk-AAAA2345.js') && !doomed.includes('chunk-BBBB2345.js'));
         assert.deepEqual(await prune(site, { now: new Date(at + 32 * day) }), doomed);
         await assert.rejects(fs.access(path.join(site, hashed('app.js'))));
         await fs.access(path.join(site, hashed('style.css')));

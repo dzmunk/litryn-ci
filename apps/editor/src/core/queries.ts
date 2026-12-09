@@ -11,7 +11,6 @@ import { type ParagraphPage, paragraphReader } from './paragraph_reading';
 import type { SessionService } from './session';
 import { styleReader, stylesWritten } from './style_reading';
 import type { ChosenInText } from './text_objects_reading';
-import { loadPart } from '../state/code_parts';
 
 interface QueriesDeps {
     session: Pick<
@@ -131,9 +130,7 @@ function lazyTextObjects(deps: QueriesDeps): QueriesService['textObjects'] {
     let reader: Promise<(painted: boolean) => Promise<void>> | null = null;
     return (painted) => {
         if (painted !== undefined && !reader) return Promise.resolve();
-        reader ??= loadPart(() => import('./text_objects_reading')).then((m) =>
-            m.textObjectsReader(deps),
-        );
+        reader ??= import('./text_objects_reading').then((m) => m.textObjectsReader(deps));
         return reader.then((read) => read(painted ?? true));
     };
 }

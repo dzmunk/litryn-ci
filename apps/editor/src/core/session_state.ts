@@ -10,7 +10,6 @@ import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
 import type { StageTiming } from './stage_timing';
 import type { MessageKind } from '../messages/say';
-import { revealShell } from './shell_reveal';
 
 /** A source intention, queued until the worker acknowledges it. */
 export type Intent = {
@@ -247,8 +246,6 @@ export function disconnect(s: Session, text: string, retire = true) {
     state.disconnected = true;
     if (retire) deps.publication.retire();
     deps.message(text);
-    // A session that could not open, or was lost, shows the shell saying so.
-    revealShell();
     releaseWaits(s);
     deps.status();
 }

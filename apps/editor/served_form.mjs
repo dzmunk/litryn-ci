@@ -8,9 +8,9 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { contentNamed, hashedName } from './browser/hashed_name.mjs';
+import { hashedName } from './browser/hashed_name.mjs';
 
-export { contentNamed, hashedName };
+export { hashedName };
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // The served form's own files: hashed and compressed copies, and the service worker. A build
@@ -92,8 +92,7 @@ export async function writeServedForm(out, root, manifest) {
         if (unloaded(name)) continue;
         assets[name] = hashedName(name, sha);
         if (name.endsWith('.wasm')) releaseModule(name, await fs.readFile(path.join(out, name)));
-        if (assets[name] !== name)
-            await fs.copyFile(path.join(out, name), path.join(out, assets[name]));
+        await fs.copyFile(path.join(out, name), path.join(out, assets[name]));
     }
     const { build } = await import('esbuild');
     await build({
@@ -113,13 +112,8 @@ export async function writeServedForm(out, root, manifest) {
     const listed = [];
     const brotli = promisify(zlib.brotliCompress),
         gzip = promisify(zlib.gzip);
-    // Each served name with the name it is copied to: compressed once, written for both (a chunk,
-    // content-named, is the one name).
-    const served = [
-        ['browser-service.js'],
-        ...Object.entries(assets).map(([name, copy]) => (copy === name ? [name] : [name, copy])),
-    ];
-    const kept = new Set(Object.values(assets));
+    // Each served name with the name it is copied to: compressed once, written for both.
+    const served = [['browser-service.js'], ...Object.entries(assets)];
     for (const names of served) {
         if (compressed(names[0])) continue;
         const bytes = await fs.readFile(path.join(out, names[0]));
@@ -141,7 +135,7 @@ export async function writeServedForm(out, root, manifest) {
             if (smaller.length < bytes.length * 0.95)
                 for (const name of names) {
                     await fs.writeFile(path.join(out, name + suffix), smaller);
-                    if (kept.has(name)) listed.push(name + suffix);
+                    if (name !== names[0]) listed.push(name + suffix);
                 }
     }
     for (const name of Object.values(assets)) listed.push(name);
