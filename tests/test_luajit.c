@@ -171,7 +171,7 @@ static bool exports_and_compile(void)
          LITRYN_LUAJIT_BYTES, 0, "\\x41", 4},
         {"return 0x41", LITRYN_LUAJIT_EVALUATED, LITRYN_LUAJIT_NUMBER, 65, NULL, 0},
         /* pairs in sorted key order, numbers before strings; ipairs to the first hole; the
-         * pinned maths (LANGUAGE §9). */
+         * pinned maths (LANGUAGE_12 §9a). */
         {"local s='' for k,v in pairs({b=1,a=2,[2]=3,[1]=4,ab=5}) do s=s..k..v end return s",
          LITRYN_LUAJIT_EVALUATED, LITRYN_LUAJIT_BYTES, 0, "1423a2ab5b1", 11},
         {"local s=0 for i,v in ipairs({5,6,7,nil,9}) do s=s+i*v end return s",
@@ -357,7 +357,7 @@ static bool isolation_and_errors(void)
         {"\\lua{\xef\xbb\xbf\033LJ\002}", LITRYN_LUAJIT_COMPILE_ERROR},
         {"\\lua{# header\n\033LJ\002}", LITRYN_LUAJIT_COMPILE_ERROR},
         {"\\lua(x: 1){return 1}", LITRYN_LUAJIT_INVALID_SITE},
-        /* One body: {Extra} is text after the site, not part of it (LANGUAGE §12). */
+        /* One body: {Extra} is text after the site, not part of it (LANGUAGE_12 §12). */
         {"\\lua{return 1}{Extra}", LITRYN_LUAJIT_EVALUATED},
         {"\\lua(\n-- options\n){return 42}", LITRYN_LUAJIT_INVALID_SITE}, /* Empty options. */
         {"\\lua{return 1", LITRYN_LUAJIT_INVALID_SITE},
@@ -872,10 +872,10 @@ static bool quantity_exports(void)
     } cases[] = {
         {"80*mm / 2 + 2*mm", LITRYN_QUANTITY_LENGTH, 210, 127, 0, 1, 0, 1, false},
         {"6*pt + em/2", LITRYN_QUANTITY_LENGTH, 1, 12, 1, 2, 0, 1, false},
-        /* A percentage times a length is a length (LANGUAGE §12). */
+        /* A percentage times a length is a length (LANGUAGE_12 §12). */
         {"doc.percent(25) * (2*inch)", LITRYN_QUANTITY_LENGTH, 1, 2, 0, 1, 0, 1, false},
         /* A Lua number meeting a length is the nearest decimal with nine fractional digits
-         * (LANGUAGE §12); in inches the length's coefficient is that decimal. */
+         * (LANGUAGE_12 §12); in inches the length's coefficient is that decimal. */
         {"0.1*inch", LITRYN_QUANTITY_LENGTH, 1, 10, 0, 1, 0, 1, false},
         {"1/3*inch", LITRYN_QUANTITY_LENGTH, 333333333, 1000000000, 0, 1, 0, 1, false},
         {"(180 - 10) / 3 * mm", LITRYN_QUANTITY_LENGTH, 56666666667ULL, 25400000000ULL, 0, 1, 0, 1,
@@ -1048,8 +1048,6 @@ static bool quantity_comparisons(void)
         "local a=2*mm local b=a b=b*3 return a==2*mm and b==6*mm",
         "return doc.kind(1*mm)=='length' and doc.kind(doc.percent(1))=='percentage' and "
         "doc.kind(doc.percent(50)*mm)=='length'",
-        "return doc.kind(doc.deg(90))=='angle' and doc.deg(45)*2==doc.deg(90) and "
-        "doc.deg(30)<doc.deg(31) and -doc.deg(5)==doc.deg(-5)",
         "local p=doc.percent doc={} return p(2)==p(2)",
         "local a=10*pt local b=a b=b+2*pt b=b*3 b=b/6 b=b-pt return a==10*pt and b==5*pt",
         "local a=80*mm local t={a} t[1]=t[1]/2 t[1]=t[1]+2*mm return a==80*mm and t[1]==42*mm",
@@ -1143,9 +1141,6 @@ static bool quantity_errors(void)
         {"doc.percent('1')", LITRYN_QUANTITY_TYPE_ERROR},
         {"doc.percent(pt)", LITRYN_QUANTITY_TYPE_ERROR},
         {"doc.percent(0/0)", LITRYN_QUANTITY_INVALID_VALUE},
-        {"doc.deg('90')", LITRYN_QUANTITY_TYPE_ERROR},
-        {"doc.deg(1/0)", LITRYN_QUANTITY_INVALID_VALUE},
-        {"doc.deg(1)+1*mm", LITRYN_QUANTITY_TYPE_ERROR},
         {"true*inch", LITRYN_QUANTITY_TYPE_ERROR},
         {"inch+nil", LITRYN_QUANTITY_TYPE_ERROR},
         {"doc.kind(1)", LITRYN_QUANTITY_TYPE_ERROR},
@@ -1448,7 +1443,7 @@ static bool quantity_work(void)
             CHECK(v.kind == LITRYN_LUAJIT_QUANTITY &&
                   rational_is(v.quantity.as.length.absolute, 1, 1, false));
             CHECK(v.work.native_operations == 11 && v.work.inputs_marshaled == 1 &&
-                  v.work.native_bindings == 62 && v.work.namespace_lookups == 0);
+                  v.work.native_bindings == 41 && v.work.namespace_lookups == 0);
             if (i == 0)
                 control = v.work;
             CHECK(v.work.source_bytes == control.source_bytes &&
@@ -1525,7 +1520,7 @@ static bool quantity_work(void)
         q.limits.native_operations = 1000000;
         if (i == 0)
         {
-            q.limits.vm_bytes = 40960;
+            q.limits.vm_bytes = 32768;
             q.limits.instructions = 1000000;
         }
         else
@@ -1635,9 +1630,9 @@ static bool generated_content(void)
                 CHECK(rational_is(p.as.size.as.length.absolute, 1, 12, false) &&
                       rational_is(p.as.size.as.length.em, 1, 2, false));
             if (p.kind == LITRYN_PRESENTATION_STRONG)
-                CHECK(p.as.choice == 400);
+                CHECK(!p.as.boolean);
             if (p.kind == LITRYN_PRESENTATION_EMPHASIS)
-                CHECK(p.as.choice == LITRYN_CONTENT_ITALIC);
+                CHECK(p.as.boolean);
         }
         CHECK(seen == 31);
         litryn_content_handle body;
@@ -1766,13 +1761,6 @@ static bool content_errors(void)
         {"return doc.format({body=doc.text(''),font_family=''})",
          LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"return doc.format({body=doc.text(''),font_family='a\\n'})",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        /* A family list (LANGUAGE "Selection") holds at least one family, each a string. */
-        {"return doc.format({body=doc.text(''),font_family={}})",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"return doc.format({body=doc.text(''),font_family={'Tinos',1}})",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"return doc.format({body=doc.text(''),font_family={'Tinos','a\\n'}})",
          LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         /* A colour is a record or a name (`color='rust'`, resolved at realization). */
         {"return doc.format({body=doc.text(''),color=true})", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
@@ -2267,7 +2255,7 @@ static bool content_publication(void)
 static bool ordered_content_inputs(void)
 {
     /* Three Content inputs: a call's one body and the two groups after it, which are its
-     * paragraph's own Content (LANGUAGE §12). Text in braces as a value is diagnosed but kept
+     * paragraph's own Content (LANGUAGE_12 §12). Text in braces as a value is diagnosed but kept
      * for recovery as a ContentValue, which is no Content input. */
     const char *text = "\\lua{local a,b,c=...;return doc.content({c,a,b,a})}\n\n\\pair{Named}{A}{B}"
                        "\n\n\\x(label: {V})";

@@ -2,19 +2,20 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 import { decodeProject } from '../apps/editor/host/project.mjs';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
-import { portableAssets } from './portable_assets.mjs';
 const worker = new EditorWorker(path.resolve(process.argv[2]), [
+    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
-const source = String.raw`\style(basic,align:justify)
+const source = String.raw`\style(basic,objective:fit-first,align:justify)
 \document(style:basic)
 \page(p,width:8in,height:10in){
   \frame(f,x:1in,y:1in,width:3in,height:2in)
@@ -37,22 +38,43 @@ await assert.rejects(
 );
 assert.equal(mismatchClosed, 1);
 try {
-    const portable = await portableAssets();
+    const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    const projectFonts = await Promise.all(
+        ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(async (face) => {
+            const name = `Tinos-${face}.ttf`,
+                bytes = await fs.readFile(`tests/fonts/tinos/${name}`);
+            return { name, sha256: sha(bytes), bytes: bytes.toString('base64') };
+        }),
+    );
+    const license = await fs.readFile('tests/fonts/tinos/OFL.txt');
     const nativeBuild = JSON.parse(
         await fs.readFile(process.argv[2] + '.build.json', 'utf8'),
     ).configuration;
     const manifest = {
-        ...portable.manifest,
         workerProtocol: VERSION,
         nativeBuild,
+        policies: {
+            hyphenation: await Promise.all(
+                ['en-us', 'da'].map(async (language) => ({
+                    language,
+                    generatedSha256: sha(
+                        await fs.readFile(`dependencies/hyphenation/${language}/generated.inc`),
+                    ),
+                })),
+            ),
+        },
     };
     const starter = await fs.readFile('examples/authoring-blank.litryn');
     const host = await createEditorHost({
         worker,
         starter,
         manifest,
-        fontIdentities: portable.fontIdentities,
-        projectAssets: portable.projectAssets,
+        fontIdentities: projectFonts.map(({ name, sha256 }) => ({ name, sha256 })),
+        projectAssets: {
+            version: 1,
+            fonts: projectFonts,
+            license: { sha256: sha(license), bytes: license.toString('base64') },
+        },
     });
     const writer = 'publishing-writer-aaaaaaaaa',
         page = 'publishing-page-aaaaaaaaa';
@@ -124,20 +146,7 @@ try {
         assert.equal(proof.highWater, beforeProof.highWater);
         assert.equal(proof.steps, beforeProof.steps);
     }
-    // Asked to write a document with problems, one with none is written byte for
-    // byte as always (LANGUAGE "Problems and their stand-ins").
-    const finalProof = await post('proof-export', {
-        publication: current.artifact.publication,
-        format: 'pdf',
-    });
-    const anywayProof = await post('proof-export', {
-        publication: current.artifact.publication,
-        format: 'pdf',
-        problems: true,
-    });
-    assert.equal(anywayProof.status, 0);
-    assert.equal(anywayProof.proof, finalProof.proof);
-    // PDF/X-4: no CMYK profile and no title, both at the \document that would
+    // PDF/X-4 (protocol 128): no CMYK profile and no title, both at the \document that would
     // write them.
     const pdfx = await post('proof-export', {
         publication: current.artifact.publication,
@@ -148,7 +157,7 @@ try {
     assert.equal(pdfx.proof, null);
     const documentAt = source.indexOf('\\document('),
         documentEnd = source.indexOf(')', documentAt) + 1;
-    assert.deepEqual(pdfx.proofRefusal, [
+    assert.deepEqual(pdfx.pdfxRefusal, [
         { code: 3225, from: documentAt, to: documentEnd },
         { code: 3227, from: documentAt, to: documentEnd },
     ]);
@@ -158,8 +167,6 @@ try {
         { format: 'pdfx', time: -1 },
         { format: 'pdfx', time: 253402300800 },
         { format: 'pdf', time: 0 },
-        { format: 'pdf', problems: false },
-        { format: 'pdf', problems: 1 },
         { format: 'png' },
         { format: 'pdf', proofPage: 0 },
         { format: 'svg', proofPage: -1 },
@@ -196,13 +203,8 @@ try {
     assert.notEqual(current.artifact.publication, first.publication);
     assert.equal(current.revision, '1');
     assert.equal(current.steps, 0);
-    for (const story of ['', 'a\0other', '../a', 42])
+    for (const story of ['', 'a\0other', '../a', 'x'.repeat(64), 42])
         await assert.rejects(post('render', { story }), /Invalid story/);
-    // A story id of any length reaches the worker: one of 300 characters names no story here.
-    const longStory = await post('render', { story: 'x'.repeat(300) });
-    assert.equal(longStory.selectedStory, 'x'.repeat(300));
-    assert.notEqual(longStory.preview, 'current');
-    current = await post('render', { story: 'b' });
     assert.equal(host.snapshot().selectedStory, 'b');
     // Source mutation keeps selected story intent; the next render composes the
     // same authored policy, with a fresh publication and one journal transaction.
@@ -215,61 +217,9 @@ try {
     assert.equal(current.preview, 'current');
     assert.equal(current.selectedStory, 'b');
     await command('undo');
-    // Typed keys of one run share an Undo step through the wire (EDITOR_APP "Typing and Undo");
-    // only a source edit or inserted text is typed.
-    await command('source', { changes: [{ from: at, to: at, text: 'X' }], typing: 5 });
-    await command('source', { changes: [{ from: at + 1, to: at + 1, text: 'Y' }], typing: 5 });
-    assert.equal(current.steps, 1);
-    await assert.rejects(command('undo', { typing: 5 }), /Invalid typing run/);
-    await assert.rejects(command('source', { changes: [], typing: 0 }), /Invalid typing run/);
-    await command('undo');
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A problem in text stands in and the publication is current, but export refuses it: PDF,
-    // SVG and PDF/X-4 answer no file and no PDF/X-4 reasons, until asked to write it anyway, as it
-    // composes (LANGUAGE "Problems and their stand-ins").
-    {
-        await command('source', { changes: [{ from: at, to: at, text: '\\nosuch ' }] });
-        current = await post('render', { story: null, sections: true });
-        assert.equal(current.preview, 'current');
-        assert(current.problems.some((problem) => problem.code === 2005 && problem.from === at));
-        const publication = current.artifact.publication;
-        for (const extra of [
-            { format: 'pdf' },
-            { format: 'svg', proofPage: 0 },
-            { format: 'pdfx', time: 1764547200 },
-        ]) {
-            const refused = await post('proof-export', { publication, ...extra });
-            assert.notEqual(refused.status, 0, extra.format);
-            assert.equal(refused.proof, null);
-            assert.equal(refused.proofRefusal, null);
-            const written = await post('proof-export', { publication, ...extra, problems: true });
-            assert.equal(written.status, 0, extra.format);
-            assert.equal(written.proofPublication, publication);
-            assert.equal(written.steps, current.steps);
-            assert.equal(written.source, current.source);
-            if (extra.format === 'pdfx') {
-                // PDF/X-4 still answers its own checks.
-                assert.deepEqual(
-                    written.proofRefusal.map((reason) => reason.code),
-                    [3225, 3227],
-                );
-            } else {
-                const bytes = Buffer.from(written.proof, 'base64');
-                assert.equal(
-                    bytes.subarray(0, 8).toString(),
-                    extra.format === 'pdf' ? '%PDF-1.7' : '<svg xml',
-                );
-                if (extra.format === 'pdf') assert.notEqual(written.proof, finalProof.proof);
-            }
-        }
-        await command('undo');
-        current = await post('render', { story: 'b', sections: true });
-        assert.equal(current.preview, 'current');
-        assert.equal(current.selectedStory, 'b');
-        assert.equal(current.source, Buffer.from(source).toString('base64'));
-    }
     // Reconnection gets fresh story authority instead of accidentally preparing with none.
     const previous = current.artifact.publication;
     await host.post('release', { writer, page });
@@ -291,16 +241,16 @@ try {
     current = await post('render', { story: null, sections: true });
     assert.equal(current.preview, 'current');
     assert.equal(current.compositionView, 'Publication');
-    // A temporarily dangling frame reference stands in, left out of its list; source and
-    // history remain.
-    const listAt = Buffer.from(current.source, 'base64').toString().indexOf('through: [frame]');
+    // A temporarily dangling frame reference is a located graph refusal; source,
+    // history and the last good publication remain.
+    const listAt = Buffer.from(current.source, 'base64').toString().indexOf('through:[frame]');
     await command('source', {
-        changes: [{ from: listAt + 10, to: listAt + 15, text: 'missing' }],
+        changes: [{ from: listAt + 9, to: listAt + 14, text: 'missing' }],
     });
     current = await post('render', { sections: true });
-    assert.equal(current.renderStatus, 0);
+    assert.notEqual(current.renderStatus, 0);
     const dangling = await post('publishing-state');
-    assert.equal(dangling.publishing.outcome, 0);
+    assert.equal(dangling.publishing.outcome, 4);
     await command('undo');
     current = await post('render', { story: null, sections: true });
     assert.equal(current.renderStatus, 0);
@@ -323,12 +273,7 @@ try {
         gutter: inch(0),
     };
     const fixed = current.source;
-    // Typed in inches, so written in them.
-    await command('frame-geometry', {
-        frame: 'f',
-        values: { x: inch(2), width: inch(4) },
-        unit: 'in',
-    });
+    await command('frame-geometry', { frame: 'f', values: { x: inch(2), width: inch(4) } });
     assert.equal(current.status, 0);
     assert(current.committed);
     assert(!current.trusted);
@@ -339,29 +284,8 @@ try {
     );
     await command('undo');
     assert.equal(current.source, fixed);
-    // A frame moves off its page's top left as any object does: its x and y carry their sign,
-    // read back from the graph, and Undo restores them.
-    await command('frame-geometry', {
-        frame: 'f',
-        values: {
-            x: { numerator: '1', denominator: '4', negative: true },
-            y: { numerator: '3', denominator: '2', negative: true },
-        },
-        unit: 'in',
-    });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.equal(current.projection, source.replace('f,x:1in,y:1in', 'f,x:-0.25in,y:-1.5in'));
-    const moved = (await post('publishing-state')).publishing.frames.find((f) => f.id === 'f');
-    assert.deepEqual(moved.lengths.slice(0, 2), [
-        { numerator: '1', denominator: '4', negative: true },
-        { numerator: '3', denominator: '2', negative: true },
-    ]);
-    await command('undo');
-    assert.equal(current.source, fixed);
     for (const args of [
         { frame: 'f', values: {} },
-        { frame: 'f', values: { width: { numerator: '1', denominator: '1', negative: true } } },
         { frame: 'f', values: { rotation: inch(1) } },
         { frame: 'f', values: { x: { numerator: '2', denominator: '2' } } },
         { frame: 'f', values: { x: { numerator: '1', denominator: '0' } } },
@@ -380,32 +304,6 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
-    // Any count of columns, past a byte's, with the lengths' unit beside it in the word.
-    const beforeMany = current.source;
-    await command('frame-create', {
-        frame: 'h',
-        pageId: 'p',
-        story: 'a',
-        after: 'f',
-        values,
-        columns: 300,
-        unit: 'mm',
-    });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.match(current.projection, /columns: 300/);
-    assert.match(current.projection, /width: 76\.2mm/);
-    // The graph reads back any count of columns.
-    const many = (await post('publishing-state')).publishing;
-    assert.equal(many.frames.find((frame) => frame.columns === 300)?.columns, 300);
-    // Frame properties take any count of columns too.
-    await command('frame-properties', { frame: 'h', columns: 400, columnBalance: true });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.match(current.projection, /columns: 400/);
-    await command('undo');
-    await command('undo');
-    assert.equal(current.source, beforeMany);
     await command('frame-create', {
         frame: 'h',
         pageId: 'p',
@@ -443,7 +341,7 @@ try {
     current = await post('open', {
         sequence: String(BigInt(current.highWater) + 1n),
         bytes: Buffer.from(headings).toString('base64'),
-        name: 'Headings.litryn',
+        name: 'Native headings.litryn',
     });
     const headingStyles = (await post('publishing-state')).publishing.styles;
     assert.deepEqual(
@@ -464,8 +362,7 @@ try {
     assert(current.committed);
     assert.equal(
         current.projection,
-        // Worked out, not typed: written in points.
-        headings.replace('level: 2), font-size: 16pt)', 'level: 2), font-size: 18pt)'),
+        headings.replace('level: 2), font-size: 16pt)', 'level: 2), font-size: 0.25in)'),
     );
     await command('undo');
     assert.equal(current.projection, headings);
@@ -481,7 +378,7 @@ try {
         current.projection,
         headings.replace(
             '\\style(for: \\heading, italic: true)',
-            '\\style(for: \\heading, font-size: 12pt, italic: true)',
+            '\\style(for: \\heading, font-size: 1in / 6, italic: true)',
         ),
     );
     await command('style-property', { style: '#0', field: 'italic', inherit: true });
@@ -490,7 +387,7 @@ try {
         current.projection,
         headings.replace(
             '\\style(for: \\heading, italic: true)',
-            '\\style(for: \\heading, font-size: 12pt)',
+            '\\style(for: \\heading, font-size: 1in / 6)',
         ),
     );
     await command('undo');
@@ -506,37 +403,11 @@ try {
     assert.equal(current.status, 0);
     assert(current.committed);
     assert(!current.trusted);
-    assert.equal(current.projection, named.replace('\\story(a,', '\\story(a,text-style:body,'));
+    assert.equal(current.projection, named.replace('{Alpha}', '{\\block(body){Alpha}}'));
     assert.equal((await post('publishing-state')).publishing.stories[0].style, 1); // after the document style
     await command('undo');
     assert.equal(current.source, beforeStyle);
-    // A `base:` chain of any length reads back whole, opened and after an edit.
-    {
-        let chain = '\\style(s0, font-size: 10pt)\n';
-        for (let i = 1; i < 40; i++) chain += `\\style(s${i}, base: s${i - 1})\n`;
-        chain +=
-            '\\page(p, width: 4in, height: 4in){\\frame(f, x: 0in, y: 0in, width: 2in, height: 2in)}\n' +
-            '\\story(a, through: [f]){Text.}\n';
-        current = await post('open', {
-            sequence: String(BigInt(current.highWater) + 1n),
-            bytes: Buffer.from(chain).toString('base64'),
-            name: 'Chain.litryn',
-        });
-        const depth = (publishing, from) => {
-            let n = 0;
-            for (let at = from; at !== null; at = publishing.styles[at].base) n++;
-            return n;
-        };
-        let state = (await post('publishing-state')).publishing;
-        const leaf = state.styles.findIndex((style) => style.id === 's39');
-        assert.equal(depth(state, leaf), 40);
-        await command('story-style', { story: 'a', style: 's39' });
-        assert.equal(current.status, 0);
-        assert(current.committed);
-        state = (await post('publishing-state')).publishing;
-        assert.equal(depth(state, state.stories[0].style), 40);
-    }
-    // A paginate without an id (LANGUAGE §3) is `@paginateN`, its text `@@paginateN` and its
+    // A paginate without an id (LANGUAGE_12 §3) is `@paginateN`, its text `@@paginateN` and its
     // pages `@@paginateN/k`; every command reaches it by those names and writes no id.
     {
         const idless = '\\style(body, font-size: 10pt)\n\\artwork(folio){}\n\\paginate{Alpha}\n';
@@ -558,7 +429,7 @@ try {
                 { owner: '@paginate1', decorations: ['folio'] },
                 '(decorations: [folio])',
             ],
-            ['story-style', { story: '@@paginate1', style: 'body' }, '(text-style: body)'],
+            ['story-style', { story: '@@paginate1', style: 'body' }, '{\\block(body){Alpha}}'],
         ];
         for (const [kind, body, written] of steps) {
             await command(kind, body);
@@ -590,13 +461,11 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
-    // Typed in inches, so written in them.
     await command('style-paragraph', {
         style: 'body',
         field: 'leading',
         inherit: false,
         value: { numerator: '1', denominator: '4' },
-        unit: 'in',
     });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -619,7 +488,7 @@ try {
         { field: 'leading', inherit: true, value: inch(1) },
         { field: 'leading', inherit: false },
         { field: 'leading', inherit: false, value: { numerator: '2', denominator: '2' } },
-        { field: 'space-before', inherit: false, value: inch(1), breakBefore: 'page' },
+        { field: 'space-before', inherit: false, value: inch(1), composer: 'line' },
     ]) {
         const previous = host.snapshot();
         await assert.rejects(
@@ -652,7 +521,7 @@ try {
     }
     for (const invalid of [
         { breakBefore: 'spread' },
-        { keepWithNext: 2, breakBefore: 'page' },
+        { composer: 'line', breakBefore: 'page' },
         { value: inch(1), breakBefore: 'page' },
         { inherit: true, breakBefore: 'none' },
     ]) {
@@ -671,7 +540,7 @@ try {
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
     for (const [field, property, values] of [
-        ['keep-with-next', 'keepWithNext', [0, 1, 3]],
+        ['keep-with-next', 'keepWithNext', [false, true]],
         ['orphans', 'count', [0, 1, 2, 8]],
         ['widows', 'count', [0, 1, 2, 8]],
     ]) {
@@ -702,11 +571,9 @@ try {
         { field: 'orphans', count: -1 },
         { field: 'widows', count: 1.5 },
         { field: 'widows', count: '2' },
-        { field: 'keep-with-next', keepWithNext: true },
-        { field: 'keep-with-next', keepWithNext: 1.5 },
-        { field: 'keep-with-next', keepWithNext: 2 ** 32 },
-        { field: 'keep-with-next', keepWithNext: 1, count: 2 },
-        { field: 'widows', count: 2, keepWithNext: 0 },
+        { field: 'keep-with-next', keepWithNext: 1 },
+        { field: 'keep-with-next', keepWithNext: true, count: 2 },
+        { field: 'widows', count: 2, keepWithNext: false },
         { field: 'widows', count: 2, inherit: true },
     ]) {
         const previous = host.snapshot();
@@ -722,7 +589,7 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
-    // A drop cap's lines (LANGUAGE §4): written in the style, 1 to 10, one Undo step each;
+    // A drop cap's lines (LANGUAGE_12 §4): written in the style, 1 to 10, one Undo step each;
     // inherit removes it; the style's paragraph record then sets its bit.
     for (const lines of [1, 3, 10]) {
         await command('style-paragraph', {
@@ -740,7 +607,7 @@ try {
         const local = (await post('publishing-state')).publishing.styles.find(
             (s) => s.id === 'body',
         ).paragraph;
-        assert(local.specified & (1 << 10));
+        assert(local.specified & (1 << 11));
         await command('undo');
         assert.equal(current.source, beforeStyle);
     }
@@ -760,16 +627,21 @@ try {
         await command('undo');
         assert.equal(current.source, beforeStyle);
     }
-    // Lanes (LANGUAGE §4): `split` 2 or more and its gutter a length, written in the style,
+    // Lanes (LANGUAGE_12 §4): `split` 2 to 16 and its gutter a length, written in the style,
     // one Undo step each.
     for (const [field, change, written, bit] of [
-        ['split', { count: 2 }, 'split:2', 15],
-        ['split', { count: 40 }, 'split:40', 15],
-        ['span', { count: 0 }, 'span:all', 17],
-        ['span', { count: 3 }, 'span:3', 17],
-        ['baseline-grid-align', { count: 1 }, 'baseline-grid-align:true', 19],
-        ['baseline-grid-align', { count: 0 }, 'baseline-grid-align:false', 19],
-        ['split-gutter', { value: { numerator: '1', denominator: '4' } }, 'split-gutter:18pt', 16],
+        ['split', { count: 2 }, 'split:2', 16],
+        ['split', { count: 16 }, 'split:16', 16],
+        ['span', { count: 0 }, 'span:all', 18],
+        ['span', { count: 3 }, 'span:3', 18],
+        ['baseline-grid-align', { count: 1 }, 'baseline-grid-align:true', 20],
+        ['baseline-grid-align', { count: 0 }, 'baseline-grid-align:false', 20],
+        [
+            'split-gutter',
+            { value: { numerator: '1', denominator: '4' } },
+            'split-gutter:0.25in',
+            17,
+        ],
     ]) {
         await command('style-paragraph', { style: 'body', field, inherit: false, ...change });
         assert.equal(current.status, 0);
@@ -789,10 +661,10 @@ try {
         { field: 'baseline-grid-align', count: 2 },
         { field: 'baseline-grid-align', value: { numerator: '1', denominator: '4' } },
         { field: 'span', count: 1 },
-        { field: 'span', count: 4294967295 },
+        { field: 'span', count: 17 },
         { field: 'span', value: { numerator: '1', denominator: '4' } },
         { field: 'split', count: 1 },
-        { field: 'split', count: 4294967295 },
+        { field: 'split', count: 17 },
         { field: 'split', count: 2.5 },
         { field: 'split', value: { numerator: '1', denominator: '4' } },
         { field: 'split-gutter', count: 2 },
@@ -817,7 +689,7 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
-    // The baseline grid (LANGUAGE §4): written into \\document in points through the identity
+    // The baseline grid (LANGUAGE_12 §4): written into \\document in points through the identity
     // planner, read back exact; a zero grid is refused and writes nothing.
     {
         const before = host.snapshot().source;
@@ -842,14 +714,19 @@ try {
         await command('undo');
         assert.equal(current.source, before);
     }
-    // Indents (LANGUAGE §4): lengths in the style (worked out, so in points), a first-line one
-    // signed by `negative`;
-    // one Undo step each; the style's paragraph record then sets its bit (7, 13, 14).
+    // Indents (LANGUAGE_12 §4): lengths in the style, a first-line one signed by `negative`;
+    // one Undo step each; the style's paragraph record then sets its bit (8, 14, 15).
     for (const [field, value, negative, spelling, bit] of [
-        ['start-indent', { numerator: '1', denominator: '2' }, undefined, 'start-indent:36pt', 7],
-        ['first-indent', { numerator: '1', denominator: '6' }, undefined, 'first-indent:12pt', 13],
-        ['end-indent', { numerator: '1', denominator: '8' }, undefined, 'end-indent:9pt', 14],
-        ['first-indent', { numerator: '1', denominator: '4' }, true, 'first-indent:-18pt', 13],
+        ['start-indent', { numerator: '1', denominator: '2' }, undefined, 'start-indent:0.5in', 8],
+        [
+            'first-indent',
+            { numerator: '1', denominator: '6' },
+            undefined,
+            'first-indent:1in / 6',
+            14,
+        ],
+        ['end-indent', { numerator: '1', denominator: '8' }, undefined, 'end-indent:0.125in', 15],
+        ['first-indent', { numerator: '1', denominator: '4' }, true, 'first-indent:-0.25in', 14],
     ]) {
         await command('style-paragraph', {
             style: 'body',
@@ -893,7 +770,7 @@ try {
         assert.equal(host.snapshot().source, previous.source);
         assert.equal(host.snapshot().highWater, previous.highWater);
     }
-    // A first line's style (LANGUAGE §4): a declared style's name, bit 19; one Undo step
+    // A first line's style (LANGUAGE_12 §4): a declared style's name, bit 19; one Undo step
     // each, the inherited value removing it.
     {
         await command('style-paragraph', {
@@ -911,7 +788,7 @@ try {
         const local = (await post('publishing-state')).publishing.styles.find(
             (s) => s.id === 'body',
         ).paragraph;
-        assert(local.specified & (1 << 18));
+        assert(local.specified & (1 << 19));
         await command('style-paragraph', {
             style: 'body',
             field: 'first-line-style',
@@ -968,7 +845,7 @@ try {
         await command('undo');
         assert.equal(current.projection, before);
     }
-    // Tracking (LANGUAGE §6) travels as its spelling, which the worker's planner checks: an em
+    // Tracking (LANGUAGE_12 §6) travels as its spelling, which the worker's planner checks: an em
     // length from -0.1em to 1em, written in the style, one Undo step; inherit removes it; any other
     // spelling changes nothing.
     {
@@ -1017,12 +894,13 @@ try {
     assert.equal(current.status, 0);
     assert(current.committed);
     assert(!current.trusted);
-    assert.equal(current.projection, named.replace('font-size:18pt', 'font-size:24pt'));
+    assert.equal(current.projection, named.replace('font-size:18pt', 'font-size:1in / 3'));
     await command('undo');
     assert.equal(current.source, beforeStyle);
     for (const invalid of [
         { field: 'font-family', inherit: true, text: 'bad' },
         { field: 'font-family', inherit: false, text: '\ud800' },
+        { field: 'font-family', inherit: false, text: 'x'.repeat(256) },
         { field: 'font-size', inherit: false },
         { field: 'font-weight', inherit: false, boolean: 1 },
         { field: 'language', inherit: false, text: 'en', boolean: false },
@@ -1121,58 +999,24 @@ try {
             assert.equal(host.snapshot().source, previous.source);
             assert.equal(host.snapshot().highWater, previous.highWater);
         }
-    // A paragraph's own fields: a malformed intention is refused before the worker.
-    const paragraphTarget = Array(10).fill('1');
-    for (const invalid of [
-        { action: 'set' },
-        { action: 'unknown' },
-        { action: 'clear', target: undefined },
-        { action: 'clear', paragraph: { field: 'keep-together', inherit: true } },
-        {
-            action: 'set',
-            paragraph: { field: 'keep-together', inherit: true },
-            box: { field: 'inset', value: '4' },
-        },
-        { action: 'set', box: { field: 'rule-left', value: 'black' } },
-        { action: 'set', box: { field: 'fill', value: 'rust\0' } },
-        { action: 'set', list: { field: 'kind', value: 'numbered' } },
-        { action: 'set', list: { field: 'numbering', value: 'roman\0' } },
-        { action: 'clear', list: { field: 'numbering', value: 'roman' } },
-        { action: 'set', paragraph: { field: 'first-line-style', inherit: false } },
-        { action: 'set', paragraph: { field: 'first-line-style', inherit: true, name: 'Lead' } },
-        { action: 'new-style' },
-        { action: 'update-style', style: 'Lead' },
-    ]) {
-        const previous = host.snapshot();
-        await assert.rejects(
-            post('command', {
-                kind: 'paragraph-fields',
-                target: paragraphTarget,
-                sequence: String(BigInt(current.highWater) + 1n),
-                ...invalid,
-            }),
-        );
-        assert.equal(host.snapshot().source, previous.source);
-        assert.equal(host.snapshot().highWater, previous.highWater);
-    }
     assert.equal(
         host.snapshot().protocols.inspection,
         16,
         'reported packet identity matches current reader',
     );
-    // The unequal-frame article four times as long: it composes with the paragraph composer,
-    // and choosing the line composer is an explicit authored change, never an automatic fallback.
+    // A long unequal-frame article beyond the edge allowance is an honest refusal witness.
+    // Recovery is an explicit authored policy change, never an automatic fallback.
     const stories = await fs.readFile('examples/publishing-stories.litryn', 'utf8'),
         article =
-            /\\story\(article, through: \[[^\]]*\]\)\{\\block\(composer: paragraph\)\{([^}\\]*)/.exec(
+            /\\story\(article,through:\[[^\]]*\]\)\{\\block\(composer:paragraph\)\{([^}\\]*)/.exec(
                 stories,
             )[1],
         example = stories.replace(article, Array(4).fill(article).join(' '));
     const exact = Buffer.from(example).toString('base64'),
         repaired = Buffer.from(
             example.replace(
-                '{\\block(composer: paragraph){Across',
-                '{\\block(composer: line){Across',
+                '{\\block(composer:paragraph){Across',
+                '{\\block(composer:line){Across',
             ),
         ).toString('base64');
     current = await post('open', {
@@ -1185,15 +1029,13 @@ try {
     current = await post('render', { story: 'article', sections: true });
     assert.equal(current.preview, 'current');
     assert.equal(current.renderStatus, 0);
+    assert.equal(current.usage.exhausted, 0);
     assert.equal(current.source, exact);
     assert.equal(current.steps, 0);
-    // The story's composer is a composition field of the \\block wrapping its text.
     const intent = {
-        kind: 'story-composition',
+        kind: 'story-composer',
         story: 'article',
-        field: 'composer',
-        inherit: false,
-        value: 1,
+        composer: 'line',
         sequence: String(BigInt(current.highWater) + 1n),
     };
     current = await post('command', intent);
@@ -1206,7 +1048,7 @@ try {
     assert(current.replayed);
     assert.equal(current.source, repaired);
     assert.equal(current.revision, accepted.revision);
-    current = await post('command', { ...intent, revision: '1', value: 0 });
+    current = await post('command', { ...intent, revision: '1', composer: 'paragraph' });
     assert.notEqual(current.status, 0);
     assert.equal(current.source, repaired);
     for (const story of ['article', 'caption', 'note']) {
@@ -1229,18 +1071,13 @@ try {
     assert.equal(current.preview, 'current');
     assert.equal(current.source, repaired);
     const revision = current.revision;
-    await command('story-composition', {
-        story: 'article',
-        field: 'composer',
-        inherit: false,
-        value: 1,
-    });
+    await command('story-composer', { story: 'article', composer: 'line' });
     assert(!current.committed);
     assert.equal(current.revision, revision);
     assert.equal(current.steps, 1);
     // Current two-page example exercises the same checked operation through typed host requests.
     const pageBefore = current;
-    // Page-order units are declared pages and flows, with no count ceiling (DEVELOPMENT "No artificial limits"): a long
+    // Page-order units are declared pages and flows, with no count ceiling (ROADMAP D11): a long
     // order is the planner's to refuse, and a refusal changes nothing.
     {
         const refused = await post('command', {
@@ -1342,7 +1179,11 @@ try {
         assert.equal(current.source, doubled.source);
     }
     // Malformed payloads never reach the worker.
-    for (const extra of [{ owner: 'p' }, { owner: 'p', decorations: 'base' }]) {
+    for (const extra of [
+        { owner: 'p' },
+        { owner: 'p', decorations: 'base' },
+        { owner: 'p', decorations: Array(65).fill('base') },
+    ]) {
         const before = host.snapshot();
         await assert.rejects(
             post('command', {
@@ -1354,13 +1195,6 @@ try {
         assert.equal(host.snapshot().source, before.source);
         assert.equal(host.snapshot().highWater, before.highWater);
     }
-    // Any number of artworks: 100 in one list.
-    await command('owner-decorations', { owner: 'p', decorations: Array(100).fill('base') });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    assert.equal((await post('publishing-state')).publishing.instances.length, 100);
-    await command('undo');
-    assert.equal(current.source, doubled.source);
     await command('owner-decorations', { owner: 'p', decorations: [] });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -1424,19 +1258,6 @@ try {
     assert.equal(current.status, 0);
     assert(!current.committed);
     assert.equal(current.source, graphicCreated);
-    // A shape moves off its page's left edge, onto the pasteboard: its x is written negative.
-    await command('graphic-edit', {
-        ...graphic,
-        operation: 'update',
-        graphicId: key,
-        lengths: graphic.lengths.map((v, i) => (i === 0 ? { ...v, negative: true } : v)),
-    });
-    assert.equal(current.status, 0);
-    assert(current.committed);
-    const offPage = Buffer.from(current.source, 'base64').toString('utf8');
-    assert(offPage.includes('x: -72pt, y: 72pt'), offPage);
-    await command('undo');
-    assert.equal(current.source, graphicCreated);
     await command('page-tree', { action: 'delete', ids: [key] });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -1444,7 +1265,7 @@ try {
     assert.equal(current.source, graphicCreated);
     await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // An ellipse, then its fill by a channel and by a named colour (LANGUAGE §5).
+    // An ellipse, then its fill by a channel and by a named colour (LANGUAGE_12 §5).
     await command('graphic-edit', { ...graphic, shape: 'ellipse' });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -1472,7 +1293,7 @@ try {
     assert.equal(current.source, Buffer.from(source).toString('base64'));
     for (let i = 0; i < 4; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A path (LANGUAGE §3): written in Source, listed as a path with its extent derived; the
+    // A path (LANGUAGE_12 §3): written in Source, listed as a path with its extent derived; the
     // swatch writes its fill, a list of its own where it has none, and Move its x and y, each one
     // Undo step, its segments unchanged. It is neither created nor updated by a graphic edit.
     const segments = '{\\to(x:1in,y:0in)\\to(x:1in,y:1in,via:(x:1.5in,y:0.5in))\\close}';
@@ -1496,7 +1317,7 @@ try {
         dy: inch(2),
     });
     assert.equal(current.status, 0);
-    assert(pathText().includes(`\\path(x: 72pt, y: 144pt, fill: black)${segments}`), pathText());
+    assert(pathText().includes(`\\path(x: 1in, y: 2in, fill: black)${segments}`), pathText());
     const beforeEdit = host.snapshot();
     await assert.rejects(command('graphic-edit', { ...graphic, shape: 'path' }));
     assert.equal(host.snapshot().source, beforeEdit.source);
@@ -1509,7 +1330,7 @@ try {
     assert.equal(host.snapshot().source, beforeEdit.source);
     for (let i = 0; i < 3; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A line's stroke, a part at a time (LANGUAGE §5): each control's word merges into
+    // A line's stroke, a part at a time (LANGUAGE_12 §5): each control's word merges into
     // `stroke:`, one Undo step each, and the graph reports what is drawn; a part a line does not
     // take, and a shape with no stroke, change nothing.
     await command('source', {
@@ -1539,7 +1360,7 @@ try {
     const beforeAlign = host.snapshot().source;
     const refusedAlign = await command('graphic-line', {
         graphic: ruleKey,
-        part: 'position',
+        part: 'align',
         value: 'inside',
     });
     assert.notEqual(refusedAlign.status, 0);
@@ -1547,7 +1368,7 @@ try {
     await assert.rejects(command('graphic-line', { graphic: ruleKey, part: 'paint', value: 'x' }));
     for (let i = 0; i < 4; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // Print colour (LANGUAGE §5): a shape's fill written as CMYK and its overprint, each one
+    // Print colour (LANGUAGE_12 §5): a shape's fill written as CMYK and its overprint, each one
     // Undo step through op 88, the graph reporting both; bad shares and words change nothing.
     await command('source', {
         changes: [
@@ -1591,7 +1412,7 @@ try {
     );
     for (let i = 0; i < 3; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A frame's own paint and corners (LANGUAGE §5), and a rectangle's corner: one option per
+    // A frame's own paint and corners (LANGUAGE_12 §5), and a rectangle's corner: one option per
     // command, one Undo step each, reported back on the node; a frame with no stroke takes no
     // width, and a bad radius changes nothing.
     await command('source', {
@@ -1640,7 +1461,7 @@ try {
     await assert.rejects(command('box-edit', { box: 'boxed', field: 'shadow', value: '1' }));
     for (let i = 0; i < 6; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A box's stroke by edge (LANGUAGE §12): one line written out as its four edges with one
+    // A box's stroke by edge (LANGUAGE_12 §12): one line written out as its four edges with one
     // changed, an edge removed, an edge's width merged into it, each one Undo step and reported
     // back on the node; the whole-stroke options refuse on a stroke by edge, and an edge field
     // needs its edge.
@@ -1703,7 +1524,7 @@ try {
     );
     for (let i = 0; i < 4; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // A style's paragraph box (LANGUAGE §6): its fill, a rule above, its inset and box-width,
+    // A style's paragraph box (LANGUAGE_12 §6): its fill, a rule above, its inset and box-width,
     // each one edit of the style's declaration, reported on its record and undone exactly; a
     // style's inset and box-width are no frame's, and a box field needs a style.
     const styleAt = source.indexOf('\\page(');
@@ -1735,17 +1556,6 @@ try {
     assert.deepEqual(boxedStyle.box, ['fill', 'stroke', 'inset', 'box-width']);
     await command('box-edit', { box: 'aside', field: 'box-width', value: 'column', style: true });
     assert(!boxText().includes('box-width'), boxText());
-    // Edit Style's Reset: each option's removing value takes it away.
-    await command('box-edit', { box: 'aside', field: 'inset', value: '0', style: true });
-    await command('box-edit', { box: 'aside', field: 'fill', value: 'none', style: true });
-    await command('box-edit', {
-        box: 'aside',
-        field: 'edge-paint',
-        edge: 'top',
-        value: 'none',
-        style: true,
-    });
-    assert(/\\style\(aside,\s*font-size:9pt\)/.test(boxText()), boxText());
     await assert.rejects(
         command('box-edit', { box: 'aside', field: 'inset', value: '-1', style: true }),
     );
@@ -1758,11 +1568,11 @@ try {
     await assert.rejects(
         command('box-edit', { box: 'aside', field: 'fill', value: 'white', style: 'yes' }),
     );
-    for (let i = 0; i < 8; ++i) await command('undo');
+    for (let i = 0; i < 5; ++i) await command('undo');
     assert.equal(host.snapshot().source, declared);
     await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
-    // Drawn outlines (LANGUAGE §5): the worker's graph names a declared one by its name and a
+    // Drawn outlines (LANGUAGE_12 §5): the worker's graph names a declared one by its name and a
     // boolean drawn in place by its operation, for Layers.
     await command('source', {
         changes: [
@@ -1837,12 +1647,6 @@ try {
     assert(!current.trusted);
     assert.equal(current.cursor, 1);
     const imageCreated = current;
-    // Recovery reads every file the session holds with its path: the acquired image is the file
-    // at the path its image names, and reopening the source with that file restores it exactly.
-    const file = `images/${image.digest.slice(0, 16)}.png`;
-    assert(Buffer.from(imageCreated.source, 'base64').includes(file));
-    const recovery = await post('recovery-files');
-    assert.deepEqual(recovery.recoveryFiles, [{ path: file, bytes: png.toString('base64') }]);
     const imageGraph = (await post('publishing-state')).publishing;
     assert.equal(imageGraph.images[0].digest, image.digest);
     assert.deepEqual(imageGraph.images[0].lengths.slice(2), [
@@ -1935,7 +1739,7 @@ try {
     for (let i = 0; i < 5; ++i) await command('undo');
     assert.equal(current.source, beforeImage.source);
     // A running head and the page count written into a decoration artwork's frame text
-    // (LANGUAGE §8), each one Undo step; a malformed request never reaches the worker, and an
+    // (LANGUAGE_12 §8), each one Undo step; a malformed request never reaches the worker, and an
     // unknown artwork changes nothing.
     const beforeFields = current.source;
     const fieldsText = () => Buffer.from(current.source, 'base64').toString('utf8');
@@ -1954,14 +1758,11 @@ try {
         frame: 'chapter',
         field: 'running-head',
         level: 1,
-        show: 'label-title',
+        show: 'title',
     });
-    assert(
-        fieldsText().includes('{Head \\ref(\\heading(level: 1), show: label-title)}'),
-        fieldsText(),
-    );
+    assert(fieldsText().includes('{Head \\ref(\\heading(level: 1), show: title)}'), fieldsText());
     await command('decoration-field', { artwork: 'head', frame: 'chapter', field: 'page-count' });
-    assert(fieldsText().includes('show: label-title) \\page-count}'), fieldsText());
+    assert(fieldsText().includes('show: title) \\page-count}'), fieldsText());
     await assert.rejects(
         command('decoration-field', {
             artwork: 'head',
@@ -1979,15 +1780,14 @@ try {
     assert.equal(host.snapshot().source, beforeUnknown);
     for (let i = 0; i < 3; ++i) await command('undo');
     assert.equal(current.source, beforeFields);
-    // Its file list does not follow the source: the image is now named only by the history
-    // (Redo would bring it back), and the file is still copied. A checkpoint is written at every
-    // revision while files are read only when they change, so a smaller set would leave a file
-    // an Undo names again missing from recovery until the next read.
-    assert(!Buffer.from(current.source, 'base64').includes(file));
+    // Recovery reads the project's files with their paths: the acquired image is the file at the
+    // path its image names, and reopening the source with that file restores it exactly.
+    const file = `images/${image.digest.slice(0, 16)}.png`;
+    assert(Buffer.from(imageCreated.source, 'base64').includes(file));
     const beforeFiles = host.snapshot(),
-        unused = await post('recovery-files');
-    assert.deepEqual(unused.recoveryFiles, recovery.recoveryFiles);
-    assert(unused.filesGeneration > 0);
+        recovery = await post('recovery-files');
+    assert.deepEqual(recovery.recoveryFiles, [{ path: file, bytes: png.toString('base64') }]);
+    assert(recovery.filesGeneration > 0);
     for (const key of ['source', 'revision', 'steps', 'highWater', 'trusted', 'saved', 'exported'])
         assert.equal(host.snapshot()[key], beforeFiles[key]);
     await assert.rejects(post('recovery-files', { revision: '0' }), /Stale recovery source/);
@@ -2002,7 +1802,7 @@ try {
     {
         // Open with files is one transaction: a file the session refuses refuses the Open, names
         // the file and leaves the current document as it was (source, revision, history, files),
-        // consuming only the request's sequence. A large file has no host ceiling (DEVELOPMENT "No artificial limits").
+        // consuming only the request's sequence. A large file has no host ceiling (ROADMAP D11).
         const kept = [
             'document',
             'source',
@@ -2013,7 +1813,7 @@ try {
             'trusted',
             'name',
         ];
-        const refused = async (files, refusedFile, extra = {}, refusalProblem = null) => {
+        const refused = async (files, refusedFile, extra = {}, imageRefusal = null) => {
             const before = host.snapshot();
             const request = {
                 ...openBase,
@@ -2027,7 +1827,7 @@ try {
             assert.notEqual(reply.status, 0, refusedFile);
             assert.equal(reply.refusedFile, refusedFile);
             // An image file the engine refused names its problem, as the image would.
-            assert.equal(reply.refusalProblem ?? null, refusalProblem, refusedFile);
+            assert.equal(reply.imageRefusal ?? null, imageRefusal, refusedFile);
             const after = host.snapshot();
             for (const key of kept) assert.deepEqual(after[key], before[key], key);
             assert.equal(after.highWater, String(BigInt(before.highWater) + 1n));
@@ -2162,15 +1962,7 @@ try {
             bytes: png.subarray(0, png.length - 4).toString('base64'),
         });
         assert.notEqual(cut.status, 0);
-        assert.equal(cut.refusalProblem, 3215);
-        assert.equal(host.snapshot().filesGeneration, 0);
-        // So does a font file that is no usable font, supplied from Dependencies.
-        const font = await post('library-supply', {
-            path: 'fonts/broken.otf',
-            bytes: Buffer.from('OTTO not a font').toString('base64'),
-        });
-        assert.notEqual(font.status, 0);
-        assert.equal(font.refusalProblem, 3028);
+        assert.equal(cut.imageRefusal, 3215);
         assert.equal(host.snapshot().filesGeneration, 0);
         current = await post('library-supply', { path: file, bytes: png.toString('base64') });
         assert.equal(current.filesGeneration, 1);
@@ -2265,12 +2057,7 @@ try {
         /checkpoint changed/,
     );
     current = await post('render', { sections: true });
-    // Root text is left out and listed, the rest composing; the project keeps its bytes.
-    assert.equal(current.preview, 'current');
-    assert(
-        current.problems.some((problem) => problem.from === 0),
-        JSON.stringify(current.problems),
-    );
+    assert.notEqual(current.preview, 'current');
     await command('export');
     const invalidExport = current;
     const invalidSaved = await post('project-snapshot', { snapshot: current.snapshot });
@@ -2285,37 +2072,6 @@ try {
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');
     assert.equal(current.source, exported.source);
-    {
-        // A relative leading (LANGUAGE §6) reaches the style record as relative, its em
-        // written in Source; an absolute one as its exact length.
-        current = await post('open', {
-            sequence: String(BigInt(current.highWater) + 1n),
-            bytes: Buffer.from(
-                source.replace('\\page(', '\\style(body,font-size:18pt,leading:1.4em)\n\\page('),
-            ).toString('base64'),
-            name: 'Relative leading.litryn',
-        });
-        assert.equal(current.status, 0);
-        const body = (await post('publishing-state')).publishing.styles.find(
-            (s) => s.id === 'body',
-        ).paragraph;
-        assert.equal(body.specified & 1, 1);
-        assert.deepEqual(body.lengths[0], {
-            numerator: '0',
-            denominator: '1',
-            negative: false,
-            relative: true,
-        }); // The bundled Keeps example, its document style's leading in em, opens and reads so.
-        current = await post('open', {
-            sequence: String(BigInt(current.highWater) + 1n),
-            bytes: (await fs.readFile('examples/keeps.litryn')).toString('base64'),
-            name: 'Keeps.litryn',
-        });
-        assert.equal(current.status, 0);
-        const styles = (await post('publishing-state')).publishing.styles;
-        assert.equal(styles.find((s) => s.id === '#document').paragraph.lengths[0].relative, true);
-        assert.equal(styles.find((s) => s.id === 'notice').paragraph.keepWithNext, 0);
-    }
     console.log(
         'PASS portable project capture/Open: matching source/files/profile, explicit trust, no imported history, stale checkpoint refusal and invalid-render source saving',
     );

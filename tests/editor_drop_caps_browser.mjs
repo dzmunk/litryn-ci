@@ -1,10 +1,8 @@
-// Drop caps and Edit Style in the running editor, through visible UI and real input only.
-// Edit Style edits a style that sets tab stops, a paragraph field above the eighth, as it edits one
-// in a document without them: the document shows current pages and Edit Style edits its styles;
-// its Writing direction sets the tabbed costs right to left, and Hebrew tabbed rows compose; a
-// right-to-left drop cap is deepened through Edit Style.
-// The Drop caps example opens from the gallery with its caps drawn; Type › Edit Style sets the
-// opening style's Drop cap to 2, writing `drop-cap: 2`, one Undo step, and Reset in its mark's menu
+// Drop caps and the Styles reader in the running editor, through visible UI and real input only.
+// Styles edits a style that sets tab stops, a paragraph field above the eighth, as it edits one in
+// a document without them: the document shows current pages and Styles lists and edits its styles.
+// The Drop caps example opens from the gallery with its caps drawn; Styles → Edit style sets the
+// opening style's Drop cap to 2, writing `drop-cap: 2`, one Undo step, and Use inherited value
 // removes it; typing before the cap in Pages makes the new letter the cap. Every step checks the
 // exact source bytes; read-only geometry from the installed packet checks which lines stand beside
 // each cap and that the paragraph after a one-line capped paragraph starts below the cap, and the
@@ -16,18 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import {
-    clickExample,
-    closeEditStyle,
-    openEditStyle,
-    resetStyleField,
-    setStyleField,
-    styleOrigin,
-    withEditorBrowser,
-} from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -39,7 +27,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 // The control: a style with no tab stops takes the same edit.
@@ -54,11 +42,10 @@ const plain = [
     '',
 ].join('\n');
 const tabs = await fs.readFile('examples/tabs.litryn', 'utf8');
-const writingDirection = await fs.readFile('examples/writing-direction.litryn', 'utf8');
 const caps = await fs.readFile('examples/drop-caps.litryn', 'utf8');
 const opening = '\\style(opening, drop-cap: 3, drop-cap-style: capital)';
 assert(caps.includes(opening));
-const directory = temporaryDirectory('litryn-drop-caps-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-drop-caps-'));
 let stage = 'startup';
 try {
     await withEditorBrowser(browser, async (b) => {
@@ -69,13 +56,13 @@ try {
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
         const preview = (expression) =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview${expression}`,
             );
         // Current pages for the current revision and a drained queue.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -99,36 +86,69 @@ try {
             );
             await b.clickElement(selector);
         };
-        // Whether the style Edit Style shows writes option `name` itself, as its mark says once
-        // the dialog has read the current revision.
-        const written = (name, expected) =>
-            b.wait(
-                async () => ((await styleOrigin(b, name)) === 'Written on this style') === expected,
+        // A select changed with the keyboard, as a person does.
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
+                ),
             );
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const fill = async (selector, value) => {
+            await click(selector);
+            await b.key('a', ['Control']);
+            await b.type(value);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const said = (selector) =>
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
+        const current = (expected) =>
+            b.wait(async () => (await said('#publishing-declaration-current')) === expected);
         const open = async (name, text) => {
             const at = path.join(directory, name);
             await fs.writeFile(at, text);
-            await b.files(hook('file.open-input'), [at]);
+            await b.files('#open-file', [at]);
             await until(text);
         };
-        // One Edit Style field set, then the dialog closed: exactly one history step, and one
-        // Undo restores.
-        const styled = async (before, after, name, value) => {
+        // A Styles edit applied, then closed: exactly one history step, and one Undo restores.
+        const styled = async (before, after, apply) => {
             const step = (await state()).cursor;
-            await setStyleField(b, name, value);
+            await click(apply);
             await until(after);
             assert.equal((await state()).cursor, step + 1, 'one history step');
-            await closeEditStyle(b);
-            await click(hook('edit.undo'));
+            await click('#styles-close');
+            await click('[data-command=undo]');
             await until(before);
             assert.equal((await state()).cursor, step, 'one Undo step');
+        };
+        // Styles → Edit style — all references, with a style and a property chosen.
+        const editStyle = async (style, field) => {
+            await click('#styles-open');
+            await choose('#publishing-declaration', style);
+            await choose('#publishing-declaration-field', field);
         };
         // Read-only oracle over the installed publication's native packet: per paragraph (edit
         // target), its cells' lines, logical offsets (story-wide) and edges, in page units (a cell's
         // top and bottom are its line's). Geometry chooses where to click; it grants nothing.
         const layout = () =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
+                `(async()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
             );
         // Each paragraph's cap depth: 1 plus its lines after the first that start at or past the
         // right edge of the paragraph's first letter (a cap's lines start after it; others at the
@@ -180,7 +200,7 @@ try {
         // of the page canvas in that colour.
         const red = () =>
             b.evaluate(
-                `(()=>{const c=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('canvas'),x=c.getContext('2d'),d=x.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-150)<=2&&Math.abs(d[i+1]-40)<=2&&Math.abs(d[i+2]-30)<=2)n++;return n})()`,
+                `(()=>{const c=document.querySelector('#native-frame').contentDocument.querySelector('canvas'),x=c.getContext('2d'),d=x.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-150)<=2&&Math.abs(d[i+1]-40)<=2&&Math.abs(d[i+2]-30)<=2)n++;return n})()`,
             );
 
         await b.viewport(1440, 1000);
@@ -188,24 +208,22 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
-        );
+        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
         await ready();
         try {
             await journey();
         } catch (error) {
-            // What the person sees: the messages and Edit Style's status and refusals.
+            // What the person sees: the messages and the styles Styles offers.
             const shown = await b
                 .evaluate(
-                    `({action:document.querySelector(${jsHook('properties.action-error')})?.textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent,style:document.querySelector(${jsHook('edit-style.state')})?.textContent,refusal:[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.textContent).join('')})`,
+                    `({action:document.querySelector('#publishing-action-error')?.textContent,notice:document.querySelector('#notice')?.textContent,current:document.querySelector('#publishing-declaration-current')?.textContent,styles:[...document.querySelector('#publishing-declaration').options].map(o=>o.value)})`,
                 )
                 .catch((e) => String(e));
             throw Error(
@@ -214,72 +232,37 @@ try {
             );
         }
         async function journey() {
-            stage = 'Edit Style edits a style in a document without tab stops';
+            stage = 'Styles edits a style in a document without tab stops';
             await open('plain.litryn', plain);
-            await openEditStyle(b, 'programme');
-            await written('orphans', false);
+            await editStyle('programme', 'orphans');
+            await current('Current value is inherited.');
+            await fill('#publishing-declaration-number', '2');
             await styled(
                 plain,
                 plain.replace('(programme, space-after', '(programme, orphans: 2, space-after'),
-                'orphans',
-                '2',
+                '#publishing-declaration-apply',
             );
             console.log(`PASS ${stage}`);
 
-            stage = 'Edit Style edits a style in a document whose styles set tab stops';
+            stage = 'Styles edits a style in a document whose styles set tab stops';
             await open('tabs.litryn', tabs);
-            await openEditStyle(b, 'programme');
-            await written('orphans', false);
+            await editStyle('programme', 'orphans');
+            await current('Current value is inherited.');
+            await fill('#publishing-declaration-number', '2');
             await styled(
                 tabs,
                 tabs.replace(
                     '\\style(programme, tab-stops: [18mm, 55mm])',
                     '\\style(programme, orphans: 2, tab-stops: [18mm, 55mm])',
                 ),
-                'orphans',
-                '2',
-            );
-            console.log(`PASS ${stage}`);
-
-            // Right-to-left tabs (LANGUAGE §4, §6): the costs' stops, a centre and a decimal one,
-            // measured from the right edge; then the Writing direction example, whose Hebrew
-            // timetable rows (tabs between Hebrew text, refused before) compose.
-            stage = "Edit Style's Direction sets tabbed rows right to left";
-            await openEditStyle(b, 'costs');
-            await styled(
-                tabs,
-                tabs.replace(
-                    '\\style(costs, tab-stops:',
-                    '\\style(costs, direction: rtl, tab-stops:',
-                ),
-                'direction',
-                '2',
-            );
-            await open('writing-direction.litryn', writingDirection);
-            console.log(`PASS ${stage}`);
-
-            // Its welcome's drop cap stands at the right edge (LANGUAGE §4): Edit Style deepens
-            // it to three lines, one history step, and Undo restores two.
-            stage = 'Edit Style deepens a right-to-left drop cap';
-            await openEditStyle(b, 'welcome');
-            await written('drop-cap', true);
-            await styled(
-                writingDirection,
-                writingDirection.replace(
-                    '\\style(welcome, drop-cap: 2)',
-                    '\\style(welcome, drop-cap: 3)',
-                ),
-                'drop-cap',
-                '3',
+                '#publishing-declaration-apply',
             );
             console.log(`PASS ${stage}`);
 
             stage = 'the Drop caps example opens with its caps drawn';
-            await click(hook('menu.file'));
-            await click(hook('file.examples'));
-            await b.wait(() =>
-                b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`),
-            );
+            await click('details.app-menu:first-of-type summary');
+            await click('[data-command=examples]');
+            await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
             await clickExample(b, 'Drop caps');
             await until(caps);
             const drawn = await depths([1, 3, 1, 2, 1, 1]);
@@ -294,33 +277,32 @@ try {
                 'the first line starts after the cap',
             );
 
-            stage = 'Edit Style shows the declared drop cap and sets it to 2';
-            await openEditStyle(b, 'opening');
-            await written('drop-cap', true);
+            stage = 'Styles shows the declared drop cap and sets it to 2';
+            await editStyle('opening', 'drop-cap');
+            await current('Declared drop cap: its lines are written in Source (drop-cap:).');
+            await fill('#publishing-declaration-number', '2');
             const two = caps.replace(opening, opening.replace('drop-cap: 3', 'drop-cap: 2'));
             const step = (await state()).cursor;
-            await setStyleField(b, 'drop-cap', '2');
+            await click('#publishing-declaration-apply');
             await until(two);
             assert.equal((await state()).cursor, step + 1, 'one history step');
             await depths([1, 2, 1, 2, 1, 1]);
 
-            stage = 'Reset removes the drop cap';
-            await openEditStyle(b, 'opening');
-            await written('drop-cap', true);
-            await resetStyleField(b, 'drop-cap');
+            stage = 'Use inherited value removes the drop cap';
+            await current('Declared drop cap: its lines are written in Source (drop-cap:).');
+            await click('#publishing-declaration-inherit');
             const none = caps.replace(opening, '\\style(opening, drop-cap-style: capital)');
             await until(none);
             assert.equal((await state()).cursor, step + 2, 'one history step');
-            await openEditStyle(b, 'opening');
-            await written('drop-cap', false);
+            await current('Current value is inherited.');
             await depths([1, 1, 1, 2, 1, 1]);
             assert.equal(await red(), 0, 'no cap, so nothing in the capital style');
 
             stage = 'Undo restores each step';
-            await closeEditStyle(b);
-            await click(hook('edit.undo'));
+            await click('#styles-close');
+            await click('[data-command=undo]');
             await until(two);
-            await click(hook('edit.undo'));
+            await click('[data-command=undo]');
             await until(caps);
             assert.equal((await state()).cursor, step);
             const restored = await depths([1, 3, 1, 2, 1, 1]);
@@ -347,8 +329,8 @@ try {
             await depths([1, 3, 1, 2, 1, 1]);
             assert.deepEqual(b.errors, []);
             console.log(
-                'PASS a style with tab stops edits in Edit Style; drop caps draw, Drop cap sets 2 and ' +
-                    'Reset removes it, one Undo step each; a letter typed before the cap ' +
+                'PASS a style with tab stops edits in Styles; drop caps draw, Drop cap sets 2 and ' +
+                    'Use inherited value removes it, one Undo step each; a letter typed before the cap ' +
                     'becomes the cap',
             );
         }

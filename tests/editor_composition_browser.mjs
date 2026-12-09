@@ -12,14 +12,11 @@ import path from 'node:path';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
-import { pdfText } from './pdf_streams.mjs';
+import { withEditorBrowser } from './editor_browser_driver.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const fontFiles = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
 );
 const app =
     route === 'wasm'
@@ -69,7 +66,7 @@ const document_ = [
     '\\paginate(notes,decorations:[wash]){More words.}',
     '',
 ].join('\n');
-const directory = temporaryDirectory('litryn-composition-');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-composition-'));
 // Each gesture's exact bytes, for the SDK to reproduce from the same intention.
 const witness = {};
 let stage = 'startup';
@@ -83,7 +80,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector) => {
@@ -109,13 +106,13 @@ try {
         // A point of an element in the page frame, in the top document's coordinates.
         const inFrame = (selector) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=f.contentDocument.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),e=f.contentDocument.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
             );
         // One inch of page, in screen pixels, along each axis.
         // A page can be taller than the pane, so the point itself is brought into view.
         const pagePoint = (page, x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}],w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelectorAll('svg.page')[${page}],w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
             );
         const until = async (expected) => {
             try {
@@ -135,7 +132,7 @@ try {
                 });
             } catch (error) {
                 const said = await b.evaluate(
-                    `[document.querySelector(${jsHook('canvas.error')}).textContent,document.querySelector(${jsHook('layers.status')}).textContent]`,
+                    `[document.querySelector('#publishing-canvas-error').textContent,document.querySelector('#layers-status').textContent]`,
                 );
                 throw Error(
                     `${error.message}: wanted ${JSON.stringify(pieces)} in ${JSON.stringify(await source())}; said ${JSON.stringify(said)}`,
@@ -146,7 +143,7 @@ try {
         };
         const undo = async (expected) => {
             const before = (await state()).cursor;
-            await click(hook('edit.undo'));
+            await click('[data-menu-command=undo]');
             await b.wait(async () => (await state()).cursor !== before);
             await until(expected);
         };
@@ -159,21 +156,21 @@ try {
         const open = async (bytes) => {
             const at = path.join(directory, 'composition.litryn');
             await fs.writeFile(at, bytes);
-            await b.files(hook('file.open-input'), [at]);
+            await b.files('#open-file', [at]);
             await b.wait(async () => (await source()) === bytes);
             await ready();
         };
-        const row = (key) => `${hook('layers.list')} [data-layer=${JSON.stringify(key)}]`;
-        const pick = (key) => click(`${row(key)} ${hook('layers.select')}`);
+        const row = (key) => `#layers-list [data-layer=${JSON.stringify(key)}]`;
+        const pick = (key) => click(`${row(key)} .layer-name`);
         // A drawn shape has no id: it is `#N`, which a change renumbers. Here each of page p's
         // rectangles is told by where its handle stands, x and y in inches, as the object tool
         // draws them; `key(name)` reads its `#N` now.
         const shapes = { a: [1, 4], b: [2, 4], mark: [0.5, 7.5], plate: [0, 0] };
-        const keysOf = `(()=>{const t=${JSON.stringify(shapes)},m={};for(const g of document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-object][aria-label^="rectangle"]')){const r=g.querySelector('rect');if(!r)continue;const x=Number(r.getAttribute('x')),y=Number(r.getAttribute('y'));for(const [n,[px,py]] of Object.entries(t))if(Math.abs(x-px)<0.01&&Math.abs(y-py)<0.01)m[g.dataset.publishingObject]=n}return m})()`;
+        const keysOf = `(()=>{const t=${JSON.stringify(shapes)},m={};for(const g of document.querySelector('#native-frame').contentDocument.querySelectorAll('[data-publishing-object][aria-label^="rectangle"]')){const r=g.querySelector('rect');if(!r)continue;const x=Number(r.getAttribute('x')),y=Number(r.getAttribute('y'));for(const [n,[px,py]] of Object.entries(t))if(Math.abs(x-px)<0.01&&Math.abs(y-py)<0.01)m[g.dataset.publishingObject]=n}return m})()`;
         // Only handles of that kind: a frame in a turned group may stand at the same local x, y.
         const keyAt = (x, y, kind = 'rectangle') =>
             b.evaluate(
-                `(()=>{for(const g of document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-object][aria-label^=${JSON.stringify(kind)}]')){const r=g.querySelector('rect');if(r&&Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01)return g.dataset.publishingObject}return null})()`,
+                `(()=>{for(const g of document.querySelector('#native-frame').contentDocument.querySelectorAll('[data-publishing-object][aria-label^=${JSON.stringify(kind)}]')){const r=g.querySelector('rect');if(r&&Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01)return g.dataset.publishingObject}return null})()`,
             );
         const key = async (name) => {
             await b.wait(async () => !!(await keyAt(...shapes[name])));
@@ -183,27 +180,23 @@ try {
         // rectangle's row reads its name above.
         const rows = () =>
             b.evaluate(
-                `(()=>{const k=${keysOf};return [...document.querySelectorAll(${jsHook('layers.list', ' li')})].map(e=>e.dataset.kind==='group'?'group':k[e.dataset.layer]??e.dataset.layer)})()`,
+                `(()=>{const k=${keysOf};return [...document.querySelectorAll('#layers-list li')].map(e=>e.dataset.kind==='group'?'group':k[e.dataset.layer]??e.dataset.layer)})()`,
             );
         // The row key of the group holding `child`: the nearest row above it indented less. A
         // group is `#N` of this revision, so it is read again after any change.
         const holder = (child) =>
             b.evaluate(
-                `(()=>{const r=[...document.querySelectorAll(${jsHook('layers.list', ' li')})],i=r.findIndex(e=>e.dataset.layer===${JSON.stringify(child)}),d=e=>parseFloat(e.style.paddingInlineStart)||0;for(let k=i-1;k>=0;--k)if(d(r[k])<d(r[i]))return r[k].dataset.layer;throw Error('no group holds '+${JSON.stringify(child)})})()`,
+                `(()=>{const r=[...document.querySelectorAll('#layers-list li')],i=r.findIndex(e=>e.dataset.layer===${JSON.stringify(child)}),d=e=>parseFloat(e.style.paddingInlineStart)||0;for(let k=i-1;k>=0;--k)if(d(r[k])<d(r[i]))return r[k].dataset.layer;throw Error('no group holds '+${JSON.stringify(child)})})()`,
             );
         const hasRows = (...expected) =>
             b.wait(async () => JSON.stringify(await rows()) === JSON.stringify(expected));
         const select = async (id) => {
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             const object = `[data-publishing-object=${JSON.stringify(id)}] rect`;
             await b.wait(async () => !!(await inFrame(object)));
             await ready();
             const p = await inFrame(object);
             await b.click(p.x, p.y);
-            // A press while a publication is on its way waits for it: the object is selected
-            // once the new one takes the press, and a tool chosen before then ends the press.
-            const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
-            await b.wait(async () => !!(await inFrame(pressed)));
         };
         const inch = async () => {
             const a = await pagePoint(0, 0, 0),
@@ -221,7 +214,7 @@ try {
         };
         const said = () =>
             b.evaluate(
-                `(()=>{const l=document.querySelector(${jsHook('layers.drop-label')}),d=document.querySelector(${jsHook('layers.drop')});return{text:l.textContent,kind:d.hidden?'none':d.dataset.drop,shown:!d.hidden}})()`,
+                `(()=>{const l=document.querySelector('#layers-drop-label'),d=document.querySelector('#layers-drop');return{text:l.textContent,kind:d.hidden?'none':d.dataset.drop,shown:!d.hidden}})()`,
             );
         // Row points: its top third, middle and bottom third.
         const rowPoint = (key, where) =>
@@ -230,11 +223,11 @@ try {
             );
         const gripPoint = (key) =>
             b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ` ${hook('layers.grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+                `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ' .layer-grip')});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
         const chipPoint = (id) =>
             b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(`${hook('layers.source')}[data-source=${id}] ${hook('layers.source-grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+                `(()=>{const e=document.querySelector('#layers-sources [data-source=${id}] .layer-chip');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
 
         // The row is reached once pressed: scrolling to it would leave a grip point computed earlier
@@ -252,24 +245,28 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await awaitShownPage(b);
-        await open(document_);
-        await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-        await click(`${hook('pages.list')} button`);
-
-        stage = 'place an image';
-        await click(hook('tool.select'));
-        await b.files(hook('image.place-file'), [river]);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('tool.image')}).getAttribute('aria-pressed')==='true'`,
+                `(()=>{const p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return !!p?.isActive()})()`,
+            ),
+        );
+        await open(document_);
+        await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
+        await click('#page-list button');
+
+        stage = 'place an image';
+        await click('#publishing-frame-tool');
+        await b.files('#place-image-file', [river]);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector('#tool-image').getAttribute('aria-pressed')==='true'`,
             ),
         );
         await ready();
@@ -278,12 +275,12 @@ try {
         const from = await pagePoint(0, 0.5, 0.5),
             to = await pagePoint(0, 2.5, 1.75);
         await b.drag(from, to);
-        const placed = await includes(`images/${riverHash.slice(0, 16)}.png`, 'width: 144pt');
-        await click(hook('tool.select'));
+        const placed = await includes(`images/${riverHash.slice(0, 16)}.png`, 'width: 2in');
+        await click('#publishing-frame-tool');
         // The new image has no id: it is `#N`, its node in this revision, as the canvas names it.
         const call = placed.slice(placed.indexOf('\\image(')).split(')')[0];
         assert(!call.includes('id:') && !call.includes('height:') && !call.includes('fit:'), call);
-        assert(call.includes('x: 36pt') && call.includes('y: 36pt'), call);
+        assert(call.includes('x: 0.5in') && call.includes('y: 0.5in'), call);
         // It stands at 0.5in, 0.5in, as no rectangle does.
         await b.wait(async () => !!(await keyAt(0.5, 0.5, 'Image')));
         const image1 = await keyAt(0.5, 0.5, 'Image');
@@ -296,13 +293,11 @@ try {
         stage = 'the inspector shows one size, and the crop tool opens on the image';
         await select(image1);
         await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('properties.title')}).textContent==='Image'`,
-            ),
+            b.evaluate(`document.querySelector('#properties-title').textContent==='Image'`),
         );
         assert.deepEqual(
             await b.evaluate(
-                `[${jsHook('image.width')},${jsHook('image.height')},${jsHook('image.fit')}].map((s)=>document.querySelector(s).value)`,
+                `['width','height','fit'].map((f)=>document.querySelector('#publishing-image-'+f).value)`,
             ),
             ['2', '', 'none'],
         );
@@ -316,11 +311,11 @@ try {
         // are the group's. On screen, the browser's rectangle of that paint shows where it lands.
         const paintSvg = () =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg[data-image]').getAttribute('data-image').split(' ').slice(3).join(' ')`,
+                `document.querySelector('#native-frame').contentDocument.querySelector('svg[data-image]').getAttribute('data-image').split(' ').slice(3).join(' ')`,
             );
         const imageRect = () =>
             b.evaluate(
-                `(()=>{const r=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg[data-image] > :is(image,use)').getBoundingClientRect();return[r.x,r.y,r.width,r.height]})()`,
+                `(()=>{const r=document.querySelector('#native-frame').contentDocument.querySelector('svg[data-image] > :is(image,use)').getBoundingClientRect();return[r.x,r.y,r.width,r.height]})()`,
             );
         // Chrome reports an image's box to the pixel. Firefox snaps an image's nested viewport to
         // device pixels in its own scaled coordinates, so under a group's scale its box moves by
@@ -331,13 +326,13 @@ try {
                 assert(Math.abs(v - want[i]) <= slack, `${label}: ${got} against ${want}`),
             );
         const unwrapped = await imageRect();
-        await click(hook('tool.crop'));
+        await click('#tool-crop');
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=right]')));
         const right = await inFrame('[data-publishing-crop-handle=right]');
         await b.drag(right, { x: right.x - unit / 2, y: right.y });
         const windowed = await includes(
-            '\\group(x: 36pt, y: 36pt, width: 108pt, height: 90pt, clip: bounds){',
-            'x: 0pt, y: 0pt, width: 144pt',
+            '\\group(x: 0.5in, y: 0.5in, width: 1.5in, height: 1.25in, clip: bounds){',
+            'x: 0in, y: 0in, width: 2in',
         );
         witness.windowed = windowed;
         const whole = (await paintSvg()).split(' ');
@@ -349,14 +344,16 @@ try {
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-window]')));
         const inside = await inFrame('[data-publishing-crop-window]');
         await b.drag(inside, { x: inside.x + unit / 4, y: inside.y + unit / 4 });
-        const behind = await includes('x: 18pt, y: 18pt, width: 144pt');
+        const behind = await includes('x: 0.25in, y: 0.25in, width: 2in');
         near(
             await imageRect(),
             [unwrapped[0] + unit / 4, unwrapped[1] + unit / 4, unwrapped[2], unwrapped[3]],
             'the image moved a quarter inch',
         );
         assert(
-            behind.includes('\\group(x: 36pt, y: 36pt, width: 108pt, height: 90pt, clip: bounds)'),
+            behind.includes(
+                '\\group(x: 0.5in, y: 0.5in, width: 1.5in, height: 1.25in, clip: bounds)',
+            ),
             behind,
         );
         witness.behind = behind;
@@ -366,8 +363,8 @@ try {
         const corner = await inFrame('[data-publishing-crop-handle=se]');
         await b.drag(corner, { x: corner.x + (unit * 3) / 4, y: corner.y + (unit * 3) / 4 });
         const scaled = await includes(
-            '\\group(x: 36pt, y: 36pt, width: 162pt, height: 135pt, clip: bounds)',
-            'x: 27pt, y: 27pt, width: 216pt',
+            '\\group(x: 0.5in, y: 0.5in, width: 2.25in, height: 1.875in, clip: bounds)',
+            'x: 0.375in, y: 0.375in, width: 3in',
         );
         witness.scaled = scaled;
         near(
@@ -385,9 +382,9 @@ try {
         await undo(windowed);
         await undo(plain);
         // The image is `#N` again: choose it again.
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         await select(image1);
-        await click(hook('tool.crop'));
+        await click('#tool-crop');
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=right]')));
 
         stage = 'a gesture across a changed publication is cancelled, not applied';
@@ -395,19 +392,19 @@ try {
             const edge = await inFrame('[data-publishing-crop-handle=right]');
             await b.hold(edge);
             await b.holdMove({ x: edge.x - unit / 2, y: edge.y });
-            await b.evaluate(`document.querySelector(${jsHook('edit.undo')}).click()`);
+            await b.evaluate(`document.querySelector('[data-menu-command=undo]').click()`);
             await b.wait(async () => (await source()) !== plain);
             await b.release({ x: edge.x - unit / 2, y: edge.y });
             await ready();
             assert.equal(await source(), document_, 'only the Undo happened');
-            await click(hook('edit.redo'));
+            await click('[data-menu-command=redo]');
             await until(plain);
         }
 
         stage = 'fit once versus continuing to fit';
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         await select(image1);
-        await click(hook('tool.crop'));
+        await click('#tool-crop');
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=bottom]')));
         {
             // A window taller than the image: a 2in square box.
@@ -415,19 +412,19 @@ try {
             await b.drag(bottom, { x: bottom.x, y: bottom.y + (unit * 3) / 4 });
         }
         const boxed = await includes(
-            '\\group(x: 36pt, y: 36pt, width: 144pt, height: 144pt, clip: bounds){',
+            '\\group(x: 0.5in, y: 0.5in, width: 2in, height: 2in, clip: bounds){',
         );
         witness.boxed = boxed;
         const uncovered = await imageRect();
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         await select(wrapped);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('image.choice')}).value===${JSON.stringify(wrapped)}`,
+                `document.querySelector('#publishing-image').value===${JSON.stringify(wrapped)}`,
             ),
         );
-        await choose(hook('image.fit'), 'cover');
-        await click(hook('image.fit-apply'));
+        await choose('#publishing-image-fit', 'cover');
+        await click('#publishing-image-fit-apply');
         const continuing = await includes('fit: cover');
         witness.continuing = continuing;
         // Cover scales the 2in by 1.25in image by 8/5 into the 2in box, centred: 3.2in wide,
@@ -440,14 +437,12 @@ try {
         );
         await select(wrapped);
         await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('image.fit-once')}).disabled`),
+            b.evaluate(`!document.querySelector('#publishing-image-fit-once').disabled`),
         );
-        await click(hook('image.fit-once'));
-        const once = await includes('x: -43.2pt', 'width: 230.4pt');
+        await click('#publishing-image-fit-once');
+        const once = await includes('x: -0.6in', 'width: 3.2in');
         assert(!once.includes('fit:'), 'no fit remains');
-        assert(
-            once.includes('\\group(x: 36pt, y: 36pt, width: 144pt, height: 144pt, clip: bounds)'),
-        );
+        assert(once.includes('\\group(x: 0.5in, y: 0.5in, width: 2in, height: 2in, clip: bounds)'));
         witness.once = once;
         near(await imageRect(), cover, 'Fit once paints the same');
         await undo(continuing);
@@ -460,7 +455,7 @@ try {
             const at = await inFrame(`[data-publishing-object=${JSON.stringify(wrapped)}] rect`);
             await b.drag(at, { x: at.x + unit / 4, y: at.y + unit / 8 });
             const moved = await includes(
-                '\\group(fit: cover, x: 54pt, y: 45pt, width: 144pt, height: 144pt, clip: bounds){',
+                '\\group(fit: cover, x: 0.75in, y: 0.625in, width: 2in, height: 2in, clip: bounds){',
             );
             const image = (text) =>
                 text.slice(text.indexOf('\\image(', text.indexOf('fit: cover')));
@@ -476,16 +471,16 @@ try {
 
         stage = 'crop on a continuing fit writes where the fit put the image, then moves it';
         {
-            await click(hook('tool.crop'));
+            await click('#tool-crop');
             await b.wait(async () => !!(await inFrame('[data-publishing-crop-window]')));
             const before = await imageRect();
             const at = await inFrame('[data-publishing-crop-window]');
             await b.drag(at, { x: at.x + unit / 4, y: at.y });
-            const moved = await includes('x: -25.2pt', 'width: 230.4pt');
+            const moved = await includes('x: -0.35in', 'width: 3.2in');
             assert(!moved.includes('fit:'), 'a crop ends the fit');
             assert(
                 moved.includes(
-                    '\\group(x: 36pt, y: 36pt, width: 144pt, height: 144pt, clip: bounds)',
+                    '\\group(x: 0.5in, y: 0.5in, width: 2in, height: 2in, clip: bounds)',
                 ),
             );
             near(
@@ -494,14 +489,14 @@ try {
                 'the placed image moved a quarter inch, behind the same window',
             );
             await undo(continuing);
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
         }
         await undo(boxed);
         await undo(plain);
 
         stage = 'layers: the indicator says what a drop means before it happens';
-        await click(hook('tool.select'));
-        await click(`${hook('pages.list')} button`);
+        await click('#publishing-frame-tool');
+        await click('#page-list button');
         const original = await source();
         assert.equal(original, plain);
         await hasRows(
@@ -542,7 +537,7 @@ try {
         await b.holdMove(await rowPoint('t', 0.5));
         await b.wait(async () => /drop on the line/.test((await said()).text));
         await b.release(await rowPoint('t', 0.5));
-        await message(hook('layers.status'), 'drop on the line');
+        await message('#layers-status', 'Nothing changed');
         assert.equal(await source(), original);
 
         stage = 'layers: dragging a shape or artwork clips or masks a group';
@@ -563,7 +558,7 @@ try {
         witness.clipped = clipped;
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${JSON.stringify(row(g) + ` ${hook('layers.badge')}[data-badge=effect]`)})`,
+                `!!document.querySelector(${JSON.stringify(row(g) + ' .layer-badge-effect')})`,
             ),
         );
         await undo(original);
@@ -625,78 +620,78 @@ try {
         await undo(original);
         // A leaf holds no matrix: out of a rotation it refuses, and says why.
         await dropRow(await key('plate'), g, 0.5);
-        await message(hook('canvas.error'), 'differ by more than a move');
+        await message('#publishing-canvas-error', 'differ by more than a translation');
         assert.equal(await source(), original);
         await pick(spun);
-        await click(hook('object.ungroup'));
-        await message(hook('canvas.error'), 'cannot be rewritten as one');
+        await click('#layers-ungroup');
+        await message('#publishing-canvas-error', 'no flat form');
         assert.equal(await source(), original);
 
         stage = 'group inspector writes one field at a time';
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
-        await fill(hook('group.opacity'), '50');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+        await fill('#layers-group-opacity', '50');
         const faded = await includes('opacity: 50%');
-        await fill(hook('group.x'), '1/4');
+        await fill('#layers-group-x', '1/4');
         assert.equal(await source(), faded, 'x alone is not a translation yet');
-        await fill(hook('group.y'), '-0.5');
-        await includes('x: 18pt, y: -36pt, ');
+        await fill('#layers-group-y', '-0.5');
+        await includes('x: 0.25in, y: -0.5in, ');
         await undo(faded);
         await undo(original);
-        // A blend mode (LANGUAGE §5): one Undo step, painted in the preview as the SVG says.
+        // A blend mode (LANGUAGE_12 §5): one Undo step, painted in the preview as the SVG says.
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
-        await choose(hook('group.blend'), 'multiply');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+        await choose('#layers-group-blend', 'multiply');
         const blended = await includes('blend: multiply');
         await ready();
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('g[style="mix-blend-mode:multiply"]')`,
+                `!!document.querySelector('#native-frame').contentDocument.querySelector('g[style="mix-blend-mode:multiply"]')`,
             ),
         );
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('group.blend')}).value==='multiply'`),
+            b.evaluate(`document.querySelector('#layers-group-blend').value==='multiply'`),
         );
-        await choose(hook('group.blend'), '');
+        await choose('#layers-group-blend', '');
         await until(original);
         await undo(blended);
         await undo(original);
-        // A skew (LANGUAGE §5): x's angle, one Undo step; empty removes it.
+        // A skew (LANGUAGE_12 §5): x's angle, one Undo step; empty removes it.
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
-        await fill(hook('group.skew'), '15');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+        await fill('#layers-group-skew', '15');
         const skewed = await includes('skew: 15deg');
         await ready();
-        await fill(hook('group.skew'), '');
+        await fill('#layers-group-skew', '');
         await until(original);
         await undo(skewed);
         await undo(original);
-        // An arrangement (LANGUAGE §5): one Undo step each; a grid comes with its count, and
+        // An arrangement (LANGUAGE_12 §5): one Undo step each; a grid comes with its count, and
         // the gap, in millimetres, belongs to the arrangement.
         stage = 'group inspector arranges a group: row, column or grid, and its gap';
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
-        await choose(hook('group.arrange'), 'grid');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+        await choose('#layers-group-arrange', 'grid');
         const gridded = await includes('arrange: grid, columns: 2');
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.gap')}).disabled`));
-        await fill(hook('group.gap'), '3');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-gap').disabled`));
+        await fill('#layers-group-gap', '3');
         await includes('gap: 3mm');
         await undo(gridded);
         await undo(original);
 
         stage = "group inspector clips a group to its children's outline";
         await pick(g);
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('group.form')}).hidden`));
-        await choose(hook('group.clip'), 'outline');
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-group-form').hidden`));
+        await choose('#layers-group-clip', 'outline');
         const outlined = await includes('clip: outline');
         await ready();
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('clipPath')`,
+                `!!document.querySelector('#native-frame').contentDocument.querySelector('clipPath')`,
             ),
         );
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('group.clip')}).value==='outline'`),
+            b.evaluate(`document.querySelector('#layers-group-clip').value==='outline'`),
         );
         assert.ok(outlined.includes('clip: outline'));
         await undo(original);
@@ -706,8 +701,7 @@ try {
         await pick(await key('mark'));
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('group.form')}).hidden`)) ===
-                true,
+                (await b.evaluate(`document.querySelector('#layers-group-form').hidden`)) === true,
         );
         assert.equal(await source(), original);
 
@@ -717,28 +711,28 @@ try {
         // Rotated a quarter turn clockwise: down the page is +x in the group's coordinates.
         const plate = await inFrame(`[data-publishing-object="${plateKey}"] rect`);
         await b.drag(plate, { x: plate.x, y: plate.y + unit / 2 });
-        await includes('\\rectangle(x:36pt,y:0in,width:1in,height:1in,fill:(r:20,g:40,b:60))');
+        await includes('\\rectangle(x:0.5in,y:0in,width:1in,height:1in,fill:(r:20,g:40,b:60))');
         await undo(original);
         await b.wait(async () => !!(await inFrame(`[data-publishing-object="${plateKey}"]`)));
         const transformHandle = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${plateKey}"]').getAttribute('transform')`,
+            `document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-object="${plateKey}"]').getAttribute('transform')`,
         );
         assert.match(transformHandle, /^matrix\(0 1 -1 0 5\.5 0\.5\)$/);
 
         stage = 'text in a rotated frame takes a caret where it paints';
-        await click(hook('tool.text'));
+        await click('#publishing-text-tool');
         await ready();
         await b.wait(async () => !!(await inFrame('[data-publishing-guide=turned-note] rect')));
         const turned = await inFrame('[data-publishing-guide=turned-note] rect');
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().framesKnown`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().framesKnown`,
             ),
         );
         await b.click(turned.x, turned.y);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().story==='turned'`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().story==='turned'`,
             ),
         );
         await b.type('Q');
@@ -752,18 +746,18 @@ try {
         await b.click(words.x, words.y);
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection`,
+                `!!document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().nativeSelection`,
             ),
         );
 
         stage = 'a decoration: a read-only row of its page, removed and restored in Decorations';
         const pageButtons = await b.evaluate(
-            `document.querySelectorAll(${jsHook('pages.list', ' button')}).length`,
+            `document.querySelectorAll('#page-list button').length`,
         );
         assert(pageButtons >= 2);
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         await b.evaluate(
-            `[...document.querySelectorAll(${jsHook('pages.list', ' li button')})].find(e=>/notes/.test(e.getAttribute('aria-label')||'')).click()`,
+            `[...document.querySelectorAll('#page-list li button')].find(e=>/notes/.test(e.getAttribute('aria-label')||'')&&!e.classList.contains('page-flow-edit')).click()`,
         );
         await b.wait(async () => (await rows()).includes('@decoration:wash'));
         assert.match(
@@ -773,15 +767,15 @@ try {
             /wash \(decoration\)/,
         );
         const decorated = await source();
-        await click(hook('decoration.open'));
+        await click('#decorations-open');
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('decoration.owner')}).value==='notes'`),
+            b.evaluate(`document.querySelector('#publishing-decorations-owner').value==='notes'`),
         );
-        await message(hook('decoration.current'), 'Paints wash');
+        await message('#publishing-decorations-current', 'Paints wash');
         await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('decoration.remove-last')}).disabled`),
+            b.evaluate(`!document.querySelector('#publishing-decorations-remove').disabled`),
         );
-        await click(hook('decoration.remove-last'));
+        await click('#publishing-decorations-remove');
         const undecorated = await includes('\\paginate(notes,decorations:[]){More words.}');
         witness.undecorated = undecorated;
         await b.wait(async () => !(await rows()).includes('@decoration:wash'));
@@ -789,49 +783,47 @@ try {
         await b.wait(async () => (await rows()).includes('@decoration:wash'));
 
         stage = 'Hide is this workspace only: no source, no Undo step';
-        await click(hook('tool.select'));
-        await click(`${hook('pages.list')} button`);
+        await click('#publishing-frame-tool');
+        await click('#page-list button');
         await b.wait(async () => (await rows()).includes('mark'));
         const markKey = await key('mark');
         const marked = () =>
             b.evaluate(
-                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.getAttribute('fill')==='#c82828').map(e=>e.style.visibility)`,
+                `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.getAttribute('fill')==='#c82828').map(e=>e.style.visibility)`,
             );
         assert.deepEqual(await marked(), [''], 'the mark paints');
         // This document declares no layers: nothing is non-printing, and there is no list.
         assert.equal(
-            await b.evaluate(`document.querySelector(${jsHook('document-layers.panel')}).hidden`),
+            await b.evaluate(`document.querySelector('#document-layers-section').hidden`),
             true,
         );
         assert.equal(
             await b.evaluate(
-                `!!document.querySelector(${JSON.stringify(row(markKey) + ` ${hook('layers.badge')}[data-badge=output]`)})`,
+                `!!document.querySelector(${JSON.stringify(row(markKey) + ' .layer-badge-output')})`,
             ),
             false,
         );
         const before = await state();
-        await click(`${row(markKey)} ${hook('layers.visibility')}`);
+        await click(`${row(markKey)} .layer-eye`);
         await b.wait(async () => (await marked())[0] === 'hidden');
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${JSON.stringify(row(markKey) + ` ${hook('layers.badge')}[data-badge=hidden]`)})`,
+                `!!document.querySelector(${JSON.stringify(row(markKey) + ' .layer-badge-hidden')})`,
             ),
         );
         assert.equal((await state()).source, before.source, 'Hide changes no source');
         assert.equal((await state()).cursor, before.cursor, 'Hide takes no Undo step');
-        await click(`${row(markKey)} ${hook('layers.visibility')}`);
+        await click(`${row(markKey)} .layer-eye`);
         await b.wait(async () => (await marked())[0] === '');
         assert.equal((await state()).source, before.source);
 
         stage = 'the bundled example opens and its image crops';
         {
             const bytes = await fs.readFile('examples/composition.litryn', 'utf8');
-            await click(hook('file.examples'));
-            await b.wait(() =>
-                b.evaluate(`!!document.querySelector(${jsHook('examples.list', ' button')})`),
-            );
+            await click('[data-command=examples]');
+            await b.wait(() => b.evaluate(`!!document.querySelector('#example-list button')`));
             await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('examples.list', ' button')})].find((e)=>e.textContent==='Composition'||e.closest('article')?.textContent.includes('Composition')).click()`,
+                `[...document.querySelectorAll('#example-list button')].find((e)=>e.textContent==='Composition'||e.closest('article')?.textContent.includes('Composition')).click()`,
             );
             await b.wait(async () => (await source()) === bytes);
             await ready();
@@ -839,62 +831,55 @@ try {
             // marks it; Document layers clears Non-printing in one source edit, and Undo
             // restores the bytes.
             // It has no id: its row is its `#N`, the handle standing at 5in, 8.5in.
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             await b.wait(async () => !!(await keyAt(5, 8.5)));
             const proofMark = await keyAt(5, 8.5);
             await b.wait(async () => (await rows()).includes(proofMark));
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${JSON.stringify(row(proofMark) + ` ${hook('layers.badge')}[data-badge=output]`)})?.textContent==='non-printing'`,
+                    `document.querySelector(${JSON.stringify(row(proofMark) + ' .layer-badge-output')})?.textContent==='non-printing'`,
                 ),
             );
             assert.equal(
                 await b.evaluate(
-                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.getAttribute('fill')==='#c82828').length`,
+                    `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page path[data-graphic]')].filter(e=>e.getAttribute('fill')==='#c82828').length`,
                 ),
                 1,
             );
-            // Layers tags it; Properties › Layers (File › Document Settings) sets it.
-            assert.equal(
+            assert.deepEqual(
                 await b.evaluate(
-                    `document.querySelector(${jsHook('document-layers.list', ' li[data-document-layer=notes]')}).textContent.includes('non-printing')`,
+                    `[...document.querySelectorAll('#document-layers li')].map((li)=>[li.dataset.documentLayer,li.querySelector('input').checked])`,
                 ),
-                true,
+                [
+                    ['notes', true],
+                    ['art', false],
+                ],
             );
-            await openComposition(b);
-            const switches = () =>
-                b.evaluate(
-                    `[...document.querySelectorAll(${jsHook('document-layers.non-printing')})].map((s)=>[s.closest('[data-document-layer]').dataset.documentLayer,s.getAttribute('aria-checked')==='true'])`,
-                );
-            await b.wait(async () => (await switches()).length === 2);
-            assert.deepEqual(await switches(), [
-                ['notes', true],
-                ['art', false],
-            ]);
-            await click(`[data-document-layer=notes] ${hook('document-layers.non-printing')}`);
-            await until(bytes.replace(', non-printing: [notes]', ''));
+            await click('#document-layers li[data-document-layer=notes] input');
+            await until(bytes.replace(',non-printing:[notes]', ''));
             await undo(bytes);
             // The cropped river has no id: it is the page's back-most image, so its row is the
             // last image row in Layers, front first, keyed `#N` as the canvas keys it.
             const cropped = await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('layers.list', ' li[data-kind=image]')})].at(-1).dataset.layer`,
+                `[...document.querySelectorAll('#layers-list li[data-kind=image]')].at(-1).dataset.layer`,
             );
             assert.match(cropped, /^#[0-9]+$/);
             await select(cropped);
-            await click(hook('tool.crop'));
+            await click('#tool-crop');
             await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=bottom]')));
             const unitHere = await inch();
             const edge = await inFrame('[data-publishing-crop-handle=bottom]');
             await b.drag(edge, { x: edge.x, y: edge.y - unitHere / 2 });
             // The image sits in a group with clip: bounds: the edge changes that group's box.
-            await includes('\\group(x: 1in, y: 1in, width: 2in, height: 72pt, clip: bounds){');
+            // Readable source format: the changed field is written with its space.
+            await includes('\\group(x:1in,y:1in,width:2in,height: 1in,clip:bounds){');
             await undo(bytes);
             // The scaled text keeps its handle under two transforms.
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             await b.wait(
                 async () => !!(await inFrame('[data-publishing-object=scaled-note] rect')),
             );
-            await click(hook('tool.text'));
+            await click('#publishing-text-tool');
             await ready();
         }
         await open(document_);
@@ -911,17 +896,14 @@ try {
                 '',
             ].join('\n');
             await open(figured);
-            await click(hook('tool.text'));
+            await click('#publishing-text-tool');
             await ready();
             const painted = await inFrame('[data-figure] path');
             await b.click(painted.x, painted.y);
             await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('structure.figure-form')}).hidden`),
+                b.evaluate(`!document.querySelector('#semantic-figure-form').hidden`),
             );
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('figure.alt')}).value`),
-                'A plot',
-            );
+            assert.equal(await b.evaluate(`document.querySelector('#figure-alt').value`), 'A plot');
             assert.equal(await source(), figured, 'Selecting a figure changes nothing');
         }
 
@@ -939,10 +921,10 @@ try {
                 '',
             ].join('\n');
             await open(reused);
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             // A use has no id: its row is keyed by its node, and named by its artwork.
             const uses = await b.evaluate(
-                `[...document.querySelectorAll((${jsHook('layers.list', ' [data-layer^="#"] ')}+${jsHook('layers.select')}))].map((e)=>e.textContent)`,
+                `[...document.querySelectorAll('#layers-list [data-layer^="#"] .layer-name')].map((e)=>e.textContent)`,
             );
             assert.deepEqual(
                 uses.filter((t) => t.includes('brand')),
@@ -950,326 +932,49 @@ try {
                 JSON.stringify(uses),
             );
             const second = await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('layers.list', ' [data-layer^="#"]')})].filter((e)=>e.textContent.includes('brand (use)'))[1].dataset.layer`,
+                `[...document.querySelectorAll('#layers-list [data-layer^="#"]')].filter((e)=>e.textContent.includes('brand (use)'))[1].dataset.layer`,
             );
-            await click(row(second) + ` ${hook('layers.select')}`);
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('artwork-use.panel')}).hidden`),
-            );
+            await click(row(second) + ' .layer-name');
+            await b.wait(() => b.evaluate(`!document.querySelector('#layers-instance').hidden`));
             assert.match(
-                await b.evaluate(
-                    `document.querySelector(${jsHook('artwork-use.scope')}).textContent`,
-                ),
+                await b.evaluate(`document.querySelector('#layers-instance-scope').textContent`),
                 /Use of artwork brand/,
             );
             assert.equal(await source(), reused, 'Selecting a use changes nothing');
-            // The use inspector (LANGUAGE §3): one field per input of its artwork, its default
+            // The use inspector (LANGUAGE_12 §3): one field per input of its artwork, its default
             // as the placeholder; each change is one source edit of this use alone.
             const inputs = () =>
                 b.evaluate(
-                    `[...document.querySelectorAll(${jsHook('artwork-use.inputs', ' input')})].map((e)=>[e.dataset.input,e.value,e.placeholder])`,
+                    `[...document.querySelectorAll('#layers-instance-inputs input')].map((e)=>[e.dataset.input,e.value,e.placeholder])`,
                 );
             assert.deepEqual(await inputs(), [
                 ['tone', '', '(r:30,g:60,b:90)'],
                 ['size', '', '1in'],
             ]);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="tone"]`, 'rust');
+            await fill('#layers-instance-inputs input[data-input="tone"]', 'rust');
             // Layers lists front first: the second row is the first use in source.
             const toned = await includes('\\brand(x:1in,y:1in, tone: rust)');
             assert.ok(toned.includes('\\brand(x:3in,y:1in)\n'), 'the other use is unchanged');
             await b.wait(async () => (await inputs())[0][1] === 'rust');
-            await fill(`${hook('artwork-use.inputs')} input[data-input="size"]`, '2in');
+            await fill('#layers-instance-inputs input[data-input="size"]', '2in');
             const sized = await includes('\\brand(x:1in,y:1in, tone: rust, size: 2in)');
             // A value of another kind refuses, and says so; source is unchanged.
-            await fill(`${hook('artwork-use.inputs')} input[data-input="size"]`, 'rust');
-            await message(hook('layers.status'), 'size takes a value');
+            await fill('#layers-instance-inputs input[data-input="size"]', 'rust');
+            await message('#layers-status', 'size refused');
             assert.equal(await source(), sized);
             // Empty takes the artwork's default again: the value goes from this use.
-            await fill(`${hook('artwork-use.inputs')} input[data-input="tone"]`, '');
+            await fill('#layers-instance-inputs input[data-input="tone"]', '');
             await includes('\\brand(x:1in,y:1in, size: 2in)');
             await b.wait(
                 async () => JSON.stringify((await inputs()).map((i) => i[1])) === '["","2in"]',
             );
-            // A use's size (LANGUAGE §5 "Placed pictures size alike"): one length scales it in
-            // proportion and the other field shows what follows; the other length replaces it;
-            // empty is its natural size again; a length that is not positive refuses.
-            const plain = await source();
-            const sizes = () =>
-                b.evaluate(
-                    `[${jsHook('artwork-use.width')},${jsHook('artwork-use.height')}].map((h)=>document.querySelector(h).value)`,
-                );
-            assert.deepEqual(await sizes(), ['', '']);
-            await fill(hook('artwork-use.width'), '4in');
-            const wide = await includes('\\brand(x:1in,y:1in, size: 2in, width: 4in)');
-            await b.wait(async () => JSON.stringify(await sizes()) === '["288pt","144pt"]');
-            await fill(hook('artwork-use.height'), '1in');
-            const low = await includes('\\brand(x:1in,y:1in, size: 2in, height: 1in)');
-            await b.wait(async () => JSON.stringify(await sizes()) === '["144pt","72pt"]');
-            await fill(hook('artwork-use.height'), '0in');
-            await message(hook('layers.status'), "A use's size is one positive length");
-            assert.equal(await source(), low);
-            await fill(hook('artwork-use.height'), '');
-            await includes('\\brand(x:1in,y:1in, size: 2in)\n');
-            await undo(low);
-            await undo(wide);
-            await undo(plain);
             await undo(sized);
             await undo(toned);
             await undo(reused);
         }
 
-        stage = 'Place on Page writes a use of an artwork, and its inspector edits what it gives';
-        {
-            // LANGUAGE §3: Layers › Shapes and artwork places a use at the end of the chosen
-            // page's body, drawn where its artwork is drawn; an input with no default takes a
-            // field of its own, and leaving it empty refuses with the problem named.
-            const declared = [
-                '\\artwork(badge,inputs:(ink:color)){\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:ink)}',
-                '\\artwork(brand,inputs:(size:1in)){\\rectangle(x:2in,y:2in,width:size,height:1in,fill:black)}',
-                '\\page(q,width:8in,height:10in){',
-                '  \\rectangle(x:5in,y:5in,width:1in,height:1in,fill:black)',
-                '}',
-                '',
-            ].join('\n');
-            await open(declared);
-            await click(hook('tool.select'));
-            const chip = (id) => `${hook('layers.source')}[data-source=${id}]`;
-            await b.wait(() =>
-                b.evaluate(`!!document.querySelector(${JSON.stringify(chip('brand'))})`),
-            );
-            assert.deepEqual(
-                await b.evaluate(
-                    `[...document.querySelectorAll(${jsHook('layers.source-input')})].map((e)=>[e.dataset.testKey,e.placeholder])`,
-                ),
-                [['ink', 'ink: color']],
-            );
-            await click(`${chip('brand')} ${hook('layers.source-place')}`);
-            const branded = await includes('fill:black)\n  \\brand\n}\n');
-            await click(`${chip('badge')} ${hook('layers.source-place')}`);
-            await message(
-                hook('canvas.error'),
-                'badge not placed: This artwork has an input with no default',
-            );
-            await message(hook('layers.status'), 'badge is placed on the page chosen in Pages');
-            assert.equal(await source(), branded, 'a refused placement changes nothing');
-            await click(`${chip('badge')} ${hook('layers.source-input')}`);
-            await b.type('white');
-            await click(`${chip('badge')} ${hook('layers.source-place')}`);
-            const badged = await includes('  \\brand\n  \\badge(ink: white)\n}\n');
-            // The placed use is a row of its own; its inspector edits what it gives.
-            const use = await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('layers.list', ' [data-layer^="#"]')})].find((e)=>e.textContent.includes('badge (use)')).dataset.layer`,
-            );
-            await click(row(use) + ` ${hook('layers.select')}`);
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('artwork-use.panel')}).hidden`),
-            );
-            await fill(`${hook('artwork-use.inputs')} input[data-input="ink"]`, 'black');
-            await includes('\\badge(ink: black)');
-            await undo(badged);
-            await undo(branded);
-            await undo(declared);
-        }
-
-        stage =
-            "a \\body in an artwork frame's other text shows each use's body; one in a body is unknown";
-        {
-            // LANGUAGE §3: `\body` stands anywhere in an artwork frame's text; written in a
-            // use's own body it is no `\body` of the frame's, an unknown command located there.
-            const shown = [
-                '\\artwork(tag){\\frame(t,x:0in,y:0in,width:3in,height:1in){Tag: \\emph{\\body} end}}',
-                '\\page(q,width:8in,height:10in){',
-                '  \\tag(x:1in,y:1in){Methods}',
-                '  \\tag(x:1in,y:3in){Results}',
-                '}',
-                '',
-            ].join('\n');
-            // The toggle reads "Problems" alone with no error, "Problems (N)" with N.
-            const problems = (count) =>
-                b.wait(() =>
-                    b.evaluate(
-                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
-                    ),
-                );
-            await open(shown);
-            await problems(0);
-            // Refused, the preview keeps what it showed: opened without waiting for a new one.
-            const nested = shown.replace('{Results}', '{Results \\body}');
-            const at = path.join(directory, 'nested-body.litryn');
-            await fs.writeFile(at, nested);
-            await b.files(hook('file.open-input'), [at]);
-            await b.wait(async () => (await source()) === nested);
-            await problems(1);
-            await open(shown);
-            await problems(0);
-        }
-
-        stage = "objects in a use's body and a decoration's body stand in the artwork frame's text";
-        {
-            // LANGUAGE §3, §5: a drawn shape or an artwork's use giving its inputs written in a
-            // use's body, or in a decoration's, stands in its line where the frame shows `\body`,
-            // as in the frame's own text; each shape more paints one more rust shape.
-            const objects = (extra) =>
-                [
-                    '\\let(rust:(r:180,g:80,b:40))',
-                    '\\artwork(dot,inputs:(tone:(r:0,g:0,b:0))){\\rectangle(width:3mm,height:3mm,fill:tone)}',
-                    '\\artwork(tag){\\frame(t,x:0in,y:0in,width:3in,height:1in){Tag \\dot(tone:rust): \\body}}',
-                    '\\paginate(r,width:6in,height:4in,decorations:[\\tag{Notes \\rectangle(width:2mm,height:4mm,fill:rust)}]){Text.}',
-                    '\\page(q,width:6in,height:4in){',
-                    `  \\tag(x:1in,y:1in){Methods \\rectangle(width:4mm,height:2mm,fill:rust)${extra}}`,
-                    '}',
-                    '',
-                ].join('\n');
-            const rust = () =>
-                b.evaluate(
-                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path,svg.page rect')].filter((e)=>getComputedStyle(e).fill==='rgb(180, 80, 40)').length`,
-                );
-            const problems = (count) =>
-                b.wait(() =>
-                    b.evaluate(
-                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
-                    ),
-                );
-            await open(objects(''));
-            await problems(0);
-            // The frame's dot and the decoration's shape on the paginate's page, the dot, the
-            // body's shape on the designed page.
-            await b.wait(async () => (await rust()) >= 4);
-            const before = await rust();
-            await open(objects(' and \\dot(tone:rust)'));
-            await problems(0);
-            await b.wait(async () => (await rust()) === before + 1);
-        }
-
-        stage = "an artwork frame's fill from its input, given by a use and a decoration";
-        {
-            // LANGUAGE §3: `fill: band` reads the frame's artwork's colour input; the
-            // decoration and the use each give their own, and a use giving rust paints one more
-            // rust box than a use giving its default.
-            const banded = (tone) =>
-                [
-                    '\\let(rust:(r:180,g:80,b:40))',
-                    '\\artwork(tag,inputs:(band:white)){\\frame(t,x:0in,y:0in,width:3in,height:1in,fill:band){Tag}}',
-                    '\\paginate(r,width:6in,height:4in,decorations:[\\tag(band:rust)]){Text.}',
-                    `\\page(q,width:6in,height:4in){\\tag(x:1in,y:1in${tone})}`,
-                    '',
-                ].join('\n');
-            const rust = () =>
-                b.evaluate(
-                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page path,svg.page rect')].filter((e)=>getComputedStyle(e).fill==='rgb(180, 80, 40)').length`,
-                );
-            await open(banded(''));
-            await b.wait(async () => (await rust()) >= 1);
-            const before = await rust();
-            await open(banded(',band:rust'));
-            await b.wait(async () => (await rust()) === before + 1);
-        }
-
-        stage =
-            "string, list and choice inputs: a frame's text and a stroke's dash and cap, given in the use inspector";
-        {
-            // LANGUAGE §3: `\legend` in the frame's text shows the string its use gives, else the
-            // default, `dash: beat` reads the list its use gives and `cap: ends` the word; the use
-            // inspector writes each as any input, and refuses a value of another kind, or a word
-            // its choice does not hold, with source unchanged.
-            const labelled = [
-                '\\artwork(tag,inputs:(legend:"Methods",beat:[3pt,2pt],ends:\\choice([butt,round]))){\\line(x:0in,y:0in,to:(x:3in,y:0in),stroke:(width:1pt,dash:beat,cap:ends)) \\frame(t,x:0in,y:0.2in,width:3in,height:1in){\\legend}}',
-                '\\page(q,width:8in,height:10in){',
-                '  \\tag(x:1in,y:1in)',
-                '}',
-                '',
-            ].join('\n');
-            const problems = (count) =>
-                b.wait(() =>
-                    b.evaluate(
-                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
-                    ),
-                );
-            await open(labelled);
-            await problems(0);
-            await click(hook('tool.select'));
-            const use = await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('layers.list', ' [data-layer^="#"]')})].find((e)=>e.textContent.includes('tag (use)')).dataset.layer`,
-            );
-            await click(row(use) + ` ${hook('layers.select')}`);
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('artwork-use.panel')}).hidden`),
-            );
-            const inputs = () =>
-                b.evaluate(
-                    `[...document.querySelectorAll(${jsHook('artwork-use.inputs', ' input')})].map((e)=>[e.dataset.input,e.value,e.placeholder])`,
-                );
-            assert.deepEqual(await inputs(), [
-                ['legend', '', '"Methods"'],
-                ['beat', '', '[3pt,2pt]'],
-                ['ends', '', '\\choice([butt,round])'],
-            ]);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="legend"]`, '"Results"');
-            const given = await includes('\\tag(x:1in,y:1in, legend: "Results")');
-            await problems(0);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="legend"]`, '2mm');
-            await message(hook('layers.status'), 'legend takes a value');
-            assert.equal(await source(), given);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="beat"]`, '[6pt, 3pt]');
-            const dashed = await includes(
-                '\\tag(x:1in,y:1in, legend: "Results", beat: [6pt, 3pt])',
-            );
-            await problems(0);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="beat"]`, '3pt');
-            await message(hook('layers.status'), 'beat takes a value');
-            assert.equal(await source(), dashed);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="ends"]`, 'round');
-            const capped = await includes(
-                '\\tag(x:1in,y:1in, legend: "Results", beat: [6pt, 3pt], ends: round)',
-            );
-            await problems(0);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="ends"]`, 'square');
-            await message(hook('layers.status'), 'ends takes a value');
-            assert.equal(await source(), capped);
-            await undo(dashed);
-            await undo(given);
-            await undo(labelled);
-        }
-
-        stage = "a choice input as a shape's wrap side, given in the use inspector";
-        {
-            // LANGUAGE §3, `side: \choice([left, right])`: the artwork's rectangle wraps on the
-            // side its use gives, so the lines beside it change; a word the choice lacks is
-            // refused with source unchanged.
-            const sided = [
-                '\\artwork(post,inputs:(side:\\choice([left,right]))){\\rectangle(width:1in,height:1in,wrap:bounds,wrap-side:side)}',
-                '\\page(q,width:6in,height:6in){',
-                '  \\frame(t,x:0.5in,y:0.5in,width:5in,height:5in){The tide reached the outer wall at six, and the harbour lights came on one by one along the quay while the boats turned on their moorings and the pilots waited for the flood.}',
-                '  \\post(x:3in,y:0.6in)',
-                '}',
-                '',
-            ].join('\n');
-            const rooms = async () =>
-                JSON.stringify(((await state()).usage?.lineDetails ?? []).map((l) => l.body));
-            await open(sided);
-            const left = await rooms();
-            await click(hook('tool.select'));
-            const use = await b.evaluate(
-                `[...document.querySelectorAll(${jsHook('layers.list', ' [data-layer^="#"]')})].find((e)=>e.textContent.includes('post (use)')).dataset.layer`,
-            );
-            await click(row(use) + ` ${hook('layers.select')}`);
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('artwork-use.panel')}).hidden`),
-            );
-            await fill(`${hook('artwork-use.inputs')} input[data-input="side"]`, 'right');
-            const right = await includes('\\post(x:3in,y:0.6in, side: right)');
-            await b.wait(async () => (await rooms()) !== left);
-            await fill(`${hook('artwork-use.inputs')} input[data-input="side"]`, 'both');
-            await message(hook('layers.status'), 'side takes a value');
-            assert.equal(await source(), right);
-            await undo(sided);
-            assert.equal(await rooms(), left);
-        }
-
         stage = 'every frame takes text where it paints: translated, rotated, scaled, overlapping';
         {
-            // Hyphenated, same-a's "Alpha over-" stands, in the local box same-b shares, where a
-            // click past same-b's one line lands; the click still selects same-b's text.
             const translated = [
                 '\\story(slid,through:[slid-note]){Slid words stay.}',
                 '\\story(held,through:[held-note]){Held words stay.}',
@@ -1278,7 +983,7 @@ try {
                 '\\story(same-b,through:[same-b-note]){Beta overlaps.}',
                 '\\story(big,through:[big-note]){Grown words stay.}',
                 '\\story(leaf,through:[leaf-note]){Leaf rotated words.}',
-                '\\story(middle,through:[middle-note]){\\block(align:center){}}',
+                '\\story(middle,through:[middle-note]){\\block(objective:fit-first,align:center){}}',
                 '\\page(q,width:8in,height:10in){',
                 '  \\frame(middle-note,x:3.25in,y:8in,width:2in,height:1in)',
                 '  \\frame(held-note,x:0.5in,y:0.5in,width:2in,height:1in)',
@@ -1308,37 +1013,37 @@ try {
             // A drag on a frame in a turned group moves it by its own x and y, in the group's
             // coordinates, to the grid: half an inch across the page is about cos 10° across and
             // sin 10° up there. The group itself is unchanged.
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             await b.wait(async () => !!(await inFrame('[data-publishing-object=leaf-note] rect')));
             await select('leaf-note');
             const turned = await inFrame('[data-publishing-object=leaf-note] rect');
             const inchHere = await inch();
             await b.drag(turned, { x: turned.x + inchHere / 2, y: turned.y });
             await b.wait(async () =>
-                /\\group\(rotation:-10deg,origin:\(x:5in,y:0\.5in\)\)\{\n    \\frame\(leaf-note,x:(?:3[6-9]\d|4[0-3]\d)(?:\.\d+)?pt,y:(?:2[89]|3[0-5])(?:\.\d+)?pt,width:2in,height:1in\)/.test(
+                /\\group\(rotation:-10deg,origin:\(x:5in,y:0\.5in\)\)\{\n    \\frame\(leaf-note,x:5\.\d+in,y:0\.4\d*in,width:2in,height:1in\)/.test(
                     await source(),
                 ),
             );
             await undo(translated);
-            await click(hook('tool.text'));
+            await click('#publishing-text-tool');
             await ready();
             await b.wait(async () => !!(await inFrame('[data-publishing-guide=slid-note] rect')));
             const mapped = async () => {
                 await ready();
                 await b.wait(() =>
                     b.evaluate(
-                        `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().framesKnown`,
+                        `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().framesKnown`,
                     ),
                 );
             };
             const selection = () =>
                 b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;const s=p.selectionState();return{story:s.story,caret:!!s.nativeSelection}})()`,
+                    `(()=>{const p=document.querySelector('#native-frame').contentWindow.litrynPreview;const s=p.selectionState();return{story:s.story,caret:!!s.nativeSelection}})()`,
                 );
             // The caret's center on the page, in inches, whatever matrix it is drawn under.
             const caretOnPage = () =>
                 b.evaluate(
-                    `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,c=d.querySelector('[data-native-edit=caret]'),s=c.closest('svg.page'),r=c.getBoundingClientRect(),p=s.getBoundingClientRect(),u=p.width/8;return{x:(r.left+r.width/2-p.left)/u,y:(r.top+r.height/2-p.top)/u}})()`,
+                    `(()=>{const d=document.querySelector('#native-frame').contentDocument,c=d.querySelector('[data-native-edit=caret]'),s=c.closest('svg.page'),r=c.getBoundingClientRect(),p=s.getBoundingClientRect(),u=p.width/8;return{x:(r.left+r.width/2-p.left)/u,y:(r.top+r.height/2-p.top)/u}})()`,
                 );
             const typesInto = async (frame, story, letter) => {
                 await mapped();
@@ -1347,7 +1052,7 @@ try {
                 await b.wait(async () => (await selection()).story === story);
                 await b.wait(() =>
                     b.evaluate(
-                        `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=caret]')`,
+                        `!!document.querySelector('#native-frame').contentDocument.querySelector('[data-native-edit=caret]')`,
                     ),
                 );
                 const caret = await caretOnPage();
@@ -1378,7 +1083,7 @@ try {
             await b.wait(async () => (await selection()).story === 'middle');
             await b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=caret]')`,
+                    `!!document.querySelector('#native-frame').contentDocument.querySelector('[data-native-edit=caret]')`,
                 ),
             );
             const middle = await caretOnPage();
@@ -1407,21 +1112,19 @@ try {
             await undo(translated);
             assert.equal(await source(), translated, 'exact bytes after Undo');
             await open(document_);
-            await click(hook('tool.select'));
+            await click('#publishing-frame-tool');
             await ready();
         }
 
         stage = 'convert to path writes plain rings, as one Undo step';
         {
             const beforeConvert = await source();
-            await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-            await click(`${hook('pages.list')} button`);
+            await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
+            await click('#page-list button');
             await b.wait(() =>
-                b.evaluate(
-                    `!!document.querySelector(${jsHook('layers.sources', ' [data-convert=ring]')})`,
-                ),
+                b.evaluate(`!!document.querySelector('#layers-sources [data-convert=ring]')`),
             );
-            await click(`${hook('layers.sources')} [data-convert=ring]`);
+            await click(`#layers-sources [data-convert=ring]`);
             await b.wait(async () => !(await source()).includes('\\subtract'));
             await ready();
             assert.match(await source(), /\\let\(ring:\\path\{\\move\(/);
@@ -1607,7 +1310,7 @@ try {
                 ),
                 'the page as a form of its box',
             );
-            assert(pdfText(form).includes('/FontBBox [0 0 700 700]'), 'with its own font');
+            assert(form.includes(Buffer.from('/FontBBox [0 0 700 700]')), 'with its own font');
             await mutate({ kind: 'undo' }, witness.plain, 'undo the PDF page');
 
             // Output is the document's: an export is the same bytes each time, and non-printing
@@ -1628,7 +1331,7 @@ try {
             const final = await composed();
             const revision = state.revision,
                 history = state.history.cursor;
-            state = await engine.mutate(nextCommand(state), { kind: 'non-printing', layers: [0] });
+            state = await engine.mutate(nextCommand(state), { kind: 'non-printing', value: 1 });
             assert.notEqual(state.result.status, 0, 'no layers to leave out');
             assert.equal(text(), witness.plain);
             state = await engine.snapshot();

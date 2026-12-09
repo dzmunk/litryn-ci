@@ -233,9 +233,8 @@ static litryn_result node(emitter *e, size_t index, bool display)
         {
             const litryn_math_node *base =
                 n->a[0] < e->tree->node_count ? &e->tree->nodes[n->a[0]] : NULL;
-            /* Display style, or `\\limits` in a line, sets a large or named operator's limits
-             * above and below. */
-            const bool limits = base && base->limits && (display || base->always_limits) &&
+            /* Display style sets a large or named operator's limits above and below. */
+            const bool limits = display && base && base->limits &&
                                 (base->kind == LITRYN_MATH_LARGE ||
                                  (base->kind == LITRYN_MATH_TEXT && base->atom == LITRYN_MATH_OP));
             const bool both = n->sub != LITRYN_MATH_NONE && n->sup != LITRYN_MATH_NONE;
@@ -270,11 +269,7 @@ static litryn_result node(emitter *e, size_t index, bool display)
             TRY(node(e, n->a[1], false));
             return put(e, "</mroot>");
         case LITRYN_MATH_LARGE:
-            /* `\\limits` keeps its limits above and below in a line too. */
-            return element(e,
-                           n->always_limits ? "<mo largeop=\"true\" movablelimits=\"false\">"
-                                            : "<mo largeop=\"true\">",
-                           n->codepoint, "</mo>");
+            return element(e, "<mo largeop=\"true\">", n->codepoint, "</mo>");
         case LITRYN_MATH_ACCENT:
             TRY(put(e, "<mover accent=\"true\">"));
             TRY(part(e, n->a[0], display));

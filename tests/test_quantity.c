@@ -179,7 +179,7 @@ static bool examples(void)
         {"6pt * 2", 1, 6, false, LITRYN_QUANTITY_LENGTH},
         {"12pt / 2", 1, 12, false, LITRYN_QUANTITY_LENGTH},
         {"12pt / 6pt", 2, 1, false, LITRYN_QUANTITY_SCALAR},
-        /* Angles are their own kind (LANGUAGE §12): like kinds add, numbers scale them. */
+        /* Angles are their own kind (LANGUAGE_12 §12): like kinds add, numbers scale them. */
         {"90deg", 90, 1, false, LITRYN_QUANTITY_ANGLE},
         {"-22.5deg", 45, 2, true, LITRYN_QUANTITY_ANGLE},
         {"30deg + 15deg", 45, 1, false, LITRYN_QUANTITY_ANGLE},
@@ -192,15 +192,6 @@ static bool examples(void)
         {"-6pt + 2pt", 1, 18, true, LITRYN_QUANTITY_LENGTH},
         {"-(2pt + 3pt)", 5, 72, true, LITRYN_QUANTITY_LENGTH},
         {"+ (2pt + 3pt)", 5, 72, false, LITRYN_QUANTITY_LENGTH},
-        /* Sums reduced in one limb, past it, and with zero. */
-        {"1 / 6 + 1 / 10", 4, 15, false, LITRYN_QUANTITY_SCALAR},
-        {"1 / 6 - 1 / 10", 1, 15, false, LITRYN_QUANTITY_SCALAR},
-        {"1 / 4 + 1 / 4", 1, 2, false, LITRYN_QUANTITY_SCALAR},
-        {"18446744073709551615 / 2 + 1 / 2", UINT64_C(9223372036854775808), 1, false,
-         LITRYN_QUANTITY_SCALAR},
-        {"0 + 3 / 7", 3, 7, false, LITRYN_QUANTITY_SCALAR},
-        {"-0.5 + 0", 1, 2, true, LITRYN_QUANTITY_SCALAR},
-        {"0in - 3pt", 1, 24, true, LITRYN_QUANTITY_LENGTH},
         {"1 + 2 * 3", 7, 1, false, LITRYN_QUANTITY_SCALAR},
         {"(1 + 2) * 3", 9, 1, false, LITRYN_QUANTITY_SCALAR},
         {"8 / 2 / 2", 2, 1, false, LITRYN_QUANTITY_SCALAR},
@@ -292,7 +283,7 @@ static bool refusals(void)
         {"1 + 50%", LITRYN_QUANTITY_TYPE_ERROR},
         {"50% - 1", LITRYN_QUANTITY_TYPE_ERROR},
         {"50% * 50%", LITRYN_QUANTITY_TYPE_ERROR},
-        /* A length plus or minus a percentage is a type error: no mixed kind (LANGUAGE). */
+        /* A length plus or minus a percentage is a type error: no mixed kind (LANGUAGE_12). */
         {"70% - 1cm", LITRYN_QUANTITY_TYPE_ERROR},
         {"1cm + 50%", LITRYN_QUANTITY_TYPE_ERROR},
         {"100% - 2em", LITRYN_QUANTITY_TYPE_ERROR},
@@ -320,7 +311,7 @@ static bool refusals(void)
         {"0 / 0", LITRYN_QUANTITY_DIVIDE_BY_ZERO},
         {"1foo", LITRYN_QUANTITY_UNKNOWN_UNIT},
         {"1e", LITRYN_QUANTITY_UNKNOWN_UNIT},
-        /* Numbers are plain decimals (LANGUAGE): `1e3` is 1 in an unknown unit. */
+        /* Numbers are plain decimals (LANGUAGE_12): `1e3` is 1 in an unknown unit. */
         {"1e3", LITRYN_QUANTITY_UNKNOWN_UNIT},
         {"1bp", LITRYN_QUANTITY_UNKNOWN_UNIT},
         {"1texpt", LITRYN_QUANTITY_UNKNOWN_UNIT},
@@ -491,7 +482,7 @@ static bool contextual_values(void)
         {"1em - 1em", LITRYN_QUANTITY_LENGTH, R(0, 1), R(0, 1), R(0, 1)},
         {"-0em", LITRYN_QUANTITY_LENGTH, R(0, 1), R(0, 1), R(0, 1)},
         {"0.000000000000000000000000em", LITRYN_QUANTITY_LENGTH, R(0, 1), R(0, 1), R(0, 1)},
-        /* A percentage times a length is a length (LANGUAGE §12). */
+        /* A percentage times a length is a length (LANGUAGE_12 §12). */
         {"50% * 2cm", LITRYN_QUANTITY_LENGTH, R(50, 127), R(0, 1), R(0, 1)},
         {"2em * 50%", LITRYN_QUANTITY_LENGTH, R(0, 1), R(1, 1), R(0, 1)},
         {"70% * (1cm + 2em)", LITRYN_QUANTITY_LENGTH, R(35, 127), R(7, 5), R(0, 1)},

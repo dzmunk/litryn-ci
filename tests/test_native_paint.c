@@ -1,5 +1,4 @@
 #include "authored_update.h"
-#include "deflate.h"
 #include "document_fixture.h"
 #include "document_preview.h"
 #include "font_opentype.h"
@@ -150,9 +149,8 @@ static bool svg_metadata(const litryn_vector *html, const litryn_text_display_vi
 
 static litryn_text_svg_limits svg_limits(void)
 {
-    return (litryn_text_svg_limits){10000,    1000000, 16000000, 4000000, 4,    48000000,
-                                    10000000, 0,       false,    NULL,    0,    false,
-                                    0,        NULL,    0,        false,   false};
+    return (litryn_text_svg_limits){10000, 1000000, 16000000, 4000000, 4, 48000000, 10000000, 0,
+                                    false, NULL,    0,        false,   0, NULL,     0,        NULL};
 }
 
 static litryn_text_layout_request layout_input(const litryn_text_itemization *items,
@@ -171,7 +169,6 @@ static litryn_text_layout_request layout_input(const litryn_text_itemization *it
         .face_metrics_user = fonts,
         .strut = fixed_strut,
         .resources = litryn_font_opentype_resources(fonts),
-        .hyphenation = TEST_HYPHENATION,
         .publication = UINT64_MAX,
         .resource_namespace = UINT64_MAX,
         .measure = LITRYN_LAYOUT_ONE_INCH * 5,
@@ -233,12 +230,12 @@ static bool make_frame(const char *text, unsigned mode, litryn_font_opentype *fo
     litryn_document_report document;
     CHECK(text_document(&f, text, &graph, &document));
     litryn_evaluated_report semantic;
-    CHECK(
-        litryn_document_preview(litryn_allocator_system(), document.result, NULL, UINT64_MAX,
-                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
-                                &semantic) == LITRYN_OK &&
-        semantic.view);
-    litryn_typesetting_harfbuzz_context hb = {.allocator = litryn_allocator_system()};
+    CHECK(litryn_document_preview(
+              litryn_allocator_system(), document.result, UINT64_MAX,
+              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+              &semantic) == LITRYN_OK &&
+          semantic.view);
+    litryn_typesetting_harfbuzz_context hb = {litryn_allocator_system()};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_report layout;
@@ -248,7 +245,7 @@ static bool make_frame(const char *text, unsigned mode, litryn_font_opentype *fo
                                      q.items, frame) == LITRYN_OK);
     *callbacks = document.work.callbacks;
     litryn_document_destroy(document.result);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     return true;
 }
@@ -287,11 +284,10 @@ static bool inspect_frame(const litryn_render_frame *frame)
                 CHECK(retry.data == outlines.data && measured.calls == calls.calls);
         }
     litryn_native_inspection *v = NULL;
-    litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
-                                       10000,  false,    false, 0};
-    CHECK(litryn_inspection_capture_bands(test_allocator_make(&a), (litryn_allocator){0}, frame,
-                                          outlines.data, outlines.length, NULL, NULL, NULL, NULL, 0,
-                                          limits, &v, NULL) == LITRYN_OK);
+    litryn_inspection_limits limits = {200000, 32000000, 1000, 1000000, 1000, 10000, false, false};
+    CHECK(litryn_inspection_capture(test_allocator_make(&a), (litryn_allocator){0}, frame,
+                                    outlines.data, outlines.length, NULL, NULL, NULL, limits, &v,
+                                    NULL) == LITRYN_OK);
     litryn_vector_destroy(&outlines);
     litryn_inspection_view d;
     litryn_inspection_work work;
@@ -371,11 +367,10 @@ static bool main_example(const char *text)
         for (size_t i = 0; i < s.item_count; ++i)
         {
             const litryn_typography_values *v =
-                s.contexts[litryn_evaluated_item_at(&s, &(size_t){0}, i).context].values;
-            CHECK(v->language.length == 5 &&
-                  !memcmp(s.context_text + v->language.offset, "en-gb", 5));
+                &s.contexts[litryn_evaluated_item_at(&s, &(size_t){0}, i).context].values;
+            CHECK(v->language.length == 5 && !memcmp(s.bytes + v->language.offset, "en-gb", 5));
             CHECK(v->font_family.length == 5 &&
-                  !memcmp(s.context_text + v->font_family.offset, "Tinos", 5));
+                  !memcmp(s.bytes + v->font_family.offset, "Tinos", 5));
         }
         CHECK(d.line_count == 6 && d.page_count == 1 && d.draw_count == 103);
         size_t sizes = 0;
@@ -412,9 +407,8 @@ static bool main_example(const char *text)
         test_allocator_state a = {0};
         litryn_vector html = {0};
         litryn_text_svg_work work;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), svg_limits(),
-                                               &html, &work, NULL, NULL) == LITRYN_OK);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                              svg_limits(), &html, &work) == LITRYN_OK);
         CHECK(svg_metadata(&html, &d));
         CHECK(work.glyphs == 103 && work.outlines == 51 && work.empty_outlines == 3 &&
               work.segments > 1000);
@@ -426,40 +420,33 @@ static bool main_example(const char *text)
                 a.fail_on_attempt = a.attempts + fail;
                 litryn_vector sentinel = {.length = 123};
                 litryn_text_svg_work ws = {.glyphs = 456};
-                CHECK(litryn_text_svg_fragment_observe(
-                          test_allocator_make(&a), litryn_render_frame_display(frame), svg_limits(),
-                          &sentinel, &ws, NULL, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
+                CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                                      svg_limits(), &sentinel, &ws) == LITRYN_ERROR_OUT_OF_MEMORY);
                 CHECK(sentinel.length == 123 && ws.glyphs == 456 && !a.live_count &&
                       !a.metadata_error);
                 a.fail_on_attempt = 0;
-                CHECK(litryn_text_svg_fragment_observe(
-                          test_allocator_make(&a), litryn_render_frame_display(frame), svg_limits(),
-                          &html, &work, NULL, NULL) == LITRYN_OK &&
+                CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                                      svg_limits(), &html, &work) == LITRYN_OK &&
                       work.glyphs == 103);
                 litryn_vector_destroy(&html);
             }
         litryn_text_svg_limits limits = svg_limits();
         limits.outlines = work.outlines - 1;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), limits, &html,
-                                               &work, NULL, NULL) == LITRYN_ERROR_LIMIT);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), limits,
+                              &html, &work) == LITRYN_ERROR_LIMIT);
         limits.outlines++;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), limits, &html,
-                                               &work, NULL, NULL) == LITRYN_OK);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), limits,
+                              &html, &work) == LITRYN_OK);
         litryn_vector_destroy(&html);
         limits.output_bytes = work.bytes - 1;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), limits, &html,
-                                               &work, NULL, NULL) == LITRYN_ERROR_LIMIT);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), limits,
+                              &html, &work) == LITRYN_ERROR_LIMIT);
         limits.output_bytes++;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), limits, &html,
-                                               &work, NULL, NULL) == LITRYN_OK);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), limits,
+                              &html, &work) == LITRYN_OK);
         litryn_vector_destroy(&html);
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), svg_limits(),
-                                               &html, &work, NULL, NULL) == LITRYN_OK);
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                              svg_limits(), &html, &work) == LITRYN_OK);
         litryn_vector_destroy(&html);
         const size_t segments = work.segments;
         const size_t peak = work.peak_bytes;
@@ -473,18 +460,16 @@ static bool main_example(const char *text)
                 limits.storage_bytes = peak - 1;
             if (axis == 2)
                 limits.provider_work = provider_work - 1;
-            CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                                   litryn_render_frame_display(frame), limits,
-                                                   &html, &work, NULL, NULL) == LITRYN_ERROR_LIMIT);
+            CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                                  limits, &html, &work) == LITRYN_ERROR_LIMIT);
             if (axis == 0)
                 ++limits.segments;
             if (axis == 1)
                 ++limits.storage_bytes;
             if (axis == 2)
                 ++limits.provider_work;
-            CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                                   litryn_render_frame_display(frame), limits,
-                                                   &html, &work, NULL, NULL) == LITRYN_OK);
+            CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                                  limits, &html, &work) == LITRYN_OK);
             litryn_vector_destroy(&html);
         }
         CHECK(!a.live_count && !a.metadata_error);
@@ -548,8 +533,8 @@ static bool strike_paint(void)
 {
     long size = 0, position = 0;
     unsigned upem = 0;
-    CHECK(os2_strikeout(LITRYN_TEST_ROOT "/dependencies/fonts/tinos/Tinos-Regular.ttf", &size,
-                        &position, &upem));
+    CHECK(os2_strikeout(LITRYN_TEST_ROOT "/tests/fonts/tinos/Tinos-Regular.ttf", &size, &position,
+                        &upem));
 #define STRIKE_DOCUMENT \
     "\\style(basic, font-family: \"Tinos\", font-size: 12pt)\n\\document(style: basic)\n\n"
     const char *sources[] = {STRIKE_DOCUMENT "A \\strike{bc d} e", STRIKE_DOCUMENT "A bc d e",
@@ -598,9 +583,8 @@ static bool strike_paint(void)
     test_allocator_state a = {0};
     litryn_vector html = {0};
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                           litryn_render_frame_display(frames[0]), svg_limits(),
-                                           &html, &work, NULL, NULL) == LITRYN_OK &&
+    CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frames[0]),
+                          svg_limits(), &html, &work) == LITRYN_OK &&
           work.rules == 1);
     long long t[7];
     CHECK(rule_tuple(&html, t));
@@ -615,9 +599,8 @@ static bool strike_paint(void)
           t[3] == r.inline_start && t[4] == r.baseline - rise && t[5] == r.inline_end &&
           t[6] == t[4] + thickness);
     litryn_vector_destroy(&html);
-    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                           litryn_render_frame_display(frames[1]), svg_limits(),
-                                           &html, &work, NULL, NULL) == LITRYN_OK &&
+    CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frames[1]),
+                          svg_limits(), &html, &work) == LITRYN_OK &&
           work.rules == 0);
     litryn_vector_destroy(&html);
     for (size_t i = 0; i < 3; ++i)
@@ -634,7 +617,7 @@ static bool strike_paint(void)
     test_allocator_state m = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fonts_allocator, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&m)};
+    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&m)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_report first_layout;
@@ -736,10 +719,10 @@ static bool seams(unsigned variant, bool shared)
                                      (litryn_font_outline_limits){1000, 100000, 16000000, 1000000},
                                      &bounds, &bounds_work) == LITRYN_OK);
     litryn_native_inspection *inspection = NULL;
-    CHECK(litryn_inspection_capture_bands(
+    CHECK(litryn_inspection_capture(
               test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-              NULL, NULL, NULL, NULL, 0,
-              (litryn_inspection_limits){10000, 16000000, 100, 100000, 100, 1000, false, false, 0},
+              NULL, NULL, NULL,
+              (litryn_inspection_limits){10000, 16000000, 100, 100000, 100, 1000, false, false},
               &inspection, NULL) == LITRYN_OK);
     litryn_vector_destroy(&bounds);
     litryn_inspection_view descriptors;
@@ -776,9 +759,8 @@ static bool seams(unsigned variant, bool shared)
 
     litryn_vector html = {0};
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                           litryn_render_frame_display(frame), svg_limits(), &html,
-                                           &work, NULL, NULL) == LITRYN_OK);
+    CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), svg_limits(),
+                          &html, &work) == LITRYN_OK);
     CHECK(work.glyphs == 3 && work.empty_outlines == 1 && work.segments > 20);
     bool curve = false;
     for (size_t i = 0; i < html.length; ++i)
@@ -801,7 +783,7 @@ static bool pipeline_retry(const char *text)
     test_allocator_state a = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fonts_allocator, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_report old;
@@ -823,17 +805,17 @@ static bool pipeline_retry(const char *text)
         litryn_text_display_destroy(r.display);
     }
     litryn_evaluated_report semantic;
-    CHECK(
-        litryn_document_preview(litryn_allocator_system(), document.result, NULL, UINT64_MAX,
-                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
-                                &semantic) == LITRYN_OK &&
-        semantic.view);
+    CHECK(litryn_document_preview(
+              litryn_allocator_system(), document.result, UINT64_MAX,
+              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+              &semantic) == LITRYN_OK &&
+          semantic.view);
     litryn_evaluated_report wrong;
-    CHECK(
-        litryn_document_preview(litryn_allocator_system(), document.result, NULL, 42,
-                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
-                                &wrong) == LITRYN_OK &&
-        wrong.view);
+    CHECK(litryn_document_preview(
+              litryn_allocator_system(), document.result, 42,
+              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+              &wrong) == LITRYN_OK &&
+          wrong.view);
     litryn_render_frame *frame = NULL;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, wrong.view, q.items,
                                      &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -844,11 +826,11 @@ static bool pipeline_retry(const char *text)
     litryn_publishing_report independent_graph;
     litryn_document_report independent;
     CHECK(text_document(&f, text, &independent_graph, &independent));
-    CHECK(
-        litryn_document_preview(litryn_allocator_system(), independent.result, NULL, UINT64_MAX,
-                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
-                                &wrong) == LITRYN_OK &&
-        wrong.view);
+    CHECK(litryn_document_preview(
+              litryn_allocator_system(), independent.result, UINT64_MAX,
+              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+              &wrong) == LITRYN_OK &&
+          wrong.view);
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, wrong.view, q.items,
                                      &frame) == LITRYN_ERROR_INVALID_ARGUMENT &&
           !frame);
@@ -859,7 +841,7 @@ static bool pipeline_retry(const char *text)
           !frame);
     litryn_evaluated_destroy(wrong.view);
     litryn_document_destroy(independent.result);
-    litryn_publishing_report_destroy(&independent_graph);
+    litryn_publishing_destroy(independent_graph.result);
     a.fail_on_attempt = a.attempts + 1;
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
                                      &frame) == LITRYN_ERROR_OUT_OF_MEMORY &&
@@ -868,14 +850,13 @@ static bool pipeline_retry(const char *text)
     CHECK(litryn_render_frame_create(test_allocator_make(&a), old.display, semantic.view, q.items,
                                      &frame) == LITRYN_OK);
     litryn_document_destroy(document.result);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     litryn_vector html;
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                           litryn_render_frame_display(frame), svg_limits(), &html,
-                                           &work, NULL, NULL) == LITRYN_OK &&
+    CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame), svg_limits(),
+                          &html, &work) == LITRYN_OK &&
           work.glyphs == 103);
     litryn_vector_destroy(&html);
     litryn_render_frame_destroy(frame);
@@ -889,7 +870,7 @@ static bool pipeline_retry(const char *text)
 static bool font_admission(void)
 {
     litryn_vector bytes;
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/tinos/Tinos-Regular.ttf", &bytes));
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/fonts/tinos/Tinos-Regular.ttf", &bytes));
     litryn_font_resource files[4];
     for (size_t i = 0; i < 4; ++i)
         files[i] = (litryn_font_resource){.bytes = bytes.data, .length = bytes.length};
@@ -922,74 +903,12 @@ static bool font_admission(void)
     CHECK(litryn_font_opentype_create(test_allocator_make(&a), 2, "Test", 4, files, limits, &bad) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
           bad == original);
-    /* Colour and bitmap glyphs are refused, and said so; a variable face opens. */
     const char *unsupported[] = {
+        LITRYN_TEST_ROOT
+        "/dependencies/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
         LITRYN_TEST_ROOT "/dependencies/harfbuzz/test/subset/data/fonts/BungeeColor-Regular.ttf",
         LITRYN_TEST_ROOT "/dependencies/harfbuzz/test/subset/data/fonts/NotoColorEmoji.subset.ttf"};
-    {
-        litryn_vector font;
-        CHECK(read_fixture(
-            LITRYN_TEST_ROOT
-            "/dependencies/harfbuzz/test/subset/data/fonts/SourceSerifVariable-Roman.ttf",
-            &font));
-        const litryn_font_resource variable = {.bytes = font.data, .length = font.length};
-        litryn_font_opentype_reason reason = LITRYN_FONT_OPENTYPE_UNUSABLE;
-        CHECK(litryn_font_opentype_refusal(&variable, &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_USABLE);
-        /* Its table directory must read and every table it lists lie within the file: a file
-         * cut anywhere past its header, short of a header, listing more tables than it holds,
-         * or a collection whose index or offset runs past it, is no usable font. */
-        unsigned char *copy = NULL;
-        CHECK(litryn_allocate(litryn_allocator_system(), font.length + 16, 1, (void **)&copy) ==
-              LITRYN_OK);
-        const size_t cuts[] = {font.length - 1, font.length / 2, 4096, 64, 12, 11, 4};
-        for (size_t c = 0; c < sizeof(cuts) / sizeof(cuts[0]); ++c)
-        {
-            const litryn_font_resource cut = {.bytes = font.data, .length = cuts[c]};
-            reason = LITRYN_FONT_OPENTYPE_USABLE;
-            CHECK(litryn_font_opentype_refusal(&cut, &reason) == LITRYN_OK &&
-                  reason == LITRYN_FONT_OPENTYPE_UNUSABLE);
-        }
-        memcpy(copy, font.data, font.length);
-        copy[4] = 0xff; /* numTables far past the records the file holds */
-        const litryn_font_resource counted = {.bytes = copy, .length = font.length};
-        reason = LITRYN_FONT_OPENTYPE_USABLE;
-        CHECK(litryn_font_opentype_refusal(&counted, &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_UNUSABLE);
-        /* A collection of one face at offset 16, then at an offset past the file and with an
-         * index past its count. */
-        static const unsigned char ttcf[16] = {'t', 't', 'c', 'f', 0, 1, 0, 0,
-                                               0,   0,   0,   1,   0, 0, 0, 16};
-        memcpy(copy, ttcf, 16);
-        memcpy(copy + 16, font.data, font.length);
-        /* The face's table offsets count from the file's start: shift each by 16. */
-        const size_t tables = (size_t)copy[16 + 4] << 8 | copy[16 + 5];
-        for (size_t t = 0; t < tables; ++t)
-        {
-            unsigned char *o = copy + 16 + 12 + 16 * t + 8;
-            const uint32_t at =
-                ((uint32_t)o[0] << 24 | (uint32_t)o[1] << 16 | (uint32_t)o[2] << 8 | o[3]) + 16;
-            o[0] = (unsigned char)(at >> 24);
-            o[1] = (unsigned char)(at >> 16);
-            o[2] = (unsigned char)(at >> 8);
-            o[3] = (unsigned char)at;
-        }
-        litryn_font_resource collection = {.bytes = copy, .length = font.length + 16};
-        reason = LITRYN_FONT_OPENTYPE_UNUSABLE;
-        CHECK(litryn_font_opentype_refusal(&collection, &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_USABLE);
-        collection.face_index = 1;
-        CHECK(litryn_font_opentype_refusal(&collection, &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_UNUSABLE);
-        collection.face_index = 0;
-        copy[12] = 0x7f;
-        reason = LITRYN_FONT_OPENTYPE_USABLE;
-        CHECK(litryn_font_opentype_refusal(&collection, &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_UNUSABLE);
-        litryn_deallocate(litryn_allocator_system(), copy, font.length + 16, 1);
-        litryn_vector_destroy(&font);
-    }
-    for (size_t i = 0; i < 2; ++i)
+    for (size_t i = 0; i < 3; ++i)
     {
         litryn_vector font;
         CHECK(read_fixture(unsupported[i], &font));
@@ -997,230 +916,14 @@ static bool font_admission(void)
         CHECK(litryn_font_opentype_create(test_allocator_make(&a), 2, "Test", 4, files, limits,
                                           &bad) == LITRYN_ERROR_INVALID_ARGUMENT &&
               bad == original && a.live_count == live);
-        litryn_font_opentype_reason reason = LITRYN_FONT_OPENTYPE_USABLE;
-        CHECK(litryn_font_opentype_refusal(&files[0], &reason) == LITRYN_OK &&
-              reason == LITRYN_FONT_OPENTYPE_COLOUR);
         litryn_vector_destroy(&font);
     }
     litryn_font_opentype_destroy(original);
     litryn_vector_destroy(&bytes);
     CHECK(!a.live_count && !a.metadata_error);
-    printf("font adapter allocations=%zu retry; collection/UPEM/color/bitmap refusal; a table "
-           "directory past the file refused; variable opens; passed\n",
+    printf("font adapter allocations=%zu retry; collection/UPEM/variable/color/bitmap refusal "
+           "passed\n",
            attempts);
-    return true;
-}
-
-/* The provider's cache of variable instances (font_opentype.c) under allocation failure: each
- * new instance's growth of the cache failing at its one allocator call leaves the provider as it
- * was, and the retry opens the instance with the metrics a provider that never failed reads. Ten
- * instances grow the cache three times (4, 8, 16); an instance already open allocates nothing.
- * HarfBuzz's own font objects come from its allocator, not the provider's, so only the cache is
- * injected. */
-static bool same_face_metrics(const litryn_typesetting_face_metrics *a,
-                              const litryn_typesetting_face_metrics *b)
-{
-    return a->units_per_em == b->units_per_em && a->cap_height == b->cap_height &&
-           a->ascent == b->ascent && a->descent == b->descent &&
-           a->space_advance == b->space_advance && a->x_height == b->x_height;
-}
-
-static bool instance_cache_allocation(void)
-{
-    litryn_vector font;
-    CHECK(
-        read_fixture(LITRYN_TEST_ROOT "/examples/resources/SourceSerifVariable-Roman.ttf", &font));
-    const litryn_font_opentype_face face = {.family = "S",
-                                            .family_length = 1,
-                                            .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-                                            .file = {.bytes = font.data, .length = font.length}};
-    const litryn_font_resource_limits limits = {4, 4000000, 8000000};
-    test_allocator_state a = {0}, b = {0};
-    litryn_font_opentype *fonts = NULL, *clean = NULL;
-    CHECK(litryn_font_opentype_create_faces(test_allocator_make(&a), 1, &face, 1, limits, &fonts) ==
-          LITRYN_OK);
-    CHECK(litryn_font_opentype_create_faces(test_allocator_make(&b), 1, &face, 1, limits, &clean) ==
-          LITRYN_OK);
-    size_t failed = 0;
-    void *tokens[10] = {0};
-    size_t count = 0;
-    for (unsigned weight = 200; weight <= 900; weight += 75)
-    {
-        const litryn_typesetting_face instance = {litryn_font_face_value(1, weight, 0)};
-        litryn_typesetting_face_metrics expected, got;
-        CHECK(litryn_font_opentype_face_metrics(clean, instance, &expected) == LITRYN_OK);
-        const size_t live = a.live_count, attempts = a.attempts;
-        a.fail_on_attempt = a.attempts + 1;
-        const litryn_result first = litryn_font_opentype_face_metrics(fonts, instance, &got);
-        a.fail_on_attempt = 0;
-        if (first == LITRYN_ERROR_OUT_OF_MEMORY)
-        {
-            /* The cache grew: refused whole, nothing kept. */
-            ++failed;
-            CHECK(a.live_count == live && a.attempts == attempts + 1);
-            CHECK(litryn_font_opentype_face_metrics(fonts, instance, &got) == LITRYN_OK);
-        }
-        else
-        {
-            /* Room was left: no allocator call. */
-            CHECK(first == LITRYN_OK && a.attempts == attempts);
-        }
-        CHECK(same_face_metrics(&got, &expected));
-        /* Open now: resolving text at that weight names the instance and borrows the cached font,
-         * with no allocator call. */
-        const litryn_typesetting_scalar letter = {.value = 'O', .logical_length = 1};
-        litryn_typesetting_font_request q = {.family = "S",
-                                             .utf8 = (const unsigned char *)"O",
-                                             .logical_length = 1,
-                                             .scalars = &letter,
-                                             .scalar_count = 1};
-        q.key.family.length = 1;
-        q.key.weight = litryn_typography_weight_of(weight);
-        litryn_typesetting_font resolved;
-        const size_t opened = a.attempts;
-        a.fail_on_attempt = a.attempts + 1;
-        CHECK(litryn_font_opentype_resolve(fonts, &q, &resolved) == LITRYN_OK && resolved.found &&
-              resolved.face.value == instance.value && a.attempts == opened);
-        a.fail_on_attempt = 0;
-        for (size_t k = 0; k < count; ++k)
-        {
-            CHECK(tokens[k] != resolved.token);
-        }
-        tokens[count++] = resolved.token;
-    }
-    /* Growth at the first, fifth and ninth instance: capacities 4, 8 and 16. */
-    CHECK(failed == 3 && count == 10);
-    litryn_font_opentype_destroy(fonts);
-    litryn_font_opentype_destroy(clean);
-    litryn_vector_destroy(&font);
-    CHECK(!a.live_count && !a.metadata_error && !b.live_count && !b.metadata_error);
-    puts("variable instance cache: each growth failing leaves the provider as it was, the retry "
-         "reads a clean provider's metrics; passed");
-    return true;
-}
-
-/* LANGUAGE "Selection": a cluster takes the first family of its list holding it, then the first
- * release fallback face holding it; a listed family the provider lacks is a missing font; a Common
- * cluster stays in the family before it; Han takes its region's face of a collection (marked when
- * its language names none); italic text of a script with no italic tradition is set upright; a
- * face that is not the list's first is marked as standing in; a face standing in for a declared
- * face whose file cannot be used yields to the next listed family with a usable face. */
-static bool family_selection(void)
-{
-    litryn_vector tinos, serif, japanese;
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/tinos/Tinos-Regular.ttf", &tinos));
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.ttf",
-                       &serif));
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/fonts/droid-japanese/DroidSansJapanese.ttf",
-                       &japanese));
-    const litryn_font_resource cjk = {.bytes = japanese.data, .length = japanese.length};
-    const litryn_font_opentype_face faces[] = {
-        {.family = "Tinos",
-         .family_length = 5,
-         .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-         .file = {.bytes = tinos.data, .length = tinos.length}},
-        {.family = "Serif",
-         .family_length = 5,
-         .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-         .file = {.bytes = serif.data, .length = serif.length}},
-        {.family = "CJK",
-         .family_length = 3,
-         .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-         .file = cjk,
-         .role = LITRYN_FONT_OPENTYPE_FALLBACK,
-         .language = "ja"},
-        {.family = "CJK",
-         .family_length = 3,
-         .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-         .file = cjk,
-         .role = LITRYN_FONT_OPENTYPE_FALLBACK,
-         .language = "zh-hans"},
-        /* A declared face whose own file cannot be used, Tinos standing in. */
-        {.family = "Broken",
-         .family_length = 6,
-         .style = LITRYN_TYPOGRAPHY_NORMAL_STYLE,
-         .file = {.bytes = tinos.data, .length = tinos.length},
-         .stands_in = true}};
-    test_allocator_state a = {0};
-    litryn_font_opentype *fonts = NULL;
-    CHECK(litryn_font_opentype_create_faces(test_allocator_make(&a), 1, faces, 5,
-                                            (litryn_font_resource_limits){8, 64000000, 128000000},
-                                            &fonts) == LITRYN_OK);
-
-    static const struct
-    {
-        const char *family, *language, *text;
-        litryn_u32 scalar;
-        bool italic;
-        size_t prefer; /* The face before it, by index from one; zero for none. */
-        size_t face;   /* Zero: not found. */
-        bool stands_in, region_default;
-    } cases[] = {
-        /* The first listed family holding it, and a later one standing in. */
-        {"Serif\x1fTinos", "en", "A", 'A', false, 0, 2, false, false},
-        {"Serif\x1fTinos", "en", "\xc4\xb2", 0x132u, false, 0, 1, true, false},
-        /* Every listed family must exist. */
-        {"Nowhere\x1fTinos", "en", "A", 'A', false, 0, 0, false, false},
-        /* The release fallback, by region; with no region, the default one, marked. */
-        {"Tinos", "ja", "\xe6\xb8\xaf", 0x6e2fu, false, 0, 3, true, false},
-        {"Tinos", "zh-hans", "\xe6\xb8\xaf", 0x6e2fu, false, 0, 4, true, false},
-        {"Tinos", "en", "\xe6\xb8\xaf", 0x6e2fu, false, 0, 4, true, true},
-        /* A Common cluster stays in the family before it, else takes the first holding it. */
-        {"Serif\x1fTinos", "ja", "\xe3\x80\x82", 0x3002u, false, 3, 3, true, false},
-        {"Serif\x1fTinos", "ja", ",", ',', false, 3, 2, false, false},
-        {"Tinos", "ja", ",", ',', false, 1, 1, false, false},
-        /* Italic Han has no italic face, and is set upright; italic Latin is a missing font. */
-        {"Tinos", "ja", "\xe6\xb8\xaf", 0x6e2fu, true, 0, 3, true, false},
-        {"Serif", "en", "A", 'A', true, 0, 0, false, false},
-        /* A face standing in yields to the next listed family with a usable face holding it,
-         * and sets what no later family holds. */
-        {"Broken\x1fSerif", "en", "A", 'A', false, 0, 2, true, false},
-        {"Broken", "en", "A", 'A', false, 0, 5, false, false},
-        {"Broken\x1fSerif", "en", "\xc4\xb2", 0x132u, false, 0, 5, false, false},
-    };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        const litryn_typesetting_scalar scalar = {
-            .value = cases[i].scalar, .logical_length = (litryn_u32)strlen(cases[i].text)};
-        litryn_typesetting_font_request q = {.family = cases[i].family,
-                                             .language = cases[i].language,
-                                             .utf8 = (const unsigned char *)cases[i].text,
-                                             .logical_length = strlen(cases[i].text),
-                                             .scalars = &scalar,
-                                             .scalar_count = 1};
-        q.key.family.length = strlen(cases[i].family);
-        q.key.language.length = strlen(cases[i].language);
-        q.key.style = cases[i].italic ? LITRYN_TYPOGRAPHY_ITALIC : LITRYN_TYPOGRAPHY_NORMAL_STYLE;
-        if (cases[i].prefer)
-        {
-            /* As the resolver gave it: the fallback's faces stand in. */
-            q.prefer.value = litryn_font_face_value(cases[i].prefer, 0, 0) |
-                             (cases[i].prefer > 2 ? LITRYN_TYPESETTING_FACE_STANDS_IN : 0u);
-        }
-        litryn_typesetting_font got;
-        CHECK(litryn_font_opentype_resolve(fonts, &q, &got) == LITRYN_OK);
-        CHECK(got.found == (cases[i].face != 0));
-        if (got.found)
-        {
-            CHECK(litryn_font_face_id(got.face.value) == cases[i].face);
-            CHECK(!!(got.face.value & LITRYN_TYPESETTING_FACE_STANDS_IN) == cases[i].stands_in);
-            CHECK(!!(got.face.value & LITRYN_TYPESETTING_FACE_REGION_DEFAULT) ==
-                  cases[i].region_default);
-        }
-    }
-    /* The scan's questions: a family holds a character, lacks it, or is not the provider's. */
-    CHECK(litryn_font_opentype_family_holds(fonts, "Tinos", 5, 0x132u) == 1);
-    CHECK(litryn_font_opentype_family_holds(fonts, "Serif", 5, 0x132u) == 0);
-    CHECK(litryn_font_opentype_family_holds(fonts, "Nowhere", 7, 'A') == -1);
-    CHECK(litryn_font_opentype_common(0x3002u) && !litryn_font_opentype_common(0x6e2fu));
-    litryn_font_opentype_destroy(fonts);
-    litryn_vector_destroy(&tinos);
-    litryn_vector_destroy(&serif);
-    litryn_vector_destroy(&japanese);
-    CHECK(!a.live_count && !a.metadata_error);
-    puts("family selection: list order, the release fallback by region, Common clusters, upright "
-         "italic, missing families and faces standing in; passed");
     return true;
 }
 
@@ -1262,9 +965,8 @@ static bool work_growth(void)
                   semantics.call_count == callbacks && d.cluster_count == 2 * counts[sample] - 1);
             litryn_vector html;
             litryn_text_svg_work work;
-            CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                                   litryn_render_frame_display(frame), svg_limits(),
-                                                   &html, &work, NULL, NULL) == LITRYN_OK);
+            CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                                  svg_limits(), &html, &work) == LITRYN_OK);
             CHECK(work.outlines == (sample ? 2 : 1) && work.glyphs == d.draw_count &&
                   litryn_font_resources_count(d.resources) == 4);
             litryn_vector_destroy(&html);
@@ -1367,127 +1069,6 @@ static bool decimal_format(void)
     return true;
 }
 
-/* A decimal as integer billionths, read independently of the writer: an optional minus, digits,
- * and an optional point with at most nine digits after it. */
-static bool billionths(const char *text, size_t length, int64_t *out)
-{
-    size_t k = 0;
-    const bool negative = length && text[0] == '-';
-    k += negative;
-    int64_t whole = 0, fraction = 0, scale = 1000000000;
-    bool digits = false, point = false;
-    for (; k < length; ++k)
-    {
-        if (text[k] == '.' && !point)
-        {
-            point = true;
-            continue;
-        }
-        if (text[k] < '0' || text[k] > '9' || (point && scale == 1))
-        {
-            return false;
-        }
-        digits = true;
-        if (point)
-        {
-            scale /= 10;
-            fraction += (text[k] - '0') * scale;
-        }
-        else
-        {
-            whole = whole * 10 + (text[k] - '0');
-        }
-    }
-    const int64_t magnitude = whole * 1000000000 + fraction;
-    *out = negative ? -magnitude : magnitude;
-    return digits;
-}
-
-/* PDF's numbers: litryn_text_svg_format_number's value, read back, in the fewest characters PDF
- * reads it in (no trailing zero, no bare point, no whole part of zero, no minus on zero). */
-static bool pdf_decimal_format(void)
-{
-    static const struct
-    {
-        double input;
-        const char *expected;
-    } cases[] = {{0, "0"},
-                 {0.5, ".5"},
-                 {-0.5, "-.5"},
-                 {1, "1"},
-                 {-1, "-1"},
-                 {12.5, "12.5"},
-                 {0x1.e0685c180db90p+18, "491937.438968116"},
-                 {0x1.0000000000000p-10, ".000976563"},
-                 {0x1.0000000000000p-31, "0"},
-                 {-0x1.0000000000000p-31, "0"},
-                 {-0x1.0000000000000p-30, "-.000000001"},
-                 {0x1.fffffffffffffp-1, "1"},
-                 {1000000, "1000000"},
-                 {-1000000, "-1000000"},
-                 {72.0 / 100, ".72"},
-                 {10, "10"},
-                 {100.25, "100.25"}};
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        litryn_text_svg_decimal result;
-        CHECK(litryn_text_svg_pdf_number(cases[i].input, &result) == LITRYN_OK);
-        if (strcmp(result.bytes, cases[i].expected) || result.length != strlen(result.bytes))
-        {
-            fprintf(stderr, "%a: %s, not %s\n", cases[i].input, result.bytes, cases[i].expected);
-            return false;
-        }
-    }
-    uint64_t seed = UINT64_C(0x9e3779b97f4a7c15);
-    size_t checked = 0;
-    for (size_t round = 0; round < 2000000; ++round)
-    {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        const unsigned kind = (unsigned)(seed % 5);
-        const double unit = (double)(seed >> 11) / 9007199254740992.0; /* [0, 1) */
-        const double sign = (seed >> 8) & 1 ? -1.0 : 1.0;
-        const double value =
-            kind == 0   ? sign * unit * 1000000.0
-            : kind == 1 ? sign * (double)((seed >> 20) % 2000001) / 1000.0
-            : kind == 2 ? sign * ldexp((double)((seed >> 20) % 4096), -(int)((seed >> 40) % 24))
-            : kind == 3 ? sign * (double)((seed >> 20) % 1000000)
-                        : sign * unit * 1e-6;
-        litryn_text_svg_decimal fixed, shortest;
-        CHECK(litryn_text_svg_format_number(value, &fixed) == LITRYN_OK);
-        CHECK(litryn_text_svg_pdf_number(value, &shortest) == LITRYN_OK);
-        int64_t a = 0, b = 0;
-        CHECK(billionths(fixed.bytes, fixed.length, &a));
-        CHECK(billionths(shortest.bytes, shortest.length, &b));
-        CHECK(a == b);
-        const char *text = shortest.bytes;
-        const size_t n = shortest.length;
-        const char *point = memchr(text, '.', n);
-        CHECK(n && n == strlen(text) && n < fixed.length + 1);
-        CHECK(!point || (text[n - 1] != '0' && text[n - 1] != '.'));
-        CHECK(!point || point == text || point[-1] != '0' ||
-              (point - text >= 2 && point[-2] != '-'));
-        CHECK(strcmp(text, "-0") && (text[0] != '-' || text[1] != '.' || n > 2));
-        CHECK(text[text[0] == '-'] != '0' || n == 1u + (text[0] == '-'));
-        CHECK(text[0] != '-' || b < 0);
-        ++checked;
-    }
-    litryn_text_svg_decimal sentinel, out;
-    memset(&sentinel, 0xa5, sizeof(sentinel));
-    memcpy(&out, &sentinel, sizeof(out));
-    CHECK(litryn_text_svg_pdf_number(NAN, &out) == LITRYN_ERROR_LIMIT &&
-          !memcmp(&sentinel, &out, sizeof(out)));
-    CHECK(litryn_text_svg_pdf_number(2e6, &out) == LITRYN_ERROR_LIMIT &&
-          !memcmp(&sentinel, &out, sizeof(out)));
-    CHECK(litryn_text_svg_pdf_number(0, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
-    printf("PASS PDF decimals: %zu exact cases and %zu values read back to the nine-decimal value, "
-           "each in its shortest form\n",
-           sizeof(cases) / sizeof(cases[0]), checked);
-    return true;
-}
-
 static bool outline_transform(void)
 {
     /* The exact numerator product exceeds u64, but both outward bounds fit.
@@ -1565,9 +1146,8 @@ static bool empty_paint(void)
               semantics.component_count == callbacks);
         litryn_vector html;
         litryn_text_svg_work work;
-        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a),
-                                               litryn_render_frame_display(frame), svg_limits(),
-                                               &html, &work, NULL, NULL) == LITRYN_OK &&
+        CHECK(litryn_text_svg(test_allocator_make(&a), litryn_render_frame_display(frame),
+                              svg_limits(), &html, &work) == LITRYN_OK &&
               !work.glyphs && !work.outlines && !work.segments && !work.provider_work);
         litryn_vector_destroy(&html);
         litryn_vector bounds = {0};
@@ -1578,10 +1158,10 @@ static bool empty_paint(void)
                                          &bounds, &bounds_work) == LITRYN_OK &&
               !bounds.length && !bounds_work.calls);
         litryn_native_inspection *inspection = NULL;
-        CHECK(litryn_inspection_capture_bands(
+        CHECK(litryn_inspection_capture(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, 0,
-                  (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
+                  NULL, NULL, NULL,
+                  (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false},
                   &inspection, NULL) == LITRYN_OK);
         litryn_inspection_view descriptors;
         litryn_inspection_work inspection_work;
@@ -1628,10 +1208,10 @@ static bool empty_paint(void)
               bounds.length == 1 + i);
         CHECK(((const litryn_inspection_outline *)bounds.data)[i].empty == !i);
         litryn_native_inspection *inspection = NULL;
-        CHECK(litryn_inspection_capture_bands(
+        CHECK(litryn_inspection_capture(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, 0,
-                  (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
+                  NULL, NULL, NULL,
+                  (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false},
                   &inspection, NULL) == LITRYN_OK);
         litryn_vector_destroy(&bounds);
         litryn_render_frame_destroy(frame);
@@ -1693,12 +1273,11 @@ static bool native_publication(void)
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_allocator, &fonts, 0));
     litryn_live_native_policy policy = {.fonts = fonts,
-                                        .hyphenation = TEST_HYPHENATION,
                                         .measure = LITRYN_LAYOUT_ONE_INCH * 3,
                                         .page_extent = LITRYN_LAYOUT_ONE_INCH,
                                         .reuse_plans = false,
                                         .reuse = NULL};
-    litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
+    litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000};
     litryn_native_presentation prior = {0};
     litryn_native_presentation next = {0};
     litryn_native_report report;
@@ -1800,7 +1379,6 @@ static bool forward_geometry(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 1));
     litryn_live_native_policy policy = {.fonts = fonts,
-                                        .hyphenation = TEST_HYPHENATION,
                                         .measure = LITRYN_LAYOUT_ONE_INCH * 3,
                                         .page_extent = LITRYN_LAYOUT_ONE_INCH,
                                         .reuse_plans = false,
@@ -1824,12 +1402,13 @@ static bool forward_geometry(void)
         litryn_document_report document;
         CHECK(document_success(&f, &document));
         litryn_native_report report;
-        CHECK(litryn_native_presentation_create(
-                  test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
-                  k + 1, &policy,
-                  (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000}, 16000000,
-                  NULL, &frames[k], &report) == LITRYN_OK &&
-              report.phase == LITRYN_NATIVE_READY);
+        CHECK(
+            litryn_native_presentation_create(
+                test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
+                k + 1, &policy,
+                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+                16000000, NULL, &frames[k], &report) == LITRYN_OK &&
+            report.phase == LITRYN_NATIVE_READY);
         litryn_document_destroy(document.result);
         destroy(&f);
     }
@@ -1897,7 +1476,6 @@ static bool blank_authority(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
     const litryn_live_native_policy policy = {.fonts = fonts,
-                                              .hyphenation = TEST_HYPHENATION,
                                               .measure = LITRYN_LAYOUT_ONE_INCH,
                                               .page_extent = LITRYN_LAYOUT_ONE_INCH / 8,
                                               .reuse_plans = false,
@@ -1920,12 +1498,13 @@ static bool blank_authority(void)
         test_allocator_state memory = {0};
         litryn_native_presentation frame = {0};
         litryn_native_report report;
-        CHECK(litryn_native_presentation_create(
-                  test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
-                  700 + mode, &policy,
-                  (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000}, 16000000,
-                  NULL, &frame, &report) == LITRYN_OK &&
-              report.phase == LITRYN_NATIVE_READY);
+        CHECK(
+            litryn_native_presentation_create(
+                test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
+                700 + mode, &policy,
+                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+                16000000, NULL, &frame, &report) == LITRYN_OK &&
+            report.phase == LITRYN_NATIVE_READY);
         litryn_text_display_view display;
         CHECK(litryn_text_display_get(litryn_render_frame_display(frame.frame), &display) ==
               LITRYN_OK);
@@ -1943,18 +1522,16 @@ static bool blank_authority(void)
             litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
                                             100000, 1000000, 1,       10000};
             litryn_forward_targets candidate = frame.edits;
-            CHECK(litryn_visual_targets_create(
+            CHECK(litryn_forward_targets_create(
                       test_allocator_make(&memory), litryn_render_frame_semantics(frame.frame),
-                      f.source, f.syntax, f.authored, limits, (litryn_visual_admission){0},
-                      &candidate) == LITRYN_ERROR_LIMIT &&
+                      f.source, f.syntax, f.authored, limits, &candidate) == LITRYN_ERROR_LIMIT &&
                   candidate.targets.data == frame.edits.targets.data);
             for (size_t bound = 2; bound <= 3; ++bound)
             {
                 limits.blank_targets = bound;
-                CHECK(litryn_visual_targets_create(
+                CHECK(litryn_forward_targets_create(
                           test_allocator_make(&memory), litryn_render_frame_semantics(frame.frame),
-                          f.source, f.syntax, f.authored, limits, (litryn_visual_admission){0},
-                          &candidate) == LITRYN_OK &&
+                          f.source, f.syntax, f.authored, limits, &candidate) == LITRYN_OK &&
                       candidate.targets.length == 2);
                 litryn_forward_targets_destroy(&candidate);
             }
@@ -1977,7 +1554,6 @@ static bool blank_paint_translation(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
     const litryn_live_native_policy policy = {.fonts = fonts,
-                                              .hyphenation = TEST_HYPHENATION,
                                               .measure = LITRYN_LAYOUT_ONE_INCH,
                                               .page_extent = 10 * LITRYN_LAYOUT_ONE_INCH,
                                               .reuse_plans = false,
@@ -2002,12 +1578,13 @@ static bool blank_paint_translation(void)
         CHECK(document_success(&f, &document));
         litryn_native_presentation frame = {0};
         litryn_native_report report;
-        CHECK(litryn_native_presentation_create(
-                  test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
-                  800 + markers, &policy,
-                  (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000}, 16000000,
-                  NULL, &frame, &report) == LITRYN_OK &&
-              report.phase == LITRYN_NATIVE_READY);
+        CHECK(
+            litryn_native_presentation_create(
+                test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
+                800 + markers, &policy,
+                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+                16000000, NULL, &frame, &report) == LITRYN_OK &&
+            report.phase == LITRYN_NATIVE_READY);
         litryn_text_display_view d;
         CHECK(litryn_text_display_get(litryn_render_frame_display(frame.frame), &d) == LITRYN_OK);
         CHECK(d.draw_count == 2 && d.cluster_count == 2 && d.line_count == markers + 2 &&
@@ -2066,8 +1643,7 @@ static bool blank_history(void)
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
-    litryn_live_native_policy native = {
-        .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = false, .reuse = NULL};
+    litryn_live_native_policy native = {.fonts = fonts, .reuse_plans = false, .reuse = NULL};
     for (unsigned variant = 0; variant < 3; ++variant)
         for (unsigned ending = 0; ending < 3; ++ending)
         {
@@ -2085,7 +1661,7 @@ static bool blank_history(void)
             litryn_live_session *session = NULL;
             CHECK(litryn_live_create(test_allocator_make(&memory), 97, &policy, source,
                                      strlen(source), &session) == LITRYN_OK);
-            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
             for (unsigned step = 0; step < 3; ++step)
             {
                 litryn_live_report report;
@@ -2129,23 +1705,19 @@ static bool blank_history(void)
                     if (chosen == SIZE_MAX)
                         chosen = 2 * i;
                     /* Page coordinates: a default flow's body starts at its 0.75in
-                     * margin and spans its A4 measure, 1719/254in. */
+                     * margin and spans its 4.5in measure. */
                     const litryn_layout_unit margin = LITRYN_LAYOUT_ONE_INCH * 3 / 4;
-                    litryn_layout_unit measure = 0;
-                    CHECK(litryn_layout_from_length(
-                              (litryn_quantity_length){.absolute = {1719, 254, false},
-                                                       .em = {0, 1, false}},
-                              &measure) == LITRYN_OK);
                     CHECK(c->cluster == SIZE_MAX && !c->length && c->left == margin &&
-                          c->right == margin + measure && c->bottom > c->top);
+                          c->right == margin + LITRYN_LAYOUT_ONE_INCH * 9 / 2 &&
+                          c->bottom > c->top);
                     litryn_native_edit_stop stop;
                     CHECK(litryn_native_edit_stop_get(snap.interaction, d.identity, 2 * i + 1,
                                                       &stop) == LITRYN_ERROR_INVALID_ARGUMENT);
                     for (unsigned x = 0; x < 3; ++x)
                     {
                         litryn_native_edit_hit hit;
-                        CHECK(litryn_native_edit_frame_point(
-                                  snap.interaction, d.identity, c->target, SIZE_MAX, c->page,
+                        CHECK(litryn_native_edit_point(
+                                  snap.interaction, d.identity, c->target, c->page,
                                   c->left + x * ((c->right - c->left) / 3),
                                   c->top + (c->bottom - c->top) / 2, &hit) == LITRYN_OK &&
                               hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == 2 * i &&
@@ -2224,7 +1796,6 @@ static bool forwarded_pages(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
     litryn_live_native_policy policy = {.fonts = fonts,
-                                        .hyphenation = TEST_HYPHENATION,
                                         .measure = LITRYN_LAYOUT_ONE_INCH,
                                         .page_extent = LITRYN_LAYOUT_ONE_INCH / 4,
                                         .reuse_plans = false,
@@ -2237,7 +1808,8 @@ static bool forwarded_pages(void)
     litryn_native_report report;
     CHECK(litryn_native_presentation_create(
               test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored, 73,
-              &policy, (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
+              &policy,
+              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
               16000000, NULL, &frame, &report) == LITRYN_OK &&
           report.phase == LITRYN_NATIVE_READY);
     litryn_document_destroy(document.result);
@@ -2300,10 +1872,10 @@ static bool forwarded_pages(void)
         const litryn_native_edit_cell cell_value = test_cell(frame.interaction.geometry, i / 2);
         const litryn_native_edit_cell *cell = &cell_value;
         litryn_native_edit_hit caret;
-        CHECK(litryn_native_edit_frame_point(
-                  frame.interaction.geometry, edit.identity, stop.target, SIZE_MAX, stop.page,
-                  cell->left + (cell->right - cell->left) / 4,
-                  cell->top + (cell->bottom - cell->top) / 2, &caret) == LITRYN_OK &&
+        CHECK(litryn_native_edit_point(frame.interaction.geometry, edit.identity, stop.target,
+                                       stop.page, cell->left + (cell->right - cell->left) / 4,
+                                       cell->top + (cell->bottom - cell->top) / 2,
+                                       &caret) == LITRYN_OK &&
               caret.outcome == LITRYN_NATIVE_EDIT_CARET && caret.stop.id == i / 2 * 2);
     }
 
@@ -2322,7 +1894,6 @@ static bool relocation_permission(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
     litryn_live_native_policy policy = {.fonts = fonts,
-                                        .hyphenation = TEST_HYPHENATION,
                                         .measure = LITRYN_LAYOUT_ONE_INCH * 3,
                                         .page_extent = LITRYN_LAYOUT_ONE_INCH,
                                         .reuse_plans = false,
@@ -2353,12 +1924,13 @@ static bool relocation_permission(void)
             .kind = LITRYN_AUTHORED_EDIT_POST_TEXT};
         litryn_native_presentation frame = {0};
         litryn_native_report report;
-        CHECK(litryn_native_presentation_create(
-                  test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
-                  k + 1, &policy,
-                  (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000}, 16000000,
-                  &post, &frame, &report) == LITRYN_OK &&
-              report.phase == LITRYN_NATIVE_READY);
+        CHECK(
+            litryn_native_presentation_create(
+                test_allocator_make(&memory), document.result, f.source, f.syntax, f.authored,
+                k + 1, &policy,
+                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
+                16000000, &post, &frame, &report) == LITRYN_OK &&
+            report.phase == LITRYN_NATIVE_READY);
         litryn_document_destroy(document.result);
         destroy(&f);
         const char *expected = k == 0 ? "\"relocation\":[0," : "\"relocation\":null";
@@ -2385,8 +1957,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
-    litryn_live_native_policy native = {
-        .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = false, .reuse = NULL};
+    litryn_live_native_policy native = {.fonts = fonts, .reuse_plans = false, .reuse = NULL};
     litryn_live_policy policy = litryn_live_default_policy();
     policy.native = &native;
     policy.editable = true;
@@ -2430,8 +2001,8 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\\emph{  B}}";
         expected = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                    "\n"
-                   "\\x{\\strong{A  }\\emph{B}}";
-        visible = "A B";
+                   "\\x{\\strong{A}\\emph{B}}";
+        visible = "AB";
     }
     if (blank)
     {
@@ -2581,7 +2152,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
         litryn_live_session *session = NULL;
         CHECK(litryn_live_create(test_allocator_make(&m), 91, &policy, source, strlen(source),
                                  &session) == LITRYN_OK);
-        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+        CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
         litryn_live_report report;
         CHECK(litryn_live_prepare_story(session, 91, 1, 1, "s", &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
@@ -2750,8 +2321,7 @@ static bool native_live_retry(void)
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_live_native_policy native = {
-        .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = false, .reuse = NULL};
+    litryn_live_native_policy native = {.fonts = fonts, .reuse_plans = false, .reuse = NULL};
     litryn_live_policy policy = litryn_live_default_policy();
     policy.native = &native;
     policy.editable = true;
@@ -2763,7 +2333,7 @@ static bool native_live_retry(void)
     const size_t first_length = strlen(first);
     CHECK(litryn_live_create(test_allocator_make(&memory), 73, &policy, first, first_length,
                              &session) == LITRYN_OK);
-    CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+    CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
     litryn_live_report report;
     CHECK(litryn_live_prepare_story(session, 73, 1, 1, "s", &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);
@@ -2779,10 +2349,8 @@ static bool native_live_retry(void)
                        STORY_FLOW_BODY("3in", "1in")));
     const size_t source_length = strlen(source);
     litryn_live_update update;
-    const litryn_source_edit edit = {0, litryn_live_get(session).source_length, source,
-                                     source_length};
-    CHECK(litryn_live_apply(session, 73, 1, &edit, 1, &update) == LITRYN_OK && update.committed &&
-          update.revision == 2);
+    CHECK(litryn_live_import(session, 73, 1, source, source_length, &update) == LITRYN_OK &&
+          update.committed && update.revision == 2);
     CHECK(litryn_live_trust(session) == LITRYN_OK); /* New Lua: granted again. */
     size_t before = memory.attempts;
     CHECK(litryn_live_prepare_story(session, 73, 2, 2, "s", &report) == LITRYN_OK &&
@@ -2925,10 +2493,9 @@ static bool native_live_retry(void)
 #include "test_page_layout.h"
 
 #include "composition_pipeline_checks.h"
-#include "font_margin_checks.h"
 #include "paragraph_plan_reuse_checks.h"
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
-#include "flow_capacity_cases.h"
+#include "flow_budget_cases.h"
 #include "flow_sizing_capture.h"
 #include "native_scene_checks.h"
 #endif
@@ -2990,9 +2557,9 @@ int main(int argc, char **argv)
         return native_edit_retries() ? 0 : 1;
 #endif
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
-    if (argc == 3 && !strcmp(argv[1], "--evaluate-flow-capacity"))
+    if (argc == 3 && !strcmp(argv[1], "--evaluate-flow-budget"))
     {
-        return flow_capacity_file(argv[2]) ? 0 : 1;
+        return flow_budget_file(argv[2]) ? 0 : 1;
     }
     if (argc == 2 && !strcmp(argv[1], "--sizing-capture"))
     {
@@ -3014,18 +2581,15 @@ int main(int argc, char **argv)
 #ifdef LITRYN_TEXT_OPTIMIZER
     if (argc == 2 && !strcmp(argv[1], "--frames"))
         return frame_composition_pipeline() && frame_box_insets() && frame_line_indents() &&
-                       tab_stops_place_text() && tab_stops_mirror_right_to_left() &&
-                       tab_leaders_fill_gaps() && soft_hyphens_break_words() &&
-                       path_text_places() && path_text_aligns() && path_text_effects() &&
-                       drop_caps_set_lines() && inline_objects_set_lines() && first_line_styles() &&
-                       soft_hyphen_faces() && saturated_lines_fill() && saturated_lines_spread() &&
-                       ragged_lines_fill()
+                       tab_stops_place_text() && tab_leaders_fill_gaps() &&
+                       soft_hyphens_break_words() && path_text_places() && path_text_aligns() &&
+                       path_text_effects() && drop_caps_set_lines() && inline_objects_set_lines() &&
+                       first_line_styles()
                    ? 0
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_generations() && plan_reuse_composition() &&
-                       plan_reuse_amounts() && plan_reuse_splice()
+                       plan_reuse_generations() && plan_reuse_composition()
                    ? 0
                    : 1;
 #endif
@@ -3048,10 +2612,6 @@ int main(int argc, char **argv)
     {
         return hyphenation_pipeline() ? 0 : 1;
     }
-    if (argc == 2 && !strcmp(argv[1], "--font-margins"))
-    {
-        return font_margins() ? 0 : 1;
-    }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--composition"))
     {
@@ -3072,6 +2632,8 @@ int main(int argc, char **argv)
                                    !strcmp(argv[1], "--hyphenation-packet") ? 4 : 3, NULL)
                    ? 0
                    : 1;
+    if (argc == 4 && !strcmp(argv[1], "--quality-packet"))
+        return story_native_packet(argv[2], argv[3], 5, NULL) ? 0 : 1;
     if (argc == 5 && !strcmp(argv[1], "--wrapped-packet"))
         return story_native_packet(argv[2], argv[3], 0, argv[4]) ? 0 : 1;
     if (argc == 4 && !strcmp(argv[1], "--root-packet"))
@@ -3116,9 +2678,8 @@ int main(int argc, char **argv)
     {
         return 1;
     }
-    bool ok = page_layout_frames() && decimal_format() && pdf_decimal_format() && empty_paint() &&
-              outline_transform() && font_admission() && instance_cache_allocation() &&
-              family_selection() && strike_paint() && main_example(source.data) &&
+    bool ok = page_layout_frames() && decimal_format() && empty_paint() && outline_transform() &&
+              font_admission() && strike_paint() && main_example(source.data) &&
               pipeline_retry(source.data) && work_growth() && seams(1, false) && seams(2, false) &&
               seams(1, true) && seams(2, true);
 #ifdef LITRYN_TEST_EDITOR

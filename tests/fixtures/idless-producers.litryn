@@ -1,4 +1,4 @@
--- Page producers without ids (LANGUAGE §3): two paginates and a page written without
+-- Page producers without ids (LANGUAGE_12 section 3): two paginates and a page written without
 -- one are @paginateN and @pageN in source order, so a paginate written before them renumbers them;
 -- warm equals cold through it and its undo. editor_publication_reuse.mjs.
 \document(width: 4in, height: 4in, decorations: [folio])

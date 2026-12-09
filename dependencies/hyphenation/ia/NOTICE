@@ -1,9 +1,0 @@
-Hyphenation patterns for Interlingua (ia), version 0.2c 2005-06-28.
-Copyright (C) 1989-2005 Peter Kleiweg
-Authors: Peter Kleiweg.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-ia.tex is the original source, and upstream/hyph-ia.pat.txt and upstream/hyph-ia.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/ia.hyph is generated from hyph-ia.pat.txt and hyph-ia.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: LPPL-1.3c; see LICENSE.

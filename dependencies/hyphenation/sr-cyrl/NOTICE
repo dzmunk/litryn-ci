@@ -1,9 +1,0 @@
-Hyphenation patterns for Serbian, Cyrillic script (sr-cyrl), version 1.0a 2003-06-09.
-Copyright (C) 1990-2003 Dejan Muhamedagić, Aleksandar Jelenak
-Authors: Dejan Muhamedagić, Aleksandar Jelenak.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-sr-cyrl.tex is the original source, and upstream/hyph-sr-cyrl.pat.txt and upstream/hyph-sr-cyrl.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/sr-cyrl.hyph is generated from hyph-sr-cyrl.pat.txt and hyph-sr-cyrl.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: GPL-2.0-or-later; see LICENSE.

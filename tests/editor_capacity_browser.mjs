@@ -8,11 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { pause, withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import { pause, withEditorBrowser, chooseSplit } from './editor_browser_driver.mjs';
 import { processMemory } from './editor_process_memory.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser, route, browserAssets, output] = process.argv.slice(2);
 const paragraphs = Number(process.env.LITRYN_CAPACITY_PARAGRAPHS || 660);
@@ -23,14 +21,9 @@ const paragraph = (i) =>
         'text, with enough words to wrap, and to give the line breaking a real choice of break ' +
         'points on each line. '
     ).repeat(2);
-const report = `\\paginate(r, width: 6in, height: 9in){\n${Array.from({ length: paragraphs }, (_, i) => paragraph(i)).join('\n\n')}\n}\n`;
-const directory = temporaryDirectory('litryn-capacity-');
-// The record is written beside the output and takes its name only once the run completes: a
-// failed run leaves no record, so a rerun writes afresh, and a completed one is never overwritten
-// (the link refuses an existing name).
-const partial = `${output}.partial`;
-const out = await fs.open(partial, 'w');
-let complete = false;
+const report = `\\paginate(r){\n${Array.from({ length: paragraphs }, (_, i) => paragraph(i)).join('\n\n')}\n}\n`;
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-capacity-'));
+const out = await fs.open(output, 'wx');
 const write = (row) => out.write(JSON.stringify(row) + '\n');
 const app =
     route === 'wasm'
@@ -41,7 +34,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const LIMIT_MS = 120000;
@@ -52,8 +45,7 @@ try {
                 '(async()=>{const r=await fetch("state");if(!r.ok)throw Error(await r.text());return r.json()})()',
             );
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const notice = () =>
-            b.evaluate(`document.querySelector(${jsHook('status.notice')})?.textContent||''`);
+        const notice = () => b.evaluate(`document.querySelector('#notice')?.textContent||''`);
         const settle = async (test) => {
             const end = Date.now() + LIMIT_MS;
             while (Date.now() < end) {
@@ -66,7 +58,7 @@ try {
         const current = (s) =>
             s.preview === 'current' &&
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()===true&&p.identity.publication===${JSON.stringify(s.artifact?.publication)}})()`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview?.isActive()===true`,
             );
         const measureEdits = async (workload, text) => {
             for (let i = 0; i < samples; i++) {
@@ -99,17 +91,15 @@ try {
 
         await b.navigate(app.url);
         await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
-            ),
+            b.evaluate(`!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`),
         );
         await b.evaluate('window.confirm=()=>true');
-        await openSourcePane(b);
+        await chooseSplit(b);
 
         const at = path.join(directory, 'report.litryn');
         await fs.writeFile(at, report);
         let start = performance.now();
-        await b.files(hook('file.open-input'), [at]);
+        await b.files('#open-file', [at]);
         const opened = await settle(async (s) => (await source()) === report);
         const shown = opened && (await settle(async (s) => s.preview !== 'stale' && current(s)));
         const state1 = await state();
@@ -124,7 +114,7 @@ try {
             diagnostic: state1.diagnostic,
             notice: await notice(),
             connection: await b.evaluate(
-                `document.querySelector(${jsHook('session.state')})?.textContent||''`,
+                `document.querySelector('#connection-state')?.textContent||''`,
             ),
             state: Object.fromEntries(
                 Object.entries(state1).filter(([k, v]) => typeof v !== 'string' || v.length < 200),
@@ -138,11 +128,11 @@ try {
         else assert.notEqual(state1.renderStatus, 0, 'a report not shown is a stated refusal');
 
         const before = (await state()).document;
-        await b.evaluate(`document.querySelector(${jsHook('file.examples')}).click()`);
-        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
+        await b.evaluate(`document.querySelector('[data-command=examples]').click()`);
+        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
         start = performance.now();
         await b.evaluate(
-            `[...document.querySelectorAll(${jsHook('examples.list', ' button')})].find((e)=>e.textContent==='Mixed publication and its closure').click()`,
+            `[...document.querySelectorAll('#example-list button')].find((e)=>e.textContent==='Mixed publication and its closure').click()`,
         );
         await b.wait(async () => (await state()).document !== before);
         const mixed = await settle(current);
@@ -159,14 +149,9 @@ try {
         await measureEdits('mixed-publication', 'The shingle bars');
         assert(!b.errors.length, JSON.stringify(b.errors));
         write({ kind: 'complete' });
-        complete = true;
     });
 } finally {
     await out.close();
-    if (complete) {
-        await fs.link(partial, output);
-        await fs.rm(partial);
-    }
     await app.close?.();
     await fs.rm(directory, { recursive: true, force: true });
 }

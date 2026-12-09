@@ -5,7 +5,7 @@
 
 #include <string.h>
 
-/* Maths notation (LANGUAGE §12): the closed TeX subset into atoms, every refusal located. */
+/* Maths notation (LANGUAGE_12 §12): the closed TeX subset into atoms, every refusal located. */
 
 static litryn_math_tree parse_ok(const char *text, bool display)
 {
@@ -392,19 +392,6 @@ static void layout_oracle(void)
     CHECK(l.glyphs[2].glyph == 0x1D456 && l.glyphs[2].y == -5120000 && l.glyphs[2].x == 480000);
     litryn_math_layout_destroy(&l);
 
-    /* `\\limits` sets them above and below in a line too, and `\\nolimits` beside in display:
-     * stacked limits share a centre, scripts beside stand after the operator. */
-    l = lay("\\sum\\limits_i^n", false, &face);
-    CHECK(l.glyph_count == 3 && l.glyphs[1].x == l.glyphs[2].x && l.glyphs[1].y > 0 &&
-          l.glyphs[2].y < 0 && l.glyphs[1].x < l.width / 2);
-    litryn_math_layout_destroy(&l);
-    l = lay("\\sum_i^n", false, &face);
-    CHECK(l.glyph_count == 3 && l.glyphs[1].x > l.glyphs[0].x && l.glyphs[1].x >= l.width / 2);
-    litryn_math_layout_destroy(&l);
-    l = lay("\\sum\\nolimits_i^n", true, &face);
-    CHECK(l.glyph_count == 3 && l.glyphs[1].x >= l.width / 2);
-    litryn_math_layout_destroy(&l);
-
     /* Maths that sets nothing still takes a thin space (3 mu); a fraction of nothing draws no
      * rule. */
     l = lay("", false, &face);
@@ -782,9 +769,6 @@ static void mathml_forms(void)
               "<mrow><msubsup><mo largeop=\"true\">\xe2\x88\x91</mo><mrow><mi>\xf0\x9d\x91\x98"
               "</mi><mo>=</mo><mn>1</mn></mrow><mi>\xf0\x9d\x91\x9b</mi></msubsup><mi>"
               "\xf0\x9d\x91\x98</mi></mrow>");
-    mathml_is("\\sum\\limits_{k} k", false,
-              "<mrow><munder><mo largeop=\"true\" movablelimits=\"false\">\xe2\x88\x91</mo><mi>"
-              "\xf0\x9d\x91\x98</mi></munder><mi>\xf0\x9d\x91\x98</mi></mrow>");
     mathml_is("a &= b \\\\ c &= d", true,
               "<mrow><mtable columnalign=\"right left\"><mtr><mtd><mi>\xf0\x9d\x91\x8e</mi></mtd>"
               "<mtd><mrow><mo>=</mo><mi>\xf0\x9d\x91\x8f</mi></mrow></mtd></mtr><mtr><mtd><mi>"

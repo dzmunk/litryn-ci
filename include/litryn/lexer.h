@@ -51,7 +51,7 @@ void litryn_token_stream_destroy(litryn_token_stream *stream); /* NULL is safe. 
  *
  * On success, positive-length tokens partition [0, source_length) exactly.
  * Empty source produces zero tokens; there is no synthetic EOF token.
- * An unclosed string extends to EOF as UNTERMINATED_STRING. An escape
+ * Unclosed strings/block comments extend to EOF with explicit kinds. An escape
  * candidate is backslash plus one following byte, or length one at EOF.
  *
  * Caller must keep source alive and unchanged for the call. Allocator callbacks

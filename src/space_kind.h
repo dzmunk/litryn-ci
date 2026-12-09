@@ -7,7 +7,7 @@
 
 #include "litryn/types.h"
 
-/* The scalar of `\space(kind)` (LANGUAGE §4), or zero for a name that is not a kind. Each is
+/* The scalar of `\space(kind)` (LANGUAGE_12 §4), or zero for a name that is not a kind. Each is
  * a fixed-width space: it never stretches like a word space. */
 static inline litryn_u32 litryn_space_kind_scalar(const unsigned char *name, size_t length)
 {

@@ -29,11 +29,10 @@ litryn_result litryn_font_outline_coordinate(litryn_i64 design, litryn_i64 size,
 litryn_result litryn_font_outline_bounds(litryn_allocator, const litryn_text_display *,
                                          litryn_font_outline_limits, litryn_vector *,
                                          litryn_font_outline_work *);
-/* The same, but a page with skip[page], and a display line with skip_lines[line], costs no glyph
- * query and its outlines are left unwritten: for a caller that never reads them (an inspection
- * capture taking the page's or the line's regions from its last capture). NULL skips nothing. */
+/* The same, but a page with skip[page] gets empty outlines and costs no glyph query: for a caller
+ * that never reads that page's (an inspection capture taking the page's regions from its last
+ * capture). skip NULL skips nothing. */
 litryn_result litryn_font_outline_bounds_pages(litryn_allocator, const litryn_text_display *,
-                                               const bool *skip, const bool *skip_lines,
-                                               litryn_font_outline_limits, litryn_vector *,
-                                               litryn_font_outline_work *);
+                                               const bool *skip, litryn_font_outline_limits,
+                                               litryn_vector *, litryn_font_outline_work *);
 #endif

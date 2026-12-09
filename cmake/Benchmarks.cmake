@@ -1,4 +1,20 @@
 if(LITRYN_BUILD_BENCHMARKS)
+    add_executable(litryn_caret_query_bench benchmarks/caret_query_bench.c)
+    target_include_directories(litryn_caret_query_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_caret_query_bench PRIVATE litryn::core)
+    litryn_configure_target(litryn_caret_query_bench)
+    if(LITRYN_BUILD_TESTS)
+        add_test(NAME litryn.caret_query_bench COMMAND litryn_caret_query_bench --smoke)
+        set_property(TEST litryn.caret_query_bench APPEND PROPERTY LABELS benchmark)
+    endif()
+    add_executable(litryn_editor_view_storage_bench benchmarks/editor_view_storage_bench.c)
+    target_include_directories(litryn_editor_view_storage_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_view_storage_bench PRIVATE litryn::core)
+    litryn_configure_target(litryn_editor_view_storage_bench)
+    if(LITRYN_BUILD_TESTS)
+        add_test(NAME litryn.editor_view_storage_bench COMMAND litryn_editor_view_storage_bench --smoke)
+        set_property(TEST litryn.editor_view_storage_bench APPEND PROPERTY LABELS benchmark)
+    endif()
     add_executable(litryn_inline_incremental_bench
         benchmarks/inline_incremental_bench.c tests/test_syntax_check.c)
     target_include_directories(litryn_inline_incremental_bench PRIVATE
@@ -52,5 +68,9 @@ if(LITRYN_BUILD_BENCHMARKS)
     add_test(NAME litryn.comparison_planning_smoke
         COMMAND litryn_authored_edit_bench --comparison-planning --smoke)
     set_tests_properties(litryn.comparison_planning_smoke PROPERTIES
+        LABELS "authored;editor;benchmark")
+    add_test(NAME litryn.wrapper_publication_smoke
+        COMMAND litryn_authored_edit_bench --wrapper-publication --smoke)
+    set_tests_properties(litryn.wrapper_publication_smoke PROPERTIES
         LABELS "authored;editor;benchmark")
 endif()

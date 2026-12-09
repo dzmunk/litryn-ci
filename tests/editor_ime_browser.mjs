@@ -1,4 +1,4 @@
-import { openSourcePane, awaitPublication } from './editor_browser_driver.mjs';
+import { chooseSplit } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 // Actual OS IME, production two-pane app. Evidence is bounded fixture-only data.
 import assert from 'node:assert/strict';
@@ -7,7 +7,6 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { withFirefoxIme, pause } from './ime_platform_driver.mjs';
 import { withChromeIme } from './ime_platform_chrome_driver.mjs';
-import { jsHook } from './editor_hooks.mjs';
 const chrome = process.argv.includes('--chrome');
 const evidence =
     process.argv.find((a) => a.endsWith('.json')) ||
@@ -70,10 +69,14 @@ try {
         };
         const ready = async () => {
             await wait(() => app.snapshot().preview === 'current');
-            await awaitPublication(b);
+            await wait(() =>
+                b.evaluate(
+                    'document.querySelector("iframe").contentWindow.litrynPreview?.isActive()',
+                ),
+            );
         };
         await b.navigate(app.url);
-        await openSourcePane(b);
+        await chooseSplit(b);
         await wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
         b.focus();
         await click('.cm-content');
@@ -84,7 +87,7 @@ try {
         await key('ArrowRight');
         const trace = async (visual) =>
             b.evaluate(
-                `(()=>{window.imeTrace=[];const d=${visual ? `document.querySelector(${jsHook('preview.frame')}).contentDocument` : 'document'};const s=d.querySelector(${JSON.stringify(visual ? '[aria-label="Committed native text input"]' : '.cm-content')});const record=e=>{if(imeTrace.length<128)imeTrace.push({type:e.type,trusted:e.isTrusted,data:e.data??null,text:e.text??null,inputType:e.inputType??null,composing:e.isComposing??null,formats:e.getTextFormats?.().length??null});};for(const t of ['compositionstart','compositionupdate','compositionend','beforeinput','input'])s.addEventListener(t,record,true);if(s.editContext)for(const t of ['compositionstart','compositionend','textupdate','textformatupdate'])s.editContext.addEventListener(t,record);return {editContext:!!s.editContext,focused:s.ownerDocument.activeElement===s};})()`,
+                `(()=>{window.imeTrace=[];const d=${visual ? "document.querySelector('iframe').contentDocument" : 'document'};const s=d.querySelector(${JSON.stringify(visual ? '[aria-label="Committed native text input"]' : '.cm-content')});const record=e=>{if(imeTrace.length<128)imeTrace.push({type:e.type,trusted:e.isTrusted,data:e.data??null,text:e.text??null,inputType:e.inputType??null,composing:e.isComposing??null,formats:e.getTextFormats?.().length??null});};for(const t of ['compositionstart','compositionupdate','compositionend','beforeinput','input'])s.addEventListener(t,record,true);if(s.editContext)for(const t of ['compositionstart','compositionend','textupdate','textformatupdate'])s.editContext.addEventListener(t,record);return {editContext:!!s.editContext,focused:s.ownerDocument.activeElement===s};})()`,
             );
         const exercise = async (kind, expected, cancel = false) => {
             result.current = kind;
@@ -92,7 +95,7 @@ try {
             const before = app.snapshot();
             const originalSelection = kind.startsWith('visual')
                 ? await b.evaluate(
-                      `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                      'document.querySelector("iframe").contentWindow.litrynPreview.observe().nativeSelection',
                   )
                 : null;
             await b.keys('anthy', 'n', 'i', 'h', 'o', 'n', 'space');
@@ -119,7 +122,7 @@ try {
                 if (originalSelection)
                     assert.deepEqual(
                         await b.evaluate(
-                            `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                            'document.querySelector("iframe").contentWindow.litrynPreview.observe().nativeSelection',
                         ),
                         originalSelection,
                         'Cancelled composition preserves original exact range',
@@ -168,7 +171,7 @@ try {
         await wait(() => app.snapshot().projection === page + 'ああ');
         await ready();
         const point = await b.evaluate(
-            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),a=w.litrynFlatPacket(d.native),v=new DataView(a.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at)!==2)continue;const pg=n(at+8);if(pg===0)throw Error('Need later page');const x=Number(v.getBigInt64(at+48,true))/2**32+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/2**32*.8,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/2**33;const svg=w.document.querySelector('section[data-page="'+pg+'"] svg');svg.scrollIntoView({block:'center'});const p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No third root target');})()`,
+            `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),a=w.litrynFlatPacket(d.native),v=new DataView(a.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at)!==2)continue;const pg=n(at+8);if(pg===0)throw Error('Need later page');const x=Number(v.getBigInt64(at+48,true))/2**32+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/2**32*.8,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/2**33;const svg=w.document.querySelector('section[data-page="'+pg+'"] svg');svg.scrollIntoView({block:'center'});const p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No third root target');})()`,
         );
         await b.click(point);
         await exercise('visual-commit', page + 'あ日本あ');
@@ -191,7 +194,7 @@ try {
         const crossSource = header + 'ああ\n\nああ\n\nああ';
         const endpoint = async (target) =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),a=w.litrynFlatPacket(d.native),v=new DataView(a.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at)!==${target})continue;const pg=n(at+8),x=Number(v.getBigInt64(at+48,true))/2**32+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/2**32*.8,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/2**33,svg=w.document.querySelector('section[data-page="'+pg+'"] svg');svg.scrollIntoView({block:'center'});const p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing root endpoint');})()`,
+                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),a=w.litrynFlatPacket(d.native),v=new DataView(a.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at)!==${target})continue;const pg=n(at+8),x=Number(v.getBigInt64(at+48,true))/2**32+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/2**32*.8,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/2**33,svg=w.document.querySelector('section[data-page="'+pg+'"] svg');svg.scrollIntoView({block:'center'});const p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing root endpoint');})()`,
             );
         for (const mode of ['cross', 'reverse', 'cancel-cross']) {
             await click('.cm-content');
@@ -203,11 +206,11 @@ try {
             await b.click(await endpoint(mode === 'reverse' ? 0 : 2), true);
             await wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection?.collapsed===false`,
+                    'document.querySelector("iframe").contentWindow.litrynPreview.observe().nativeSelection?.collapsed===false',
                 ),
             );
             const selection = await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
+                'document.querySelector("iframe").contentWindow.litrynPreview.observe().nativeSelection',
             );
             assert.notEqual(
                 selection.anchorTarget,

@@ -1,4 +1,4 @@
-// Text wrap in the running editor, through visible UI and real input only (LANGUAGE §5). The
+// Text wrap in the running editor, through visible UI and real input only (LANGUAGE_12 §5). The
 // Text wrap example opens from the gallery; the harbour office, a rectangle with wrap: bounds,
 // narrows the first column's lines beside it. Selected with the frame tool, the shape
 // inspector shows its Wrap; Jump over it writes `wrap: jump` in one Undo step and the lines
@@ -13,8 +13,7 @@
 // tab, a decoration with its own wrap on the tide notes' later pages, takes Jump over it from
 // Layers, one Undo step. The tide board's footnote, at the foot of a page with a wrap, takes typing
 // from the page and Undo. The quay's figure, anchored at its column's top beside a wrap, is set
-// Above from Structure in one Undo step; set Bottom, it is a problem at the figure (3160), the
-// text set as if no wrap reached it, until Undo.
+// Above from Structure in one Undo step; set Bottom, it is refused at the figure (3160) until Undo.
 // The beacon's star, a PNG with wrap: outline, takes Around what it shows and Around its outline
 // again from Layers, one Undo step each.
 // Every step checks the exact source bytes.
@@ -24,7 +23,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -33,7 +31,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
 const example = await fs.readFile('examples/text-wrap.litryn', 'utf8');
@@ -54,7 +52,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const until = async (expected) => {
@@ -62,7 +60,7 @@ try {
                 await b.wait(async () => (await source()) === expected);
             } catch (error) {
                 const said = await b.evaluate(
-                    `document.querySelector(${jsHook('properties.action-error')})?.textContent??''`,
+                    `document.querySelector('#publishing-action-error')?.textContent??''`,
                 );
                 throw Error(
                     `${error.message}: said ${JSON.stringify(said)}; expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
@@ -79,7 +77,7 @@ try {
         // render is in flight, and a press on a disabled control is no press. Each waits for the
         // enabled control, then for the history cursor to take its step.
         const history = async (name) => {
-            const selector = { undo: hook('edit.undo'), redo: hook('edit.redo') }[name];
+            const selector = `[data-command=${name}]`;
             await b.wait(() =>
                 b.evaluate(`!document.querySelector(${JSON.stringify(selector)}).disabled`),
             );
@@ -108,7 +106,7 @@ try {
         // A drawn shape's handle in the page, where it stands, in inches.
         const handleAt = (x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2}})()`,
             );
         // The first lines of the page, as the worker reports them (in 2^32ths of an inch): the
         // first column's, set from its top. Beside the office a line has the room left of it and
@@ -128,7 +126,7 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
@@ -138,31 +136,31 @@ try {
         await ready();
 
         stage = 'the Text wrap example opens from the gallery';
-        await click(hook('menu.file'));
-        await click(hook('file.examples'));
-        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
+        await click('details.app-menu:first-of-type summary');
+        await click('[data-command=examples]');
+        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
         await clickExample(b, 'Text wrap');
         await until(example);
         await b.wait(async () => (await besideOffice()) > 0);
         console.log(`PASS ${stage}`);
 
         stage = 'the office selected shows its Wrap';
-        await click(hook('tool.select'));
+        await click('#publishing-frame-tool');
         const at = { x: 60 / 25.4, y: 40 / 25.4 };
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const handle = await handleAt(at.x, at.y);
         await b.click(handle.x, handle.y);
-        await b.wait(() => shown(hook('graphic.wrap')));
+        await b.wait(() => shown('#publishing-graphic-wrap'));
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
+                (await b.evaluate(`document.querySelector('#publishing-graphic-wrap').value`)) ===
                 'bounds',
         );
         console.log(`PASS ${stage}`);
 
         stage = 'Wrap: Jump over it sets the lines beside it below it, one Undo step';
         const before = (await state()).cursor;
-        await choose(hook('graphic.wrap'), 'jump');
+        await choose('#publishing-graphic-wrap', 'jump');
         const jumped = example.replace(office, office.replace('wrap: bounds,', 'wrap: jump,'));
         assert.notEqual(jumped, example);
         await until(jumped);
@@ -177,9 +175,9 @@ try {
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const gapHandle = await handleAt(at.x, at.y);
         await b.click(gapHandle.x, gapHandle.y);
-        await b.wait(() => shown(hook('graphic.wrap-gap')));
+        await b.wait(() => shown('#publishing-graphic-wrap-gap'));
         const gapped = (await state()).cursor;
-        await fill(hook('graphic.wrap-gap'), '12');
+        await fill('#publishing-graphic-wrap-gap', '12');
         await until(example.replace('wrap-gap: 3mm)', 'wrap-gap: 12pt)'));
         assert.equal((await state()).cursor, gapped + 1, 'one history step');
         // The room beside it: 60mm less 12pt, less the column's 18mm.
@@ -195,13 +193,13 @@ try {
         // The gap shown is the source's, in points to a hundredth: 3mm is 8.5, then 12 again.
         const gapShown = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('graphic.controls')}),g=document.querySelector(${jsHook('graphic.wrap-gap')});return f.disabled||g.disabled?null:g.value})()`,
+                `(()=>{const f=document.querySelector('#publishing-graphic-controls'),g=document.querySelector('#publishing-graphic-wrap-gap');return f.disabled||g.disabled?null:g.value})()`,
             );
         const reselect = async () => {
             await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
             const h = await handleAt(at.x, at.y);
             await b.click(h.x, h.y);
-            await b.wait(() => shown(hook('graphic.wrap-gap')));
+            await b.wait(() => shown('#publishing-graphic-wrap-gap'));
         };
         await reselect();
         await b.wait(async () => (await gapShown()) === '8.5');
@@ -221,13 +219,13 @@ try {
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const again = await handleAt(at.x, at.y);
         await b.click(again.x, again.y);
-        await b.wait(() => shown(hook('graphic.x')));
+        await b.wait(() => shown('#publishing-graphic-x'));
         const moved = (await state()).cursor;
-        await fill(hook('graphic.x'), '4');
-        await click(hook('graphic.apply'));
+        await fill('#publishing-graphic-x', '4');
+        await click('#publishing-graphic-apply');
         await b.wait(async () => (await source()) !== example);
         await ready();
-        assert.match(await source(), /\\rectangle\(x: ?288pt, y: 40mm,/);
+        assert.match(await source(), /\\rectangle\(x: ?4in, y: 40mm,/);
         assert.equal((await state()).cursor, moved + 1, 'one history step');
         await b.wait(async () => (await besideOffice()) === 0);
         await history('undo');
@@ -236,13 +234,13 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'the jetty, a rectangle in a group, shows its Wrap';
-        // A shape in a group wraps; selected, the inspector's Wrap is enabled and reads Jump.
+        // W2: a shape in a group wraps; selected, the inspector's Wrap is enabled and reads Jump.
         await b.wait(async () => (await handleAt(18 / 25.4, 150 / 25.4)) !== null);
         // Clicked until the inspector shows it: a first click on it is now and then not taken
-        //, its handle where it was and the page idle.
+        // (STATUS "Text wrap"), its handle where it was and the page idle.
         const jettyShown = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector(${jsHook('graphic.wrap')});return !w.disabled&&w.value==='jump'})()`,
+                `(()=>{const w=document.querySelector('#publishing-graphic-wrap');return !w.disabled&&w.value==='jump'})()`,
             );
         await b.wait(async () => {
             const jetty = await handleAt(18 / 25.4, 150 / 25.4);
@@ -253,7 +251,7 @@ try {
             }
             // What the editor said of the click not taken, for STATUS's open item.
             const said = await b.evaluate(
-                `[document.querySelector(${jsHook('properties.action-error')})?.textContent,document.querySelector(${jsHook('properties.title')})?.textContent]`,
+                `[document.querySelector('#publishing-action-error')?.textContent,document.querySelector('#properties-title')?.textContent]`,
             );
             console.log(`NOTE jetty click not taken: ${JSON.stringify({ said, jetty })}`);
             return false;
@@ -269,15 +267,15 @@ try {
         await b.wait(async () => (await handleAt(postAt.x, postAt.y)) !== null);
         const postHandle = await handleAt(postAt.x, postAt.y);
         await b.click(postHandle.x, postHandle.y);
-        await b.wait(() => shown(hook('graphic.wrap-side')));
+        await b.wait(() => shown('#publishing-graphic-wrap-side'));
         await b.wait(
             async () =>
                 (await b.evaluate(
-                    `document.querySelector(${jsHook('graphic.wrap-side')}).value`,
+                    `document.querySelector('#publishing-graphic-wrap-side').value`,
                 )) === 'both',
         );
         const sided = (await state()).cursor;
-        await choose(hook('graphic.wrap-side'), 'largest');
+        await choose('#publishing-graphic-wrap-side', 'largest');
         const post = 'wrap: bounds,\n           wrap-side: both, wrap-gap: 1.5mm)';
         assert(example.includes(post));
         await until(example.replace(post, 'wrap: bounds, wrap-gap: 1.5mm)'));
@@ -297,12 +295,12 @@ try {
         // beside it and moved to its end.
         const pagePoint = (x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelector('svg.page'),w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelector('svg.page'),w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
             );
         // The caret's centre on the page, in millimetres.
         const caretAt = () =>
             b.evaluate(
-                `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,c=d.querySelector('[data-native-edit=caret]');if(!c)return null;const s=c.closest('svg.page'),r=c.getBoundingClientRect(),p=s.getBoundingClientRect(),u=p.width/148;return{x:(r.left+r.width/2-p.left)/u,y:(r.top+r.height/2-p.top)/u}})()`,
+                `(()=>{const d=document.querySelector('#native-frame').contentDocument,c=d.querySelector('[data-native-edit=caret]');if(!c)return null;const s=c.closest('svg.page'),r=c.getBoundingClientRect(),p=s.getBoundingClientRect(),u=p.width/148;return{x:(r.left+r.width/2-p.left)/u,y:(r.top+r.height/2-p.top)/u}})()`,
             );
         // The furthest end of the second column's lines beside it: each clicked into at its
         // start, its caret then moved to its end.
@@ -331,7 +329,7 @@ try {
             return most;
         };
         // The text tool to place the caret, the frame tool to select objects.
-        const tool = (frames) => click(frames ? hook('tool.select') : hook('tool.text'));
+        const tool = (frames) => click(frames ? '#publishing-frame-tool' : '#publishing-text-tool');
         await tool(false);
         const ends = await lineEnds();
         assert(ends > 90 && ends <= 96.2, `lines beside the photograph end at ${ends}mm`);
@@ -341,15 +339,13 @@ try {
         await b.wait(async () => {
             await b.click(photo.x, photo.y);
             await ready();
-            return b.evaluate(
-                `document.querySelector(${jsHook('properties.title')}).textContent==='Image'`,
-            );
+            return b.evaluate(`document.querySelector('#properties-title').textContent==='Image'`);
         });
         const cropped = (await state()).cursor;
-        await click(hook('tool.crop'));
+        await click('#tool-crop');
         const inFrame = (selector) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=f.contentDocument.querySelector(${JSON.stringify(selector)});if(!e)return null;const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),e=f.contentDocument.querySelector(${JSON.stringify(selector)});if(!e)return null;const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
             );
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=left]')));
         const left = await inFrame('[data-publishing-crop-handle=left]');
@@ -428,7 +424,7 @@ try {
         assert(Math.abs(selected.x - fullEnd.x) < 0.02, 'Shift+End moves the focus to the end');
         assert(
             await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-native-edit=range]').length>3`,
+                `document.querySelector('#native-frame').contentDocument.querySelectorAll('[data-native-edit=range]').length>3`,
             ),
             'Shift+End selects the line',
         );
@@ -467,11 +463,11 @@ try {
         await b.click(breakwater.x, breakwater.y);
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
+                (await b.evaluate(`document.querySelector('#publishing-graphic-wrap').value`)) ===
                 'outline',
         );
         const boxed = (await state()).cursor;
-        await choose(hook('graphic.wrap'), 'bounds');
+        await choose('#publishing-graphic-wrap', 'bounds');
         const breakwaterWrap = 'y: 103mm, fill: weed, wrap: outline,';
         assert(example.includes(breakwaterWrap));
         await until(example.replace(breakwaterWrap, 'y: 103mm, fill: weed, wrap: bounds,'));
@@ -489,10 +485,10 @@ try {
         await b.click(boxedHandle.x, boxedHandle.y);
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
+                (await b.evaluate(`document.querySelector('#publishing-graphic-wrap').value`)) ===
                 'bounds',
         );
-        await choose(hook('graphic.wrap'), 'outline');
+        await choose('#publishing-graphic-wrap', 'outline');
         await until(example);
         assert.equal((await state()).cursor, boxed + 2, 'one history step back');
         await tool(false);
@@ -514,28 +510,24 @@ try {
         };
         const beside = await besideLighthouse();
         assert(Math.abs(beside.y - 135) < 3, `a line beside the lighthouse at ${beside.y}mm`);
-        await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-        await click(`${hook('pages.list')} button`);
+        await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
+        await click('#page-list button');
         // Front first: the lighthouse is the page's frontmost group.
         await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('layers.list', ' li[data-kind=group]')})`,
-            ),
+            b.evaluate(`!!document.querySelector('#layers-list li[data-kind=group]')`),
         );
         const row = await b.evaluate(
-            `document.querySelector(${jsHook('layers.list', ' li[data-kind=group]')}).dataset.layer`,
+            `document.querySelector('#layers-list li[data-kind=group]').dataset.layer`,
         );
-        await click(
-            `${hook('layers.list')} [data-layer=${JSON.stringify(row)}] ${hook('layers.select')}`,
-        );
-        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('wrap.form')}).hidden`));
+        await click(`#layers-list [data-layer=${JSON.stringify(row)}] .layer-name`);
+        await b.wait(() => b.evaluate(`!document.querySelector('#layers-wrap-form').hidden`));
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.gap')}).value==='5.67'`,
+                `document.querySelector('#layers-wrap').value==='bounds'&&document.querySelector('#layers-wrap-gap').value==='5.67'`,
             ),
         );
         const lit = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'jump');
+        await choose('#layers-wrap', 'jump');
         const lighthouse = '\\group(wrap: bounds, wrap-gap: 2mm){';
         assert(example.includes(lighthouse));
         await until(example.replace(lighthouse, '\\group(wrap: jump, wrap-gap: 2mm){'));
@@ -551,26 +543,22 @@ try {
         stage =
             "the bollard's own wrap, a use of an artwork: Wrap side Left from Layers, one Undo step";
         await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('layers.list', ' li[data-kind=instance]')})`,
-            ),
+            b.evaluate(`!!document.querySelector('#layers-list li[data-kind=instance]')`),
         );
         const used = await b.evaluate(
-            `document.querySelector(${jsHook('layers.list', ' li[data-kind=instance]')}).dataset.layer`,
+            `document.querySelector('#layers-list li[data-kind=instance]').dataset.layer`,
         );
-        await click(
-            `${hook('layers.list')} [data-layer=${JSON.stringify(used)}] ${hook('layers.select')}`,
-        );
+        await click(`#layers-list [data-layer=${JSON.stringify(used)}] .layer-name`);
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.side')}).value==='right'`,
+                `!document.querySelector('#layers-wrap-form').hidden&&document.querySelector('#layers-wrap').value==='bounds'&&document.querySelector('#layers-wrap-side').value==='right'`,
             ),
         );
         const bollard = 'wrap: bounds, wrap-side: right, wrap-gap: 1.5mm)';
         assert(example.includes(bollard));
         const sided2 = (await state()).cursor;
         // One key from Right to Left: each key is a change, one source edit.
-        await choose(hook('wrap.side'), 'left');
+        await choose('#layers-wrap-side', 'left');
         await until(example.replace(bollard, 'wrap: bounds, wrap-side: left, wrap-gap: 1.5mm)'));
         assert.equal((await state()).cursor, sided2 + 1, 'one history step');
         await history('undo');
@@ -582,27 +570,25 @@ try {
             "the tide tab's own wrap, a decoration on the tide notes' later pages: Jump over it from Layers, one Undo step";
         // The paginate's second page, the document's third: Layers lists its decoration, whose
         // Text wrap form edits its `decorations:` entry.
-        await click(`${hook('pages.list')} li:nth-child(3) button`);
+        await click('#page-list li:nth-child(3) button');
         await b.wait(() =>
             b.evaluate(
-                `[...document.querySelectorAll((${jsHook('layers.list', ' li[data-kind=instance] ')}+${jsHook('layers.select')}))].some(e=>e.textContent.startsWith('tide'))`,
+                `[...document.querySelectorAll('#layers-list li[data-kind=instance] .layer-name')].some(e=>e.textContent.startsWith('tide'))`,
             ),
         );
         const tab = await b.evaluate(
-            `[...document.querySelectorAll(${jsHook('layers.list', ' li[data-kind=instance]')})].find(e=>e.querySelector(${jsHook('layers.select')}).textContent.startsWith('tide')).dataset.layer`,
+            `[...document.querySelectorAll('#layers-list li[data-kind=instance]')].find(e=>e.querySelector('.layer-name').textContent.startsWith('tide')).dataset.layer`,
         );
-        await click(
-            `${hook('layers.list')} [data-layer=${JSON.stringify(tab)}] ${hook('layers.select')}`,
-        );
+        await click(`#layers-list [data-layer=${JSON.stringify(tab)}] .layer-name`);
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='bounds'&&document.querySelector(${jsHook('wrap.gap')}).value==='8.5'`,
+                `!document.querySelector('#layers-wrap-form').hidden&&document.querySelector('#layers-wrap').value==='bounds'&&document.querySelector('#layers-wrap-gap').value==='8.5'`,
             ),
         );
         const decorated = '\\tide(wrap: bounds, wrap-gap: 3mm)';
         assert(example.includes(decorated));
         const tabbed = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'jump');
+        await choose('#layers-wrap', 'jump');
         await until(example.replace(decorated, '\\tide(wrap: jump, wrap-gap: 3mm)'));
         assert.equal((await state()).cursor, tabbed + 1, 'one history step');
         await history('undo');
@@ -615,11 +601,11 @@ try {
         // The note's first line at 178mm to 183mm down page 2, from 19mm across (its number),
         // its text from 24mm: the whole measure, no wrap in its area.
         await tool(false);
-        await click(`${hook('pages.list')} li:nth-child(2) button`);
+        await click('#page-list li:nth-child(2) button');
         await ready();
         const notePoint = (x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[1],w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelectorAll('svg.page')[1],w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
             );
         const board = await notePoint(34 / 25.4, 180.7 / 25.4);
         await b.click(board.x, board.y);
@@ -648,26 +634,21 @@ try {
             "the quay's figure at its column's top beside the gauge house's wrap: Anchor Above from Structure, one Undo step";
         // Written after the quay's first paragraph, the figure stands at the column's top and
         // moves only that paragraph's lines, none of which the gauge house's wrap meets.
-        await click(`${hook('pages.list')} li:nth-child(4) button`);
+        await click('#page-list li:nth-child(4) button');
         await ready();
         const gauge = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),e=f.contentDocument.querySelector('[data-figure] path,[data-figure] rect');if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect(),s=e.closest('svg.page').getBoundingClientRect();return{top:(r.top-s.top)/s.height,x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),e=f.contentDocument.querySelector('[data-figure] path,[data-figure] rect');if(!e)return null;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect(),s=e.closest('svg.page').getBoundingClientRect();return{top:(r.top-s.top)/s.height,x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}})()`,
             );
         await b.wait(async () => !!(await gauge()));
         const atTop = await gauge();
         assert(Math.abs(atTop.top - 18 / 210) < 0.003, `the figure at ${atTop.top} of the page`);
         await b.click(atTop.x, atTop.y);
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('structure.figure-form')}).hidden`),
-        );
-        assert.equal(
-            await b.evaluate(`document.querySelector(${jsHook('figure.anchor')}).value`),
-            'top',
-        );
+        await b.wait(() => b.evaluate(`!document.querySelector('#semantic-figure-form').hidden`));
+        assert.equal(await b.evaluate(`document.querySelector('#figure-anchor').value`), 'top');
         const lifted = (await state()).cursor;
-        await choose(hook('figure.anchor'), 'above');
-        await click(hook('figure.apply'));
+        await choose('#figure-anchor', 'above');
+        await click('#figure-apply');
         const topped = '\\figure(anchor: top){';
         assert(example.includes(topped));
         await until(example.replace(topped, '\\figure(anchor: above){'));
@@ -679,7 +660,7 @@ try {
         console.log(`PASS ${stage}`);
 
         stage =
-            "the quay's figure at its column's bottom would move lines beside the wrap: a problem at the figure (3160), the text set as if no wrap reached it";
+            "the quay's figure at its column's bottom would move lines beside the wrap: refused at the figure (3160)";
         await ready();
         const bottomed = example.replace(topped, '\\figure(anchor: bottom){');
         // As with the jetty, a first click on the figure is now and then not taken (the form left
@@ -694,29 +675,29 @@ try {
                 await b.wait(
                     () =>
                         b.evaluate(
-                            `!document.querySelector(${jsHook('structure.figure-form')}).hidden&&document.querySelector(${jsHook('figure.anchor')}).value==='top'`,
+                            `!document.querySelector('#semantic-figure-form').hidden&&document.querySelector('#figure-anchor').value==='top'`,
                         ),
                     80,
                 );
             } catch {
                 continue;
             }
-            await choose(hook('figure.anchor'), 'bottom');
-            await click(hook('figure.apply'));
-            // The source and the problem are read.
+            await choose('#figure-anchor', 'bottom');
+            await click('#figure-apply');
+            // Refused, the preview stays the last composed one: the source and the problem are
+            // read.
             try {
                 await b.wait(async () => (await source()) === bottomed, 120);
             } catch {
                 // Tried again from the click.
             }
         }
-        await b.wait(
-            async () =>
-                ((await state()).problems ?? []).some(
-                    (problem) =>
-                        problem.code === 3160 &&
-                        problem.from === bottomed.indexOf('\\figure(anchor: bottom)'),
-                ) && (await state()).preview === 'current',
+        await b.wait(async () =>
+            ((await state()).problems ?? []).some(
+                (problem) =>
+                    problem.code === 3160 &&
+                    problem.from === bottomed.indexOf('\\figure(anchor: bottom)'),
+            ),
         );
         await history('undo');
         await until(example);
@@ -726,34 +707,28 @@ try {
         stage =
             "the beacon's star, a PNG wrapping its alpha outline: Around what it shows and Around its outline again from Layers, one Undo step each";
         // Page 5: Layers lists the star's image, whose Text wrap form edits its own wrap.
-        await click(`${hook('pages.list')} li:nth-child(5) button`);
+        await click('#page-list li:nth-child(5) button');
         await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('layers.list', ' li[data-kind=image]')})`,
-            ),
+            b.evaluate(`!!document.querySelector('#layers-list li[data-kind=image]')`),
         );
         const starRow = await b.evaluate(
-            `document.querySelector(${jsHook('layers.list', ' li[data-kind=image]')}).dataset.layer`,
+            `document.querySelector('#layers-list li[data-kind=image]').dataset.layer`,
         );
-        await click(
-            `${hook('layers.list')} [data-layer=${JSON.stringify(starRow)}] ${hook('layers.select')}`,
-        );
+        await click(`#layers-list [data-layer=${JSON.stringify(starRow)}] .layer-name`);
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('wrap.form')}).hidden&&document.querySelector(${jsHook('wrap.choice')}).value==='outline'&&!document.querySelector(${jsHook('wrap.choice', ' option[value=outline]')}).disabled`,
+                `!document.querySelector('#layers-wrap-form').hidden&&document.querySelector('#layers-wrap').value==='outline'&&!document.querySelector('#layers-wrap option[value=outline]').disabled`,
             ),
         );
         const starWrap = 'width: 36mm, wrap: outline,';
         assert(example.includes(starWrap));
         const starred = (await state()).cursor;
-        await choose(hook('wrap.choice'), 'bounds');
+        await choose('#layers-wrap', 'bounds');
         const starBoxed = example.replace(starWrap, 'width: 36mm, wrap: bounds,');
         await until(starBoxed);
         assert.equal((await state()).cursor, starred + 1, 'one history step');
-        await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('wrap.choice')}).value==='bounds'`),
-        );
-        await choose(hook('wrap.choice'), 'outline');
+        await b.wait(() => b.evaluate(`document.querySelector('#layers-wrap').value==='bounds'`));
+        await choose('#layers-wrap', 'outline');
         await until(example);
         assert.equal((await state()).cursor, starred + 2, 'one more history step');
         assert.deepEqual(b.errors, []);

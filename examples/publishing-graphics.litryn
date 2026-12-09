@@ -1,10 +1,12 @@
 -- Opaque source-owned shapes. All coordinates are exact page-local inches.
 
-\page(opening, width: 8in, height: 10in){
-  \rectangle(x: 0.5in, y: 0.5in, width: 6in, height: 3in, fill: (r: 220, g: 235, b: 250))
-  \frame(text, x: 1in, y: 1in, width: 5in, height: 2in){\block(composer: line){Native text above a pale blue panel. A rule belongs to the second page.}}
+\page(opening,width:8in,height:10in){
+  \rectangle(x:0.5in,y:0.5in,width:6in,height:3in,fill:(r:220,g:235,b:250))
+  \frame(text,x:1in,y:1in,width:5in,height:2in)
 }
-\page(second, width: 8in, height: 10in){
-  \line(x: 6in, y: 1in, to: (x: -5in, y: 0in), stroke: (r: 30, g: 60, b: 90))
+\page(second,width:8in,height:10in){
+  \line(x:6in,y:1in,to:(x:-5in,y:0in),stroke:(r:30,g:60,b:90))
 }
+
+\story(article,through:[text]){\block(composer:line){Native text above a pale blue panel. A rule belongs to the second page.}}
 

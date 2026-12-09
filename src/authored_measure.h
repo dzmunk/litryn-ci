@@ -33,6 +33,8 @@ typedef struct litryn_authored_lower_measurement
     size_t semantic_records_produced;
     size_t authored_nodes;
     size_t authored_origins;
+    size_t publication_records_copied;
+    size_t publication_bytes_copied;
     size_t validation_records_visited;
     size_t validation_relations_visited;
     size_t published_blocks;

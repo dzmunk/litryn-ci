@@ -43,7 +43,7 @@ export const caretToStoryEnd = async (b, source) => {
 // Places the source-editor caret at a byte-exact offset of an ASCII prefix; typed input follows.
 export const caretAtOffset = (b, offset) =>
     b.evaluate(
-        `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${offset}},userEvent:'select'});v.focus();})()`,
+        `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${offset}}});v.focus();})()`,
     );
 // The text of the first story with that id in a converted example or fixture, with no framing.
 export const storyBody = (source, id = 'text') => {

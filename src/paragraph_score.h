@@ -8,6 +8,5 @@ litryn_result litryn_optimizer_score_line(litryn_optimizer_builder *,
                                           const litryn_paragraph_expansion_line *,
                                           const litryn_paragraph_tracking_line *,
                                           litryn_optimizer_state *, size_t);
-bool litryn_optimizer_better(const litryn_optimizer_builder *, const litryn_optimizer_state *,
-                             const litryn_optimizer_state *);
+bool litryn_optimizer_better(const litryn_optimizer_state *, const litryn_optimizer_state *);
 #endif
