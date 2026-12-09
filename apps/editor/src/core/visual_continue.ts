@@ -1,7 +1,6 @@
 // Typing that waits for the exact next caret goes on once the page shows it: one intention at a
 // time, each a visual command at that caret (EDITOR_APP "Typing and Undo").
 import type { Snapshot } from '../protocol';
-import type { CaretMove } from './visual_continuation';
 import { type VisualInput, interrupt, preview } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
@@ -63,38 +62,21 @@ export async function continueVisual(v: VisualInput) {
     }
 }
 
-/** The page's exact caret at the continuation's revision, or null; a range only as carried
- * caret keys made it. */
+/** The page's exact collapsed caret at the continuation's revision, or null. */
 function freshTarget(v: VisualInput) {
     const { continuation } = v.state,
         { session, publication } = v.deps;
     const p = preview(v);
     const current = session.current;
-    const selection = p?.selectionState().nativeSelection;
     if (
         !current ||
         current.document !== continuation.document ||
         current.revision !== continuation.revision ||
         !publication.upToDate() ||
-        !selection ||
-        !(selection.collapsed || continuation.moved)
+        !p?.selectionState().nativeSelection?.collapsed
     )
         return null;
     return p.commandSelection(p.publication);
-}
-
-/** A carried caret key moves the page's caret, as it would have had the page taken it; the
- * continuation goes on with what follows it. */
-function carryMove(v: VisualInput, move: CaretMove) {
-    const p = preview(v);
-    v.state.moving = true;
-    try {
-        if (!p?.moveCaret?.(p.publication, move)) return interrupt(v, 'no-caret');
-    } finally {
-        v.state.moving = false;
-    }
-    v.state.continuation.moved = true;
-    v.state.again = true;
 }
 
 async function continueOnce(v: VisualInput) {
@@ -113,14 +95,9 @@ async function continueOnce(v: VisualInput) {
         p?.focusInput(p.publication);
         return;
     }
-    if (intention.move) return carryMove(v, intention.move);
     const { text, paste } = intention;
     let action = intention.action;
-    // Text typed over a range the caret keys made replaces it; Backspace or Delete deletes it.
-    const range = !p?.selectionState().nativeSelection?.collapsed;
-    continuation.moved = false;
-    if (range && (action === 2 || action === 3)) action = 0;
-    else if (action === 2 || action === 3) {
+    if (action === 2 || action === 3) {
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,

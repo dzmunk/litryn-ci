@@ -34,7 +34,6 @@ try {
         await b.navigate(app.url);
         // Read-only access to pinned CodeMirror view/state; never dispatch a query or
         // refresh the panel from this observer. Missing internals are explicit evidence.
-        // Not a wait for the current page: what the page shows, reported.
         const observe = (selector) =>
             b.evaluate(`(()=>{
   const e=document.querySelector(${JSON.stringify(selector)}),v=document.querySelector('.cm-content')?.cmTile?.root?.view,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent),q=v?.state.values.find(x=>x?.query?.spec)?.query.spec;
@@ -82,7 +81,7 @@ try {
         };
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
             );
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
         await openSourcePane(b);
@@ -356,7 +355,7 @@ try {
             ),
             'Repair uses the real Replace All gesture',
         );
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.optimized,
             'Source repair adopts the requested native algorithm',

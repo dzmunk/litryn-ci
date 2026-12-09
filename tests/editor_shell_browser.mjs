@@ -5,7 +5,6 @@ import {
     check,
     openSourcePane,
     closeSourcePane,
-    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
@@ -25,7 +24,11 @@ try {
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
         await openSourcePane(b);
-        await awaitPublication(b);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+            ),
+        );
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);

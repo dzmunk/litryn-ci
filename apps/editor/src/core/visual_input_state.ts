@@ -48,8 +48,6 @@ interface VisualInputState {
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
     again: boolean;
-    /** A carried caret key is moving the page's caret: the move is the continuation's own. */
-    moving: boolean;
 }
 
 export interface VisualInput {
@@ -68,7 +66,6 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             clipboard: null,
             dispatching: false,
             again: false,
-            moving: false,
         },
     };
 }

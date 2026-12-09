@@ -7,7 +7,6 @@ import {
     check,
     openSourcePane,
     closeSourcePane,
-    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { atStoryEnd, caretToStoryEnd, storySource } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -43,7 +42,12 @@ try {
         await click('.cm-content');
         await b.key('a', ['Control']);
         await b.type(source);
-        const current = () => awaitPublication(b);
+        const current = () =>
+            b.wait(() =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
+                ),
+            );
         await b.wait(
             () => app.snapshot().projection === source && app.snapshot().preview === 'current',
         );
@@ -137,7 +141,6 @@ try {
         await b.click(point.x, point.y);
         // Renders arrive late: a render request's, and the one a typed command's exchange carries.
         await b.evaluate(`(${installExchangeHold.toString()})()`);
-        // Not a wait for the current page: what the page shows, recorded.
         await b.evaluate(
             `(()=>{window.__caretFrames=[];window.__typingObserved=false;window.__exchangeHold=()=>new Promise(r=>setTimeout(r,160));document.querySelector(${jsHook('preview.frame')}).contentDocument.addEventListener('beforeinput',()=>{window.__typingObserved=true;},{capture:true,once:true});const send=fetch.bind(window);window.fetch=async(...args)=>{if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='visual')window.__typingObserved=true;const result=await send(...args);if(String(args[0])==='render')await new Promise(r=>setTimeout(r,160));return result;};const sample=()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;if(p&&window.__typingObserved){const active=p.isActive();window.__caretFrames.push({active,caret:!!f.contentDocument.querySelector('[data-native-edit=caret]'),authorized:!!p.commandSelection(p.publication),page:!!f.contentDocument.querySelector('svg.page'),hostCursor:getComputedStyle(document.querySelector(${jsHook('preview.pane')})).cursor,cursor:f.contentWindow.getComputedStyle(f.contentDocument.querySelector('svg.page')).cursor});}requestAnimationFrame(sample);};sample();})()`,
         );
@@ -184,7 +187,6 @@ try {
         const wrapped = ' word'.repeat(48);
         await b.type(wrapped);
         try {
-            // Not a wait for the current page: the page's own paragraphs.
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()&&document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().paragraphs.at(-1)===${JSON.stringify('Alpha beta.XYZ' + wrapped)}`,
@@ -237,7 +239,6 @@ try {
                 app.snapshot().highWater === beforeArrow.highWater,
             'Caret movement performs no native source/session command',
         );
-        // Not a wait for the current page: the page that owns the display.
         const isolated = await b.evaluate(`(async()=>{
   const preview=document.querySelector(${jsHook('preview.frame')}).contentWindow;
   const snapshot=(await ${snapshotExpression('preview')});

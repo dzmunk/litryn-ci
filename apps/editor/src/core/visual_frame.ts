@@ -146,10 +146,10 @@ function defer(v: VisualInput, win: Window, action: number) {
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return;
-    // A move the continuation carries ends the typing run, as the page's own key does, and
-    // the continuation goes on.
-    if (!deps.publication.adoptingFrame) deps.session.sourceBoundary++;
-    if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
+    if (!deps.publication.adoptingFrame) {
+        deps.session.sourceBoundary++;
+        interrupt(v, 'selection-changed');
+    }
     deps.takePage();
     deps.publication.frame.focus({ preventScroll: true });
     deps.status();
@@ -174,9 +174,9 @@ export function installFrameBridge(v: VisualInput) {
         typed: (win, kind) => {
             if (shown(v, win)) deps.rest.typed(kind);
         },
-        // What the shown page refused the person, said even while it is being replaced.
         report: (win, text) => {
-            if (shown(v, win)) deps.message(String(text).slice(0, 512));
+            if (shown(v, win) && deps.publication.upToDate())
+                deps.message(String(text).slice(0, 512));
         },
         submit: (win, target, action, text, typed) => submit(v, win, target, action, text, typed),
         clipboard: (win, target, cut) => clipboard(v, win, target, cut),

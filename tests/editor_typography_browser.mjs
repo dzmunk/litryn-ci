@@ -51,7 +51,7 @@ try {
         await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
             );
         await b.wait(ready);
         // Native settings values belong to one revision; edit only after the panel
@@ -405,7 +405,7 @@ try {
             await b.wait(
                 () => app.snapshot().source !== before && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b);
+            await awaitPublication(b, app);
             await b.wait(ready);
         };
         await choose('0');
@@ -539,7 +539,7 @@ try {
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.optimized &&
                 JSON.stringify(await lineStarts()) === JSON.stringify(optimizedLines),
@@ -561,7 +561,7 @@ try {
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.automaticBreaks > 0 &&
                 app.snapshot().usage.optical > 0 &&

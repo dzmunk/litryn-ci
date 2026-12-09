@@ -1129,26 +1129,13 @@ export function pdfCheck(dir, suffix = '.pdf') {
     };
 }
 
-// The page of the session's current publication: the session's state current, the page shown
-// and active with that state's revision and publication, the pane idle. A page that is merely
-// active may be the one an edit is replacing, with no caret: a key pressed there is not the
-// page's. Journeys wait for their page through this (tests/journeys.mjs check).
-export async function awaitPublication(browser) {
-    await browser.wait(() =>
-        browser
-            .evaluate(
-                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&!!p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
-            )
-            .catch(() => false),
-    );
-}
-
-// The first page shown and idle, before a document is opened: the start page, whose state a
-// browser-owned route answers only once its engine is up.
-export async function awaitShownPage(browser) {
+// Every accepted edit composes the one final layout. Wait for that publication to
+// be installed and idle; never issue a user intention to obtain it.
+export async function awaitPublication(browser, app) {
+    await browser.wait(() => app.snapshot().preview === 'current');
     await browser.wait(() =>
         browser.evaluate(
-            `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+            `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
         ),
     );
 }
