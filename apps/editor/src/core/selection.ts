@@ -55,12 +55,12 @@ export function createSelection(writer: Writer<SelectionState>) {
         writer.set({ formats, subject, page });
     };
     return {
-        /** The text selection's format state: `none` without a range, `busy` while a new range's
-         * is asked. A range the person chose makes text the subject; one read later (`chosen`
-         * false: once the session is free, a focus given back) takes no subject chosen since. */
-        formats(next: Formats, chosen = true) {
-            if (next.state === 'none') text = false;
-            else if (chosen && (next.state === 'busy' || formats.state === 'none')) text = true;
+        /** The text selection's format state: `none` when there is no range, `busy` while a new
+         * range's state is asked. */
+        formats(next: Formats) {
+            if (next.state === 'busy' || (next.state === 'ready' && formats.state === 'none'))
+                text = true;
+            else if (next.state === 'none') text = false;
             formats = next;
             write();
         },

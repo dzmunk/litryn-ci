@@ -88,27 +88,24 @@ export async function refreshFormats(v: VisualInput) {
             : selection.from === selection.to);
     if (!selection || !key || collapsed) {
         state.formatKey = '';
-        deps.showFormats({ state: 'none' }, false);
+        deps.showFormats({ state: 'none' });
         return;
     }
     if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
-    deps.showFormats({ state: 'busy' }, false);
+    deps.showFormats({ state: 'busy' });
     try {
         const values = await deps.session.ask(() => readFormats(v, key));
         if (!values) return;
         state.formats = values;
         state.formatKey = key;
         const [strong, emphasis, strike, underline] = WRAPPERS.map((w) => fact(values[w]!));
-        deps.showFormats(
-            {
-                state: 'ready',
-                strong: strong!,
-                emphasis: emphasis!,
-                strike: strike!,
-                underline: underline!,
-            },
-            false,
-        );
+        deps.showFormats({
+            state: 'ready',
+            strong: strong!,
+            emphasis: emphasis!,
+            strike: strike!,
+            underline: underline!,
+        });
     } catch (error) {
         deps.message(shown(error));
     } finally {

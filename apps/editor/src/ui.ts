@@ -180,7 +180,7 @@ export function createUi(
                     ? unplaced === 1
                         ? say('editor.unplaced-story')
                         : say('editor.unplaced-stories', { count: unplaced })
-                    : ports.current?.compositionView || 'Publication',
+                    : '',
         );
         if (!ports.current) return;
         if (

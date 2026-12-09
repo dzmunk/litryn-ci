@@ -190,8 +190,10 @@ export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) 
                     message.method === 'log.entryAdded' &&
                     message.params.level === 'error' &&
                     errors.length < 100
-                )
+                ) {
                     errors.push(message);
+                    console.log('BROWSER-ERROR', String(message.params.text).slice(0, 1500));
+                }
                 return;
             }
             pending.delete(message.id);

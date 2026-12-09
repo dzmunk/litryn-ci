@@ -135,13 +135,6 @@ litryn_result litryn_edit_deletion_body(const litryn_authored_paragraph_text_req
                                         litryn_authored_edit_capability *capability,
                                         litryn_authored_edit_measurement *measurement);
 
-/* The Text of `paragraph` at its end (`last`) or start, through scopes, spans and a call's body;
- * null when a call holding no text stands there. */
-litryn_result litryn_edit_seam_text(const litryn_authored_result *result,
-                                    litryn_authored_handle paragraph, bool last,
-                                    litryn_authored_handle *out,
-                                    litryn_authored_edit_measurement *work);
-
 /* Prove one indexed root-Content neighbor is a supported Paragraph or a marker: an empty
  * paragraph's `\\blankline{}` or a `\\break` between paragraphs, which Backspace after it or Delete
  * before it removes whole. Shared by vacancy and selected-break planning; no gap/newline admission

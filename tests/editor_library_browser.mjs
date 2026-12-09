@@ -340,12 +340,7 @@ try {
         await click(hook('file.dependencies'));
         await b.wait(() => b.evaluate(`!!${button('Open in Source')}`));
         await b.evaluate(`${button('Open in Source')}.click()`);
-        // The host's state is read as it stands, mid-request too: the library's session names
-        // its book once Open has joined it, a step after the document changes.
-        await b.wait(async () => {
-            const now = await state();
-            return now.document !== house.document && now.book !== null;
-        });
+        await b.wait(async () => (await state()).document !== house.document);
         const own = await state();
         assert.deepEqual(own.book, { main: 'main.litryn', path: 'styles/house.litryn' });
         assert.match(Buffer.from(own.source, 'base64').toString(), /font-size: 11pt/);

@@ -1669,8 +1669,8 @@ static bool literal_visual_edits(void)
     return true;
 }
 
-/* Enter at the native caret beside a space in a story: the space stays where it is written; Undo
- * and Redo restore exact bytes. */
+/* Enter at the native caret beside a space in a story: the separator
+ * absorbs the space; Undo and Redo restore exact bytes. */
 static bool whitespace_enter_journal(void)
 {
     test_allocator_state memory = {0};
