@@ -155,6 +155,8 @@ typedef enum litryn_paragraph_stage
     LITRYN_PARAGRAPH_STAGE_REALIZATION,
     /* The story's evaluated view taken but for the edited paragraph (litryn_evaluated_report). */
     LITRYN_PARAGRAPH_STAGE_VIEW,
+    /* The story's semantic lists moved but for the edited range (collect_semantics). */
+    LITRYN_PARAGRAPH_STAGE_SEMANTICS,
     LITRYN_PARAGRAPH_STAGES
 } litryn_paragraph_stage;
 
@@ -379,11 +381,12 @@ typedef struct litryn_native_presentation
      * equal chunks, and whole once a publication has written it; made in `records`. */
     litryn_vector chunk_units;
     litryn_allocator records;
-    /* Its snapshot contexts as last written (litryn_native_html_story.contexts_bytes), known when
-     * contexts_known: at capture when the last presentation's were known and equal, and once a
-     * publication has written them. */
-    litryn_vector contexts_bytes;
-    bool contexts_known;
+    /* Its snapshot context units as last written (litryn_native_html_story.context_units): the
+     * first context of each (litryn_snapshot_context_firsts) and its unit, NULL where unknown, each
+     * held. Filled at capture with the last presentation's units that write the same bytes, and
+     * whole once a publication has written them; made in `records`. */
+    litryn_vector context_firsts;
+    litryn_vector context_units;
     litryn_vector source, html;
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */
@@ -400,6 +403,9 @@ typedef struct litryn_native_presentation
     litryn_vector semantic_bytes; /* What those records' offsets index. */
     litryn_vector tags;           /* litryn_native_tag in logical order. */
     litryn_vector line_tags;      /* size_t per display line; SIZE_MAX none. */
+    /* Per input paragraph, what the lists held after it (collect_semantics), so an edit's range
+     * is made again alone. */
+    litryn_vector semantic_marks;
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
      * no paragraph has a box. A line standing apart from the boxes (an object at its column's top

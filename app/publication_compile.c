@@ -1284,7 +1284,8 @@ litryn_publication_proof(const litryn_native_scene *scene, const litryn_source *
                                          false,     NULL,
                                          0,         false,
                                          0,         NULL,
-                                         0,         false};
+                                         0,         false,
+                                         false};
         if (cap < limits.output_bytes)
         {
             limits.output_bytes = cap;

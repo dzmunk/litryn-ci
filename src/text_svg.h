@@ -54,6 +54,9 @@ typedef struct litryn_text_svg_limits
      * samples in stored deflate blocks, for reading by eye and by tests; otherwise (false, the
      * default) each is compressed (deflate.h; OUTPUT, "PDF output size"). */
     bool uncompressed;
+    /* Every line's records copied into one view, as a PDF's are, rather than referred to where
+     * their displays keep them: the reference the editor's cold oracle paints with. */
+    bool copy_records;
 } litryn_text_svg_limits;
 
 typedef struct litryn_text_svg_work
