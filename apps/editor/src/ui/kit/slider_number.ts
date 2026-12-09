@@ -1,7 +1,7 @@
 // A slider number: a number field with a slider beside it between two named ends. The slider
 // covers 0 to `max` on a square-root scale, so its low end is as fine as its high end is coarse;
 // a value past `max` stands at the high end and the field keeps it exactly. Dragging shows the
-// value in the field as a preview, releasing commits it once; the field itself keeps the number field's typing,
+// value in the field, releasing commits it once; the field itself keeps the number field's typing,
 // stepping and refusals.
 import './slider_number.css';
 import { make } from './dom';
@@ -84,7 +84,7 @@ export function sliderNumber(options: SliderOptions): KitNumberField {
     field.row.after(ends);
     show(field.value);
     slider.addEventListener('input', () => {
-        field.preview(toValue(Number(slider.value)));
+        field.control.value = toValue(Number(slider.value));
         slider.setAttribute('aria-valuetext', field.control.value);
     });
     slider.addEventListener('change', () => field.control.dispatchEvent(new Event('change')));
