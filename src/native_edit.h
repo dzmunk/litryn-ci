@@ -313,25 +313,6 @@ litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
  * its extent theirs (one read of each). A zeroed segment when the range is empty or past g. */
 litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_edit_segment *g,
                                                             size_t first, size_t end);
-/* The line whose cells start at cell `at` of g, when g's chunk keeps a line table, a line starts
- * there and its cells lie within g: their end (relative to g) and the kinds they hold (bit
- * 1 << kind). False otherwise, nothing written. */
-bool litryn_native_edit_segment_line_run(const litryn_native_edit_segment *g, size_t at,
-                                         size_t *end, unsigned *kinds);
-
-/* Likewise, what the line's cells span, every number global: their end (relative to g), bent
- * cells, the bounds of all of them, and their smallest cluster (has_cluster: some has one),
- * target, navigation group and logical start. */
-typedef struct litryn_native_edit_line_measure
-{
-    size_t end, bends;
-    litryn_i64 left, top, right, bottom;
-    size_t min_cluster, min_target, min_group, min_start;
-    bool has_cluster;
-} litryn_native_edit_line_measure;
-
-bool litryn_native_edit_segment_line_measure(const litryn_native_edit_segment *g, size_t at,
-                                             litryn_native_edit_line_measure *out);
 /* Segment b joined to segment a when b's cells follow a's in their chunk and both stand alike
  * (page, bases, offsets): a then holds both, its extent theirs. False, a unchanged, otherwise. */
 bool litryn_native_edit_segment_join(litryn_native_edit_segment *a,

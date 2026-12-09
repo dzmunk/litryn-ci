@@ -26,7 +26,7 @@ import {
     openSourcePane,
     closeSourcePane,
 } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -188,10 +188,10 @@ try {
             'the greeting selected shows Along harbour-arc, Path side Top and Path align Descender';
         await click(hook('tool.select'));
         await pick('arch');
-        await b.wait(() => shown(hook('frame.shape')));
+        await b.wait(() => shown(fieldControl('frame.shape')));
         const inspected = () =>
             b.evaluate(
-                `(()=>{const s=document.querySelector(${jsHook('frame.shape')}),p=document.querySelector(${jsHook('frame.path-side')}),a=document.querySelector(${jsHook('frame.path-align')});return {frame:document.querySelector(${jsHook('frame.choice')})?.value,shape:s.value,options:[...s.options].map(o=>o.value),side:p.value,disabled:p.disabled,align:a.value,alignDisabled:a.disabled}})()`,
+                `(()=>{const s=document.querySelector(${jsFieldControl('frame.shape')}),p=document.querySelector(${jsFieldControl('frame.path-side')}),a=document.querySelector(${jsFieldControl('frame.path-align')});return {frame:document.querySelector(${jsHook('properties.object')})?.dataset.testKey,shape:s.value,options:[...s.options].map(o=>o.value),side:p.value,disabled:p.disabled,align:a.value,alignDisabled:a.disabled}})()`,
             );
         try {
             await b.wait(async () => {
@@ -212,7 +212,7 @@ try {
         stage = 'Path side: Bottom writes path-side and turns the greeting over, one Undo step';
         const painted = (await runs()).text;
         const before = (await state()).cursor;
-        await choose(hook('frame.path-side'), 'bottom');
+        await choose(fieldControl('frame.path-side'), 'bottom');
         const flipped = example.replace(
             greeting,
             'along: harbour-arc, path-side: bottom, path-align: descender, stroke: rust',
@@ -244,8 +244,8 @@ try {
             ['center', 'along: harbour-arc, path-align: center, stroke: rust'],
             ['baseline', 'along: harbour-arc, stroke: rust'],
         ].entries()) {
-            await select('arch', hook('frame.path-align'), k ? last.align : 'descender');
-            await choose(hook('frame.path-align'), align);
+            await select('arch', fieldControl('frame.path-align'), k ? last.align : 'descender');
+            await choose(fieldControl('frame.path-align'), align);
             await until(example.replace(greeting, written));
             assert.equal((await state()).cursor, aligned + k + 1, 'one history step');
             await b.wait(async () => (await runs()).text !== last.text);
@@ -267,11 +267,12 @@ try {
         await pick('arch');
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).value`)) ===
-                'along:harbour-arc',
+                (await b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.shape')}).value`,
+                )) === 'along:harbour-arc',
         );
         const named = (await state()).cursor;
-        await choose(hook('frame.shape'), 'along:quay-line');
+        await choose(fieldControl('frame.shape'), 'along:quay-line');
         await until(
             example.replace(greeting, 'along: quay-line, path-align: descender, stroke: rust'),
         );
@@ -290,9 +291,9 @@ try {
             ['ribbon', 'along: quay-line, path-effect: ribbon, stroke: sea', true],
             ['rainbow', 'along: quay-line, stroke: sea', false],
         ]) {
-            await select('quay', hook('frame.path-effect'), 'skew');
+            await select('quay', fieldControl('frame.path-effect'), 'skew');
             const step = (await state()).cursor;
-            await choose(hook('frame.path-effect'), effect);
+            await choose(fieldControl('frame.path-effect'), effect);
             await until(example.replace(quay, written));
             assert.equal((await state()).cursor, step + 1, 'one history step');
             await b.wait(async () => {
@@ -306,10 +307,10 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'Shape: Rectangle takes the quay off its path with its path-effect, one Undo step';
-        await select('quay', hook('frame.shape'), 'along:quay-line');
+        await select('quay', fieldControl('frame.shape'), 'along:quay-line');
         const leaving = (await state()).cursor;
         // Home on the closed select: its first option, Rectangle, one change.
-        await focused(hook('frame.shape'));
+        await focused(fieldControl('frame.shape'));
         await b.key('Home');
         await b.key('Tab');
         const boxed = (text) =>

@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsFieldControl, jsHook, jsHookKey } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -120,17 +120,18 @@ try {
         await b.wait(async () => (await handle('pond')) !== null);
         const at = await handle('pond');
         await b.click(at.x, at.y);
-        await b.wait(() => shown(hook('frame.shape')));
+        await b.wait(() => shown(fieldControl('frame.shape')));
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).value`)) ===
-                'ellipse',
+                (await b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.shape')}).value`,
+                )) === 'ellipse',
         );
         console.log(`PASS ${stage}`);
 
         stage = 'Shape: Rectangle writes its width and height, one Undo step';
         const before = (await state()).cursor;
-        await choose(hook('frame.shape'), 'rectangle');
+        await choose(fieldControl('frame.shape'), 'rectangle');
         const boxed = example.replace(oval, 'width: 112mm, height: 90mm');
         assert.notEqual(boxed, example);
         await until(boxed);
@@ -147,11 +148,12 @@ try {
         await b.click(again.x, again.y);
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).value`)) ===
-                'ellipse',
+                (await b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.shape')}).value`,
+                )) === 'ellipse',
         );
         const named = (await state()).cursor;
-        await choose(hook('frame.shape'), 'bay');
+        await choose(fieldControl('frame.shape'), 'bay');
         await until(example.replace(oval, 'shape: bay'));
         assert.equal((await state()).cursor, named + 1, 'one history step');
         console.log(`PASS ${stage}`);
@@ -171,11 +173,12 @@ try {
         await b.click(third.x, third.y);
         await b.wait(
             async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('frame.shape')}).value`)) ===
-                'bay',
+                (await b.evaluate(
+                    `document.querySelector(${jsFieldControl('frame.shape')}).value`,
+                )) === 'bay',
         );
         const slipped = (await state()).cursor;
-        await choose(hook('frame.shape'), 'slip');
+        await choose(fieldControl('frame.shape'), 'slip');
         await until(example.replace(oval, 'shape: slip'));
         assert.equal((await state()).cursor, slipped + 1, 'one history step');
         await b.wait(async () => (await notched()) >= 4);
@@ -197,11 +200,11 @@ try {
             await b.click(buoy.x, buoy.y);
             await ready();
             return b.evaluate(
-                `document.querySelector(${jsHook('frame.choice')}).value==='buoy'&&document.querySelector(${jsHook('frame.shape')}).value==='ellipse'`,
+                `!!document.querySelector(${jsHookKey('properties.object', 'buoy', ':not([hidden])')})&&document.querySelector(${jsFieldControl('frame.shape')}).value==='ellipse'`,
             );
         });
         const grouped = (await state()).cursor;
-        await choose(hook('frame.shape'), 'rectangle');
+        await choose(fieldControl('frame.shape'), 'rectangle');
         await b.wait(async () =>
             (await source()).includes('\\frame(buoy, width: 90mm, height: 70mm'),
         );
@@ -249,7 +252,7 @@ try {
                 await b.clickAt(inCard(0.5));
                 await ready();
                 return b.evaluate(
-                    `document.querySelector(${jsHook('frame.choice')}).value==='card'`,
+                    `!!document.querySelector(${jsHookKey('properties.object', 'card', ':not([hidden])')})`,
                 );
             });
         };
@@ -277,7 +280,7 @@ try {
         await b.wait(
             async () =>
                 (await b.evaluate(
-                    `document.querySelector(${jsHook('frame.vertical-align')}).value`,
+                    `document.querySelector(${jsFieldControl('frame.vertical-align')}).value`,
                 )) === 'center',
         );
         const centred = await caretTop(0.5);
@@ -286,7 +289,7 @@ try {
         stage = 'Vertical align: Bottom moves the title down, one Undo step';
         await selectCard();
         const placed = (await state()).cursor;
-        await choose(hook('frame.vertical-align'), 'bottom');
+        await choose(fieldControl('frame.vertical-align'), 'bottom');
         await until(aligned.replace('vertical-align: center', 'vertical-align: bottom'));
         assert.equal((await state()).cursor, placed + 1, 'one history step');
         // Its title's line now stands near the card's foot, inside its 4mm inset.
@@ -304,16 +307,18 @@ try {
                 `(first)=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-object="guide"] rect');if(!o)return null;if(first)o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2,within:f}}`,
             );
             await ready();
-            return b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value==='guide'`);
+            return b.evaluate(
+                `!!document.querySelector(${jsHookKey('properties.object', 'guide', ':not([hidden])')})`,
+            );
         });
         await b.wait(
             async () =>
                 (await b.evaluate(
-                    `document.querySelector(${jsHook('frame.first-baseline')}).value`,
+                    `document.querySelector(${jsFieldControl('frame.first-baseline')}).value`,
                 )) === 'cap-height',
         );
         const based = (await state()).cursor;
-        await choose(hook('frame.first-baseline'), 'ascent');
+        await choose(fieldControl('frame.first-baseline'), 'ascent');
         // The option goes with the comma before it.
         await until(aligned.replace(', first-baseline: cap-height)', ')'));
         assert.equal((await state()).cursor, based + 1, 'one history step');
@@ -334,11 +339,13 @@ try {
             if (!at) return false;
             await b.click(at.x, at.y);
             await ready();
-            return b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value==='foot'`);
+            return b.evaluate(
+                `!!document.querySelector(${jsHookKey('properties.object', 'foot', ':not([hidden])')})`,
+            );
         });
-        stage = 'the auto-size frame selected: its Height read-only';
+        stage = 'the auto-size frame selected: its Height shown but not written';
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('frame.height')}).readOnly`),
+            b.evaluate(`document.querySelector(${jsFieldControl('frame.height')}).disabled`),
         );
         stage = 'the auto-size frame: typing a second line raises its top, its foot stays';
         const footBefore = await foot();

@@ -59,7 +59,6 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
-        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -159,7 +158,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
+    const status = statusSchedule(statusNow, ports);
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {
@@ -270,7 +269,13 @@ export function createUi(
                   : say('editor.no-problems'));
         if (!ports.pending.length && !ports.sourceComposition)
             for (const p of ports.current.problems || [])
-                $('problem-list').append(...problemRow(p, problemName(p), problemPorts));
+                $('problem-list').append(
+                    ...problemRow(
+                        p,
+                        problemName(p, () => status()),
+                        problemPorts,
+                    ),
+                );
         const lineSelect = $<HTMLSelectElement>('diagnostic-line');
         const lineKey =
             ports.current.document + ':' + ports.current.revision + ':' + ports.current.preview;

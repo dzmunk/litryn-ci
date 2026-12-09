@@ -40,27 +40,6 @@ tests; the `product` CI lane builds the ThinLTO programs and requires every bund
 typeset to be byte-identical to the GCC test tree's. Emscripten Release builds use full link-time
 optimization (`LITRYN_WASM_LTO`).
 
-Linux, macOS and Windows build the native and editor profiles. Windows builds with MinGW-w64 Clang
-on the Universal CRT ([llvm-mingw](https://github.com/mstorsjo/llvm-mingw), the `windows` CI lane's
-pinned release, with its `bin` on PATH and `CC=clang CXX=clang++`): the same strict warnings, the
-same offline configure, programs that need no DLL beyond Windows' own, and ThinLTO for the programs
-alone. LuaJIT is admitted on Linux x86-64 only, so macOS, Windows and aarch64 select
-`LITRYN_LUA_PROVIDER=lua51`; configure refuses LuaJIT there. MSVC's own compiler is not a supported
-build.
-
-### Platform layer
-
-The engine makes no operating-system call. The programs (`litryn`, the editor's worker and their
-application layer in `app/`) make theirs through one private layer, `app/platform.h`: file status
-with the system's whole modification-time precision and a file's identity, reading a file whole,
-replacing one through a flushed temporary beside it, directories, waiting for a change, standard
-streams and arguments, the worker's input wait, the tests' shell, the thread CPU clock and the
-memory available. `app/platform_posix.c` serves Linux, macOS and Emscripten,
-`app/platform_windows.c` Windows (wide paths converted from and to UTF-8 there and nowhere else;
-times in 100 ns; change notifications for `--watch`), and `app/platform.c` what both share. CMake
-compiles the one side for the target. A path the language names is relative, `/`-separated and
-admits neither `\` nor `:`, so it reaches the same file on every system.
-
 Every compiler builds every target, upstream libraries, LuaJIT and the Wasm inspection bridge
 included, with `-ffp-contract=off`: a multiply and an add are rounded each on its own, never fused.
 Output is then the same bytes whatever the compiler or target. Clang fuses within an expression by
@@ -99,10 +78,9 @@ and source review, not restoration of a blanket compatibility switch.
 | `app/editor_session.*`, `live_session.*`, `frame_fit.*` | One journal, staging/commit cleanup, replay, plan stores and derived-state ownership; [EDITOR_APP](EDITOR_APP.md) |
 | `app/native_presentation.*`, `native_publication.*`, `native_scene*`, `evaluated_html.*`, `evaluated_preview.*`, `native_*.js` | Native capture, bounded whole-publication production, combined queries/paint and publication serialization; the preview page's scripts and style |
 | `app/editor_worker.c`, `editor_response.c` | Process framing and response encoding; `protocol/editor_app.json` owns named fields, and its content hash is the wire version ([EDITOR_APP](EDITOR_APP.md#protocol)) |
-| `protocol/problems.txt`, `src/problem_text.*`, `apps/editor/messages/` | The one catalogue of every text a person reads, in two sections: problems (each problem, hint and warning, by wire code) and the editor's messages (by key). `tools/catalogue.py` writes `src/problem_text.c`, `apps/editor/src/problem_text.ts`, `apps/editor/src/messages/catalogue.ts` and the name tables close-name suggestions read (`app/command_options.h`, `apps/editor/src/edits/scope_names.ts`, `apps/editor/src/edits/math_names.ts`); its `--check` (run by `tools/validate.py modules`) refuses a stale table, a code an enum declares without a text or a text no enum declares, a repeated key or text, an internal term, an unused message key and a message written outside the catalogue |
+| `protocol/problems.txt`, `src/problem_text.*`, `apps/editor/messages/` | The one catalogue of every text a person reads, in two sections: problems (each problem, hint and warning, by wire code) and the editor's messages (by key). `tools/catalogue.py` writes `src/problem_text.c`, `apps/editor/src/problem_text.ts` (with `problem_kept.ts`, the texts the editor says without fetching), `apps/editor/src/messages/catalogue.ts` and the name tables close-name suggestions read (`app/command_options.h`, `apps/editor/src/edits/scope_names.ts`, `apps/editor/src/edits/math_names.ts`); its `--check` (run by `tools/validate.py modules`) refuses a stale table, a code an enum declares without a text or a text no enum declares, a repeated key or text, an internal term, an unused message key and a message written outside the catalogue |
 | `app/publication_compile.*`, `preview_policy.*`, `native_policy.*`, `font_catalogue*`, `document_literals.*`, `scope_names.*` | The one complete-publication route: graph, flow sizing, resolution, production, preflight and proof; optional caller plan stores; called by the session and the command, with the evaluation and native policies, font catalogue, document literals and problem notes both share |
 | `cli/main.c`, `compile_command.c`, `new_command.c`, `watch.c`, `project_reader.*`, `host_publication.*`, `compatibility.*`, `source_excerpt.*`, `starter_catalogue.h`; `lex_dump.c`, `parse_dump.c` | The `litryn` executable and the syntax dumps, and nothing else in `cli/`: a file goes there only when the command alone uses it. `litryn compile` is the standalone publisher, with no session, journal, lease or browser, calling the application layer in `app/` for the shared route; a core build keeps `--version` and refuses compile |
-| `app/platform.h`, `platform.c`, `platform_posix.c`, `platform_windows.c` | The programs' one view of the operating system ([Platform layer](#platform-layer)); nothing else in `app/` or `cli/` calls the system |
 | `app/inspection_wasm.c`, `inspection_abi.h` | Complete native inspection reader; no source mutation |
 | `apps/editor/host`, `tools/editor.mjs` | Native command transport, artifact serving, writer lease |
 

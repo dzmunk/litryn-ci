@@ -1,4 +1,4 @@
-import { base64Text, base64Decode, base64Encode } from './project.mjs';
+import { base64Text, base64Decode as decodeBytes, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
 import { compareProjectProfile } from './project.mjs';
 import { projectProfile } from './project_profile.mjs';
@@ -11,6 +11,12 @@ import { shell, verifySections, snapshotVersion } from './sections.mjs';
 import { encodeChanges } from './protocol.mjs';
 import { SOURCE_PIECES, copyReply } from './source_delta.mjs';
 import { compositionWireValue } from './composition_values.mjs';
+// Decoded bytes as this host's Buffer: project.mjs gives a page Uint8Arrays, and the browser
+// engine's host writes them into frames with Buffer's own methods.
+const base64Decode = (text) => {
+    const bytes = decodeBytes(text);
+    return bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+};
 // The numbered kinds a counter style selects, in protocol order (operation 84).
 const COUNTED = ['heading', 'figure', 'list', 'table', 'footnote', 'endnote', 'equation'];
 const UINT64 = (1n << 64n) - 1n;
@@ -1971,37 +1977,6 @@ export async function createEditorHost({
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;
                 payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
-            } else if (body.kind === 'text-object-set' && route === 'command') {
-                // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
-                // story's id, then each option's name and spelling, NUL after each.
-                const name = (text) => typeof text === 'string' && !text.includes('\0');
-                if (
-                    !name(body.story) ||
-                    !body.story ||
-                    !Number.isSafeInteger(body.figure) ||
-                    body.figure < 0 ||
-                    !Array.isArray(body.options) ||
-                    !body.options.length ||
-                    body.options.some(
-                        (pair) =>
-                            !Array.isArray(pair) ||
-                            pair.length !== 2 ||
-                            !name(pair[0]) ||
-                            !pair[0] ||
-                            !name(pair[1]),
-                    )
-                )
-                    throw Error('Invalid object options');
-                const head = Buffer.alloc(8);
-                head.writeBigUInt64BE(BigInt(body.figure));
-                op = OP.text_object_set;
-                payload = Buffer.concat([
-                    head,
-                    Buffer.from(
-                        [body.story, ...body.options.flat()].map((part) => part + '\0').join(''),
-                        'utf8',
-                    ),
-                ]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
                 // gives: each its name and expression, NUL after each.
@@ -2577,9 +2552,6 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
-        } else if (route === 'text-objects') {
-            const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
-            return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
         } else if (route === 'outline') {
             const reply = await worker.request(OP.outline, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, outline: reply.commandSchema };
