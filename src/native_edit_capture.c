@@ -1384,10 +1384,9 @@ static litryn_result pass_page(const litryn_text_display_view *d, const litryn_i
         litryn_native_edit_segment g;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         /* Its lines and clusters must be this page's, as copy_cells requires of each cell. */
-        const litryn_native_edit_extent e = g.extent;
-        const size_t line = g.line + e.min_line;
-        if (line < was->first_line || line - was->first_line >= now->line_count ||
-            e.max_line - e.min_line >= now->line_count - (line - was->first_line) ||
+        const litryn_native_edit_chunk_extent e = litryn_native_edit_chunk_extent_get(g.chunk);
+        if (g.line < was->first_line || g.line - was->first_line > now->line_count ||
+            e.max_line >= now->line_count - (g.line - was->first_line) ||
             (e.has_clusters &&
              (g.cluster + e.first_cluster < was->first_cluster ||
               g.cluster + e.last_cluster - was->first_cluster >= now->cluster_count)))
@@ -1467,7 +1466,8 @@ static litryn_result page_segments(litryn_allocator records, const litryn_inspec
 /* Whether each line a passed segment holds is clean. */
 static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g)
 {
-    for (size_t l = g->extent.min_line; l <= g->extent.max_line; ++l)
+    const size_t lines = litryn_native_edit_chunk_extent_get(g->chunk).max_line;
+    for (size_t l = 0; l <= lines; ++l)
     {
         if (!clean[g->line + l])
         {
@@ -1477,9 +1477,8 @@ static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g
     return true;
 }
 
-/* The index from new cells [0, flat_end) and passed segments (pages and moved lines' ranges), in
- * line order: a new page's cells (until a passed segment) and a passed segment whose word edges
- * changed get new chunks, any other passed segment its chunk. */
+/* The index from new pages' cells [0, flat_end) and passed pages, in line order: a new page and a
+ * passed page whose word edges changed get new chunks, any other passed page its chunk. */
 static litryn_result
 assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspection_reuse *reuse,
                 const litryn_native_edit_descriptors *flat, const litryn_native_edit_cell *cells,
@@ -1514,16 +1513,14 @@ assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspe
     {
         litryn_native_edit_segment g = {0};
         size_t source = SIZE_MAX;
-        /* The next passed segment's first line, and the new cells' until it on one page. */
-        const size_t next =
-            k == passed->length ? SIZE_MAX : pages[k].placed.line + pages[k].placed.extent.min_line;
-        const bool take_new = i < flat_end && cells[i].line < next;
+        const bool take_new =
+            k == passed->length || (i < flat_end && cells[i].line < pages[k].placed.line);
         const litryn_native_edit_cell *run = NULL;
         size_t count = 0;
         if (take_new)
         {
             size_t end = i + 1;
-            while (end < flat_end && cells[end].page == cells[i].page && cells[end].line < next)
+            while (end < flat_end && cells[end].page == cells[i].page)
             {
                 ++end;
             }
@@ -1613,8 +1610,7 @@ static litryn_result passed_count(const litryn_inspection_reuse *u, size_t p, si
 
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed);
+                               source_builder *src, litryn_allocator share, bool *passed);
 
 litryn_result litryn_native_edit_capture_create(
     litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
@@ -1934,8 +1930,8 @@ litryn_result litryn_native_edit_capture_create(
         if (moving && reuse->lines[line_id].from != SIZE_MAX)
         {
             bool moved_line = false;
-            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells,
-                          fast ? &passed : NULL, &src, share, &moved_line);
+            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells, &src,
+                          share, &moved_line);
             if (r != LITRYN_OK)
             {
                 break;
@@ -2536,8 +2532,9 @@ litryn_result litryn_native_edit_capture_create(
         passed_page *pages = passed.data;
         for (size_t k = 0; r == LITRYN_OK && k < passed.length; ++k)
         {
-            const litryn_native_edit_extent e = pages[k].placed.extent;
-            if (!cells.length || pages[k].placed.target + e.min_target > high ||
+            const litryn_native_edit_chunk_extent e =
+                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk);
+            if (!cells.length || pages[k].placed.target > high ||
                 pages[k].placed.target + e.max_target < low)
             {
                 continue;
@@ -2555,7 +2552,9 @@ litryn_result litryn_native_edit_capture_create(
                 }
                 r = litryn_vector_append(&cells, &c, 1);
             }
-            for (size_t l = e.min_line; l <= e.max_line; ++l)
+            const size_t lines =
+                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk).max_line;
+            for (size_t l = 0; l <= lines; ++l)
             {
                 clean[pages[k].placed.line + l] = true;
             }
@@ -3376,16 +3375,9 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
  * lines' (logical start, cluster, line) and their origins', when every one is a text cluster or a
  * source break (no other kind reads only the line). *passed false: nothing appended, the line is
  * built. */
-/* Line li, proved moved from line m.from of the last display (litryn_line_move): its cells are
- * that line's of the last index, each moved by the two lines' differences (cluster, line, start,
- * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
- * they stand as the range of the last index's segment holding them, joined to the range before
- * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
- * sources move with it. *passed false: nothing added, the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed)
+                               source_builder *src, litryn_allocator share, bool *passed)
 {
     *passed = false;
     const litryn_line_move *m = &u->lines[li];
@@ -3405,10 +3397,8 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     litryn_native_edit_segment g = {0};
     size_t at = 0;
     size_t count = 0;
-    size_t from = first;
     for (size_t k = first; k < end && !count; ++k)
     {
-        from = k;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         size_t lo = 0;
         size_t hi = g.count;
@@ -3439,41 +3429,6 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         return LITRYN_ERROR_LIMIT;
     }
     *visits += count;
-    if (ranges && (m->have & 4u))
-    {
-        bool usable = li < UINT32_MAX && line->page < UINT32_MAX;
-        for (size_t i = 0; i < count && usable; ++i)
-        {
-            const unsigned char kind = g.cells[at + i].kind;
-            usable =
-                kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER || kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK;
-        }
-        if (!usable)
-        {
-            return LITRYN_OK;
-        }
-        /* Unsigned wraparound is defined; each number a cell holds lands on its new one. */
-        litryn_native_edit_segment moved = litryn_native_edit_segment_range(&g, at, at + count);
-        moved.page = line->page;
-        moved.target = g.target + m->target;
-        moved.line = g.line + (li - ml);
-        moved.cluster = g.cluster - was->first_cluster + line->first_cluster;
-        moved.start = g.start - was->logical_start + line->logical_start;
-        moved.navigation_group = g.navigation_group + m->authority;
-        moved.x = g.x + m->inline_by;
-        moved.y = g.y + m->block_by;
-        TRY(source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
-                        (m->have & 8u) ? m->source : 0, share));
-        passed_page *last =
-            ranges->length ? (passed_page *)ranges->data + ranges->length - 1 : NULL;
-        if (!last || last->from != from || !litryn_native_edit_segment_join(&last->placed, &moved))
-        {
-            const passed_page pass = {.placed = moved, .from = from};
-            TRY(litryn_vector_append(ranges, &pass, 1));
-        }
-        *passed = true;
-        return LITRYN_OK;
-    }
     const size_t base = cells->length;
     TRY(litryn_vector_reserve(cells, base + count));
     bool usable = li < UINT32_MAX && line->page < UINT32_MAX;

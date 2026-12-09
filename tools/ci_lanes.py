@@ -52,6 +52,7 @@ LANES = [
     "portability",
     "arm64",
     "macos",
+    "windows",
     "sanitizer",
     "editor-gcc",
     "editor-clang",

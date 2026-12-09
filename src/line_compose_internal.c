@@ -44,8 +44,6 @@ struct litryn_line_compose_result
     size_t references;               /* Holders of the result. */
     size_t chunk_references;         /* Pieces of other results in its arrays. */
     litryn_line_compose_patch patch; /* Its stamp, and what its last build kept. */
-    /* The patch of the build its origin names (the first whose lines its lines equal). */
-    litryn_line_compose_patch origin_patch;
 };
 
 typedef struct patch_state
@@ -2420,7 +2418,6 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                                                .bytes = moved.bytes,
                                                .logical = back ? tail_shift : 0,
                                                .tail_logical = tail_logical};
-        t->origin_patch = same && o->origin_patch.stamp ? o->origin_patch : t->patch;
         b->joined = true;
     }
     b->report.work.copied_paragraphs += taken;
@@ -2810,7 +2807,6 @@ static litryn_result build_internal(litryn_allocator allocator,
         {
             b->result->patch =
                 (litryn_line_compose_patch){.stamp = request->stamp, .origin = request->stamp};
-            b->result->origin_patch = b->result->patch;
         }
         b->report.result = b->result;
         b->report.work.runs = b->result->runs.length;
@@ -3033,17 +3029,6 @@ litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *r,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = r->patch;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *r,
-                                                   litryn_line_compose_patch *out)
-{
-    if (!r || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = r->patch.stamp ? r->origin_patch : r->patch;
     return LITRYN_OK;
 }
 
