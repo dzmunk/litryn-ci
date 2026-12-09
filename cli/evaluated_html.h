@@ -87,6 +87,13 @@ typedef struct litryn_native_html_parts
      * are given and copied otherwise. */
     const unsigned char *const *external_paint;
     const size_t *external_paint_lengths;
+    /* Optional, sections with page_spans: each page's lines of glyph run text within its paint,
+     * [start, end) pairs relative to the paint's start in ascending order, and per page the end
+     * of its pairs (paint_cut_ends, page_span_count / 2 of them). A page's paint is then its
+     * units: its lead before its first line and the rest after each line (kind 1), and each line
+     * (kind 5), so a line moved elsewhere keeps its unit. NULL: each page's paint is one unit. */
+    const size_t *paint_cuts;
+    const size_t *paint_cut_ends;
     /* Optional [start, end) of the outline definitions within svg, reused like a page. */
     size_t definitions[2];
     /* Optional, sections: the snapshot's source chunks as cut for this source
