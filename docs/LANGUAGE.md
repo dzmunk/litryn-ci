@@ -504,9 +504,8 @@ and of every frame on its page whose columns its box meets goes around it, unles
 `wrap-ignore: true`. Across, it stands at its column's start, centre or end by its `align`; down,
 `above` stands its top gap below where the text before it ends in its column (the column's top
 when none does), and `top` and `bottom` at the column's top or foot, beyond the wrapping objects
-there written before it, each its gap apart. A margin note and a free object stand where they would
-without a wrap.
-The column is its anchor line's; `x` and `y` move its wrap with its paint. Since the text and
+there written before it, each its gap apart. A margin note stands where it would without a wrap.
+The column is its anchor line's; `x` and `y` nudge its paint, not its wrap. Since the text and
 where such objects stand depend on each other, composition repeats: the first pass stands none,
 each next sets the text around the boxes the one before found, until two agree; after four passes
 the fourth is kept, with a warning. One written last in its text, with no line after it, stands
@@ -554,7 +553,7 @@ where no wrap meets a moved line, where it was set or where it moves to.
 | `x` | a signed absolute Length, in the parent's coordinates; `y` the same; 0in when omitted | `0in` | — | no |
 | `width` | a positive absolute Length scaling the natural size in proportion; not with `height` | its file's natural size: its pixels at their stored ppi, 72 without one | — | no |
 | `height` | a positive absolute Length scaling the natural size in proportion; not with `width` | its file's natural size: its pixels at their stored ppi, 72 without one | — | no |
-| `anchor` | inline, above, top, bottom, outside, inside or free: where an object written in text stands (LANGUAGE "Anchored objects"); a group, a drawn shape and an artwork's use the same; inline when omitted | `inline` | — | no |
+| `anchor` | inline, above, top, bottom, outside or inside: where an object written in text stands (LANGUAGE "Anchored objects"); a group, a drawn shape and an artwork's use the same; inline when omitted | `inline` | — | no |
 <!-- options:end -->
 
 `\image` places a picture from a project file at its natural size or scaled in proportion; vector
@@ -1078,6 +1077,9 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `letter-spacing.desired` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `letter-spacing.max` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `protrusion` | a Boolean | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `protrusion-amounts.characters` | a nonempty String: each character of it takes its entry's left and right; required | required | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `protrusion-amounts.left` | a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at a line's left edge; an entry sets left, right or both | the face's own amount, else microtype's | ratio: the edge cluster's unexpanded advance | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `protrusion-amounts.right` | a Ratio from 0% to 100% of the edge cluster's unexpanded advance, to 0.1%: what it hangs at a line's right edge; an entry sets left, right or both | the face's own amount, else microtype's | ratio: the edge cluster's unexpanded advance | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.line-penalty` | a whole number from 0 to 1000000 | `10` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1271,8 +1273,16 @@ start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines))
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
 `protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
-into the margin by microtype's amounts, as InDesign's optical margin alignment does
-([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
+into the margin, as InDesign's optical margin alignment does: by the font's own amounts where it
+carries them (its OpenType `lfbd` and `rtbd`), otherwise by microtype's. A line set to its end hangs
+at its end, and a centred line at both edges, its optical width centred
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)). `protrusion-amounts` is a
+list of entries that set those amounts for the characters they list, before the font's and
+microtype's, as `protrusion-amounts: [(characters: ".,", right: 70%), (characters: "“‘", left:
+50%)]`: each entry's `left` and `right` are Ratios of the character's advance from 0% to 100% to
+0.1%, written one or both, and a side it leaves out keeps the font's or microtype's amount. A later
+entry wins for a character both list; the list applies only where `protrusion` is on, and a
+style's list replaces its base's whole.
 
 `balance-lines: true` sets a ragged paragraph at the fewest lines its text needs, and among those
 the most even ones, as CSS `text-wrap: balance` does: its last line is measured as its other lines
@@ -3015,14 +3025,12 @@ written after it. `anchor` says where it stands:
 | `above` | on lines of its own where written, centred unless `align: start` or `end`: a figure's, table's and equation's default |
 | `top`, `bottom` | at the top or foot of the column where its anchor line falls |
 | `outside`, `inside` | in the page margin beside its anchor line: a margin note |
-| `free` | from the left edge of its anchor line's column and that line's top, taking no room: a drawing on a paginate's page |
 
 An anchored object takes the options it takes on a page and is drawn as in an artwork, but no `area`
 or `layer`; a group's arrangement, transform and effects compose it as on a page
 ([PUBLISHING](PUBLISHING.md#processing-order)). A bare `\image` takes `alt`, `sha256`, `anchor`,
 `align` and `span` as a group does. An object anchored off its line stands alone on its lines: the
-text after it is a paragraph of its own, but for a margin note or a free object written after text
-of its paragraph.
+text after it is a paragraph of its own.
 
 **In its line** its width is its advance, never stretched, tracked or scaled; its bottom stands on
 the baseline and its line grows to hold it. Lines may break before and after it, by UAX #14's rule
@@ -3050,24 +3058,6 @@ applies across it but no ligature forms. A figure's id there is read on the line
 margin note moves no text but by its wrap. Notes in one margin stack in order, a gutter
 apart where they would meet; one last in its text stands beside its own line. It stands beside its
 line from any text.
-
-**A free object** (`free`, on a drawn shape, a group, a bare `\image`, an artwork's use or a
-visual call) stands its top left at the left edge of the column its anchor line stands in and at
-that line's top, and moves with that line; it takes no room, so no text moves for it but by its
-wrap, which is none unless written: it stands in front of the text
-(`\rectangle(anchor: free, x: 1in, y: -4mm, width: 2in, height: 1in, fill: sand)`). Its `x` and
-`y` move it from there as a nudge does, so it may stand anywhere on its page, as
-the editor's drawing tools write a shape drawn on a paginate's page. Its anchor line is a margin
-note's: the first line of the paragraph after it when written on lines of its own or first in its
-paragraph, the line holding it when written after text of its paragraph (in that line it takes no
-room, its text breaking and shaped as without it, and never splits its paragraph), and its own line
-when written last in its text. It stands from any text, its column the one its anchor line's start
-stands in, whatever stretch of it a wrap leaves; on a page its anchor line does not reach it stands
-at its own line. It takes no `align` or `span`. A note's stands by its line in the note area; in
-repeated table rows it stands by the written row only. In a turned cell, written after text, it
-stands upright from its line as set before the turn; written first there it is refused as a margin
-note is (3155). On a path it stands from its line as set before the line follows the path, and
-written first in a path's text it takes a line there, as a margin note does.
 
 **Spanning columns.** `span: all`, or a number of columns from 2, sets a figure with its caption, or
 an object on its own lines, across that many columns of its frame from the first, as a paragraph's
@@ -3105,7 +3095,7 @@ Each is refused where written, at the option or value unless the table says othe
 | A box on one side | 3062 | `width` or `height` alone on a group, or a fit, `content-align` or `clip` without both |
 | Both `width` and `height` | 3013 | on a bare `\image` or a use, at the second |
 | A picture with no size of its own | 3310 | an artwork or a drawn shape drawing nothing right of and below its origin (a straight line across or down: hold it in a `\group(width:, height:)`) |
-| An anchor that places nothing | 3303 | a word its object does not take (`inline` or `free` on a figure; anything but `above` on a table) |
+| An anchor that places nothing | 3303 | a word its object does not take (`inline` on a figure) |
 | A page position in text | 3304 | `area` or `layer` on an anchored object, `x` or `y` on a figure's drawn shape; on a figure's group or image they are unknown options |
 | A block out of its site | 3320 | an object anchored off its line inside a formatting command |
 | A wrap where none stands | 3308, 3351 | on an object in its line, a figure or a table: [Text wrap](#text-wrap) lists every wrap refusal |
@@ -3114,7 +3104,7 @@ Each is refused where written, at the option or value unless the table says othe
 | **Not implemented**: top or bottom here | 3096 | in text with footnotes, a table's header or footer rows, split or spanning paragraphs or the baseline grid, or in balanced columns: at the object, set at its anchor line |
 | A margin figure's caption | 3306 | a caption on a figure anchored `outside` or `inside` |
 | A margin note off its page | 3107 | one that would leave its page across or reach below its bottom margin: left out, marked where it would stand |
-| `align` or `span` that applies nowhere | — | on an object in its line, a margin note or a free object; a `span` out of range |
+| `align` or `span` that applies nowhere | — | on an object in its line or a margin note; a `span` out of range |
 | A use in repeated text | — | an artwork's use holding text, in a page's repeated text |
 
 ### \table, \row, \cell
@@ -3225,7 +3215,7 @@ Editing a table is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 | A wrap on a table | 3351 | |
 | **Not implemented**: a table in a table | — | [where blocks stand](#where-blocks-stand) |
 | Repeated rows leave no room | 3089 | header rows taller than a column, or header and footer rows leaving no room for a row where it continues, at its first row: set with them standing once |
-| Turned text it cannot turn | 3155 | a list in a turned cell (at its item), or a margin note or free object first in a turned cell's paragraph (at the text after it); a quarter-turned cell holding a footnote's mark, in a spanning table or beside an object at a column's top or bottom (at its text); lines that do not fit across it: set upright |
+| Turned text it cannot turn | 3155 | a list in a turned cell (at its item); a quarter-turned cell holding a footnote's mark, in a spanning table or beside an object at a column's top or bottom (at its text); lines that do not fit across it: set upright |
 | Lanes in a turned cell | 3083 | a split paragraph there, set as a plain paragraph |
 
 ### \contents

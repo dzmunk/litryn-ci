@@ -238,11 +238,6 @@ typedef struct litryn_text_svg_scope
      * graph that named it) and index, and one past that index in `figure`. */
     char figure_story_id[64];
     size_t figure_story, figure;
-    /* A drawn shape standing free in that story's text (`anchor: free`, LANGUAGE "Anchored
-     * objects"): one past its first logical byte there, zero for any other scope. SVG names it
-     * with the story's id, by which the editor's Select tool moves and resizes it (EDITOR_APP
-     * "Drawing on a paginate's page"). */
-    size_t free;
 } litryn_text_svg_scope;
 
 /* A filled shape's gradient (LANGUAGE §5), spanning its bounding box: count zero for none, else

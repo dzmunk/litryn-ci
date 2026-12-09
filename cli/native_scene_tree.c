@@ -1928,19 +1928,6 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                        .figure_story = story,
                                        .figure = index == SIZE_MAX ? 0 : index + 1};
         figure_story_named(&scope, model->stories[story].id);
-        /* A free rectangle, ellipse or line, drawn alone: named for the editor to move. */
-        const litryn_publishing_owner *drawn = &model->owners[owner];
-        const litryn_publishing_node *shape =
-            drawn->end == drawn->first + 1 && drawn->first < model->node_count
-                ? &model->nodes[drawn->first]
-                : NULL;
-        if (figure->free && drawn->drawn[0] && shape &&
-            shape->kind == LITRYN_PUBLISHING_NODE_GRAPHIC && shape->object < model->graphic_count &&
-            model->graphics[shape->object].kind != LITRYN_PUBLISHING_PATH &&
-            model->graphics[shape->object].shape == SIZE_MAX)
-        {
-            scope.free = figure->logical + 1;
-        }
         scope.matrix.e = x;
         scope.matrix.f = y;
         const litryn_affine placed = scope.matrix;

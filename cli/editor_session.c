@@ -1088,7 +1088,7 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
                                litryn_vector *out)
 {
     if (!c->sequence || !c->revision || c->kind < LITRYN_EDITOR_SOURCE_EDIT ||
-        c->kind > LITRYN_EDITOR_FREE_MOVE || (c->count && !c->changes) || (c->length && !c->text) ||
+        c->kind > LITRYN_EDITOR_USE_PLACE || (c->count && !c->changes) || (c->length && !c->text) ||
         (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1112,7 +1112,7 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
          c->kind != LITRYN_EDITOR_DECORATION_FIELD && c->kind != LITRYN_EDITOR_VALUE_SET &&
          c->kind != LITRYN_EDITOR_VALUE_FIX && c->kind != LITRYN_EDITOR_FONT_ADD &&
          c->kind != LITRYN_EDITOR_USE_INPUT && c->kind != LITRYN_EDITOR_USE_PLACE &&
-         c->kind != LITRYN_EDITOR_FREE_MOVE && c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS &&
+         c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->kind != LITRYN_EDITOR_STYLE_COMPOSITION &&
          c->length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1164,10 +1164,12 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
                            (set && c->frame_fields == 2 && !c->paragraph_inherit &&
                             c->paragraph_field == LITRYN_PUBLISHING_FIRST_LINE_STYLE);
         if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
-            (set ? c->frame_fields < 1 || c->frame_fields > 7 : c->frame_fields) ||
-            (c->frame_fields == 7 && (c->frame_columns || !c->length)) ||
+            (set ? c->frame_fields < 1 || c->frame_fields > 8 : c->frame_fields) ||
+            (c->frame_fields >= 7 && (c->frame_columns || !c->length)) ||
             (c->frame_fields == 3 ? c->frame_columns > 9 || (c->length && !c->text) ||
                                         (c->length && memchr(c->text, 0, c->length))
+             /* A `protrusion-amounts` list's entries are words and bytes, NULs among them. */
+             : c->frame_fields == 8 ? !c->text
              : c->frame_fields >= 4
                  ? c->frame_columns > (c->frame_fields == 6 ? 4u : 3u) || (c->length && !c->text) ||
                        (c->length && memchr(c->text, 0, c->length))
@@ -3639,145 +3641,6 @@ static litryn_result frame_thread_command(litryn_editor_session *s, const litryn
     return r;
 }
 
-/* A shape drawn on a paginate's page (EDITOR_APP "Drawing on a paginate's page"): written free
- * at the start of the text line under its top left, its `x` and `y` its drawn place from that
- * line's column's left edge and top (litryn_live_free_anchor); its size as drawn. One structural
- * edit, one Undo step. */
-static litryn_result free_graphic(litryn_editor_session *s, const litryn_editor_command *c,
-                                  const litryn_publishing *graph, size_t page,
-                                  litryn_live_update *out)
-{
-    litryn_publishing_view view;
-    litryn_result r = litryn_publishing_get(graph, &view);
-    litryn_live_free_place place = {0};
-    if (r == LITRYN_OK)
-    {
-        r = litryn_live_free_anchor(s->live, c->revision, graph, page, c->graphic->lengths, &place);
-    }
-    litryn_publishing_graphic shape = *c->graphic;
-    shape.lengths[0] = place.x;
-    shape.lengths[1] = place.y;
-    char bytes[1024];
-    litryn_publishing_graphic_plan plan = {0};
-    if (r == LITRYN_OK)
-    {
-        r = litryn_publishing_free_graphic(graph, litryn_live_source(s->live), view.source_id,
-                                           c->revision, &shape, place.at, bytes, sizeof(bytes),
-                                           &plan);
-    }
-    if (r == LITRYN_OK)
-    {
-        const litryn_live_state state = litryn_live_get(s->live);
-        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits, plan.count,
-                                         out);
-    }
-    return r;
-}
-
-/* A free shape moved or resized with Select (EDITOR_APP "Drawing on a paginate's page"): found by
- * its story and logical byte in the current publication, its values displaced exactly. One
- * structural edit, one Undo step. */
-static litryn_result free_move_command(litryn_editor_session *s, const litryn_editor_command *c,
-                                       litryn_live_update *out)
-{
-    if (c->length <= 16 || c->to > 1 || memchr((const char *)c->text + 16, 0, c->length - 16))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const unsigned char *t = c->text;
-    litryn_quantity_length delta[2];
-    for (size_t k = 0; k < 2; ++k)
-    {
-        litryn_u64 word = 0;
-        for (size_t i = 0; i < 8; ++i)
-        {
-            word = word << 8 | t[8 * k + i];
-        }
-        const bool negative = word >> 63;
-        const litryn_u64 magnitude = negative ? 0u - word : word;
-        if (magnitude > (litryn_u64)64 * 1000000u)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        /* In lowest terms, as every exact length is. */
-        litryn_u64 n = magnitude, d = 64;
-        while (n && !(n & 1u) && d > 1)
-        {
-            n >>= 1;
-            d >>= 1;
-        }
-        delta[k] = (litryn_quantity_length){.absolute = {n, n ? d : 1, negative && n},
-                                            .em = {0, 1, false}};
-    }
-    litryn_publishing_report report = {0};
-    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
-    litryn_publishing_view view;
-    if (r == LITRYN_OK)
-    {
-        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
-                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    size_t story = SIZE_MAX;
-    for (size_t i = 0; r == LITRYN_OK && i < view.story_count; ++i)
-    {
-        const size_t length = strlen(view.stories[i].id);
-        story = length == c->length - 16 && !memcmp(view.stories[i].id, t + 16, length) ? i : story;
-    }
-    r = r == LITRYN_OK && story == SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-    size_t at = 0;
-    litryn_authored_handle command = {0};
-    if (r == LITRYN_OK)
-    {
-        r = litryn_live_free_at(s->live, c->revision, story, c->from, &at, &command);
-    }
-    /* Its `x` and `y` as written, exact: a name or a share of the line refuses. */
-    litryn_authored_origin origins[2] = {{0}, {0}};
-    litryn_quantity_length place[2] = {{.absolute = {0, 1, false}, .em = {0, 1, false}},
-                                       {.absolute = {0, 1, false}, .em = {0, 1, false}}};
-    const litryn_authored_result *authored = litryn_live_authored(s->live);
-    for (size_t k = 0; r == LITRYN_OK && !c->to && k < 2; ++k)
-    {
-        const char *key = k ? "y" : "x";
-        litryn_authored_handle value = {0};
-        r = litryn_semantic_option_origin(litryn_live_source(s->live), view.source_id, authored,
-                                          command, key, &origins[k]);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_semantic_option_value(litryn_live_source(s->live), view.source_id, authored,
-                                             command, key, &value);
-        }
-        if (r == LITRYN_OK && litryn_authored_handle_is_valid(value))
-        {
-            litryn_quantity_evaluation e;
-            r = litryn_quantity_evaluate(s->allocator, litryn_live_source(s->live), view.source_id,
-                                         authored, value, NULL, &e);
-            if (r == LITRYN_OK &&
-                (e.outcome != LITRYN_QUANTITY_EVALUATED || e.value.kind != LITRYN_QUANTITY_LENGTH ||
-                 e.value.as.length.em.numerator))
-            {
-                r = LITRYN_ERROR_RELATIONSHIP;
-            }
-            place[k] = r == LITRYN_OK ? e.value.as.length : place[k];
-        }
-    }
-    char bytes[8192];
-    litryn_publishing_graphic_plan plan;
-    if (r == LITRYN_OK)
-    {
-        r = litryn_publishing_free_graphic_move(report.result, litryn_live_source(s->live),
-                                                view.source_id, c->revision, at, origins, place,
-                                                delta, c->to, bytes, sizeof(bytes), &plan);
-    }
-    litryn_publishing_report_destroy(&report);
-    if (r == LITRYN_OK)
-    {
-        const litryn_live_state state = litryn_live_get(s->live);
-        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits, plan.count,
-                                         out);
-    }
-    return r;
-}
-
 static litryn_result graphic_command(litryn_editor_session *s, const litryn_editor_command *c,
                                      litryn_live_update *out)
 {
@@ -3788,19 +3651,6 @@ static litryn_result graphic_command(litryn_editor_session *s, const litryn_edit
     {
         r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
                                                       : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* A new shape on a paginate's page goes into its text, free beside a line. */
-    size_t page = SIZE_MAX;
-    for (size_t i = 0; r == LITRYN_OK && c->graphic->page_id && i < view.page_count; ++i)
-    {
-        page = !strcmp(view.pages[i].id, c->graphic->page_id) ? i : page;
-    }
-    if (r == LITRYN_OK && c->graphic_operation == LITRYN_PUBLISHING_GRAPHIC_CREATE &&
-        page < view.page_count && view.pages[page].sequence != SIZE_MAX)
-    {
-        r = free_graphic(s, c, report.result, page, out);
-        litryn_publishing_report_destroy(&report);
-        return r;
     }
     char bytes[8192];
     litryn_publishing_graphic_plan plan;
@@ -4976,6 +4826,20 @@ static litryn_result bound_admits(void *context, const litryn_source_edit *edits
     return r;
 }
 
+/* A `protrusion-amounts` list spelled from c->text, the editor's entries
+ * (litryn_protrusion_amounts_spell), appended; none refuses. */
+static litryn_result amounts_spelling(litryn_editor_session *s, const litryn_editor_command *c,
+                                      litryn_spelling *out)
+{
+    litryn_vector list;
+    litryn_result r = litryn_vector_init(&list, s->allocator, 1, 1);
+    r = r == LITRYN_OK ? litryn_protrusion_amounts_spell(c->text, c->length, &list) : r;
+    r = r == LITRYN_OK && !list.length ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+    r = r == LITRYN_OK ? litryn_spelling_append(out, list.data, list.length) : r;
+    litryn_vector_destroy(&list);
+    return r;
+}
+
 /* A paragraph value's spelling (litryn_publishing_paragraph_spelling), appended. */
 static litryn_result paragraph_spelling(const litryn_publishing *graph,
                                         const litryn_editor_command *c, litryn_spelling *out)
@@ -5015,6 +4879,15 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
     {
         r = bound_field(s, c, &name, &spelling);
         fields.name = name.bytes;
+        fields.admits = bound_admits;
+        fields.context = &check;
+    }
+    else if (fields.action == LITRYN_LIVE_PARAGRAPH_SET && c->frame_fields == 8)
+    {
+        /* A `protrusion-amounts` list from the editor's entries, checked by the graph as a bound
+         * field is. */
+        fields.name = "protrusion-amounts";
+        r = amounts_spelling(s, c, &spelling);
         fields.admits = bound_admits;
         fields.context = &check;
     }
@@ -5966,6 +5839,7 @@ static litryn_result composition_record(litryn_editor_session *s, const litryn_e
                old.justify == desired.justify && old.placement == desired.placement &&
                old.hyphenation == desired.hyphenation && old.protrusion == desired.protrusion &&
                old.direction == desired.direction && old.composer == desired.composer &&
+               old.protrusion_amounts == desired.protrusion_amounts &&
                !memcmp(old.word_spacing, desired.word_spacing, sizeof(old.word_spacing)) &&
                !memcmp(old.glyph_scaling, desired.glyph_scaling, sizeof(old.glyph_scaling)) &&
                !memcmp(old.letter_spacing, desired.letter_spacing, sizeof(old.letter_spacing));
@@ -6050,6 +5924,91 @@ static bool composition_option(litryn_composition_field field_id, long value_num
                       ? snprintf(option, 128, "%s: (%s: %s)", records[field_id], name, value)
                       : snprintf(option, 128, "%s: %s", name, value);
     return n > 0 && n < 128;
+}
+
+/* A style's `protrusion-amounts` written as the editor's entries (LITRYN_EDITOR_STYLE_COMPOSITION
+ * of that field with text, litryn_protrusion_amounts_spell): the document's (`#document`) among
+ * \document's own options, a \document declared or given its list when it has none, or a
+ * declared style's in its own call. One source edit, one Undo step; a list the graph refuses
+ * names its problem. */
+static litryn_result amounts_style_command(litryn_editor_session *s, const litryn_editor_command *c,
+                                           litryn_editor_receipt *receipt)
+{
+    if (c->composition_field != LITRYN_COMPOSITION_PROTRUSION_AMOUNTS || c->composition_inherit)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    static const char head[] = "protrusion-amounts: ";
+    litryn_spelling option, room;
+    litryn_spelling_init(&option, s->allocator);
+    litryn_spelling_init(&room, s->allocator);
+    litryn_vector bytes = {0};
+    litryn_result r = litryn_spelling_add(&option, head);
+    r = r == LITRYN_OK ? amounts_spelling(s, c, &option) : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
+    document_settings d = {0};
+    r = r == LITRYN_OK ? document_acquire(s, c->revision, &d) : r;
+    const bool document = !strcmp(c->style, LITRYN_PUBLISHING_DOCUMENT_STYLE);
+    litryn_source_edit edits[2];
+    size_t count = 0;
+    if (r == LITRYN_OK && document && (!d.style || document_bare(&d)))
+    {
+        char *text = NULL;
+        size_t capacity = 0;
+        r = edit_room(&room, option.length, 64, &text, &capacity);
+        r = r == LITRYN_OK
+                ? document_options(s, &d, c->revision, option.bytes, text, capacity, edits, &count)
+                : r;
+    }
+    else if (r == LITRYN_OK)
+    {
+        const litryn_publishing_style *style = NULL;
+        for (size_t i = 0; !style && i < d.view.style_count; ++i)
+        {
+            style = !strcmp(d.view.styles[i].id, c->style) ? &d.view.styles[i] : NULL;
+        }
+        /* A library's or another file's style is not this file's to write. */
+        r = !style || style->library || style->whole.source_entry ||
+                    !litryn_authored_handle_is_valid(style->call)
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : LITRYN_OK;
+        const litryn_option_change change = {.name = "protrusion-amounts",
+                                             .spelling = (const unsigned char *)option.bytes +
+                                                         sizeof(head) - 1,
+                                             .length = option.length - (sizeof(head) - 1)};
+        r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), d.id,
+                                                 c->revision, litryn_live_authored(s->live),
+                                                 style->call, NULL, &change, 1, &bytes, edits)
+                           : r;
+        count = r == LITRYN_OK && (edits[0].delete_length || edits[0].insert_length);
+    }
+    document_release(&d);
+    if (r == LITRYN_OK && count)
+    {
+        bool resolves = false;
+        unsigned problem = 0;
+        r = proposal_edits_resolve(s, edits, count, &resolves, &problem);
+        if (r == LITRYN_OK && !resolves)
+        {
+            receipt->refusal_problem = problem;
+            receipt->tree_refusal =
+                problem ? LITRYN_PUBLISHING_TREE_ACCEPTED : LITRYN_PUBLISHING_TREE_VALUE_INVALID;
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (r == LITRYN_OK && count)
+    {
+        r = litryn_live_apply_structural(s->live, litryn_live_get(s->live).epoch, c->revision,
+                                         edits, count, &receipt->update);
+    }
+    else if (r == LITRYN_OK)
+    {
+        receipt->update = (litryn_live_update){.revision = c->revision};
+    }
+    litryn_vector_destroy(&bytes);
+    litryn_spelling_destroy(&room);
+    litryn_spelling_destroy(&option);
+    return r;
 }
 
 /* An option of the document's style (LANGUAGE §6) while there is no `\\document`, or one with no
@@ -6772,7 +6731,9 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_STYLE_PARAGRAPH || c->kind == LITRYN_EDITOR_STYLE_PROPERTY ||
              c->kind == LITRYN_EDITOR_STYLE_COMPOSITION)
     {
-        receipt.status = style_declaration_command(s, c, &receipt.update);
+        receipt.status = c->kind == LITRYN_EDITOR_STYLE_COMPOSITION && c->length
+                             ? amounts_style_command(s, c, &receipt)
+                             : style_declaration_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_STORY_STYLE)
     {
@@ -6860,10 +6821,6 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_GRAPHIC)
     {
         receipt.status = graphic_command(s, c, &receipt.update);
-    }
-    else if (c->kind == LITRYN_EDITOR_FREE_MOVE)
-    {
-        receipt.status = free_move_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_OWNER_DECORATIONS)
     {

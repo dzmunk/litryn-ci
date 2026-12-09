@@ -45,7 +45,9 @@ COMPOSITION_WIRE(SCORING_LINE_PENALTY, LINE_PENALTY);
 COMPOSITION_WIRE(SCORING_AUTO_HYPHEN_PENALTY, AUTOMATIC_PENALTY);
 COMPOSITION_WIRE(DIRECTION, DIRECTION);
 COMPOSITION_WIRE(COMPOSER, COMPOSER);
-_Static_assert(LITRYN_APP_COMPOSITION_FIELD_COMPOSER + 1u == LITRYN_COMPOSITION_FIELD_COUNT,
+COMPOSITION_WIRE(PROTRUSION_AMOUNTS, PROTRUSION_AMOUNTS);
+_Static_assert(LITRYN_APP_COMPOSITION_FIELD_PROTRUSION_AMOUNTS + 1u ==
+                   LITRYN_COMPOSITION_FIELD_COUNT,
                "composition wire field count");
 #undef COMPOSITION_WIRE
 
@@ -990,7 +992,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         (op > LITRYN_APP_OP_PARAGRAPH_FIELDS && op != LITRYN_APP_OP_SOURCE_REPLACEMENTS &&
          op != LITRYN_APP_OP_COMPLETE && op != LITRYN_APP_OP_EMBEDDING_LICENSED &&
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
-         op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE) ||
+         op != LITRYN_APP_OP_USE_PLACE) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1524,7 +1526,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_PARAGRAPH_FIELDS  ? LITRYN_EDITOR_PARAGRAPH_FIELDS
                     : op == LITRYN_APP_OP_TABLE_JOIN        ? LITRYN_EDITOR_TABLE_JOIN
                     : op == LITRYN_APP_OP_USE_PLACE         ? LITRYN_EDITOR_USE_PLACE
-                    : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
@@ -1787,8 +1788,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* The paragraph's ten target words; the action (litryn_live_paragraph_action, 4 its own
              * style removed); what a set writes, 1 a text property, 2 a paragraph
              * field, 3 a box option, 4 an option of the list round it, 5 of the numbered element
-             * round it, 6 of that element's kind (in its `for:` style) or 7 an option bound to a
-             * shared value (its name, `:` and the value's name), and which box
+             * round it, 6 of that element's kind (in its `for:` style), 7 an option bound to a
+             * shared value (its name, `:` and the value's name) or 8 its `protrusion-amounts`
+             * list (the entries litryn_protrusion_amounts_spell reads), and which box
              * option (0 fill, 1 corner, 2 inset, 3 box-width; 4 the stroke's paint, 5 its width, 6
              * and 7 the top edge's, 8 and 9 the bottom edge's), list option (0 marker, 1
              * marker-gap, 2 numbering, 3 label-style), numbered element's option (0 numbering, 1
@@ -1842,8 +1844,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * option of a list, a numbered element or its kind (a numbering format). */
             else if (!united || target[7] > SIZE_MAX || target[8] > SIZE_MAX ||
                      target[9] > SIZE_MAX || action > 4 ||
-                     (action ? what != 0 : what < 1 || what > 7) || (what < 3 && option) ||
-                     (what == 7 && (option || !text)) ||
+                     (action ? what != 0 : what < 1 || what > 8) || (what < 3 && option) ||
+                     (what >= 7 && (option || !text)) ||
                      option > (what == 3   ? 9
                                : what == 6 ? 4
                                            : 3) ||
@@ -1897,19 +1899,24 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_STYLE_COMPOSITION)
         {
+            /* The style's name, the field, inherit and the value; `protrusion-amounts` set to a
+             * list then has its entries (litryn_protrusion_amounts_spell), its value word 0. */
             const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 24)) ||
-                !payload_done(&body))
+            size_t text = 0;
+            const unsigned char *entries = NULL;
+            if (count || !(words = payload_named(&body, false, &command.style, 24)))
             {
                 r = payload_refusal(&body);
             }
             else
             {
+                entries = payload_rest(&body, &text);
                 const litryn_u64 field = decode(words, 8);
                 const litryn_u64 inherit = decode(words + 8, 8);
                 long value = 0;
                 if (field >= LITRYN_COMPOSITION_FIELD_COUNT || inherit > 1 ||
-                    !composition_word(decode(words + 16, 8), &value) || (inherit && value))
+                    !composition_word(decode(words + 16, 8), &value) || (inherit && value) ||
+                    (text && (field != LITRYN_COMPOSITION_PROTRUSION_AMOUNTS || inherit || value)))
                 {
                     r = LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -1918,6 +1925,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     command.composition_field = (litryn_composition_field)field;
                     command.composition_inherit = inherit != 0;
                     command.composition_amount = value;
+                    command.text = entries;
+                    command.length = text;
                 }
             }
         }
@@ -2245,23 +2254,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             else
             {
                 command.text = payload_rest(&body, &command.length);
-            }
-        }
-        else if (op == LITRYN_APP_OP_FREE_MOVE)
-        {
-            /* Its logical byte, 1 to resize or 0 to move, its displacement across and down in
-             * sixty-fourths of an inch, then its story's id. */
-            if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX ||
-                decode(payload + 8, 8) > 1)
-            {
-                r = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            else
-            {
-                command.from = (size_t)decode(payload, 8);
-                command.to = (size_t)decode(payload + 8, 8);
-                command.text = payload + 16;
-                command.length = payload_length - 16;
             }
         }
         else if (op == LITRYN_APP_OP_USE_PLACE)
