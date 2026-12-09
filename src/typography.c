@@ -2379,6 +2379,7 @@ static void paragraph_field(litryn_publishing_paragraph *into,
         case LITRYN_PUBLISHING_HYPHENATE_LIMIT:
         case LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED:
         case LITRYN_PUBLISHING_HYPHENATE_ZONE:
+        case LITRYN_PUBLISHING_HYPHENATE_ACROSS:
             litryn_publishing_paragraph_hyphenation(into, from, 1u << field);
             break;
         case LITRYN_PUBLISHING_KEEP_TOGETHER:
@@ -2386,6 +2387,9 @@ static void paragraph_field(litryn_publishing_paragraph *into,
             break;
         case LITRYN_PUBLISHING_INDENT_AFTER:
             into->indent_after = from->indent_after;
+            break;
+        case LITRYN_PUBLISHING_BALANCE_LINES:
+            into->balance_lines = from->balance_lines;
             break;
         default:
             break;
@@ -2572,13 +2576,21 @@ static litryn_result scope_composition(builder *b, const char *style, litryn_aut
         &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
     if (parent->paragraph_scope && parent->paragraph_composition.present)
     {
-        return litryn_composition_resolve_over(
+        TRY(litryn_composition_resolve_over(
             b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out);
+            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out));
     }
-    return litryn_composition_resolve_scope(
-        b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-        b->budget, b->request->publishing, b->request->story, style, local, out);
+    else
+    {
+        TRY(litryn_composition_resolve_scope(
+            b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
+            b->budget, b->request->publishing, b->request->story, style, local, out));
+    }
+    /* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
+    return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
+               ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
+                                                   &b->result->store->protrusion)
+               : LITRYN_OK;
 }
 
 /* The paragraph, box and composition properties written on the element, over everything its
@@ -3041,8 +3053,9 @@ static litryn_result indent_after_of(builder *b, litryn_authored_handle node, co
 }
 
 /* A heading's styles (LANGUAGE §6): its `for: \\heading` styles, most specific first; the
- * native heading look (bold, a size factor, keep-with-next, no first indent) fills, per property,
- * only what they leave unset, as a built-in style below every declared one. */
+ * native heading look (bold, a size factor, keep-with-next, no first indent, balanced lines)
+ * fills, per property, only what they leave unset, as a built-in style below every declared one.
+ */
 static litryn_result heading_styles(builder *b, litryn_authored_handle node, shape *out)
 {
     litryn_publishing_paragraph declared = {0};
@@ -3060,6 +3073,12 @@ static litryn_result heading_styles(builder *b, litryn_authored_handle node, sha
         declared.first_indent =
             (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
         declared.specified |= first;
+    }
+    const unsigned balance = 1u << LITRYN_PUBLISHING_BALANCE_LINES;
+    if (!(declared.specified & balance))
+    {
+        declared.balance_lines = true;
+        declared.specified |= balance;
     }
     out->paragraph_defaults = declared;
     out->heading_default = true;
@@ -3879,6 +3898,69 @@ static litryn_result collect_nobreak(builder *b, litryn_authored_handle node, sh
     out->style = true;
     out->nobreak = true;
     return LITRYN_OK;
+}
+
+/* \\break(kind) (LANGUAGE "\\break"): bodiless, its one subject the place the next paragraph
+ * starts, written alone or as `kind:`; page when left out. */
+static litryn_result collect_break(builder *b, litryn_authored_handle node, shape *out)
+{
+    static const char *const kinds[] = {"column", "frame", "page", "left", "right"};
+    const litryn_authored_node_info info = out->info;
+    litryn_authored_handle subject = litryn_authored_handle_null();
+    for (size_t i = 0; i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(b->request->authored, node, i, &entry));
+        if (litryn_publishing_omits(b->request->publishing, entry.target))
+        {
+            continue; /* Left out by the graph: as if not written. */
+        }
+        litryn_authored_node_info a;
+        TRY(litryn_authored_result_node(b->request->authored, entry.target, &a));
+        bool named = false;
+        if (entry.kind == LITRYN_AUTHORED_ENTRY_ARGUMENT && a.kind == LITRYN_AUTHORED_BINDING &&
+            a.entry_count == 1 && !own_issue(a))
+        {
+            char key[8] = {0};
+            bool fits = false;
+            TRY(name(b, entry.target, key, sizeof(key), &fits));
+            named = fits && !strcmp(key, "kind");
+        }
+        if (entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
+            (a.kind != LITRYN_AUTHORED_POSITIONAL_ARGUMENT && !named) ||
+            litryn_authored_handle_is_valid(subject) || a.entry_count != 1 || own_issue(a))
+        {
+            /* A body, another option or a second kind: it takes its one kind alone. */
+            return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, entry.target,
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        }
+        litryn_authored_entry value;
+        TRY(litryn_authored_result_entry(b->request->authored, entry.target, 0, &value));
+        subject = value.target;
+    }
+    if (!litryn_authored_handle_is_valid(subject))
+    {
+        out->break_kind = 3; /* `\\break` alone: a page break. */
+        out->leaf = true;
+        return LITRYN_OK;
+    }
+    const char *kind = "";
+    TRY(value_symbol(b, subject, &kind));
+    if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(*kinds); ++k)
+    {
+        if (!strcmp(kind, kinds[k]))
+        {
+            out->break_kind = (unsigned char)(k + 1);
+            out->leaf = true;
+            return LITRYN_OK;
+        }
+    }
+    return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, subject,
+                  LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
 }
 
 /* \\quote{…} (LANGUAGE §4): a block quotation, a paragraph scope whose paragraphs take its
@@ -5826,7 +5908,8 @@ enum
     ANCHOR_TOP,
     ANCHOR_BOTTOM,
     ANCHOR_OUTSIDE,
-    ANCHOR_INSIDE
+    ANCHOR_INSIDE,
+    ANCHOR_FREE
 };
 
 static litryn_result anchor_word(builder *b, litryn_authored_handle value, unsigned admits,
@@ -6290,7 +6373,8 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         {
             TRY(anchor_word(b, values[6],
                             1u << ANCHOR_ABOVE | 1u << ANCHOR_INLINE | 1u << ANCHOR_TOP |
-                                1u << ANCHOR_BOTTOM | 1u << ANCHOR_OUTSIDE | 1u << ANCHOR_INSIDE,
+                                1u << ANCHOR_BOTTOM | 1u << ANCHOR_OUTSIDE | 1u << ANCHOR_INSIDE |
+                                1u << ANCHOR_FREE,
                             &anchor));
         }
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
@@ -6303,11 +6387,12 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         {
             TRY(anchored_wrap(b, values + 9, out->inline_object, false, out));
         }
-        if ((out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN)) &&
+        if ((out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE)) &&
             litryn_authored_handle_is_valid(values[7]))
         {
             /* `align` places an object on its own lines within its column; one in a line stands
-             * where its text puts it, a margin note one gutter from the text. */
+             * where its text puts it, a margin note one gutter from the text and a free object at
+             * its column's left edge. */
             return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, values[7],
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
@@ -6319,7 +6404,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             TRY(table_word(b, values[7], aligns, &align));
             out->object_place |= align; /* Beside its edge, if any. */
         }
-        else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
+        else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
         {
             /* Across its column (`above`, `top`, `bottom`), centred unless `align:` says
              * otherwise, as a figure, table and equation are (LANGUAGE "Anchored objects"). */
@@ -6328,9 +6413,9 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
             litryn_authored_handle_is_valid(values[8]))
         {
-            /* Across columns (LANGUAGE §5): an object on its own lines, not one in its line or a
-             * margin note. */
-            if (out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
+            /* Across columns (LANGUAGE §5): an object on its own lines, not one in its line, a
+             * margin note or a free object. */
+            if (out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
             {
                 return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, values[8],
                               LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
@@ -6354,6 +6439,12 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             return LITRYN_OK;
         }
     }
+    /* Its own options size it (LANGUAGE §5): a rectangle, ellipse or line's box or end, a bare
+     * image's or a use's one length, a group's box; a path's points size it, and a call takes no
+     * option. */
+    const bool own_size = drawn ? !strcmp(spelling, "rectangle") || !strcmp(spelling, "ellipse") ||
+                                      !strcmp(spelling, "line")
+                                : !called;
     litryn_authored_handle use = direct || drawn ? visual : litryn_authored_handle_null();
     litryn_authored_handle image = bare ? visual : litryn_authored_handle_null();
     if (!bare && !direct && !drawn)
@@ -6385,17 +6476,18 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         TRY(written_later(b, values[0], values[1], &second));
         return refuse(b, LITRYN_TYPOGRAPHY_PICTURE_SCALE, second, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
-    /* An artwork is drawn as it is: fitting and clipping are an image's here, and they fit it
-     * to the group's box, so they need one. */
+    /* A group fits and clips what it holds into its box, so they need one. Its image it fits
+     * itself; anything else it holds (an artwork's use, a shape, a call) the graph draws with the
+     * group whole, fitted as a page's group fits its children (LANGUAGE "Figures";
+     * composed_picture). */
     for (size_t k = 3; !bare && k < 6; ++k)
     {
-        if (litryn_authored_handle_is_valid(values[k]) && (artwork || !boxed))
+        if (litryn_authored_handle_is_valid(values[k]) && !boxed)
         {
-            return refuse(b,
-                          artwork ? LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE
-                                  : LITRYN_TYPOGRAPHY_OBJECT_BOX,
-                          values[k], LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            return refuse(b, LITRYN_TYPOGRAPHY_OBJECT_BOX, values[k],
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
+        composed |= artwork && !direct && litryn_authored_handle_is_valid(values[k]);
     }
     litryn_authored_handle named = use;
     if (!artwork)
@@ -6474,6 +6566,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         out->object_artwork = artwork;
+        out->object_sized = own_size;
         if (composed && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
         {
             /* Drawn whole by the graph (figure_site_collect) and found by its own spelling. */
@@ -6983,14 +7076,14 @@ static litryn_result table_word(builder *b, litryn_authored_handle value, const 
 }
 
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
- * `admits` holds (bit k for word k) are set; the others, among them `outside` and `inside`
- * everywhere, `inline` on a figure or table and `top` and `bottom` on a table, are refused where
- * written until their placement exists; any other word is no anchor. */
+ * `admits` holds (bit k for word k) are set; the others, among them `inline` and `free` on a
+ * figure or table and `top`, `bottom`, `outside` and `inside` on a table, are refused where
+ * written, an anchor that places nothing; any other word is no anchor. */
 static litryn_result anchor_word(builder *b, litryn_authored_handle value, unsigned admits,
                                  unsigned char *anchor)
 {
-    static const char *const anchors[] = {"above",   "inline", "top", "bottom",
-                                          "outside", "inside", NULL};
+    static const char *const anchors[] = {"above",   "inline", "top",  "bottom",
+                                          "outside", "inside", "free", NULL};
     *anchor = 0;
     TRY(table_word(b, value, anchors, anchor));
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED && !(admits & (1u << *anchor)))
@@ -7035,7 +7128,8 @@ static litryn_result edge_site(builder *b, litryn_authored_handle value, unsigne
     static const unsigned char places[] = {[ANCHOR_TOP] = LITRYN_TYPOGRAPHY_OBJECT_TOP,
                                            [ANCHOR_BOTTOM] = LITRYN_TYPOGRAPHY_OBJECT_BOTTOM,
                                            [ANCHOR_OUTSIDE] = LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE,
-                                           [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE};
+                                           [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE,
+                                           [ANCHOR_FREE] = LITRYN_TYPOGRAPHY_OBJECT_FREE};
     out->object_place |= places[anchor];
     return LITRYN_OK;
 }
@@ -8442,8 +8536,8 @@ static litryn_result native_table(builder *b, const litryn_content_value *value,
     if (native_find(&o, "anchor", &s))
     {
         /* `above`, a table's own place (LANGUAGE §5); the others are refused, unplaced. */
-        static const char *const anchors[] = {"above",   "inline", "top", "bottom",
-                                              "outside", "inside", NULL};
+        static const char *const anchors[] = {"above",   "inline", "top",  "bottom",
+                                              "outside", "inside", "free", NULL};
         unsigned char anchor = 0;
         TRY(native_choice(b, &s, anchors, &anchor));
         if (anchor)
@@ -9240,6 +9334,15 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
                 return structure_error(b, node);
             }
             return collect_contents(b, node, out);
+        }
+        if (construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+        {
+            if (!construct.complete || info.child_count != 0 || info.reference_count != 0 ||
+                own_issue(info))
+            {
+                return structure_error(b, node);
+            }
+            return collect_break(b, node, out);
         }
         if (construct.core_form == LITRYN_AUTHORED_CORE_TABLE ||
             construct.core_form == LITRYN_AUTHORED_CORE_ROW ||
@@ -10934,7 +11037,9 @@ static void plain_paragraph(litryn_publishing_paragraph *out)
     PLAIN_GAP(p, out, break_before, keep_with_next);
     PLAIN_GAP(p, out, keep_with_next, keep_together);
     PLAIN_GAP(p, out, keep_together, indent_after);
-    PLAIN_GAP(p, out, indent_after, orphans);
+    PLAIN_GAP(p, out, indent_after, balance_lines);
+    PLAIN_GAP(p, out, balance_lines, hyphenate_across);
+    PLAIN_GAP(p, out, hyphenate_across, orphans);
     PLAIN_GAP(p, out, orphans, widows);
     PLAIN_GAP(p, out, widows, start_indent);
     plain_length(&out->start_indent);
@@ -12050,6 +12155,10 @@ static litryn_result store_create(litryn_allocator allocator, bool distinct,
     {
         made = litryn_stop_table_init(&store->stop_lists, allocator);
     }
+    if (made == LITRYN_OK)
+    {
+        made = litryn_protrusion_tables_init(&store->protrusion, allocator);
+    }
     if (made == LITRYN_OK && graph)
     {
         made = litryn_tab_table_copy(&store->tab_lists, litryn_publishing_tab_lists(graph));
@@ -12089,7 +12198,8 @@ size_t litryn_typography_store_bytes(const litryn_typography_store *s)
     return s ? sizeof(*s) + s->contexts.capacity * s->contexts.element_size + s->text.capacity +
                    pool_bytes(&s->properties) + pool_bytes(&s->paragraphs) +
                    pool_bytes(&s->values) + litryn_held_names_bytes(&s->names) +
-                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists)
+                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists) +
+                   litryn_protrusion_tables_bytes(&s->protrusion)
              : 0;
 }
 
@@ -12159,6 +12269,7 @@ void litryn_typography_store_drop(const litryn_typography_store *store)
     litryn_held_names_destroy(&s->names);
     litryn_tab_table_destroy(&s->tab_lists);
     litryn_stop_table_destroy(&s->stop_lists);
+    litryn_protrusion_tables_destroy(&s->protrusion);
     litryn_deallocate(s->allocator, s, sizeof(*s), _Alignof(litryn_typography_store));
 }
 
@@ -12172,6 +12283,12 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *result)
 {
     return result && result->store ? &result->store->tab_lists : NULL;
+}
+
+const litryn_protrusion_tables *
+litryn_typography_protrusion_tables(const litryn_typography_result *result)
+{
+    return result && result->store ? &result->store->protrusion : NULL;
 }
 
 const litryn_stop_table *litryn_typography_stop_lists(const litryn_typography_result *result)
@@ -12723,20 +12840,20 @@ static litryn_result generated_figure_place(builder *b, const litryn_content_val
     litryn_content_setting s;
     if (litryn_content_setting_find(value, node, "anchor", &s))
     {
-        static const char *const anchors[] = {"above",  "inline",  "top",
-                                              "bottom", "outside", "inside"};
+        static const char *const anchors[] = {"above",   "inline", "top", "bottom",
+                                              "outside", "inside", "free"};
         unsigned char anchor = 0;
-        while (anchor < 6 && (s.text_length != strlen(anchors[anchor]) ||
+        while (anchor < 7 && (s.text_length != strlen(anchors[anchor]) ||
                               memcmp(s.text, anchors[anchor], s.text_length)))
         {
             ++anchor;
         }
-        if (anchor == 6)
+        if (anchor == 7)
         {
             return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, none,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        if (anchor == ANCHOR_INLINE)
+        if (anchor == ANCHOR_INLINE || anchor == ANCHOR_FREE)
         {
             return refuse(b, LITRYN_TYPOGRAPHY_ANCHOR_UNPLACED, none,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);

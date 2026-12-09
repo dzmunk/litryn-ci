@@ -807,21 +807,20 @@ static bool notes(void)
                        3367, "(top: 2pt)"));
 #undef NOTED
     /* A paragraph one line longer than a column with widows: 2, and one that fills a column but
-     * for its last line's footnote, which takes the room that line needs. */
-    CHECK(refused_with(
+     * for its last line's footnote, which takes the room that line needs: the first column ends
+     * early, so the last gets two lines. */
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){"
         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n",
-        3091, "one"));
-    CHECK(refused_with(
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n"));
+    CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
         "\\paginate(a,footnote-space:6pt,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0."
         "2in){"
         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
-        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n",
-        3091, "one"));
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n"));
     /* Text wrap: problems 3119, 3121 and 3122, each located; a wrap on an object in its line or
      * on a figure is refused at it, and an object with a wrap and no line after it stands in its
      * own line, listed at it. */
@@ -883,6 +882,7 @@ static bool notes(void)
     "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt " \
     "ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.\n\n"
     CHECK(refused_with(
+        "\\document(orphans:0,widows:0)\n"
         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
         "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)}\n"
@@ -1305,7 +1305,8 @@ static bool figure_forms(void)
     /* A picture names its file: `resource:` is unknown there too. */
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE("", FIGURE_FILE ",resource:pic") "}\n"),
                      "resource:pic"));
-    /* An image picture is fitted, aligned and clipped by its group, as any group does. */
+    /* A picture group fits, aligns and clips its image or its use, as any group fits its children
+     * (LANGUAGE "Figures"), into the box it needs for that. */
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(",fit:contain", FIGURE_FILE) "}\n")));
     CHECK(composes(IN_STORY("\\figure(f){" FIGURE_IMAGE(
         ",fit:cover,content-align:top-left,clip:bounds,alt:\"A\"", FIGURE_FILE) "}\n")));
@@ -1318,9 +1319,11 @@ static bool figure_forms(void)
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",content-align:top", FIGURE_FILE) "}\n"),
                      "top)"));
     CHECK(problem_at(IN_STORY("\\figure(f){" FIGURE_IMAGE(",clip:box", FIGURE_FILE) "}\n"), "box"));
-    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
-                                         "\\dot}}\n"),
-                     "contain"));
+    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:1in,height:1in,fit:contain){"
+                                       "\\dot}}\n")));
+    CHECK(composes(FIGURE_ART IN_STORY("\\figure(f){\\group(width:2in,height:1in,fit:cover,"
+                                       "content-align:top-left,clip:bounds){\\dot}}\n")));
+    CHECK(problem_at(FIGURE_ART IN_STORY("\\figure(f){\\group(fit:contain){\\dot}}\n"), "contain"));
     /* A bare image is its own picture, at its file's size or scaled in proportion by one length,
      * and so is a use of an artwork written directly, which takes its alternative text too; the
      * figure owns its anchor (LANGUAGE §5, §8). */
@@ -2202,20 +2205,23 @@ static bool hyphenation_rules(void)
 
 /* Keeps (LANGUAGE §6): `keep-with-next: <lines>` keeps a paragraph's last line with the next
  * one's first lines, all of them when it has fewer. Frame a holds three lines: "First.", "Kept."
- * and the first line of the paragraph after, so one line kept fits and two move "Kept." on. */
+ * and the first line of the paragraph after, so one line kept fits and two move "Kept." on; with
+ * no orphans asked, which would move that line on alone. */
 #define KEPT(keep, after) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\page(p, width: 2in, height: 3in){\n" \
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(k){Kept.}\n\n" after "}}\n"
 #define LONG "The next paragraph runs over several lines of this narrow frame."
 #define PAGED(keep) \
     "\\style(k, keep-with-next: " keep ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(k){Kept.}" \
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(k){Kept.}" \
     "\n\n" LONG "}}\n"
 
 /* Relative leading and indents (LANGUAGE §6): an em resolves against each paragraph's own font
@@ -2293,12 +2299,14 @@ static bool relative_lengths(void)
     "  \\frame(a, x: 0in, y: 0in, width: 2in, height: 0.75in, inset: 0in)\n" \
     "  \\frame(b, x: 0in, y: 1in, width: 2in, height: 2in, inset: 0in)\n" \
     "}\n" \
-    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt){" \
+    "\\story(t, through: [a, b]){\\block(composer: line, leading: 12pt, font-size: 10pt, " \
+    "orphans: 0, widows: 0){" \
     "First.\n\n\\block(t){" text "}}}\n"
 #define TOGETHER_PAGED(flag, text) \
     "\\style(t, keep-together: " flag ")\n" \
     "\\paginate(m, width: 2in, height: 1.75in, margin: 0.5in){" \
-    "\\block(composer: line, leading: 12pt, font-size: 10pt){First.\n\n\\block(t){" text "}}}\n"
+    "\\block(composer: line, leading: 12pt, font-size: 10pt, orphans: 0, widows: " \
+    "0){First.\n\n\\block(t){" text "}}}\n"
 #define LONGER LONG " It goes on."
 #define MANY LONG " " LONG " " LONG
 

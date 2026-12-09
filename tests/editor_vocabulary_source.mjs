@@ -2,14 +2,7 @@ import assert from 'node:assert/strict';
 import {
     endnoteChanges,
     endnotesChanges,
-    figureChanges,
-    artworkFigureChanges,
-    artworkNames,
     footnoteChanges,
-    imageFiles,
-    inlineArtworkChanges,
-    inlineShapeChanges,
-    inlineImageChanges,
     linkChanges,
     listChanges,
     quoteChanges,
@@ -19,6 +12,17 @@ import {
     contentsChanges,
     discretionaryHyphenChanges,
 } from '../apps/editor/src/edits/vocabulary_source.ts';
+import {
+    figureChanges,
+    artworkFigureChanges,
+    artworkNames,
+    imageFiles,
+    inlineArtworkChanges,
+    inlineShapeChanges,
+    inlineImageChanges,
+} from '../apps/editor/src/edits/picture_source.ts';
+import { breakChanges } from '../apps/editor/src/edits/break_source.ts';
+import { headingChanges } from '../apps/editor/src/edits/heading_source.ts';
 import {
     referenceChanges,
     referenceTargets,
@@ -41,6 +45,35 @@ assert.equal(
 assert.equal(apply('', listChanges('', 0, 0, false)), '\\list{\n\\item{Item}\n}');
 assert.throws(() => listChanges('\\strong{x}', 0, 10, false));
 assert.throws(() => listChanges('-- note', 0, 7, false));
+
+// A caret's paragraph is its own text inside the bodies around it, so a story's first and last
+// paragraphs convert, and an empty paragraph's marker takes a list, quote or heading to type over.
+const story = '\\paginate(text){First one.\n\nMiddle.\n\nLast one.}\n';
+assert.equal(
+    apply(story, listChanges(story, 18, 18, false)),
+    '\\paginate(text){\\list{\n\\item{First one.}\n}\n\nMiddle.\n\nLast one.}\n',
+);
+assert.equal(
+    apply(story, quoteChanges(story, story.indexOf('Last') + 2, story.indexOf('Last') + 2)),
+    '\\paginate(text){First one.\n\nMiddle.\n\n\\quote{Last one.}}\n',
+);
+assert.equal(
+    apply(story, headingChanges(story, 18, 18, 2)),
+    '\\paginate(text){\\heading(level: 2){First one.}\n\nMiddle.\n\nLast one.}\n',
+);
+const empty = 'a\n\n\\blankline{}\n\nb';
+const marker = empty.indexOf('\\blankline');
+assert.equal(
+    apply(empty, listChanges(empty, marker, marker, false)),
+    'a\n\n\\list{\n\\item{Item}\n}\n\nb',
+);
+assert.equal(apply(empty, quoteChanges(empty, marker, marker)), 'a\n\n\\quote{Quotation}\n\nb');
+assert.equal(
+    apply(empty, headingChanges(empty, marker, marker, 1)),
+    'a\n\n\\heading{Heading}\n\nb',
+);
+// A scope the paragraph closes itself stays inside it.
+assert.throws(() => listChanges('\\heading{Ti}\n', 11, 11, false));
 
 // A link wraps exactly its selection and quotes the address as a value.
 const link = apply('See this page.', linkChanges('See this page.', 4, 13, 'https://a.b/"x"'));
@@ -342,4 +375,42 @@ console.log('PASS a reference to an Outline target writes its id on demand');
             ['paginate', 'book', 'page'],
         ],
     );
+}
+
+// A break at the caret (LANGUAGE "\\break"): the paragraph splits there, its rest after the
+// break; at a paragraph's start the break goes before it, at its end before the next paragraph,
+// or before an empty one written for the caret. The caret stands where the next text starts.
+{
+    const made = (doc, at, kind = 'page') => {
+        const { changes, caret } = breakChanges(doc, at, at, kind);
+        const text = apply(doc, changes);
+        return text.slice(0, caret) + '|' + text.slice(caret);
+    };
+    const doc = '\\paginate(body){One two.\n\nThree.}\n';
+    assert.equal(
+        made(doc, doc.indexOf(' two')),
+        '\\paginate(body){One\n\n\\break(page)\n\n|two.\n\nThree.}\n',
+    );
+    assert.equal(
+        made(doc, doc.indexOf('One'), 'column'),
+        '\\paginate(body){\\break(column)\n\n|One two.\n\nThree.}\n',
+    );
+    assert.equal(
+        made(doc, doc.indexOf('\n\nThree')),
+        '\\paginate(body){One two.\n\n\\break(page)\n\n|Three.}\n',
+    );
+    assert.equal(
+        made(doc, doc.indexOf('}'), 'frame'),
+        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline{}}\n',
+    );
+    const crlf = 'A b.\r\n\r\nC.';
+    assert.equal(made(crlf, 1), 'A\r\n\r\n\\break(page)\r\n\r\n|b.\r\n\r\nC.');
+    const block = '\\story(s){\\block(note){Kept here.}}';
+    assert.equal(
+        made(block, block.indexOf(' here')),
+        '\\story(s){\\block(note){Kept\n\n\\break(page)\n\n|here.}}',
+    );
+    const strong = 'A \\strong{bold words} c.';
+    assert.throws(() => breakChanges(strong, strong.indexOf(' words'), strong.indexOf(' words')));
+    assert.throws(() => breakChanges(doc, 0, 3));
 }

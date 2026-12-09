@@ -9,6 +9,7 @@ import { createFilesService, type FilesService } from '../core/files';
 import { createProblemMarks, type ProblemMarks } from '../core/problem_marks';
 import { createPublicationService, type PublicationService } from '../core/publication';
 import { createQueriesService, type QueriesService } from '../core/queries';
+import type { ChosenInText } from '../core/text_objects_reading';
 import type { RecoveryService } from '../core/recovery';
 import { createSessionService, type SessionService } from '../core/session';
 import { createSourceService, type SourceService, type SourceViews } from '../core/source';
@@ -52,12 +53,14 @@ interface ServiceRoot {
     ui(): Ui;
     commands(): Registry;
     declarations(): SourceFormat;
-    showFormats(formats: Formats): void;
+    showFormats(formats: Formats, chosen?: boolean): void;
     /** The source caret moved with Source holding the keyboard: its text is the subject, and
      * the typography Properties for text shows is read for it. */
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** The object in text chosen, kept that of each reading of the objects. */
+    readonly inText: ChosenInText;
 }
 
 function createSource(root: ServiceRoot, parts: Parts) {
@@ -138,7 +141,7 @@ function createInput(root: ServiceRoot, parts: Parts) {
         history: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         problem: (invocation, x, y) => parts.marks.open(invocation, x, y),
         post: (route, body) => parts.transport.post(route, body),
-        showFormats: (formats) => root.showFormats(formats),
+        showFormats: (formats, chosen) => root.showFormats(formats, chosen),
         message: (text, kind) => root.ui().message(text, kind),
         status: () => root.ui().status(),
     });
@@ -276,6 +279,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
         session: parts.session,
         page: pageSelection(root, parts),
         model: root.model,
+        chosen: root.inText,
     });
     parts.marks = createMarks(root, parts);
 }

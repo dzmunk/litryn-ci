@@ -10,6 +10,7 @@ import {
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -33,12 +34,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             if (!selector.endsWith('>summary')) await b.reveal(selector);
             await b.wait(() =>
@@ -156,10 +152,23 @@ try {
         // Separate rapid input events must also simplify spaces while an actual
         // publication is delayed and continuation owns the queued keystrokes.
         await b.evaluate(
-            `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;let held=false;window.releaseTyping=null;window.fetch=async(...args)=>{const r=await original(...args);if(!held&&String(args[0]).endsWith('/update.bin')){held=true;await new Promise(resolve=>window.releaseTyping=resolve);}return r;};window.restoreTyping=()=>{window.__exchangeUpdate=null;window.fetch=original;};return true;})()`,
+            `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;let held=false;window.releaseTyping=null;window.typingFetches=[];window.fetch=async(...args)=>{const route=String(args[0]).split('/').slice(-3).join('/'),body=(()=>{try{const b=JSON.parse(args[1]?.body);return{kind:b.kind,text:b.text,revision:b.revision,complete:b.complete}}catch{return null}})();window.typingFetches.push({route,body,ms:Math.round(performance.now())});const r=await original(...args);window.typingFetches.push({route,status:r.status,ms:Math.round(performance.now())});if(!held&&String(args[0]).endsWith('/update.bin')){held=true;await new Promise(resolve=>window.releaseTyping=resolve);}return r;};window.restoreTyping=()=>{window.__exchangeUpdate=null;window.fetch=original;};return true;})()`,
         );
         await b.type(' ');
-        await b.wait(() => b.evaluate('!!window.releaseTyping'));
+        // The space is a source change with a publication of its own (at a paragraph's end too),
+        // whose update the page asks for: what was asked meanwhile is said if it never is.
+        await b
+            .wait(() => b.evaluate('!!window.releaseTyping'))
+            .catch(async (error) => {
+                const seen = await b.evaluate(
+                    `JSON.stringify({fetches:window.typingFetches,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null,preview:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().input??null})`,
+                );
+                const now = await state();
+                throw Error(
+                    `no update asked after the space: ${seen} revision ${now.revision} preview ${now.preview} source ${JSON.stringify(await source())}`,
+                    { cause: error },
+                );
+            });
         for (const letter of sentence) await b.type(letter);
         await b.evaluate('(()=>{window.releaseTyping();window.restoreTyping();return true;})()');
         await b.wait(async () => (await source()) === inStory(sentence + '! ' + sentence));
@@ -167,7 +176,14 @@ try {
         // A generated page holds only its text: add a designed page, after the text's, to draw on.
         // It takes the document's A4, so it writes no size.
         await click(hook('pages.add'));
-        await b.wait(async () => /\n\\page(?=\n|$)/.test(await source()));
+        await b
+            .wait(async () => /\n\\page(?=\n|$)/.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `document.querySelector(${jsHook('canvas.error')})?.textContent`,
+                );
+                throw Error(`no page added: ${JSON.stringify(said)}`, { cause: error });
+            });
         await ready();
         drawPage = 1;
         await click(`${hook('pages.list')} li:nth-child(2) button`);
@@ -243,8 +259,9 @@ try {
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.dataset.publishingFrame==='frame1'`,
             ),
         );
+        // Enter goes into the frame's text, once a publication on its way has reached the page.
         await b.key('Enter');
-        assert.equal((await selected()).story, 'story1');
+        await b.wait(async () => (await selected()).story === 'story1');
         assert(await focused());
         // Hold a real publication while focus moves to an inspector/header control.
         // Releasing it must not steal input focus, or turn its restored caret on.
@@ -285,8 +302,21 @@ try {
         const dragFrom = await point(1, 6);
         await queriesQuiet(b);
         await b.drag(dragFrom, await point(3, 7));
-        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5).
-        await b.wait(async () => /\\rectangle\(\n    x: /.test(await source()));
+        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5). One never drawn says what
+        // the editor said instead.
+        await b
+            .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                );
+                throw Error(
+                    `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,
+                    {
+                        cause: error,
+                    },
+                );
+            });
         await ready();
         await click(`${hook('properties.advanced')}>summary`);
         await pageClick(2, 6.5);

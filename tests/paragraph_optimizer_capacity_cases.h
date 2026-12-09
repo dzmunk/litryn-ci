@@ -19,7 +19,8 @@ static litryn_result capacity_certify(void *user,
         *out = (litryn_paragraph_vertical_certificate){0};
         return LITRYN_OK;
     }
-    *out = (litryn_paragraph_vertical_certificate){.certified = true, .vertical = {12 + v->lie, 8}};
+    *out = (litryn_paragraph_vertical_certificate){.certified = true,
+                                                   .vertical = {.above = 12 + v->lie, .below = 8}};
     return LITRYN_OK;
 }
 
@@ -1282,8 +1283,8 @@ static bool scaled_window(void)
 
 /* The cases of the hyphenate zone's corpus (kind * 9 + style * 3 + measures) that run at the
  * sanitizer size: with the plain corpus's round in its shard they reach every line and branch of
- * src/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively and
- * warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
+ * src/, app/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively
+ * and warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
 static bool sanitizer_zone_case(unsigned index)
 {
     static const unsigned cases[] = {6, 9, 10, 11, 15, 17, 36};

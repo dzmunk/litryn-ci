@@ -13,6 +13,7 @@ import {
     openSourcePane,
     closeSourcePane,
     applyStyle,
+    pdfCheck,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -98,13 +99,27 @@ try {
         // Firefox creates the target before writing it; wait for a complete, stable file.
         const downloaded = async (file) => {
             let last = -1;
-            await b.wait(async () => {
-                const names = await fs.readdir(b.downloadDir);
-                const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
-                const done = size > 0 && size === last && !names.some((n) => n.endsWith('.part'));
-                last = size;
-                return done;
-            });
+            await b
+                .wait(async () => {
+                    const names = await fs.readdir(b.downloadDir);
+                    const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
+                    const done =
+                        size > 0 && size === last && !names.some((n) => n.endsWith('.part'));
+                    last = size;
+                    return done;
+                })
+                .catch(async (error) => {
+                    const names = await fs.readdir(b.downloadDir);
+                    const sizes = await Promise.all(
+                        names.map(async (n) => {
+                            const at = path.join(b.downloadDir, n);
+                            return `${n}:${(await fs.stat(at).catch(() => null))?.size ?? 'gone'}`;
+                        }),
+                    );
+                    throw Error(`${path.basename(file)} never finished: ${sizes.join(' ')}`, {
+                        cause: error,
+                    });
+                });
         };
         const drag = async (page, a, z) => {
             await queriesQuiet(b);
@@ -139,11 +154,23 @@ try {
                 ),
                 'closed',
             );
+            // No flow warning in the status bar; File › Document Info… names the kind.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('typography.view')}).textContent`,
                 ),
-                'Publication',
+                '',
+            );
+            await click(hook('menu.file'));
+            await click(hook('file.document-info'));
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('document-info.kind', ' input')})?.value==='Publication'`,
+                ),
+            );
+            await click(hook('document-info.close'));
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${jsHook('document-info.dialog')}).open`),
             );
             await shot('startup');
 
@@ -379,7 +406,7 @@ try {
                 // Browser-owned recovery keeps the exact readable bytes and admitted PNG;
                 // Restore is a fresh untrusted owner with empty history.
                 stage = 'local-recovery';
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 // The first checkpoint can be source-only while the profile/files are
                 // still collected; restore the complete one (its row is rebuilt on upgrade).
@@ -495,16 +522,10 @@ try {
             await click(hook('export.pdf-proof'));
             // The name seen is the one read: Firefox may replace the file it created while it
             // writes the download.
+            const whole = pdfCheck(b.downloadDir);
             let pdf;
-            await b.wait(
-                async () =>
-                    (pdf = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'))),
-            );
-            await downloaded(path.join(b.downloadDir, pdf));
-            assert.equal(
-                (await fs.readFile(path.join(b.downloadDir, pdf))).subarray(0, 8).toString(),
-                '%PDF-1.7',
-            );
+            await b.wait(async () => !!(pdf = await whole()));
+            assert.equal(pdf.bytes.subarray(0, 8).toString(), '%PDF-1.7');
             await click(hook('export.close'));
             assert.deepEqual(b.errors, []);
             console.log(

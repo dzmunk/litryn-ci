@@ -48,6 +48,37 @@ const compositionPairs = (pairs) => {
     });
     return bytes;
 };
+// A `protrusion-amounts` list's entries (LANGUAGE §6), each its characters and a left and a
+// right Ratio from 0% to 100% to 0.1% ('50%', '50.5%'), one or both: a u64 left and a u64 right in
+// thousandths, 65535 for a side not set, then the characters as a wire name. None refuses.
+const UNSET = 65535n;
+const thousandths = (ratio) => {
+    if (ratio === undefined) return UNSET;
+    const m = typeof ratio === 'string' ? /^(\d{1,3})(?:\.(\d))?%$/.exec(ratio) : null;
+    const t = m ? BigInt(m[1]) * 10n + BigInt(m[2] ?? '0') : -1n;
+    if (t < 0n || t > 1000n) throw Error('Invalid protrusion amount');
+    return t;
+};
+const amountEntries = (entries) => {
+    if (!Array.isArray(entries) || !entries.length) throw Error('Invalid protrusion amounts');
+    return Buffer.concat(
+        entries.map((entry) => {
+            const sides = Buffer.alloc(16);
+            const left = thousandths(entry?.left),
+                right = thousandths(entry?.right);
+            if (
+                (left === UNSET && right === UNSET) ||
+                typeof entry.characters !== 'string' ||
+                !entry.characters ||
+                [...entry.characters].some((c) => c < ' ' || c === '\x7f')
+            )
+                throw Error('Invalid protrusion amounts');
+            sides.writeBigUInt64BE(left);
+            sides.writeBigUInt64BE(right, 8);
+            return Buffer.concat([sides, wireName(entry.characters)]);
+        }),
+    );
+};
 // A name on the wire (EDITOR_APP "Names"): its byte length as a u64, then its UTF-8 bytes zero
 // padded to a multiple of eight, however long.
 export const wireName = (value) => {
@@ -690,21 +721,26 @@ const paragraphChange = (body) => {
         'hyphenate-zone',
         'keep-together',
         'indent-after',
+        'balance-lines',
+        'hyphenate-across',
     ];
     const name = body.field;
     const field = names.indexOf(name);
     const is = (...these) => these.includes(name);
     // Hyphenation's word rules (LANGUAGE §6): counts, a limit and a Boolean (a
-    // zone is a length, below); markers are written from the Outline. Keeping a
-    // paragraph's lines together and indenting the next paragraph are Booleans.
+    // zone is a length, below), and across a column 0 true, 1 false, 2 spread;
+    // markers are written from the Outline. Keeping a paragraph's lines together,
+    // indenting the next paragraph and balancing lines are Booleans.
     const hyphenation = is(
         'hyphenate-min-word',
         'hyphenate-before',
         'hyphenate-after',
         'hyphenate-limit',
         'hyphenate-capitalized',
+        'hyphenate-across',
         'keep-together',
         'indent-after',
+        'balance-lines',
     );
     // Indents (LANGUAGE §4), the lanes' gutter and a hyphenation zone are
     // lengths; a first-line indent may be negative.
@@ -780,11 +816,14 @@ const paragraphChange = (body) => {
                                         'hyphenate-capitalized',
                                         'keep-together',
                                         'indent-after',
+                                        'balance-lines',
                                     )
                                   ? 1
-                                  : field >= 4
-                                    ? 8
-                                    : 3) ||
+                                  : is('hyphenate-across')
+                                    ? 2
+                                    : field >= 4
+                                      ? 8
+                                      : 3) ||
                 (is('drop-cap') && choice < 1) ||
                 (is('split') && choice < 2) ||
                 (is('hyphenate-min-word', 'hyphenate-before', 'hyphenate-after') && choice < 1) ||
@@ -1088,7 +1127,7 @@ export async function createEditorHost({
             compositionView: selectedStory ? `Story — ${selectedStory}` : 'Publication',
             publicationUpdate: updateMode,
             // The reader's interface version is the one its built assets recorded (build.mjs
-            // checked it against cli/inspection_abi.h).
+            // checked it against app/inspection_abi.h).
             protocols: { app: 7, inspection: 16, abi: manifest.inspection?.abi, worker: VERSION },
             artifact: artifact
                 ? {
@@ -1126,11 +1165,14 @@ export async function createEditorHost({
     // waits for its turn and is served after, in the order made, never refused for it. `serve`
     // holds the turn across several of its own requests (an exchange's command and render). A
     // request made with none being served starts at once, reaching the worker in the same turn.
+    // One whose page has gone meanwhile (`gone`, aborted when the request's connection closes)
+    // is dropped when its turn comes, never served: nothing waits for its answer.
     let serving = 0,
         last = Promise.resolve();
-    function serve(run) {
+    function serve(run, gone) {
         const start = async () => {
             try {
+                if (gone?.aborted) throw Object.assign(Error('The page is gone'), { status: 410 });
                 return await run(dispatch);
             } finally {
                 serving--;
@@ -1143,7 +1185,7 @@ export async function createEditorHost({
         );
         return turn;
     }
-    const post = (route, body) => serve((served) => served(route, body));
+    const post = (route, body, gone) => serve((served) => served(route, body), gone);
     async function dispatch(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
@@ -1348,7 +1390,10 @@ export async function createEditorHost({
                 previewCurrent = false;
                 adopt(candidate);
                 if (files.length) libraryGeneration++;
-                bookContext = null;
+                // The new document and its book are one state: a snapshot taken while the book
+                // joins names both.
+                bookContext =
+                    body.book === undefined ? null : { main: body.book, path: body.bookPath };
                 if (body.book !== undefined) await joinBook();
                 if (route === 'new') adopt(await worker.request(8, document, 1, current.revision));
             } else {
@@ -1371,7 +1416,10 @@ export async function createEditorHost({
                     current.revision,
                     Buffer.concat([head, book, own]),
                 );
-                if (joined.status) throw Error('Book refused');
+                if (joined.status) {
+                    bookContext = null;
+                    throw Error('Book refused');
+                }
                 adopt(joined);
                 bookContext = { main: body.book, path: body.bookPath };
             }
@@ -1648,12 +1696,20 @@ export async function createEditorHost({
                     body.kind === 'story-composition') &&
                 route === 'command'
             ) {
+                // A style's `protrusion-amounts` list travels as its entries after the
+                // field's words, its value word 0.
+                const listed =
+                    body.kind === 'style-composition' &&
+                    body.field === 'protrusion-amounts' &&
+                    Array.isArray(body.value);
                 const field = compositionField(body.field),
-                    wire = body.inherit ? 0 : compositionWireValue(body.field, body.value);
+                    wire =
+                        body.inherit || listed ? 0 : compositionWireValue(body.field, body.value);
                 if (
                     field < 0 ||
                     typeof body.inherit !== 'boolean' ||
-                    (body.inherit ? body.value !== undefined : wire === null)
+                    (body.inherit ? body.value !== undefined : wire === null) ||
+                    (listed && body.inherit)
                 )
                     throw Error('Invalid style composition intention');
                 const tail = Buffer.alloc(24);
@@ -1673,7 +1729,11 @@ export async function createEditorHost({
                     payload = Buffer.concat([storyId(body.story), tail]);
                 } else {
                     op = OP.style_composition;
-                    payload = Buffer.concat([styleId(body.style), tail]);
+                    payload = Buffer.concat([
+                        styleId(body.style),
+                        tail,
+                        listed ? amountEntries(body.value) : Buffer.alloc(0),
+                    ]);
                 }
             } else if (body.kind === 'style-property' && route === 'command') {
                 const { tail, text } = propertyChange(body);
@@ -1705,6 +1765,7 @@ export async function createEditorHost({
                     body.counted,
                     body.countedKind,
                     body.bound,
+                    body.amounts,
                 ].filter((v) => v !== undefined);
                 const owned = body.list ?? body.counted ?? body.countedKind;
                 const option =
@@ -1760,8 +1821,8 @@ export async function createEditorHost({
                 body.target.forEach((value, i) => target.writeBigUInt64BE(id(value), 8 * i));
                 // The action, what a set writes (1 a text property, 2 a paragraph field, 3 a
                 // box option, 4 a list option, 5 a numbered element's, 6 its kind's, 7 an
-                // option bound to a shared value: its name, `:` and the value's) and
-                // which option.
+                // option bound to a shared value: its name, `:` and the value's, 8 its
+                // `protrusion-amounts` list's entries) and which option.
                 const head = Buffer.alloc(24);
                 head.writeBigUInt64BE(BigInt(action));
                 let tail = Buffer.alloc(40),
@@ -1780,6 +1841,9 @@ export async function createEditorHost({
                 } else if (body.bound !== undefined) {
                     text = Buffer.from(`${body.bound.field}:${body.bound.value}`, 'utf8');
                     head.writeBigUInt64BE(7n, 8);
+                } else if (body.amounts !== undefined) {
+                    text = amountEntries(body.amounts);
+                    head.writeBigUInt64BE(8n, 8);
                 } else if (body.box !== undefined || owned !== undefined) {
                     text = Buffer.from((body.box ?? owned).value, 'utf8');
                     head.writeBigUInt64BE(
@@ -1884,6 +1948,59 @@ export async function createEditorHost({
                     leafId(body.use),
                     objectId(body.input),
                     Buffer.from(body.expression, 'utf8'),
+                ]);
+            } else if (body.kind === 'free-move' && route === 'command') {
+                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
+                // across and down in sixty-fourths of an inch, then its story's id.
+                const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
+                if (
+                    typeof body.story !== 'string' ||
+                    !body.story ||
+                    body.story.includes('\0') ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    typeof body.resize !== 'boolean' ||
+                    !step(body.dx) ||
+                    !step(body.dy)
+                )
+                    throw Error('Invalid free move');
+                const head = Buffer.alloc(32);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
+                head.writeBigInt64BE(BigInt(body.dx), 16);
+                head.writeBigInt64BE(BigInt(body.dy), 24);
+                op = OP.free_move;
+                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-set' && route === 'command') {
+                // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
+                // story's id, then each option's name and spelling, NUL after each.
+                const name = (text) => typeof text === 'string' && !text.includes('\0');
+                if (
+                    !name(body.story) ||
+                    !body.story ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.options) ||
+                    !body.options.length ||
+                    body.options.some(
+                        (pair) =>
+                            !Array.isArray(pair) ||
+                            pair.length !== 2 ||
+                            !name(pair[0]) ||
+                            !pair[0] ||
+                            !name(pair[1]),
+                    )
+                )
+                    throw Error('Invalid object options');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                op = OP.text_object_set;
+                payload = Buffer.concat([
+                    head,
+                    Buffer.from(
+                        [body.story, ...body.options.flat()].map((part) => part + '\0').join(''),
+                        'utf8',
+                    ),
                 ]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
@@ -2460,6 +2577,9 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'text-objects') {
+            const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
         } else if (route === 'outline') {
             const reply = await worker.request(OP.outline, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, outline: reply.commandSchema };

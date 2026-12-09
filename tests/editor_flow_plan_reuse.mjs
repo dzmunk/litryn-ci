@@ -50,7 +50,7 @@ async function compare(label, minimumHits) {
     assert.equal(rs[0].facts, rs[1].facts, 'Layout facts equal cold recomputation');
     assert.deepEqual({ ...rs[0].flow, passes: 0 }, { ...rs[1].flow, passes: 0 });
     const reuse = snapshot(rs[1]).planReuse;
-    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0]);
+    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0, 0]);
     const [, captured, retained] = snapshot(rs[1]).storyReuse;
     assert.equal(captured + retained, 1);
     assert.deepEqual(snapshot(rs[0]).storyReuse.slice(1), [1, 0], 'Cache off retains nothing');
@@ -60,7 +60,10 @@ async function compare(label, minimumHits) {
         console.log(JSON.stringify({ label, revision, retained }));
         return;
     }
-    assert.equal(reuse[1] + reuse[2], paragraphs);
+    // Every paragraph is asked for at least once; a widow's cut or a keep's move asks its group
+    // again, where it now stands.
+    assert(reuse[1] + reuse[2] >= paragraphs, `${label}: ${reuse[1] + reuse[2]} asked`);
+    assert(reuse[2] <= paragraphs - minimumHits + 1, `${label}: ${reuse[2]} misses`);
     assert(reuse[3] < 8 * 1024 * 1024, 'Compact exact keys stay below the store cap');
     assert(reuse[1] >= minimumHits, `${label}: ${reuse[1]} hits`);
     console.log(JSON.stringify({ label, revision, reuse, lines: rs[1].usage.lines }));

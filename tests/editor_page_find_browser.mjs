@@ -3,7 +3,8 @@
 // there (not the one in a style's name), Enter and Shift+Enter select them on the page, Replace
 // writes the selected one and Replace All every one the page shows, each one Undo step, and
 // Escape closes the bar, its highlights leaving the page. Add Paginate from the Page menu writes a
-// paginate of the page's size after the file's last declaration, one Undo step.
+// paginate of the page's size after the file's last declaration, one Undo step, leaving out what
+// the document's own page size gives it.
 // argv: worker, browser, route (native or wasm).
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -33,7 +34,7 @@ const app =
 // "harbour" five times in the source: once a style's name, once the document naming it, and three
 // times in the text, the page's three matches.
 const source = String.raw`\style(harbour,font-family:"Tinos",font-size:12pt,language:"en-us")
-\document(style:harbour)
+\document(style:harbour,width:5in,height:8in)
 \paginate(text,width:5in,height:7in,margin:(top:0.5in,bottom:0.5in)){
 The harbour wall stands.
 
@@ -157,7 +158,7 @@ try {
                 s.projection.includes('A port light. Old port.') &&
                 s.preview === 'current',
         );
-        check(last.projection.includes('\\document(style:harbour)'), 'the name stays');
+        check(last.projection.includes('\\document(style:harbour,'), 'the name stays');
         await counted('No matches');
         await click(hook('edit.undo'));
         await until((s) => s.projection === original && s.preview === 'current');
@@ -171,6 +172,8 @@ try {
         await b.wait(async () => (await found()) === 0);
         console.log(`PASS ${stage}`);
 
+        // The page is 5in by 7in and the document's pages 5in by 8in: the width a new paginate
+        // takes already, from the document, is left out, and the height written.
         stage = 'Add Paginate writes a paginate of the page’s size, one Undo step';
         await current();
         await click(hook('menu.page'));
@@ -178,7 +181,7 @@ try {
         await until(
             (s) =>
                 s.projection.startsWith(original.trimEnd()) &&
-                /\\paginate\(width: 5in, height: 7in\)\{\n\n\}\n$/.test(s.projection) &&
+                /\\paginate\(height: 7in\)\{\n\n\}\n$/.test(s.projection) &&
                 s.preview === 'current',
         );
         await click(hook('edit.undo'));

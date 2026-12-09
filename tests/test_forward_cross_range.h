@@ -30,7 +30,7 @@ static bool cross_native_ranges(bool direct_story)
     {
         setup = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style:basic)\n\n";
     }
-    const char *flow = direct_story ? "width:2in,height:1in,margin:(top:0.25in,right:0in,"
+    const char *flow = direct_story ? "width:2in,height:1.5in,margin:(top:0.25in,right:0in,"
                                       "bottom:0in,left:0.5in)"
                                     : STORY_FLOW_BODY("1in", "6in");
     test_allocator_state fm = {0};

@@ -28,11 +28,11 @@ if(LITRYN_BUILD_EDITOR)
     endif()
     target_link_libraries(litryn_live_session PRIVATE litryn::editing)
     # Private application wire service; the executable owns stdio/process policy.
-    add_library(litryn_editor_transport STATIC cli/editor_response.c)
+    add_library(litryn_editor_transport STATIC app/editor_response.c)
     target_include_directories(litryn_editor_transport PRIVATE src)
     target_link_libraries(litryn_editor_transport PUBLIC litryn_editor_session)
     litryn_configure_target(litryn_editor_transport)
-    add_executable(litryn_editor_worker cli/editor_worker.c)
+    add_executable(litryn_editor_worker app/editor_worker.c)
     target_include_directories(litryn_editor_worker PRIVATE src)
     target_link_libraries(litryn_editor_worker PRIVATE litryn_editor_transport)
     target_compile_definitions(litryn_editor_worker PRIVATE _POSIX_C_SOURCE=200809L)
@@ -67,8 +67,8 @@ if(LITRYN_BUILD_EDITOR)
     # The standalone publisher: the shared route without a session. Static linking
     # leaves the session object out, since nothing here refers to it.
     target_sources(litryn PRIVATE cli/compile_command.c cli/compatibility.c cli/project_reader.c cli/host_publication.c
-        cli/source_excerpt.c cli/scope_names.c cli/watch.c cli/new_command.c)
-    target_include_directories(litryn PRIVATE src)
+        cli/source_excerpt.c cli/watch.c cli/new_command.c)
+    target_include_directories(litryn PRIVATE src app)
     target_compile_definitions(litryn PRIVATE LITRYN_COMPILE_COMMAND _POSIX_C_SOURCE=200809L)
     # A problem's source line is shown with its marks under it at each character's display width.
     target_link_libraries(litryn PRIVATE litryn_live_session litryn_utf8proc)
@@ -78,7 +78,7 @@ if(LITRYN_BUILD_EDITOR)
     # compiler identities remain separate; they are qualified by conformance.
     file(GLOB_RECURSE litryn_layout_inputs CONFIGURE_DEPENDS
         RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
-        "src/*.c" "src/*.h" "src/*.inc" "include/*.h" "cli/*.c" "cli/*.h"
+        "src/*.c" "src/*.h" "src/*.inc" "include/*.h" "app/*.c" "app/*.h" "cli/*.c" "cli/*.h"
         "dependencies/*manifest*.json" "dependencies/*MANIFEST*.json"
         "dependencies/*.inc" "dependencies/*.c" "dependencies/*.h" "dependencies/*.hyph"
         "dependencies/*.cc" "dependencies/*.hh")
@@ -112,7 +112,7 @@ if(LITRYN_BUILD_EDITOR)
     if(LITRYN_BUILD_TESTS)
         add_executable(litryn_editor_response_tests tests/test_editor_response.c tests/test_allocator.c)
         litryn_test_hyphenation_packs(litryn_editor_response_tests)
-        target_include_directories(litryn_editor_response_tests PRIVATE src cli)
+        target_include_directories(litryn_editor_response_tests PRIVATE src app)
         target_link_libraries(litryn_editor_response_tests PRIVATE litryn_editor_transport)
         target_compile_definitions(litryn_editor_response_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
         litryn_configure_target(litryn_editor_response_tests)

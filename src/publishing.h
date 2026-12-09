@@ -508,6 +508,9 @@ typedef enum litryn_publishing_hint
     /* A style's `label-separator:` that is no String of at most LITRYN_COUNTER_SEPARATOR_MAX
      * bytes free of control characters (3603), its captions' default standing in. */
     LITRYN_PUBLISHING_HINT_LABEL_SEPARATOR,
+    /* `\\break(left)` or `\\break(right)` in a document with no binding, where pages have no
+     * sides (LANGUAGE "\\break") (3700). */
+    LITRYN_PUBLISHING_HINT_BREAK_SIDE = 700,
 } litryn_publishing_hint;
 
 #define LITRYN_PUBLISHING_HINT_PROBLEM_BASE 3000u
@@ -1032,6 +1035,8 @@ typedef enum litryn_publishing_paragraph_field
     LITRYN_PUBLISHING_KEEP_TOGETHER, /* Its lines in one column (LANGUAGE §6). */
     /* Whether the paragraph after its element takes its first indent (LANGUAGE §4). */
     LITRYN_PUBLISHING_INDENT_AFTER,
+    LITRYN_PUBLISHING_BALANCE_LINES,    /* Its lines as even as its fewest lines allow. */
+    LITRYN_PUBLISHING_HYPHENATE_ACROSS, /* An automatic hyphen ending a column or a page. */
     LITRYN_PUBLISHING_PARAGRAPH_FIELDS
 } litryn_publishing_paragraph_field;
 
@@ -1055,6 +1060,14 @@ typedef struct litryn_publishing_paragraph
      * no first indent of its own scope's inheriting. Its element's own: it never inherits, and
      * unset it is false for a heading, true for anything else. */
     bool indent_after;
+    /* `balance-lines` (LANGUAGE §6): a ragged paragraph's lines, at the fewest it can have, as even
+     * as they can be, its last line too (InDesign's Balance Ragged Lines, CSS text-wrap: balance).
+     */
+    bool balance_lines;
+    /* `hyphenate-across` (LANGUAGE §6): 0 `true`, an automatic hyphen may end any line; 1 `false`,
+     * none ends a column, frame or page; 2 `spread`, none ends the last page before a page turn.
+     */
+    unsigned char hyphenate_across;
     unsigned orphans, widows; /* 0/1 unrestricted; at most 8 physical lines per split segment. */
     litryn_quantity_length start_indent; /* Nonnegative; narrows the measure at the start edge. */
     /* Its first line's indent (LANGUAGE §4), signed, added to the start indent of that line
@@ -1126,6 +1139,13 @@ static inline bool litryn_publishing_indent_after_element(litryn_authored_core_f
            core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_CONTENTS;
 }
 
+/* A paragraph length nothing writes (no element, style or document), as layout gives it
+ * (VALUE_MATRIX "paragraph"): leading 1.2em of the paragraph's own font size; space before 0pt, a
+ * heading's 12pt; space after 6pt. False for a field without such a length; the one function
+ * layout and the editor's presets read. */
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out);
+
 /* Copies each hyphenation word rule (LANGUAGE §6) whose bit `fields` holds from `from`. */
 static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_paragraph *into,
                                                            const litryn_publishing_paragraph *from,
@@ -1154,6 +1174,10 @@ static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_par
     if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE))
     {
         into->hyphenate_zone = from->hyphenate_zone;
+    }
+    if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))
+    {
+        into->hyphenate_across = from->hyphenate_across;
     }
 }
 
@@ -1716,6 +1740,40 @@ litryn_result litryn_publishing_graphic_edit(const litryn_publishing *, const li
                                              const litryn_publishing_graphic *request, char *bytes,
                                              size_t capacity, litryn_publishing_graphic_plan *,
                                              bool compact);
+
+/* A drawn shape written into text at source byte `at`, free beside its anchor line (`anchor:
+ * free`, LANGUAGE "Anchored objects"): `\\rectangle` or `\\ellipse` filled with `rgb`, or a
+ * `\\line` stroked with it at lengths[4] when that is not 1pt, on one line. lengths[0] and [1] are
+ * its `x` and `y` from its anchor line's column's left edge and top, of either sign; [2] and [3]
+ * its width and height or a line's `to:`, positive. The request's id and page are not read. Source
+ * and revision checked before output; caller storage unchanged on failure; journal commits
+ * separately. */
+litryn_result litryn_publishing_free_graphic(const litryn_publishing *, const litryn_source *,
+                                             litryn_source_id, litryn_u64 revision,
+                                             const litryn_publishing_graphic *request, size_t at,
+                                             char *bytes, size_t capacity,
+                                             litryn_publishing_graphic_plan *);
+
+/* An exact absolute length spelled as the editor writes a drawn value (`36pt`, `-1.125pt`, as
+ * litryn_publishing_free_graphic writes one), NUL-ended into `out`. INVALID_ARGUMENT for a share
+ * of the line (em); LIMIT when it does not fit. */
+litryn_result litryn_publishing_length_spelling(litryn_quantity_length, char *out, size_t size);
+
+/* The drawn rectangle, ellipse or line spelled at source byte `at`, standing free in text (`anchor:
+ * free`), moved by `delta` or, with `resize`, resized by it (its width and height, which stay
+ * positive, or a line's `to:`, whose ends stay apart): only those values are written, exactly. Its
+ * `x` and `y` are typography's, not its drawing's: a move displaces `place`, their values, whose
+ * value origins are `place_origins` (empty where unwritten: a new field is written).
+ * INVALID_ARGUMENT where no such shape is spelled there or an origin lies outside it. Source and
+ * revision checked before output; caller storage unchanged on failure; journal commits separately.
+ */
+litryn_result litryn_publishing_free_graphic_move(const litryn_publishing *, const litryn_source *,
+                                                  litryn_source_id, litryn_u64 revision, size_t at,
+                                                  const litryn_authored_origin place_origins[2],
+                                                  const litryn_quantity_length place[2],
+                                                  const litryn_quantity_length delta[2],
+                                                  bool resize, char *bytes, size_t capacity,
+                                                  litryn_publishing_graphic_plan *);
 
 /* One part of a drawn shape's stroke (LANGUAGE §5), `#N` as for litryn_publishing_graphic_edit:
  * `part` is its index among the line's parts, 1 width to 7 end (LITRYN_LINE_PARTS order), and
@@ -2711,6 +2769,9 @@ typedef struct litryn_publishing_view
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin;
     const char *paper_name;
+    /* The size a paginate or page that writes none takes (PUBLISHING "Paginate and page
+     * order"): `\document`'s `size:` or `width:` and `height:`, else A4. */
+    litryn_quantity_length page_width, page_height;
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;

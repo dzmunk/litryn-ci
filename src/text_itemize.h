@@ -62,6 +62,9 @@ typedef enum litryn_text_paragraph_kind
  * towards it, beside its anchor line. */
 #define LITRYN_TEXT_OBJECT_OUTSIDE 32u
 #define LITRYN_TEXT_OBJECT_INSIDE 64u
+/* A free object (`anchor: free`, LANGUAGE §5), in object_place: at its anchor line's column's
+ * left edge and its anchor line's top, taking no room, placed as a margin note is. */
+#define LITRYN_TEXT_OBJECT_FREE 128u
 
 /* Where a paragraph of an object at its column's top or bottom stands (litryn_text_paragraph
  * .edge): its object's and its caption's paragraphs move there together. */
@@ -72,8 +75,19 @@ enum
     LITRYN_TEXT_EDGE_BOTTOM = 2,
     /* A margin note: its paragraph takes no extent in its column, its object stands in a margin. */
     LITRYN_TEXT_EDGE_OUTSIDE = 3,
-    LITRYN_TEXT_EDGE_INSIDE = 4
+    LITRYN_TEXT_EDGE_INSIDE = 4,
+    /* A free object: its paragraph takes no extent, as a margin note's, its object stands at its
+     * anchor line's column's left edge and top. */
+    LITRYN_TEXT_EDGE_FREE = 5
 };
+
+/* Whether a paragraph's or an in-line object's edge stands its object beside its anchor line,
+ * taking no room there: a margin note or a free object. */
+static inline bool litryn_text_edge_beside(unsigned char edge)
+{
+    return edge == LITRYN_TEXT_EDGE_OUTSIDE || edge == LITRYN_TEXT_EDGE_INSIDE ||
+           edge == LITRYN_TEXT_EDGE_FREE;
+}
 
 typedef struct litryn_text_paragraph
 {
@@ -118,15 +132,19 @@ typedef struct litryn_text_paragraph
      * the path. */
     const char *object_resource;
     unsigned char object_digest[32];
-    bool object_artwork;                    /* object_resource names an \\artwork. */
+    bool object_artwork; /* object_resource names an \\artwork. */
+    /* Its own options size it (LANGUAGE §5): a rectangle, ellipse or line, a bare image, an
+     * artwork's use or a group; not a path, whose points do, or a call, which takes none. */
+    bool object_sized;
     unsigned char object_fit, object_align; /* An image picture's group fit and content-align. */
     bool object_clip;                       /* Its `clip: bounds`. */
     /* Its `align` in its column (0 start, 1 center, 2 end), with LITRYN_TEXT_OBJECT_ANCHORED when
      * it is an anchored visual, no \figure (no figure number, tag or editor figure), and
-     * LITRYN_TEXT_OBJECT_TOP or _BOTTOM at its column's top or bottom. */
+     * LITRYN_TEXT_OBJECT_TOP or _BOTTOM at its column's top or bottom, LITRYN_TEXT_OBJECT_OUTSIDE
+     * or _INSIDE in a margin, LITRYN_TEXT_OBJECT_FREE beside its anchor line. */
     unsigned char object_place;
-    /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, or its
-     * caption's; zero for every other paragraph. */
+    /* A LITRYN_TEXT_EDGE_*: the paragraph is an object's at its column's top or bottom, in a
+     * margin or free, or its caption's; zero for every other paragraph. */
     unsigned char edge;
     /* An object's `span` (LANGUAGE §5): 0 none, 2 or more columns, or
      * LITRYN_PUBLISHING_SPAN_ALL. Its paragraph and its caption's take it as their paragraph
@@ -152,15 +170,17 @@ typedef struct litryn_text_object
     const char *resource;     /* As litryn_text_paragraph.object_resource. */
     unsigned char digest[32]; /* As litryn_text_paragraph.object_digest. */
     bool artwork;
+    bool sized; /* As litryn_text_paragraph.object_sized. */
     unsigned char fit, align;
     /* Its `x` and `y` nudge, as litryn_text_paragraph.object_nudge: painted from its cluster's
      * place by them, its cell and line as without them. */
     bool nudged;
     litryn_quantity_length nudge[2];
     bool clip;
-    /* A margin note in its line (LANGUAGE §5): LITRYN_TEXT_EDGE_OUTSIDE or _INSIDE, else 0. Its
-     * cell and box in the line are empty, so it moves no text; it paints in the page margin
-     * beside the line holding it, its width and height its picture's. `margin_origin` is the
+    /* A margin note or a free object in its line (LANGUAGE §5): LITRYN_TEXT_EDGE_OUTSIDE, _INSIDE
+     * or _FREE, else 0. Its cell and box in the line are empty, so it moves no text; it paints in
+     * the page margin beside the line holding it, or a free object at that line's column's left
+     * edge and top, its width and height its picture's. `margin_origin` is the
      * construct it is written as, where a note that does not fit is refused; no equality or key
      * reads it, as no other origin of the itemization is. */
     unsigned char margin;

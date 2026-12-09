@@ -13,7 +13,7 @@ const incompatible = new EditorWorker(executable, [
         (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
     ),
 ]);
-// Deliberately send the previous wire version; the native worker must refuse it.
+// Deliberately send a version other than the wire's; the native worker must refuse it.
 incompatible.protocol = 5;
 try {
     await assert.rejects(
@@ -69,7 +69,7 @@ for (const row of rows) {
         );
         assert.deepEqual(parts.packet, Buffer.from(data.native.packet, 'base64'));
         // Each page names the resources the inspection packet does, which the preview checks
-        // before installing it (cli/native_geometry.js); the publication is named once, by the
+        // before installing it (app/native_geometry.js); the publication is named once, by the
         // snapshot, so a page kept from the last publication keeps its bytes.
         const pages = [...full.html.matchAll(/<section data-page="\d+" data-resource="(\d+)"/g)];
         assert(pages.length > 0, row.name);
@@ -137,7 +137,9 @@ for (const row of rows) {
 // `complete` makes it exact through the pages it asks for, the viewport's at least, and through
 // every page when it asks for 0. A completion of another revision, or without its stop, refuses.
 {
-    const row = rows.find((r) => /prose-100$/.test(r.name));
+    // Varied prose: in repeated prose, whose three-line paragraphs no page splits, every later
+    // page stands as one before it did and is taken whole.
+    const row = rows.find((r) => r.name === 'varied-prose-100');
     const w = new EditorWorker(executable, [
         'Tinos',
         ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
@@ -166,7 +168,7 @@ for (const row of rows) {
         // An edit on the first page that moves every later line: its publication is exact
         // through the edit's and the caret's page, the viewport's being the first. (A page the
         // edit leaves as it stood would be taken whole, and exact.)
-        const at = row.source.indexOf('Typography begins');
+        const at = row.source.indexOf('Composition begins');
         const added =
             'Words added here make the paragraph longer by more than two whole lines of its ' +
             'page, so that every later line moves down and each later page changes with it. ';

@@ -150,9 +150,9 @@ static bool svg_metadata(const litryn_vector *html, const litryn_text_display_vi
 
 static litryn_text_svg_limits svg_limits(void)
 {
-    return (litryn_text_svg_limits){10000,    1000000, 16000000, 4000000, 4, 48000000,
-                                    10000000, 0,       false,    NULL,    0, false,
-                                    0,        NULL,    0,        false};
+    return (litryn_text_svg_limits){10000,    1000000, 16000000, 4000000, 4,    48000000,
+                                    10000000, 0,       false,    NULL,    0,    false,
+                                    0,        NULL,    0,        false,   false};
 }
 
 static litryn_text_layout_request layout_input(const litryn_text_itemization *items,
@@ -2430,8 +2430,8 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\\emph{  B}}";
         expected = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                    "\n"
-                   "\\x{\\strong{A}\\emph{B}}";
-        visible = "AB";
+                   "\\x{\\strong{A  }\\emph{B}}";
+        visible = "A B";
     }
     if (blank)
     {
@@ -2925,6 +2925,7 @@ static bool native_live_retry(void)
 #include "test_page_layout.h"
 
 #include "composition_pipeline_checks.h"
+#include "font_margin_checks.h"
 #include "paragraph_plan_reuse_checks.h"
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
 #include "flow_capacity_cases.h"
@@ -3023,7 +3024,8 @@ int main(int argc, char **argv)
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_generations() && plan_reuse_composition() && plan_reuse_splice()
+                       plan_reuse_generations() && plan_reuse_composition() &&
+                       plan_reuse_amounts() && plan_reuse_splice()
                    ? 0
                    : 1;
 #endif
@@ -3045,6 +3047,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--hyphenation"))
     {
         return hyphenation_pipeline() ? 0 : 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--font-margins"))
+    {
+        return font_margins() ? 0 : 1;
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--composition"))
