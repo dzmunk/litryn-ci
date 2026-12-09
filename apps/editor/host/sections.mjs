@@ -178,7 +178,7 @@ export function snapshotVersion(html, update) {
     }
     if (prefix === '{"version":2,') return 2;
     if (prefix === '{"version":3,') return 3;
-    if (prefix === '{"version":5,') return 5;
+    if (prefix === '{"version":6,') return 6;
     throw Error('Unsupported native snapshot');
 }
 // The directory partitions body, snapshot, packet and page table into units; see
@@ -186,7 +186,8 @@ export function snapshotVersion(html, update) {
 const PAINT = 1,
     PACKET = 2,
     SNAPSHOT = 3,
-    PAGES = 4;
+    PAGES = 4,
+    LINE = 5;
 export function sectionUnits(bytes) {
     const view = SectionView.of(bytes),
         part = sectionHead(view),
@@ -195,7 +196,7 @@ export function sectionUnits(bytes) {
     for (let i = 0; i < part.directory.length; i += 16) {
         const kind = Number(part.directory.readBigUInt64BE(i)),
             length = Number(part.directory.readBigUInt64BE(i + 8));
-        if (kind > PAGES || length > view.length - at) throw Error('Invalid native directory');
+        if (kind > LINE || length > view.length - at) throw Error('Invalid native directory');
         list.push({ kind, start: at, end: at + length });
         at += length;
     }
@@ -385,7 +386,7 @@ export function resolveSections(bytes, previous, hash) {
         const kind = wire.readUInt16BE(i + 6);
         if (kind !== RUN) {
             const length = wire.readUInt32BE(i + 8) * 4294967296 + wire.readUInt32BE(i + 12);
-            if (kind > PAGES) throw Error('Invalid native directory');
+            if (kind > LINE) throw Error('Invalid native directory');
             if (length > bound - write || length > contentEnd - read)
                 throw Error('Invalid native sections reference');
             const unit = bytes.subarray(read, read + length);
@@ -439,7 +440,7 @@ export function resolveSections(bytes, previous, hash) {
     return new ResolvedSections(view, kinds, starts, digests, runs, previous, reused);
 }
 // LITRYND1: an update relative to a base artifact the browser already installed.
-// Page paint, packet page units and snapshot units are the reuse units: their bytes are
+// Page paint and its lines, packet page units and snapshot units are the reuse units: their bytes are
 // position-relative, so unchanged content keeps identical bytes across publications.
 // Ops either copy a base byte range or carry literal bytes; the browser concatenates
 // them and must reproduce the complete artifact digest.

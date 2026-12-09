@@ -531,9 +531,15 @@ static void value(writer *w, const litryn_evaluated_snapshot *v, litryn_command_
     }
 }
 
-static litryn_result contexts_data(writer *w, const litryn_evaluated_snapshot *v)
+static void unit_begin(writer *w);
+static void unit_end(writer *w);
+
+/* Context i: in a unit from context `unit` on (snapshot 6), a basis in the same unit is written
+ * as -(1 + its place in the unit), so the unit's bytes depend on its contexts alone; any other
+ * basis, and every basis where `unit` is SIZE_MAX, is its index. */
+static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v, size_t i,
+                                  size_t unit)
 {
-    for (size_t i = 0; i < v->context_count; ++i)
     {
         const litryn_typography_context c = v->contexts[i];
         const litryn_quantity_rational r = c.values->font_size.absolute;
@@ -546,10 +552,6 @@ static litryn_result contexts_data(writer *w, const litryn_evaluated_snapshot *v
             pt < 0.0L || pt > 1000000.0L)
         {
             return LITRYN_ERROR_LIMIT;
-        }
-        if (i)
-        {
-            raw(w, ",");
         }
         raw(w, "{\"family\":");
         hex(w, v->context_text + c.values->font_family.offset, c.values->font_family.length);
@@ -583,13 +585,102 @@ static litryn_result contexts_data(writer *w, const litryn_evaluated_snapshot *v
             raw(w, ",");
             number(w, (size_t)c.properties[j].contribution);
             raw(w, ",");
-            index_value(w, litryn_typography_basis(v->contexts, v->context_count, i,
-                                                   (litryn_typography_property)j));
+            const size_t basis = litryn_typography_basis(v->contexts, v->context_count, i,
+                                                         (litryn_typography_property)j);
+            if (unit != SIZE_MAX && basis != SIZE_MAX && basis >= unit)
+            {
+                raw(w, "-");
+                number(w, basis - unit + 1);
+            }
+            else
+            {
+                index_value(w, basis);
+            }
             raw(w, "]");
         }
         raw(w, "]}");
     }
     return w->status;
+}
+
+static litryn_result contexts_data(writer *w, const litryn_evaluated_snapshot *v)
+{
+    for (size_t i = 0; i < v->context_count; ++i)
+    {
+        if (i)
+        {
+            raw(w, ",");
+        }
+        const litryn_result r = context_data(w, v, i, SIZE_MAX);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    return w->status;
+}
+
+/* Snapshot 6's contexts: units of contexts ending with null, each unit from a cut on, the cuts
+ * being the contexts its paragraph units begin with (story_chunks), so a paragraph inserted
+ * changes the units of its own contexts and no other. */
+static litryn_result contexts_units(writer *w, const litryn_evaluated_snapshot *v,
+                                    const size_t *cuts, size_t cut_count)
+{
+    size_t next = 0;
+    size_t unit = 0;
+    for (size_t i = 0; i < v->context_count; ++i)
+    {
+        const bool begins = !i || (next < cut_count && cuts[next] == i);
+        while (next < cut_count && cuts[next] <= i)
+        {
+            ++next;
+        }
+        if (begins)
+        {
+            if (i)
+            {
+                raw(w, "],");
+                unit_end(w);
+            }
+            unit_begin(w);
+            raw(w, "[");
+            unit = i;
+        }
+        else
+        {
+            raw(w, ",");
+        }
+        const litryn_result r = context_data(w, v, i, unit);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    if (v->context_count)
+    {
+        raw(w, "],");
+        unit_end(w);
+    }
+    raw(w, "null");
+    return w->status;
+}
+
+/* Contexts written before (contexts_units), their units marked again: a unit ends at `}],`, which
+ * nothing inside a context holds (its strings are hexadecimal). */
+static void contexts_known(writer *w, const unsigned char *bytes, size_t length)
+{
+    size_t from = 0;
+    for (size_t i = 0; i + 3 <= length; ++i)
+    {
+        if (bytes[i] == '}' && bytes[i + 1] == ']' && bytes[i + 2] == ',')
+        {
+            unit_begin(w);
+            append(w, bytes + from, i + 3 - from);
+            unit_end(w);
+            from = i + 3;
+        }
+    }
+    append(w, bytes + from, length - from);
 }
 
 /* Index i of last's contexts or occurrences in now's, when the records [start, was_end) of last
@@ -1585,11 +1676,20 @@ static void difference(writer *w, litryn_u64 value, litryn_u64 base)
 static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
                                   const litryn_native_html_story *story)
 {
-    /* Each chunk's bases less the previous chunk's, in units (unit_cut). */
+    /* Each chunk's bases less the previous chunk's, in units (unit_cut). The context each unit's
+     * first chunk is based on cuts the contexts (contexts_units). */
     raw(w, "\"bindings\":[");
     chunk_range at = {0};
     chunk_bases last = {0};
     size_t held = 0;
+    litryn_vector cuts;
+    w->status = w->status == LITRYN_OK ? litryn_vector_init(&cuts, w->bytes.allocator,
+                                                            sizeof(size_t), _Alignof(size_t))
+                                       : w->status;
+    if (w->status != LITRYN_OK)
+    {
+        return w->status;
+    }
     for (size_t i = 0; i <= v->paragraph_count; ++i)
     {
         const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
@@ -1599,6 +1699,12 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
         if (!held)
         {
             unit_begin(w);
+            const size_t *made = cuts.data;
+            if (w->status == LITRYN_OK && b.context &&
+                (!cuts.length || made[cuts.length - 1] < b.context))
+            {
+                w->status = litryn_vector_append(&cuts, &b.context, 1);
+            }
         }
         raw(w, held ? ",[" : "[[");
         difference(w, b.source, last.source);
@@ -1657,30 +1763,29 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
         }
         at = end;
     }
-    raw(w, "null],\"contexts\":");
-    unit_begin(w);
-    raw(w, "[");
+    raw(w, "null],\"contexts\":[");
     const size_t contexts_start = w->bytes.length + w->external;
     if (story && story->contexts_known)
     {
         /* Written before for an equal list of contexts. */
-        append(w, story->contexts_bytes, story->contexts_length);
+        contexts_known(w, story->contexts_bytes, story->contexts_length);
     }
     else
     {
-        const litryn_result contexts = contexts_data(w, v);
+        const litryn_result contexts = contexts_units(w, v, cuts.data, cuts.length);
         if (contexts != LITRYN_OK)
         {
+            litryn_vector_destroy(&cuts);
             return contexts;
         }
     }
+    litryn_vector_destroy(&cuts);
     if (story && story->contexts_range && w->status == LITRYN_OK)
     {
         story->contexts_range[0] = contexts_start;
         story->contexts_range[1] = w->bytes.length + w->external;
     }
     raw(w, "],");
-    unit_end(w);
     raw(w, "\"components\":");
     unit_begin(w);
     raw(w, "[");
@@ -1859,7 +1964,7 @@ static litryn_result data(writer *w, const litryn_evaluated_snapshot *v,
                           const litryn_native_html_parts *native)
 {
     const bool chunked = stories && !native->flat_snapshot;
-    raw(w, chunked ? "{\"version\":5," : stories ? "{\"version\":3," : "{\"version\":2,");
+    raw(w, chunked ? "{\"version\":6," : stories ? "{\"version\":3," : "{\"version\":2,");
     raw(w, "\"native\":{\"resources\":");
     integer(w, native->resource_namespace);
     raw(w, ",\"measure\":");
@@ -1964,7 +2069,7 @@ static litryn_result data(writer *w, const litryn_evaluated_snapshot *v,
     number(w, native->story_reuse[1]);
     raw(w, "],");
     raw(w, "\"pageReuse\":[1");
-    for (size_t i = 0; i < 5; ++i)
+    for (size_t i = 0; i < sizeof(native->page_reuse) / sizeof(*native->page_reuse); ++i)
     {
         raw(w, ",");
         number(w, native->page_reuse[i]);
@@ -2107,10 +2212,11 @@ static void svg_write(writer *w, const litryn_native_html_parts *native)
 
 /* Partition of body, snapshot, packet and page table into reuse units, big-endian u64 pairs of
  * kind and length: 0 never reused; 1 the outline definitions, a file's picture definition or a
- * page's paint; 2 a packet unit; 3 a snapshot unit; 4 the page table, the last unit. The n-th unit
- * of a kind corresponds to the n-th of that kind in another publication, except where the worker
- * maps a unit to an earlier one. Bytes between units that hold none (kind 0, empty) have no entry:
- * they are neither reused nor counted, and about one stood before every snapshot unit. */
+ * page's paint around its lines; 2 a packet unit; 3 a snapshot unit; 4 the page table, the last
+ * unit; 5 a line of a page's paint. The n-th unit of a kind corresponds to the n-th of that kind
+ * in another publication, except where the worker maps a unit to an earlier one. Bytes between
+ * units that hold none (kind 0, empty) have no entry: they are neither reused nor counted, and
+ * about one stood before every snapshot unit. */
 static void directory_entry(writer *w, unsigned kind, size_t length)
 {
     if (!kind && !length)
@@ -2150,13 +2256,30 @@ static void directory_write(writer *w, const litryn_native_html_parts *native, s
         at = end;
     }
     size_t outside = 0; /* Paint before this page standing outside svg. */
+    size_t cut = 0;
     for (size_t i = 0; i + 1 < native->page_span_count; i += 2)
     {
         const size_t start = svg_start + native->page_spans[i] + outside;
         outside += external_paint(native, i / 2);
         const size_t end = svg_start + native->page_spans[i + 1] + outside;
         directory_entry(w, 0, start - at);
-        directory_entry(w, 1, end - start);
+        at = start;
+        /* Its lines, each a unit, and what stands around them. */
+        const size_t cuts_end = native->paint_cuts ? native->paint_cut_ends[i / 2] : 0;
+        for (; cut < cuts_end; ++cut)
+        {
+            const size_t line = start + native->paint_cuts[2 * cut];
+            const size_t line_end = start + native->paint_cuts[2 * cut + 1];
+            if (line < at || line_end <= line || line_end > end)
+            {
+                w->status = LITRYN_ERROR_INVALID_ARGUMENT;
+                return;
+            }
+            directory_entry(w, 1, line - at);
+            directory_entry(w, 5, line_end - line);
+            at = line_end;
+        }
+        directory_entry(w, 1, end - at);
         at = end;
     }
     directory_entry(w, 0, body_end - at);
