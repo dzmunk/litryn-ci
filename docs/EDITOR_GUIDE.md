@@ -61,7 +61,8 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
 **Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
-an empty paginate of the chosen page's size. The workspace, the theme and the declaration
+an empty paginate of the chosen page's size, leaving out a width or height the document's own
+page size already gives it. The workspace, the theme and the declaration
 format are remembered in this browser.
 
 #### Keys
@@ -76,6 +77,7 @@ format are remembered in this browser.
 | Ctrl+K | Link… |
 | Ctrl+Alt+1, 2, 3 | Heading 1, 2, 3 |
 | Ctrl+Alt+F; Ctrl+Alt+D | Footnote; Endnote |
+| Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
 | Ctrl+Backspace, Ctrl+Delete | Delete to the word's edge |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
@@ -177,7 +179,7 @@ Open **Formatting**.
    Delete it again, press → then ←, and type: a moved caret drops the style and the word is plain.
 
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
-[spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline),
+[spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline-break),
 [Format](EDITOR_APP.md#gestures-and-commitment).
 
 #### Headings
@@ -664,7 +666,7 @@ line ends there.
 3. On the page, put the caret at the start of a paragraph and type `--`: Source writes `\--`,
    since a source line beginning with `--` would be a comment.
 
-Rules: [spaces, tabs and hyphens](LANGUAGE.md#space-newline-tab-nobreak-blankline).
+Rules: [spaces, tabs and hyphens](LANGUAGE.md#space-newline-tab-nobreak-blankline-break).
 
 #### Writing direction
 
@@ -791,8 +793,42 @@ Open **Keeps**: a two-page harbour log.
    together** to **Off**: three of its lines stay on page 1. Undo.
 3. In Source change the document's `leading: 1.3em` to `13pt`: the text stays, and the larger
    headings close up, since `1.3em` is relative to each paragraph's size. Undo.
+4. With **Keep lines together** **Off** again, delete "above the slipway" in the notice: three of
+   its four lines would stay on page 1 with one alone on page 2, so page 1 ends a line early and
+   two go on, since `orphans` and `widows` are 2 unless written. Type `0` in **Keeps and breaks ›
+   Lines after a split**: three lines stay and one goes on. Undo.
 
 Rules: [Keeps](LANGUAGE.md#keeps), [relative values](LANGUAGE.md#relative-values).
+
+#### Breaks
+
+Open **Breaks**: harbour notes in two columns, whose second column and second page each start
+after a `\break`.
+
+1. Click at the start of the moorings paragraph and press **Backspace**: the column break goes,
+   and the paragraph follows the first in its column. Undo brings it back.
+2. Click before "High water" and press **Ctrl+Enter**: Source writes `\break(page)` and the
+   paragraph splits there, its second part starting page 2. **Ctrl+Shift+Enter** writes
+   `\break(column)`, and **Insert → Frame Break** `\break(frame)`. Undo.
+3. In Source change `\break(page)` to `\break(right)`: a problem says the document needs a
+   binding for sides. Undo.
+
+Rules: [breaks](LANGUAGE.md#space-newline-tab-nobreak-blankline-break), [Keeps](LANGUAGE.md#keeps).
+
+#### Line endings
+
+Open **Line endings**: notes for visiting yachts in two columns under a three-line title.
+
+1. The title breaks into three even lines: a heading's built-in look balances its lines
+   (`balance-lines`). Click in it and set **Properties › Paragraph › Balance ragged lines** to
+   **Off**: Source writes `balance-lines: false`, and "Yachts" stands alone on the last line. Undo.
+2. The first column ends on "Visiting", whole: the document sets `hyphenate-across: false`, so no
+   automatic hyphen ends a column. Click in the moorings paragraph and set **Composition ›
+   Hyphenate across** to **Columns and pages**: the column ends "Visit-" instead. Undo.
+3. **Columns, not a page turn** (`spread`) allows a hyphen at a column's end but not before a page
+   turn; the **Book** starter sets it.
+
+Rules: [Justification](LANGUAGE.md#justification), [Hyphenation](LANGUAGE.md#hyphenation).
 
 #### Split paragraphs
 
@@ -847,8 +883,22 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
 3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+   letters such as A, V and W past the margin, by the font's own amounts where it carries them.
+   Open **Optical edges**: in its drop-cap paragraph, the line beside the cap starts at the cap's
+   edge, its opening quotation mark not hanging toward it. Click in “Short final line.” and choose
+   **End** for **Properties › Paragraph › Alignment**: its closing quotation mark hangs past the
+   right margin; **Centre** hangs both marks, the line centred between them. Undo each change.
+4. Open **Font margins**: its first paragraph is set in Litryn Margin Bounds, a demonstration font
+   that carries its own optical margin amounts (OpenType `lfbd` and `rtbd`), and its quotation
+   marks, full stops and hyphens hang farther past the margins than the same marks in the Tinos
+   paragraph below it, which take microtype's amounts.
+5. Its third paragraph writes `protrusion-amounts`, a table of its own: its full stops, commas and
+   quotation marks hang their whole width. Click in it: **Properties › Composition › Protrusion
+   amounts** shows a row per entry, its characters and its **Left** and **Right** hangs in percent.
+   Set the first row's **Right** to `50`: Source writes `right: 50%` and its full stops and commas
+   hang half as far. **Add Characters** adds a row (type `-` and a Right of `100` to hang hyphens
+   whole); a row's remove button removes it. The same list stands in **Type → Edit Style…** for a
+   style and under **File → Document Settings › Composition** for the document. Undo each change.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -1089,11 +1139,14 @@ Rules: [\page](LANGUAGE.md#page).
 
 #### Starter files, Fit and Extend
 
-**File → New…** offers **Create document** and the starters **Report**, **Fixed page** and
-**Editorial**. Each copies an ordinary file from `examples/starters/` into a new document with no
-link back; Editorial brings its picture with it. Each is written as the examples are: a space after
-each `,` and `:`, no option that restates its default, the page size once on `\document`, and text
-that fits one frame written in that frame.
+**File → New…** offers **Create document** and the starters **Report**, **Fixed page**,
+**Editorial** and **Book**. Each copies an ordinary file from `examples/starters/` into a new
+document with no link back; Editorial brings its picture with it. Each is written as the examples
+are: a space after each `,` and `:`, no option that restates its default, the page size once on
+`\document`, and text that fits one frame written in that frame. Book binds A5 pages on the left,
+sets justified text with protrusion, slight glyph scaling and an indented first line, opens each
+chapter on a right-hand page, and keeps automatic hyphens from carrying a word over a page turn
+(`hyphenate-across: spread`): choose it, and Chapter two opens on page 3, after a blank left page.
 
 Open **Fixed capacity**: the story's frame is too short, so the status bar reports it overset and
 export is blocked.
@@ -1295,7 +1348,9 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way.
+   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
+   Blank document's), which holds only its text, a drag writes nothing and says so: choose
+   **Page › Add Page** and draw on the page it adds.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
 3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.

@@ -508,6 +508,9 @@ typedef enum litryn_publishing_hint
     /* A style's `label-separator:` that is no String of at most LITRYN_COUNTER_SEPARATOR_MAX
      * bytes free of control characters (3603), its captions' default standing in. */
     LITRYN_PUBLISHING_HINT_LABEL_SEPARATOR,
+    /* `\\break(left)` or `\\break(right)` in a document with no binding, where pages have no
+     * sides (LANGUAGE "\\break") (3700). */
+    LITRYN_PUBLISHING_HINT_BREAK_SIDE = 700,
 } litryn_publishing_hint;
 
 #define LITRYN_PUBLISHING_HINT_PROBLEM_BASE 3000u
@@ -1032,6 +1035,8 @@ typedef enum litryn_publishing_paragraph_field
     LITRYN_PUBLISHING_KEEP_TOGETHER, /* Its lines in one column (LANGUAGE §6). */
     /* Whether the paragraph after its element takes its first indent (LANGUAGE §4). */
     LITRYN_PUBLISHING_INDENT_AFTER,
+    LITRYN_PUBLISHING_BALANCE_LINES,    /* Its lines as even as its fewest lines allow. */
+    LITRYN_PUBLISHING_HYPHENATE_ACROSS, /* An automatic hyphen ending a column or a page. */
     LITRYN_PUBLISHING_PARAGRAPH_FIELDS
 } litryn_publishing_paragraph_field;
 
@@ -1055,6 +1060,14 @@ typedef struct litryn_publishing_paragraph
      * no first indent of its own scope's inheriting. Its element's own: it never inherits, and
      * unset it is false for a heading, true for anything else. */
     bool indent_after;
+    /* `balance-lines` (LANGUAGE §6): a ragged paragraph's lines, at the fewest it can have, as even
+     * as they can be, its last line too (InDesign's Balance Ragged Lines, CSS text-wrap: balance).
+     */
+    bool balance_lines;
+    /* `hyphenate-across` (LANGUAGE §6): 0 `true`, an automatic hyphen may end any line; 1 `false`,
+     * none ends a column, frame or page; 2 `spread`, none ends the last page before a page turn.
+     */
+    unsigned char hyphenate_across;
     unsigned orphans, widows; /* 0/1 unrestricted; at most 8 physical lines per split segment. */
     litryn_quantity_length start_indent; /* Nonnegative; narrows the measure at the start edge. */
     /* Its first line's indent (LANGUAGE §4), signed, added to the start indent of that line
@@ -1126,6 +1139,13 @@ static inline bool litryn_publishing_indent_after_element(litryn_authored_core_f
            core == LITRYN_AUTHORED_CORE_LISTING || core == LITRYN_AUTHORED_CORE_CONTENTS;
 }
 
+/* A paragraph length nothing writes (no element, style or document), as layout gives it
+ * (VALUE_MATRIX "paragraph"): leading 1.2em of the paragraph's own font size; space before 0pt, a
+ * heading's 12pt; space after 6pt. False for a field without such a length; the one function
+ * layout and the editor's presets read. */
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out);
+
 /* Copies each hyphenation word rule (LANGUAGE §6) whose bit `fields` holds from `from`. */
 static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_paragraph *into,
                                                            const litryn_publishing_paragraph *from,
@@ -1154,6 +1174,10 @@ static inline void litryn_publishing_paragraph_hyphenation(litryn_publishing_par
     if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE))
     {
         into->hyphenate_zone = from->hyphenate_zone;
+    }
+    if (fields & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))
+    {
+        into->hyphenate_across = from->hyphenate_across;
     }
 }
 
@@ -2711,6 +2735,9 @@ typedef struct litryn_publishing_view
     litryn_u32 paper_rgb;
     litryn_authored_origin paper_origin, slug_origin;
     const char *paper_name;
+    /* The size a paginate or page that writes none takes (PUBLISHING "Paginate and page
+     * order"): `\document`'s `size:` or `width:` and `height:`, else A4. */
+    litryn_quantity_length page_width, page_height;
     litryn_source_id source_id;
     litryn_u64 revision;
 } litryn_publishing_view;

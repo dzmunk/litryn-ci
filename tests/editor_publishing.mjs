@@ -958,6 +958,7 @@ class SvgElement {
         const l = this.listeners.get(name);
         if (l && !l.signal?.aborted)
             l.fn({
+                type: name,
                 isTrusted: true,
                 button: 0,
                 pointerId: 7,
@@ -1119,13 +1120,15 @@ await control('a read keeps a gesture on its publication; a change of it ends th
         },
     };
     const reports = [],
-        changes = [];
+        changes = [],
+        edits = [];
     let live = c,
         held = c.key;
     const owner = createCanvasOverlay({
         context: () => live,
         held: () => held,
         select() {},
+        edit: (frame, captured) => edits.push([frame.id, captured.key]),
         report: (message) => reports.push(message),
         change: async (intention, captured) => changes.push({ intention, captured }),
     });
@@ -1150,6 +1153,20 @@ await control('a read keeps a gesture on its publication; a change of it ends th
     assert.equal(changes.length, 1);
     assert.deepEqual(changes[0].intention.values, { x: exact(7, 12), y: exact(1) });
     assert.equal(changes[0].captured, c, 'committed against the publication it was made on');
+    // Enter on a frame's handle while a read runs, or a publication is on its way, goes into its
+    // text, on the source the handle stands on.
+    layer.event('keydown', { key: 'Enter' });
+    held = '';
+    layer.event('keydown', { key: 'Enter' });
+    held = c.key;
+    assert.deepEqual(
+        edits,
+        [
+            ['f', c.key],
+            ['f', c.key],
+        ],
+        'no Enter into the text is lost',
+    );
     live = c;
     owner.sync(c);
     // The publication or source changes under a moved drag: it ends, and says so.
@@ -1161,6 +1178,89 @@ await control('a read keeps a gesture on its publication; a change of it ends th
     assert.match(reports.at(-1), /changed meanwhile/);
     layer.event('pointerup', { pointerId: 3 });
     assert.equal(changes.length, 1);
+});
+await control('a crop pressed while its publication is on its way waits for it', async () => {
+    const page = new SvgElement('svg'),
+        doc = {
+            addEventListener() {},
+            querySelectorAll: () => [page],
+            createElementNS: (_, name) => new SvgElement(name),
+        };
+    page.querySelector = () => null;
+    const box = [exact(1), exact(1), exact(2), exact(3)];
+    const graph = {
+        outcome: 0,
+        nodes: [{ kind: 'image', parent: -1, owner: 0, id: 'pic' }],
+        layers: [],
+        bindings: [],
+        values: [],
+        fonts: [],
+        graphics: [],
+        images: [
+            {
+                ...{ id: 'pic', page: 0, digest: 'd', lengths: [], parent: null, group: null },
+                ...{ window: box, placed: box, paint: 0, node: 0 },
+            },
+        ],
+        pages: [{ id: 'p' }],
+        frames: [],
+    };
+    // The same source, published again (a completion of its pages): another publication.
+    const at = (publication) => ({
+        ...{ key: `crop:1:${publication}`, document: 'p', revision: '1', root: doc, graph },
+        ...{ tool: 'crop', cropTarget: 'pic', selected: 'pic' },
+    });
+    const reports = [],
+        changes = [];
+    let live = at('1');
+    const owner = createCanvasOverlay({
+        context: () => live,
+        select() {},
+        report: (message) => reports.push(message),
+        change: async (i, c) => changes.push({ i, c }),
+    });
+    const settled = () => new Promise((done) => setTimeout(done, 0));
+    const bottom = () => {
+        const layer = page.children[0];
+        return [layer, layer.children.find((c) => c.dataset.publishingCropHandle === 'bottom')];
+    };
+    owner.sync(live);
+    // The publication goes on its way to the page: the crop's handles stand, inert. A drag of
+    // the bottom edge made then is not refused: the new publication's edge takes it.
+    live = null;
+    owner.sync(null, true);
+    let [layer, edge] = bottom();
+    layer.event('pointerdown', { pointerId: 3, target: edge, clientY: 4 });
+    layer.event('pointerup', { pointerId: 3, target: edge, clientY: 3.5 });
+    assert.deepEqual(reports.filter(Boolean), [], 'a crop pressed then is not refused');
+    assert.equal(layer.attrs['aria-busy'], 'true', 'the crop shows it waits');
+    // The press holds a completion's start, never its installation: that is what it waits for.
+    assert.equal(owner.gesturing(), true);
+    assert.equal(owner.moving(), false, 'a waiting press holds no publication off the page');
+    live = at('2');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 1, 'the drag made meanwhile is committed');
+    assert.equal(changes[0].i.operation, 'crop');
+    assert.deepEqual(changes[0].i.window[3], { ...exact(5, 2), negative: false });
+    assert.equal(changes[0].c, live, 'against the publication that took it');
+    // Still down when the publication lands: the crop goes on from where it was pressed.
+    live = null;
+    owner.sync(null, true);
+    [layer, edge] = bottom();
+    layer.event('pointerdown', { pointerId: 4, target: edge, clientY: 4 });
+    live = at('3');
+    owner.sync(live);
+    await settled();
+    [layer, edge] = bottom();
+    assert.equal(layer.captured, 4, 'the new crop takes the pointer still down');
+    assert.equal(owner.moving(), true, 'a crop under way holds the next publication');
+    layer.event('pointermove', { pointerId: 4, target: edge, clientY: 4.5 });
+    layer.event('pointerup', { pointerId: 4, target: edge, clientY: 4.5 });
+    assert.equal(changes.length, 2);
+    assert.deepEqual(changes[1].i.window[3], { ...exact(7, 2), negative: false });
+    assert.deepEqual(reports.filter(Boolean), []);
+    owner.sync(null);
 });
 await control('a press on a handle standing without a current graph waits for it', async () => {
     const page = new SvgElement('svg'),
@@ -2459,10 +2559,20 @@ console.log(
     click('proof-pdf');
     await drain();
     panelPorts.current = proofState('1', '1', '8');
+    // The completed publication is on its way to the page and its graph is read: Preflight and
+    // Export stay offered, a click then is not lost, and what it asks waits for the page and the
+    // read as this one does.
+    panelPorts.upToDate = () => false;
+    panelPorts.querying = true;
     queryGate = deferred();
     panel.refreshPublishing();
     await drain();
-    panelPorts.querying = true;
+    assert.equal(
+        element('publishing-proof-controls').disabled,
+        false,
+        'a publication still installing, or a read, does not take Preflight and Export away',
+    );
+    panelPorts.upToDate = () => true;
     completion.resolve();
     await drain();
     assert.equal(element('publishing-proof-error').textContent, '', 'no refusal while it reads');
@@ -2487,6 +2597,50 @@ console.log(
     );
 }
 
+// A control's change asked while the graph of its source is on its way (a new revision's read)
+// waits for that read and is then made; it is never refused as still updating.
+{
+    panelPorts.current = proofState();
+    panelPorts.upToDate = () => true;
+    await refresh();
+    const asked = composers.length;
+    panelPorts.current = proofState('1', '2', '8');
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    panelPorts.querying = true;
+    selectGate = deferred();
+    element('pages-add').dispatchEvent(new Event('click'));
+    await drain();
+    assert.equal(composers.length, asked, 'nothing is asked before the graph of its source');
+    assert.equal(element('publishing-canvas-error').textContent, '', 'no refusal while it reads');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.deepEqual(composers.at(-1), [{ kind: 'page-create', pageId: 'p' }, '1', '2']);
+    selectGate.resolve();
+    await drain();
+    assert.equal(element('publishing-canvas-error').textContent, '');
+    // A read of the current source (the selection's typography once typing rests) leaves the
+    // controls and tools offered: a click then is not lost.
+    await refresh();
+    panelPorts.querying = true;
+    panel.refreshPublishing();
+    await drain();
+    for (const id of [
+        'publishing-graphic-controls',
+        'publishing-image-controls',
+        'publishing-page-controls',
+        'tool-rectangle',
+    ])
+        assert.equal(element(id).disabled, false, `${id} stays offered through a read`);
+    panelPorts.querying = false;
+    await refresh();
+    console.log(
+        'PASS a page added while its source is read is added once the read ends; a read takes no control away',
+    );
+}
+
 // Draw owner stages only visual bounds, commits one grid intention on release,
 // and retires a held gesture when its tool/source evidence changes.
 {
@@ -2506,9 +2660,11 @@ console.log(
         graph: { pages: [{ id: 'p' }], frames: [], images: [], graphics: [] },
     };
     const creations = [];
-    let feedback = '';
+    let feedback = '',
+        held = '';
     const owner = createCanvasOverlay({
         context: () => current,
+        held: () => held,
         select() {},
         change() {
             throw Error('draw cannot mutate geometry');
@@ -2545,6 +2701,36 @@ console.log(
     current = { ...current, key: 'draw:2', revision: '2' };
     surface.event('pointerup');
     assert.equal(creations.length, 1);
+    // A press while a read holds the session (no context, its publication and source held)
+    // draws: a read refuses no gesture, and what it places waits the read out.
+    current = { ...current, key: 'draw:3', revision: '3' };
+    owner.sync(current);
+    surface = page.children[0].children[0];
+    held = current.key;
+    const drawn = current;
+    current = null;
+    owner.sync(null, true, { tool: drawn.tool, guidesOnly: drawn.guidesOnly });
+    feedback = '';
+    surface.event('pointerdown');
+    surface.event('pointermove', { clientX: 4, clientY: 3 });
+    surface.event('pointerup');
+    assert.equal(feedback, '', 'a read refuses no press');
+    assert.equal(creations.length, 2);
+    assert.equal(creations[1][2], drawn, 'placed on the publication it was drawn on');
+    // A press while a publication of the source is on its way to the page (no context, none
+    // held) waits for it: the drag made meanwhile is placed on the page that arrives.
+    held = '';
+    owner.sync(null, true, { tool: drawn.tool, guidesOnly: drawn.guidesOnly });
+    surface.event('pointerdown');
+    surface.event('pointerup', { clientX: 4, clientY: 3 });
+    assert.equal(feedback, '', 'a publication on its way refuses no press');
+    assert.equal(creations.length, 2);
+    current = { ...drawn, key: 'draw:3:2' };
+    owner.sync(current);
+    await new Promise((done) => setTimeout(done, 0));
+    assert.equal(creations.length, 3, 'the drag made meanwhile is placed');
+    assert.deepEqual(creations[2].slice(0, 2), [0, [64, 64, 192, 128]]);
+    assert.equal(creations[2][2], current, 'on the publication that took it');
     owner.sync(null);
     assert.equal(page.children.length, 0);
 }

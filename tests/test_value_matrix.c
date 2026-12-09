@@ -10,6 +10,7 @@
 #include "library.h"
 #include "png_fixture.h"
 #include "preview_policy.h"
+#include "scope_names.h"
 #include "semantic_index.h"
 #include "text_itemize.h"
 #include "typography.h"
@@ -395,6 +396,7 @@ static const struct
 } word_contexts[] = {
     {"paragraph", "break-before",
      "\\document(binding:left)\n\\style(s,break-before:@)\n\\paginate(body){\\block(s){x}}"},
+    {"break", "kind", "\\document(binding:left)\n\\paginate(body){x\n\n\\break(@)\n\ny}"},
     {"rectangle", "wrap-side",
      "\\document(binding:left)\n\\page(p,width:8in,height:9in){\n\\rectangle(x:0in,y:0in,"
      "width:1in,height:1in,fill:black,wrap:bounds,wrap-side:@)\n}"},
@@ -1169,8 +1171,9 @@ static void digest_wrap(litryn_vector *out, const litryn_publishing_wrap *w)
 }
 
 /* Whether a paragraph's own options or its styles set `field`; where they do not, its readers
- * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em and a
- * hyphen limit of 3 (src/typesetting.c, cli/native_presentation.c, src/text_layout.c). */
+ * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em, two
+ * lines of orphans and of widows and a hyphen limit of 3 (src/typesetting.c,
+ * cli/native_presentation.c, src/text_layout.c). */
 #define SET(p, field) ((p)->specified & (1u << LITRYN_PUBLISHING_##field))
 
 /* A paragraph's values as its readers take them, never how they were written (`specified`). */
@@ -1185,8 +1188,10 @@ static void digest_paragraph(litryn_vector *out, const litryn_publishing_paragra
     DIGEST(p->break_before);
     DIGEST(p->keep_with_next);
     DIGEST(p->keep_together);
-    DIGEST(p->orphans);
-    DIGEST(p->widows);
+    DIGEST(SET(p, ORPHANS) ? p->orphans : 2);
+    DIGEST(SET(p, WIDOWS) ? p->widows : 2);
+    DIGEST(p->balance_lines);
+    DIGEST(p->hyphenate_across);
     digest_length(out, p->start_indent);
     digest_length(out, p->first_indent);
     digest_length(out, p->end_indent);
@@ -1930,8 +1935,10 @@ static bool lower(const char *text, test_allocator_state *memory, lowered *out)
         q.document.story = 0;
         litryn_document_report r;
         CHECK(litryn_document_evaluate(allocator, &q, &r) == LITRYN_OK);
-        out->admitted =
-            r.outcome == LITRYN_DOCUMENT_EVALUATED && litryn_document_problem_count(r.result) == 0;
+        /* An option of a declaration in error is left out, listed as a problem the text has. */
+        out->admitted = r.outcome == LITRYN_DOCUMENT_EVALUATED &&
+                        litryn_document_problem_count(r.result) == 0 &&
+                        litryn_document_left_out(r.result) == 0;
         if (out->admitted)
         {
             digest_story(&out->digest, r.result);
@@ -2114,6 +2121,24 @@ static bool defaults_proved(void)
     return true;
 }
 
+/* What `litryn compile` and the editor say a refused value's option takes fits the note its
+ * caller holds (litryn_scope_option_takes): the longest is a nested option, `field` in `record`. */
+static bool notes_fit(void)
+{
+    size_t longest = 0;
+    for (size_t i = 0; i < litryn_value_matrix_count(); ++i)
+    {
+        const litryn_value_row *row = litryn_value_matrix_row(i);
+        const size_t note =
+            strlen("`` in `` takes ") + 2 * strlen(row->property) + strlen(row->expected) + 1;
+        longest = note > longest ? note : longest;
+    }
+    CHECK(longest <= LITRYN_SCOPE_NOTE_BYTES);
+    printf("PASS every option's note fits its %d bytes (the longest %zu)\n",
+           LITRYN_SCOPE_NOTE_BYTES, longest);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     (void)realization_text;
@@ -2128,8 +2153,8 @@ int main(int argc, char **argv)
         return 2;
     }
     if (!documented(argv[1], write) || !options_documented(argv[2], write) || !executable() ||
-        !named_values() || !words_complete(false) || !words_beside_names() || !defaults_proved() ||
-        !diagnostics_name_expectation())
+        !named_values() || !notes_fit() || !words_complete(false) || !words_beside_names() ||
+        !defaults_proved() || !diagnostics_name_expectation())
     {
         return 1;
     }

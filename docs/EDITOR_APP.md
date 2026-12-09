@@ -88,8 +88,8 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (177), operation
-IDs, word positions, record sizes, limits, composition field order and format flags;
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
+word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
@@ -110,7 +110,8 @@ presets, paginate and paragraph fields, table joins, placed uses and newly gener
 Payloads and counts are checked before allocation; no operation takes a filesystem path, font URL,
 JavaScript or native method name. The host serves one request at a time: one made while another is
 served waits and is served after, in the order made, never refused for it; a command's exchange is
-one turn, its render and update served before the next request (`serve`). The page's session sends
+one turn, its render and update served before the next request (`serve`). A request whose page has
+gone (its connection closed) before its turn is dropped then, never served. The page's session sends
 one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
@@ -145,8 +146,11 @@ reads them.
 A response holds the source, its projection, paint, diagnostics (a call's message whole, within
 the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
 language name is the document's tag, of any length, and line diagnostics at most 16; a problem
-record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
-in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
+record is a listed problem's code, UTF-16 range, where the page marks it with no text standing
+in, its page, frame and box, and its note's length; the notes follow the records, each padded to
+eight bytes (`problem_notes_length` in all). A note is what `litryn compile` says after the
+problem's text where the source before it decides it (`litryn_editor_session_problem_note`): for a
+value its option refuses, what the option takes, from its value matrix row. Other sections are bounded only by the frame's length, checked without
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
@@ -289,7 +293,7 @@ one takes its own comma.
 | --- | --- |
 | 31 `story_style`; 32 `text_style` | A story's style reference, empty resetting to the document defaults; a style on one current native selection (offsets, generated text, collapsed selections, a stale publication and an unsupported range refuse). |
 | 33 `paragraph_style` | One proved, clean authored Paragraph takes a style: a scope round its bytes, or a style symbol in a scope owning exactly it; inside a scope holding other paragraphs a new scope goes round it. Generated or unproved ranges, hidden siblings and a composition change in a shared scope refuse. |
-| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
+| 34 `style_paragraph` | A paragraph field: break-before none, column, frame, page, or left or right under a binding; keep-with-next any 32-bit count; orphans and widows 0 to 8; `keep-together` and `balance-lines` 0 or 1; `hyphenate-across` 0 `true`, 1 `false`, 2 `spread`; leading positive; `first-line-style` a declared style a first line can take (none setting `language`, a text line, `overprint` or `text-stroke`; 3087), never on a library's style. A value equal to inheritance still overrides; resetting an absent field is a no-op. |
 | 35 `style_property`; 59 `style_create` | A text property, checked against its words (size positive, Strong a weight 1 to 1000, tracking -0.1em to 1em, text of any length, tags validated); a style holding exactly the values carried, an existing name refusing. |
 
 #### Publishing graph
@@ -728,8 +732,21 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open, or when the one starting
-page asks; a page never mixes releases.
+all its files first and takes over when no page of the old one is open. A page starting from a held
+release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
+held release starts). When there is one and the page is the only one open, it says *Updating
+Litryn…* while the new worker fetches its files, and starts again from the new release, never from
+the held one: one reload after a deploy is enough, whether or not the host kept the old release.
+With other pages open (a window another opened counts; frames do not) it starts the held release,
+which they keep. The old worker answers or ends every request it routes: a request whose page has
+gone (reloaded or closed) ends, and a page whose engine could not start answers 503, so no open
+request keeps the old worker busy and the new one waiting (Chrome activates a worker that skipped
+waiting only once the old one is idle). A page the worker does not
+control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
+only from its own release's manifest, served by its worker or fetched with it from the host, listing
+every hashed file the page names; a page and manifest of two releases (a first visit racing a
+deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
+releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and
@@ -973,9 +990,9 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
 module runs; on the browser-engine route the app loads while the engine starts. A part a first view
 does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
-Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes and notes, with
-the name tables and the value matrix's Expected texts they read, fetched once a source first has a
-problem: until then its Problems row and marks say the problem alone); its styles come with
+Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes, with the name
+tables they read, fetched once a source first has a problem: until then its Problems row offers
+none; a value's note comes with its problem from the worker); its styles come with
 `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
@@ -1076,7 +1093,7 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |

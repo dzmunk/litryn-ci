@@ -3,6 +3,7 @@
 export const MESSAGES = Object.freeze({
     "canvas.crop-needs-image": "Select an image, then choose the Crop tool.",
     "canvas.drag-interrupted": "The drag was interrupted. Drag again.",
+    "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which holds no drawn objects: choose Page › Add Page and draw on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
     "canvas.finish-gesture": "Finish moving or resizing the object first.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
@@ -85,6 +86,9 @@ export const MESSAGES = Object.freeze({
     "editor.try-this": "Try this: {hint}",
     "editor.unplaced-stories": "{count} unplaced stories: add a paginate or frame to export",
     "editor.unplaced-story": "1 unplaced story: add a paginate or frame to export",
+    "edits.amounts-in-source": "Written in Source as {value}: edit it there.",
+    "edits.break-caret": "Put the caret where the next paragraph is to start.",
+    "edits.break-in-text": "A break stands between paragraphs: put the caret outside formatting, a link or a note.",
     "edits.cell-caret": "Put the caret in a table cell to turn it.",
     "edits.cell-turn": "Give the turn as 0, 90, 180 or 270 degrees.",
     "edits.choose-break": "Choose a break.",
@@ -139,6 +143,7 @@ export const MESSAGES = Object.freeze({
     "edits.percentage": "Enter a percentage from {range}, to {decimals} decimal places.",
     "edits.percentage-whole": "Enter a whole percentage from {range}.",
     "edits.points": "Enter a length in points, to four decimals, such as 1.5pt.",
+    "edits.protrusion-amounts": "Give each row its characters and a left or right hang: a percentage from 0 to 100, to one decimal place.",
     "edits.quote-plain": "Select whole lines of plain text to make a quotation.",
     "edits.reference-id": "An id is a name such as install-steps.",
     "edits.reference-outside": "Put the caret outside what it refers to.",
@@ -485,6 +490,7 @@ export const MESSAGES = Object.freeze({
 export interface MessageValues {
     "canvas.crop-needs-image": {};
     "canvas.drag-interrupted": {};
+    "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
     "canvas.finish-gesture": {};
     "canvas.select-again": {};
@@ -567,6 +573,9 @@ export interface MessageValues {
     "editor.try-this": { "hint": string | number };
     "editor.unplaced-stories": { "count": string | number };
     "editor.unplaced-story": {};
+    "edits.amounts-in-source": { "value": string | number };
+    "edits.break-caret": {};
+    "edits.break-in-text": {};
     "edits.cell-caret": {};
     "edits.cell-turn": {};
     "edits.choose-break": {};
@@ -621,6 +630,7 @@ export interface MessageValues {
     "edits.percentage": { "decimals": string | number; "range": string | number };
     "edits.percentage-whole": { "range": string | number };
     "edits.points": {};
+    "edits.protrusion-amounts": {};
     "edits.quote-plain": {};
     "edits.reference-id": {};
     "edits.reference-outside": {};

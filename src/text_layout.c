@@ -118,6 +118,12 @@ typedef struct composition_context
     /* Letter spacing's basis: each shaped face's own space (litryn_prose_tracking). */
     const litryn_prose_face_space *faces;
     size_t face_count;
+    /* Protrusion's font data: each shaped face's own margin glyphs, only faces with some. */
+    const litryn_prose_face_margins *margins;
+    size_t margin_count;
+    /* Where the compositions' `protrusion-amounts` tables are held: the typography's and the
+     * request's (litryn_text_layout_request.protrusion_tables). */
+    const litryn_protrusion_tables *tables[2];
     /* Each paragraph's first-line indent and end indent (litryn_text_layout_frames.line_indents),
      * NULL without them: an indented first line's opening cluster hangs nowhere. */
     const litryn_layout_unit *line_indents;
@@ -233,6 +239,24 @@ static unsigned char line_placement(const litryn_composition_spec *p)
     return p->placement == LITRYN_COMPOSITION_PLACE_JUSTIFIED ? 0 : (unsigned char)p->placement;
 }
 
+/* The `protrusion-amounts` table a digest names, from whichever store holds it; false for one
+ * neither holds. */
+static bool amounts_of(const composition_context *c, litryn_u64 digest,
+                       const litryn_protrusion_amount **amounts, size_t *count)
+{
+    return litryn_protrusion_find(c->tables[0], digest, amounts, count) ||
+           litryn_protrusion_find(c->tables[1], digest, amounts, count);
+}
+
+/* What a protruded paragraph's edges hang by: its faces' margin data and its table, if any. */
+static bool margins_of(const composition_context *c, const litryn_composition_spec *p,
+                       litryn_prose_margins *out)
+{
+    *out = (litryn_prose_margins){p, c->margins, c->margin_count, NULL, 0};
+    return !p->protrusion_amounts ||
+           amounts_of(c, p->protrusion_amounts, &out->amounts, &out->amount_count);
+}
+
 static const litryn_composition_spec *paragraph_policy(const composition_context *c, size_t pi)
 {
     if (pi >= c->items.paragraph_count)
@@ -279,6 +303,23 @@ static litryn_u32 hyphenate_limit(const composition_context *c, size_t pi)
         return 0;
     }
     return paragraph_hyphen_limit(c->items.paragraphs[pi].paragraph_defaults);
+}
+
+/* A paragraph's `balance-lines` and `hyphenate-across` (LANGUAGE §6) as its search reads them:
+ * balance where it is ragged; across where it hyphenates automatically. */
+static void balance_across(const composition_context *c, size_t pi, litryn_paragraph_scoring *s)
+{
+    if (pi >= c->items.paragraph_count)
+    {
+        return;
+    }
+    const litryn_publishing_paragraph *d = c->items.paragraphs[pi].paragraph_defaults;
+    const litryn_composition_spec *policy = paragraph_policy(c, pi);
+    s->balance = (d->specified & (1u << LITRYN_PUBLISHING_BALANCE_LINES)) && d->balance_lines &&
+                 !policy->justify;
+    s->across = (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS)) && policy->hyphenation
+                    ? d->hyphenate_across
+                    : 0;
 }
 
 /* A paragraph's `hyphenate-zone` (LANGUAGE §6) in layout units where it hyphenates
@@ -382,7 +423,12 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         *out = (litryn_optical_fitting_allowance){0};
         return LITRYN_OK;
     }
-    litryn_result s = litryn_prose_fitting((void *)p, q, out);
+    litryn_prose_margins margins;
+    if (!margins_of(user, p, &margins))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result s = litryn_prose_fitting(&margins, q, out);
     const litryn_line_compose_view *v = q->composition;
     const litryn_line_compose_line *line = &v->lines[q->line];
     if (beside_cap(user, line->paragraph, q->line_in_paragraph))
@@ -494,7 +540,12 @@ static litryn_result scoped_protrusion(void *user, const litryn_margin_protrusio
         *out = (litryn_margin_protrusion_limit){0};
         return LITRYN_OK;
     }
-    return litryn_prose_protrusion((void *)p, q, out);
+    litryn_prose_margins margins;
+    if (!margins_of(user, p, &margins))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return litryn_prose_protrusion(&margins, q, out);
 }
 
 #ifdef LITRYN_TEXT_OPTIMIZER
@@ -566,7 +617,13 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
         *out = (litryn_fitting_intrinsic_certificate){.certified = true};
         return LITRYN_OK;
     }
-    const litryn_result s = litryn_prose_fitting_intrinsic((void *)p, q, out);
+    const composition_context *c = user;
+    litryn_prose_margins margins;
+    if (!margins_of(c, p, &margins))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_result s = litryn_prose_fitting_intrinsic(&margins, q, out);
     if (s == LITRYN_OK && !q->empty &&
         (in_cap(user, q->paragraph, q->left.logical_start) ||
          indented_opening(user, q->paragraph, q->left.logical_start)))
@@ -584,7 +641,6 @@ static litryn_result scoped_fitting_intrinsic(void *user, const litryn_fitting_i
     }
     /* A line beside a drop cap hangs nothing at the cap's side, which the edges alone do not
      * tell: such an allowance is left to the line's own fitting. */
-    const composition_context *c = user;
     if (s == LITRYN_OK && c->cap_lines && q->paragraph < c->cap_count &&
         c->cap_lines[q->paragraph] > 1 &&
         (right_to_left(c, q->paragraph) ? out->allowance.right : out->allowance.left))
@@ -1280,7 +1336,8 @@ static litryn_result frame_vertical(void *user, const litryn_line_compose_view *
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = (litryn_paragraph_vertical){.above = measured.line.above_baseline,
-                                       .below = measured.line.below_baseline};
+                                       .below = measured.line.below_baseline,
+                                       .ascent = measured.line.content_ascent};
     const litryn_text_layout_frames *frames = f->request->frames;
     if (frames->indent_count && frames->hanging_ends[v->lines[line].paragraph])
     {
@@ -1369,10 +1426,14 @@ static litryn_result frame_vertical_intrinsic(void *user,
     {
         return s;
     }
+    /* A face standing in for its text's first family sets no line's content height, as line
+     * geometry measures it. */
+    const bool stands_in = (fragment->face.value & LITRYN_TYPESETTING_FACE_STANDS_IN) != 0;
     *out = (litryn_paragraph_vertical_certificate){
         .certified = true,
         .vertical = {.above = ascent > strut.above_baseline ? ascent : strut.above_baseline,
-                     .below = descent > strut.below_baseline ? descent : strut.below_baseline}};
+                     .below = descent > strut.below_baseline ? descent : strut.below_baseline,
+                     .ascent = stands_in ? 0 : ascent}};
     return LITRYN_OK;
 }
 
@@ -2315,8 +2376,18 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
         FRAME_TRY(frame_allocate(f, f->paragraphs, f->flow.identity_words * sizeof(litryn_u64),
                                  _Alignof(litryn_u64), (void **)&f->flow.paragraph_identity));
     }
-    /* Spans make their bands from each frame's first column and page (span_columns). */
-    if (input->break_count || spanning)
+    /* Spans make their bands from each frame's first column and page (span_columns), and
+     * `hyphenate-across: spread` finds a page turn by them (litryn_paragraph_scoring.across). */
+    bool turns = false;
+    litryn_text_itemization_view items;
+    FRAME_TRY(litryn_text_itemization_get(q->items, &items));
+    for (size_t i = 0; i < items.paragraph_count && !turns; ++i)
+    {
+        const litryn_publishing_paragraph *d = items.paragraphs[i].paragraph_defaults;
+        turns = d && (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS)) &&
+                d->hyphenate_across == 2;
+    }
+    if (input->break_count || spanning || turns)
     {
         FRAME_TRY(frame_allocate(f, f->flow.region_count, sizeof(unsigned char),
                                  _Alignof(unsigned char), (void **)&f->flow.region_starts));
@@ -2740,6 +2811,11 @@ static litryn_result frame_setup(frame_composition *f, const litryn_linebreak_re
         f->flow.first_lengths = f->first_lengths;
         f->flow.first_metrics = f->first_metrics;
         f->flow.first_count = f->paragraphs;
+    }
+    if (input->first_floors && f->flow.region_count)
+    {
+        f->flow.first_floors = input->first_floors;
+        f->flow.floor_count = f->paragraphs;
     }
     if (f->flow.region_count)
     {
@@ -3728,6 +3804,92 @@ static litryn_result face_spaces(litryn_allocator a, const litryn_text_layout_re
     return LITRYN_OK;
 }
 
+/* Each shaped face with its own optical margin data (OpenType `lfbd` and `rtbd`), in ascending face
+ * order, for protrusion; faces without any are left out, and with none nothing is allocated. */
+static litryn_result face_margins(litryn_allocator a, const litryn_text_layout_request *q,
+                                  const litryn_typesetting_view *shaped,
+                                  litryn_prose_face_margins **out, size_t *count, size_t *capacity)
+{
+    *out = NULL;
+    *count = *capacity = 0;
+    /* Runs of one face stand together: asking at each change of face finds whether any has some. */
+    bool any = false;
+    size_t distinct = 0;
+    litryn_u64 last = 0;
+    for (size_t i = 0; i < shaped->run_count; ++i)
+    {
+        const litryn_typesetting_face face = shaped->runs[i].face;
+        distinct += face.value != 0;
+        if (!face.value || face.value == last)
+        {
+            continue;
+        }
+        last = face.value;
+        const litryn_typesetting_margin_glyph *glyphs = NULL;
+        size_t glyph_count = 0;
+        const litryn_result s = q->face_margins(q->face_margins_user, face, &glyphs, &glyph_count);
+        if (s != LITRYN_OK)
+        {
+            return s;
+        }
+        any |= glyph_count != 0;
+    }
+    if (!any)
+    {
+        return LITRYN_OK;
+    }
+    litryn_prose_face_margins *faces = NULL;
+    if (distinct > SIZE_MAX / sizeof(*faces))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const litryn_result made = litryn_allocate(
+        a, distinct * sizeof(*faces), _Alignof(litryn_prose_face_margins), (void **)&faces);
+    if (made != LITRYN_OK)
+    {
+        return made;
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < shaped->run_count; ++i)
+    {
+        const litryn_typesetting_face face = shaped->runs[i].face;
+        size_t at = 0;
+        while (at < n && faces[at].face.value < face.value)
+        {
+            ++at;
+        }
+        if (!face.value || (at < n && faces[at].face.value == face.value))
+        {
+            continue;
+        }
+        const litryn_typesetting_margin_glyph *glyphs = NULL;
+        size_t glyph_count = 0;
+        const litryn_result s = q->face_margins(q->face_margins_user, face, &glyphs, &glyph_count);
+        if (s != LITRYN_OK)
+        {
+            litryn_deallocate(a, faces, distinct * sizeof(*faces),
+                              _Alignof(litryn_prose_face_margins));
+            return s;
+        }
+        memmove(faces + at + 1, faces + at, (n - at) * sizeof(*faces));
+        faces[at] = (litryn_prose_face_margins){face, glyphs, glyph_count};
+        ++n;
+    }
+    /* Only the faces with some, still in order. */
+    size_t kept = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (faces[i].count)
+        {
+            faces[kept++] = faces[i];
+        }
+    }
+    *out = faces;
+    *count = kept;
+    *capacity = distinct;
+    return LITRYN_OK;
+}
+
 #ifdef LITRYN_TEXT_OPTIMIZER
 /* First-line styles (LANGUAGE §4): what chooses a first line's break besides its paragraph's
  * shaping, for shaping to sign (litryn_typesetting_request.first_line), and the breaks chosen. */
@@ -3823,7 +3985,8 @@ static litryn_result first_line_words(void *user, size_t paragraph, litryn_u64 *
                                  (litryn_u64)(litryn_i64)spec->letter_spacing[1],
                                  (litryn_u64)(litryn_i64)spec->letter_spacing[2],
                                  spec->scoring[0],
-                                 spec->scoring[1]};
+                                 spec->scoring[1],
+                                 spec->protrusion_amounts};
     for (size_t i = 0; i < sizeof(policy) / sizeof(*policy); ++i)
     {
         words[n++] = policy[i];
@@ -4451,6 +4614,7 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     composition_context context = {
         .items = items,
         .defaults = &defaults,
+        .tables = {litryn_typography_protrusion_tables(items.typography), q->protrusion_tables},
         .line_indents = q->frames ? q->frames->line_indents : NULL,
         .indent_count = q->frames && q->frames->line_indents ? q->frames->indent_count : 0};
     /* Glyph scaling and letter spacing run when some paragraph is justified with a range. */
@@ -4490,17 +4654,20 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
         }
 #endif
     }
-    /* A hyphenate limit and zone (LANGUAGE §6) are a paragraph's own search settings. */
+    /* A hyphenate limit and zone (LANGUAGE §6) are a paragraph's own search settings, and so are
+     * balanced lines and a hyphen kept from a column's end. */
     for (size_t i = 0; i < items.paragraph_count && !scoped; ++i)
     {
         const litryn_publishing_paragraph *d = items.paragraphs[i].paragraph_defaults;
-        scoped = d &&
-                 (paragraph_hyphen_limit(d) ||
-                  ((d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE)) &&
-                   (d->hyphenate_zone.absolute.numerator || d->hyphenate_zone.em.numerator))) &&
-                 (items.paragraphs[i].paragraph_composition.present
-                      ? items.paragraphs[i].paragraph_composition.hyphenation
-                      : policy.hyphenation);
+        scoped =
+            d && ((d->specified & ((1u << LITRYN_PUBLISHING_BALANCE_LINES) |
+                                   (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS))) ||
+                  ((paragraph_hyphen_limit(d) ||
+                    ((d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ZONE)) &&
+                     (d->hyphenate_zone.absolute.numerator || d->hyphenate_zone.em.numerator))) &&
+                   (items.paragraphs[i].paragraph_composition.present
+                        ? items.paragraphs[i].paragraph_composition.hyphenation
+                        : policy.hyphenation)));
     }
 #ifndef LITRYN_TEXT_OPTIMIZER
     if (scoped || desired)
@@ -4571,7 +4738,8 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
                                          (litryn_u64)(litryn_i64)policy.letter_spacing[1],
                                          (litryn_u64)(litryn_i64)policy.letter_spacing[2],
                                          policy.scoring[0],
-                                         policy.scoring[1]};
+                                         policy.scoring[1],
+                                         policy.protrusion_amounts};
 
 #endif
     litryn_font_expansion_report expand = {0};
@@ -4626,6 +4794,9 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     litryn_prose_face_space *faces = NULL;
     size_t face_count = 0;
     size_t face_capacity = 0;
+    litryn_prose_face_margins *margins = NULL;
+    size_t margin_count = 0;
+    size_t margin_capacity = 0;
     size_t *styled = NULL; /* First lines' styled bytes, per paragraph (first_line_env). */
     size_t styled_count = 0;
     bool settled = false; /* The probes' first lines are chosen. */
@@ -4774,6 +4945,12 @@ shaping:
         RUN(face_spaces(a, q, &context.shaped, &faces, &face_count, &face_capacity));
         context.faces = faces;
         context.face_count = face_count;
+    }
+    if (policy.protrusion && q->face_margins)
+    {
+        RUN(face_margins(a, q, &context.shaped, &margins, &margin_count, &margin_capacity));
+        context.margins = margins;
+        context.margin_count = margin_count;
     }
     phase(q, &r, LITRYN_TEXT_LAYOUT_BREAK);
     /* The release's word lists, from the packs' registry, for the scripts that write no space
@@ -4965,6 +5142,7 @@ shaping:
             .observe_work = q->observe_optimizer,
             .observe_work_user = q->observe_optimizer_user,
             .reuse_composition_defaults = &defaults,
+            .reuse_protrusion_tables = q->protrusion_tables,
             .reuse_verify = q->verify_reuse,
             .shaped = &shape,
             .reuse_identity = (const unsigned char *)reuse_identity,
@@ -5003,6 +5181,7 @@ shaping:
             .reconstructed_spacing_intrinsic_user = &context,
             .fitting_intrinsic = policy.protrusion ? scoped_fitting_intrinsic : NULL,
             .fitting_intrinsic_user = &context,
+            .fitting_glyphs = context.margin_count != 0,
             .discretionary_intrinsic =
                 policy.hyphenation || soft ? litryn_prose_hyphen_intrinsic : NULL,
             .expansion_intrinsic = scales ? scoped_expansion_intrinsic : NULL,
@@ -5033,6 +5212,7 @@ shaping:
             {
                 frames.scoring[i].hyphenate_limit = hyphenate_limit(&context, i);
                 RUN(hyphenate_zone(&context, i, &frames.scoring[i].hyphenate_zone));
+                balance_across(&context, i, &frames.scoring[i]);
             }
             oq.paragraph_scoring = frames.scoring;
             oq.paragraph_start_aligned = frames.start_aligned;
@@ -5096,6 +5276,12 @@ shaping:
                               _Alignof(litryn_prose_face_space));
             faces = NULL;
             face_count = face_capacity = 0;
+            litryn_deallocate(a, margins, margin_capacity * sizeof(*margins),
+                              _Alignof(litryn_prose_face_margins));
+            margins = NULL;
+            margin_count = margin_capacity = 0;
+            context.margins = NULL;
+            context.margin_count = 0;
             context.caps = false;
             context.cap_lines = NULL;
             context.cap_count = 0;
@@ -5648,7 +5834,8 @@ shaping:
             .note_starts = frames.note_starts,
             .note_count = frames.note_mark_lines ? frames.flow.note_count : 0,
             .note_paragraph = frames.note_paragraph,
-            .first_metrics = frames.first_metrics};
+            .first_metrics = frames.first_metrics,
+            .first_floors = frames.flow.first_floors};
         const litryn_publishing_flow_request flow_request = {.publishing = q->frames->publishing,
                                                              .story = q->frames->story,
                                                              .layout = blocks.result,
@@ -5956,6 +6143,8 @@ cleanup:
     litryn_deallocate(a, styled, styled_count * sizeof(size_t), _Alignof(size_t));
     litryn_text_display_signer_destroy(signer);
     litryn_deallocate(a, faces, face_capacity * sizeof(*faces), _Alignof(litryn_prose_face_space));
+    litryn_deallocate(a, margins, margin_capacity * sizeof(*margins),
+                      _Alignof(litryn_prose_face_margins));
     litryn_deallocate(a, identities, identity_count * sizeof(litryn_u64), _Alignof(litryn_u64));
     litryn_deallocate(a, first_lines, identity_count * sizeof(size_t), _Alignof(size_t));
     litryn_deallocate(a, placements, placement_bytes, 1);

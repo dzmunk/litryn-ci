@@ -199,6 +199,10 @@ try {
             await ready();
             const p = await inFrame(object);
             await b.click(p.x, p.y);
+            // A press while a publication is on its way waits for it: the object is selected
+            // once the new one takes the press, and a tool chosen before then ends the press.
+            const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
+            await b.wait(async () => !!(await inFrame(pressed)));
         };
         const inch = async () => {
             const a = await pagePoint(0, 0, 0),

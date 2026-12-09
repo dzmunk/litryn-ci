@@ -62,7 +62,7 @@ export function renderAsked(body) {
  * sectioned render's update for the named base follows it. The exchange is one dispatch: a
  * request made meanwhile is served after its render and update. */
 export const answerExchange = (exchange) =>
-    exchange.session.serve((post) => answer({ ...exchange, post }));
+    exchange.session.serve((post) => answer({ ...exchange, post }), exchange.gone);
 
 async function answer({
     session,

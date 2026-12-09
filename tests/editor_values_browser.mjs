@@ -62,8 +62,21 @@ try {
                     `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
+        // A source that never comes says what the editor showed instead.
         const until = async (expected) => {
-            await b.wait(async () => (await source()) === expected);
+            await b
+                .wait(async () => (await source()) === expected)
+                .catch(async (error) => {
+                    const seen = await b.evaluate(
+                        `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,action:document.getElementById('publishing-action-error')?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,graphic:document.getElementById('publishing-graphic')?.value,swatches:[...document.querySelectorAll('#publishing-graphic-swatches button')].map((s)=>s.dataset.swatch+(s.disabled?':disabled':'')),pressed:[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[aria-pressed=true]')].map((e)=>e.getAttribute('data-publishing-object')),queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                    );
+                    throw Error(
+                        `the source never came: ${seen} source ${JSON.stringify(await source())}`,
+                        {
+                            cause: error,
+                        },
+                    );
+                });
             await ready();
         };
         const click = async (selector) => {

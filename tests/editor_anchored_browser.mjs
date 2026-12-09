@@ -22,7 +22,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clickExample, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    clickExample,
+    pdfCheck,
+    queriesQuiet,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -524,7 +529,8 @@ try {
 
         stage = 'Enter just before an artwork use in its line splits its paragraph there';
         // A click in the cone's left quarter puts the caret before it; Enter there is the text's
-        // before it, the space before the cone absorbed into the break.
+        // before it, the space before the cone staying where it is written, ending the paragraph
+        // before (EDITING "Enter").
         const coneBefore = await b.evaluate(
             `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
         );
@@ -533,7 +539,7 @@ try {
         await caretPlaced();
         const split = (await state()).cursor;
         await b.key('Enter');
-        await until(example.replace('cone ' + cone, 'cone\n\n' + cone));
+        await until(example.replace('cone ' + cone, 'cone \n\n' + cone));
         assert.equal((await state()).cursor, split + 1, 'one history step');
         await click(hook('edit.undo'));
         await until(example);
@@ -748,12 +754,26 @@ try {
         assert(example.includes(alt));
         await caretAtOffset(b, example.indexOf(alt) + alt.length);
         await b.type(', style: plate');
-        await b.wait(async () => (await source()) === example.replace(alt, alt + ', style: plate'));
-        await b.wait(() =>
-            b.evaluate(
-                `/^Problems \\(1\\)/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)&&document.querySelector(${jsHook('problems.list')}).textContent.includes('No style has this name')`,
-            ),
-        );
+        await until(example.replace(alt, alt + ', style: plate'));
+        const problems = `[document.querySelector(${jsHook('problems.toggle')}).textContent,document.querySelector(${jsHook('problems.list')}).textContent]`;
+        await b
+            .wait(async () => {
+                const [toggle, list] = await b.evaluate(problems);
+                return /^Problems \(1\)/.test(toggle) && list.includes('No style has this name');
+            })
+            .catch(async (error) => {
+                const host = await state();
+                const facts = {
+                    shows: await b.evaluate(problems),
+                    host: {
+                        revision: host.revision,
+                        preview: host.preview,
+                        problems: host.problems,
+                    },
+                    app: await b.evaluate(`document.getElementById('diagnostics')?.textContent`),
+                };
+                throw Error(`${error.message}: Problems shows ${JSON.stringify(facts)}`);
+            });
         await undoTo(example);
         console.log(`PASS ${stage}`);
 
@@ -796,22 +816,12 @@ try {
                 ),
             );
             await click(hook('export.pdf-proof'));
+            const whole = pdfCheck(b.downloadDir);
             let pdf = null;
-            await b.wait(async () => {
-                for (const name of await fs.readdir(b.downloadDir)) {
-                    if (!name.endsWith('.pdf')) continue;
-                    const bytes = await fs.readFile(path.join(b.downloadDir, name));
-                    if (bytes.subarray(-6).toString().includes('%%EOF')) {
-                        pdf = name;
-                        return true;
-                    }
-                }
-                return false;
-            });
+            await b.wait(async () => !!(pdf = await whole()));
             await click(hook('export.close'));
-            const bytes = (await fs.readFile(path.join(b.downloadDir, pdf))).toString('latin1');
-            await fs.rm(path.join(b.downloadDir, pdf));
-            return bytes;
+            await fs.rm(pdf.at);
+            return pdf.bytes.toString('latin1');
         };
         // "Red can", "Green cone", "Star", "Beacon" in their lines and "The small mark" in a
         // margin beside its line, each its own Figure with its /Alt in UTF-16BE.

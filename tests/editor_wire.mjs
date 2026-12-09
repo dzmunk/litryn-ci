@@ -219,12 +219,16 @@ console.log(
 // occurrence, then 128 bytes of label and numbering; story 88 flow; frame 248 generated, flow,
 // occurrence, tree node and column balance; style 192 its `for:` selector
 // (88 bytes, zero: none), its paragraph box's properties (8 bytes, zero: none) and the spans of
-// the values it writes (1016 bytes, zero: none written). Records after
+// the values it writes (STYLE_VALUES bytes, zero: none written). Records after
 // the authored 808 bytes are written in the current layout.
 // This fixture has no flows.
 const NONE = 18446744073709551615n;
-// A style's written values: a mask, then 64 spans of 16 bytes.
-const STYLE_VALUES = 8 + 64 * 16;
+// A style's paragraph fields, LITRYN_PUBLISHING_PARAGRAPH_FIELDS, and its character properties.
+const PARAGRAPH_FIELDS = 32,
+    CHARACTER_PROPERTIES = 29;
+// A style's written values: a mask, then a span of 16 bytes for each paragraph field, character
+// property and box property (5).
+const STYLE_VALUES = 8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES + 5) * 16;
 const withContinuation = (old, placed) => {
     // A frame record holds its bounds' start too, 16 bytes more, and its
     // first-baseline's length, an exact-inch triple, zero. A story's and a style's
@@ -306,12 +310,14 @@ const graphFixture = () => {
 };
 // A graph ends with the document's identity and CMYK profile, five zero lengths for none, then its
 // layers: a zero count for none; then its baseline grid, increment and
-// start each a numerator and a denominator (zero over one: none).
+// start each a numerator and a denominator (zero over one: none); then the size a page writing
+// none takes, width and height the same (A4 by default).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
 // counts of artworks' inputs and of the values uses give them, zero, and their records.
-const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16)) => {
-    const tail = Buffer.alloc(32 + 80);
-    [...increment, ...start].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
+const A4 = [1050n, 127n, 1485n, 127n];
+const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16), size = A4) => {
+    const tail = Buffer.alloc(32 + 32 + 80);
+    [...increment, ...start, ...size].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
     return Buffer.concat([tail, inputs]);
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
@@ -341,7 +347,7 @@ const NAMED_RECORDS = [
     [[40], 88, [0]],
     [[48, 104], 328, [0]],
     [[96], 376, [0]],
-    [[56], 1312, [0, 208]],
+    [[56], 280 + STYLE_VALUES, [0, 208]],
     [[64], 64, [0]],
     [[72], 120, []],
     [[80], 384, [0, 256]],
@@ -393,8 +399,8 @@ const namedGraph = (graph) => {
         }
         if (graph.readBigUInt64BE(8) !== 0n) return true;
         // The identity's, the CMYK profile's and the hyphenation exceptions' six lengths and
-        // padded values, the document layers' count and each one's word and name, the baseline grid, the
-        // paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
+        // padded values, the document layers' count and each one's word and name, the baseline grid,
+        // the size a page writing none takes, the paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
         // name at 8) and each value a use gives.
         if (at + 48 > graph.length) return false;
         let identity = 48;
@@ -406,7 +412,8 @@ const namedGraph = (graph) => {
         const layers = Number(graph.readBigUInt64BE(at));
         if (!take(8, [])) return false;
         for (let k = 0; k < layers; ++k) if (!take(72, [0])) return false;
-        if (!take(32, []) || !take(80, [16]) || at + 16 > graph.length) return false;
+        if (!take(32, []) || !take(32, []) || !take(80, [16]) || at + 16 > graph.length)
+            return false;
         const inputs = Number(graph.readBigUInt64BE(at)),
             uses = Number(graph.readBigUInt64BE(at + 8));
         if (!take(16, [])) return false;
@@ -461,11 +468,11 @@ assert.equal(graph.pages[0].id, 'page');
             { language: 'de', words: [] },
         ],
     });
-    const exceptions = 2008 + whole.length - 128 - identity.length + 64;
+    const exceptions = 2008 + whole.length - 160 - identity.length + 64;
     b.write('en\0a-b\0\0\0\0\0\0', exceptions); // An empty tag.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
     b.write('en\0a-b\0\0de\0\0', exceptions);
-    b.writeBigUInt64BE(1000n, 2008 + whole.length - 128 - identity.length); // A title longer than the graph.
+    b.writeBigUInt64BE(1000n, 2008 + whole.length - 160 - identity.length); // A title longer than the graph.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
 }
 {
@@ -517,7 +524,32 @@ assert.equal(graph.pages[0].id, 'page');
             start: { numerator: '1', denominator: '24' },
         },
     );
-    for (const grid of [gridTail([1n, 0n]), gridTail([0n, 2n]), Buffer.alloc(0)])
+    // The size a page writing none takes, exact: A4 here, `\document`'s A5 there; a zero width
+    // or height refuses.
+    assert.deepEqual(graph.pageSize, {
+        width: { numerator: '1050', denominator: '127' },
+        height: { numerator: '1485', denominator: '127' },
+    });
+    assert.deepEqual(
+        graphDecode(
+            graphResponse(
+                graphFixture(),
+                false,
+                gridTail(undefined, undefined, undefined, [740n, 127n, 1050n, 127n]),
+            ),
+        ).publishing.pageSize,
+        {
+            width: { numerator: '740', denominator: '127' },
+            height: { numerator: '1050', denominator: '127' },
+        },
+    );
+    for (const grid of [
+        gridTail([1n, 0n]),
+        gridTail([0n, 2n]),
+        gridTail(undefined, undefined, undefined, [0n, 1n, 1485n, 127n]),
+        gridTail(undefined, undefined, undefined, [1050n, 127n, 0n, 1n]),
+        Buffer.alloc(0),
+    ])
         assert.throws(
             () => graphDecode(graphResponse(graphFixture(), false, grid)),
             /Invalid native publishing graph/,
@@ -627,15 +659,15 @@ assert.deepEqual(graph.styles, [
     assert.deepEqual(
         spans([
             [0, 2],
-            [8 + 30 * 16 + 16, 1],
-            [8 + 30 * 16 + 24, 1],
+            [8 + PARAGRAPH_FIELDS * 16 + 16, 1],
+            [8 + PARAGRAPH_FIELDS * 16 + 24, 1],
         ]),
         { 'font-size': { start: 1, length: 1 } },
     );
     for (const writes of [
         [[8 + 16 + 8, 1]],
-        [[8 + 30 * 16 + 8, 1]],
-        [[8 + 59 * 16 + 8, 1]],
+        [[8 + PARAGRAPH_FIELDS * 16 + 8, 1]],
+        [[8 + (PARAGRAPH_FIELDS + CHARACTER_PROPERTIES) * 16 + 8, 1]],
         [
             [8, 4],
             [16, 1],
@@ -2459,8 +2491,12 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     placed.writeBigUInt64BE(11n, 197 * 8);
     placed.writeBigUInt64BE(13n, 198 * 8);
     placed.writeBigUInt64BE(1n, 199 * 8);
+    // Origin 20 (`protrusion-amounts`) past the composer's word.
+    placed.writeBigUInt64BE(21n, 200 * 8);
+    placed.writeBigUInt64BE(60n, 201 * 8);
     const c = decodeResponse(placed, { protocol: 35, op: 57 }).composition;
     assert.deepEqual(c.origins[19], { from: 11, to: 13 });
+    assert.deepEqual(c.origins[20], { from: 21, to: 60 });
     assert.equal(c.composer, 'line');
     assert.deepEqual(c.origins[0], { from: 3, to: 5 });
     assert.deepEqual(c.origins[16], { from: 40, to: 44 });
@@ -2482,10 +2518,11 @@ for (const [at, v] of [
     [223, 6],
     [238, 6],
     [239, 6],
-    [240, 1],
+    [240, 6],
+    [241, 1],
     [242, 1],
     [199, 2],
-    [200, 1],
+    [202, 1],
     [203, 99],
     [204, 1],
     // Field 206 is a refused change's problem: a code outside 3000-3999 is

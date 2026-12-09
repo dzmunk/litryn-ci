@@ -1112,6 +1112,18 @@ static bool write_publishing(const litryn_publishing_report *graph,
     {
         return false;
     }
+    /* The size a paginate or page writing none takes, its width and height in inches, each a
+     * numerator and a denominator. */
+    const litryn_quantity_length size[2] = {view->page_width, view->page_height};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        encode(record + 16 * i, 8, size[i].absolute.numerator);
+        encode(record + 16 * i + 8, 8, size[i].absolute.denominator);
+    }
+    if (!write(user, record, 32))
+    {
+        return false;
+    }
     /* The paper's colour (LANGUAGE §5): its name when it is one (empty
      * otherwise), whether it is set and its 0xRRGGBB. */
     encode(record, 8, view->paper_set);
@@ -1883,12 +1895,21 @@ static bool preflight_write(const litryn_native_preflight *preflight, const unsi
     return true;
 }
 
-/* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list. */
+/* Bytes `length` takes padded to eight. */
+static size_t padded(size_t length)
+{
+    return length + (8 - length % 8) % 8;
+}
+
+/* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list;
+ * then each one's note (litryn_editor_session_problem_note), its bytes padded to eight, in the
+ * same order. */
 static bool write_problems(const litryn_editor_session *s, const litryn_live_report *report,
                            size_t count, litryn_editor_write_fn write, void *user)
 {
     litryn_editor_problem problems[64];
     unsigned char bytes[64 * LITRYN_APP_RECORD_PROBLEM];
+    char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES + 8];
     for (size_t at = 0; at < count;)
     {
         const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
@@ -1913,10 +1934,33 @@ static bool write_problems(const litryn_editor_session *s, const litryn_live_rep
                 encode(record + 40 + 8 * k, 8,
                        problems[i].marked ? (litryn_u64)problems[i].box[k] : 0);
             }
+            /* Its note's length in bytes, 0 for none. */
+            encode(record + 72, 8,
+                   litryn_editor_session_problem_note(s, &problems[i], note,
+                                                      LITRYN_EDITOR_PROBLEM_NOTE_BYTES));
         }
         if (!write(user, bytes, got * LITRYN_APP_RECORD_PROBLEM))
         {
             return false;
+        }
+        at += got;
+    }
+    for (size_t at = 0; at < count;)
+    {
+        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        if (!got || got > count - at)
+        {
+            return false;
+        }
+        for (size_t i = 0; i < got; ++i)
+        {
+            const size_t length = litryn_editor_session_problem_note(
+                s, &problems[i], note, LITRYN_EDITOR_PROBLEM_NOTE_BYTES);
+            memset(note + length, 0, 8);
+            if (length && !write(user, note, padded(length)))
+            {
+                return false;
+            }
         }
         at += got;
     }
@@ -1995,9 +2039,16 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
      * order below. */
     litryn_editor_problem problems[64];
     size_t problem_count = 0;
+    size_t notes_length = 0; /* Their notes, each padded to eight. */
+    char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
     for (size_t got = 64; got == 64; problem_count += got)
     {
         got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
+        for (size_t i = 0; i < got; ++i)
+        {
+            notes_length +=
+                padded(litryn_editor_session_problem_note(s, &problems[i], note, sizeof(note)));
+        }
     }
     const size_t diagnostic = report->document.runtime.diagnostic_length;
     litryn_editor_composition_state composition = {0};
@@ -2135,6 +2186,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                             snapshot.html_length,
                             diagnostic,
                             problem_count * LITRYN_APP_RECORD_PROBLEM,
+                            notes_length,
                             composition.language.length,
                             report->line_usage_count * LITRYN_APP_RECORD_LINE};
     size_t total = 0;
@@ -2157,6 +2209,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_SCHEMA_LENGTH * 8, 8, schema_length);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_PREFLIGHT_LENGTH * 8, 8, preflight_length);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_PROOF_LENGTH * 8, 8, proof_length);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PROBLEM_NOTES_LENGTH * 8, 8, notes_length);
     /* Automatic continuation outcome of the publication this response reports. */
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_FLOW_OUTCOME * 8, 8, report->flow_outcome);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_FLOW_FAILED * 8, 8,
@@ -2295,9 +2348,11 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_COMPOSITION_COMPOSER * 8, 8, cp->composer);
     for (size_t i = 0; i < LITRYN_COMPOSITION_FIELD_COUNT; ++i)
     {
-        /* Origins 16 and later follow the first sixteen's words elsewhere in the header. */
-        const size_t field = i < 16 ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_0_FROM + 2 * i
-                                    : LITRYN_APP_FIELD_COMPOSITION_ORIGIN_16_FROM + 2 * (i - 16);
+        /* Origins 16 to 19 follow the first sixteen's words elsewhere in the header, and 20 past
+         * the composer's. */
+        const size_t field = i < 16   ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_0_FROM + 2 * i
+                             : i < 20 ? LITRYN_APP_FIELD_COMPOSITION_ORIGIN_16_FROM + 2 * (i - 16)
+                                      : LITRYN_APP_FIELD_COMPOSITION_ORIGIN_20_FROM + 2 * (i - 20);
         encode(header + 4 + field * 8, 8, composition.from[i]);
         encode(header + 4 + (field + 1) * 8, 8, composition.to[i]);
     }
