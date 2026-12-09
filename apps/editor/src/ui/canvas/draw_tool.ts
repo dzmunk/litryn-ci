@@ -1,8 +1,6 @@
 // The drawing tools (Frame, Image, Rectangle, Ellipse, Line): a drag on a page proposes the new
-// object's box on the 1/64-inch grid, and the session creates it. On a paginate's generated page a
-// shape goes into the paginate's text, free beside the line under the drag's start (EDITOR_APP
-// "Drawing on a paginate's page"); a frame or an image takes a page of its own, which a press
-// there names.
+// object's box on the 1/64-inch grid, and the session creates it. A paginate's generated page holds
+// only its text and decorations (LANGUAGE §4): a press there says so and where to draw instead.
 import { say, shown } from '../../messages/say';
 import type { Installation } from './installation';
 import { pagePoint, setAttributes } from './svg';
@@ -14,8 +12,7 @@ type Drawing = {
     reset(): void;
 };
 
-/** Covers every page with a drawing surface; a generated page's refuses a frame or an image,
- * saying why. */
+/** Covers every page with a drawing surface; a generated page's refuses, saying why. */
 export function installDrawTool(inst: Installation) {
     for (const [page, svg] of inst.pages.entries()) {
         const layer = inst.svg('g'),
@@ -30,11 +27,7 @@ export function installDrawTool(inst: Installation) {
         layer.append(surface);
         svg.append(layer);
         inst.add(layer);
-        const tool = inst.context.tool;
-        if (
-            inst.context.graph.pages[page]?.flow != null &&
-            (tool === 'frame' || tool === 'image')
-        ) {
+        if (inst.context.graph.pages[page]?.flow != null) {
             refuseDrawing(inst, page, surface);
             continue;
         }
@@ -51,8 +44,7 @@ export function installDrawTool(inst: Installation) {
     }
 }
 
-/** A generated page takes no frame or placed image: a press names the page and where to place one
- * instead. */
+/** A generated page takes no drawn object: a press names the page and where to draw instead. */
 function refuseDrawing(inst: Installation, page: number, surface: SVGRectElement) {
     surface.style.cursor = 'not-allowed';
     surface.dataset.publishingDrawRefused = '';

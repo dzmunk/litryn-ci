@@ -1943,28 +1943,6 @@ export async function createEditorHost({
                     objectId(body.input),
                     Buffer.from(body.expression, 'utf8'),
                 ]);
-            } else if (body.kind === 'free-move' && route === 'command') {
-                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
-                // across and down in sixty-fourths of an inch, then its story's id.
-                const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
-                if (
-                    typeof body.story !== 'string' ||
-                    !body.story ||
-                    body.story.includes('\0') ||
-                    !Number.isSafeInteger(body.figure) ||
-                    body.figure < 0 ||
-                    typeof body.resize !== 'boolean' ||
-                    !step(body.dx) ||
-                    !step(body.dy)
-                )
-                    throw Error('Invalid free move');
-                const head = Buffer.alloc(32);
-                head.writeBigUInt64BE(BigInt(body.figure));
-                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
-                head.writeBigInt64BE(BigInt(body.dx), 16);
-                head.writeBigInt64BE(BigInt(body.dy), 24);
-                op = OP.free_move;
-                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
                 // gives: each its name and expression, NUL after each.
