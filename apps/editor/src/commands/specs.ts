@@ -18,6 +18,7 @@ import { canvasViewSpecs } from './canvas_view_specs';
 import { compositionSpecs } from './composition_commands';
 import { pagePropertySpecs } from './page_commands';
 import { layerSpecs } from './layer_commands';
+import { textObjectSpecs } from './text_object_commands';
 import { objectSpecs, pageMenuSpecs } from './object_commands';
 import { outlineSpecs } from './outline_commands';
 import { pageFindSpecs } from './page_find';
@@ -345,6 +346,7 @@ export const commandSpecs: readonly CommandSpec[] = [
     ...pageSpecs,
     ...propertySpecs,
     ...layerSpecs,
+    ...textObjectSpecs,
     ...pagePropertySpecs,
     ...compositionSpecs,
     ...paragraphSpecs,

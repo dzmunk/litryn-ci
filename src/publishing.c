@@ -15277,12 +15277,18 @@ bool litryn_publishing_composing_option(const char *option, bool group)
     return false;
 }
 
+static litryn_result figure_group_image(collector *c, litryn_authored_handle content,
+                                        unsigned depth, litryn_authored_handle *out);
+
 /* Whether group or image `h` writes an option that composes it
- * (litryn_publishing_composing_option): then it is drawn as an unnamed artwork holding it
- * (draw_site), in text or as a figure's picture. */
+ * (litryn_publishing_composing_option), or is a group fitting or clipping what it holds but an
+ * image, which it fits as a page's group fits its children (LANGUAGE "Figures"): then it is drawn
+ * as an unnamed artwork holding it (draw_site), in text or as a figure's picture. A group's image
+ * is fitted natively. */
 static litryn_result composed_picture(collector *c, litryn_authored_handle h, bool group, bool *out)
 {
     *out = false;
+    bool fitted = false;
     litryn_authored_node_info info;
     TRY(node(c, h, &info));
     for (size_t i = 0; i < info.entry_count && !*out; ++i)
@@ -15298,6 +15304,18 @@ static litryn_result composed_picture(collector *c, litryn_authored_handle h, bo
         const char *key = "";
         TRY(name(c, e.target, &key));
         *out = litryn_publishing_composing_option(key, group);
+        fitted |=
+            group && (!strcmp(key, "fit") || !strcmp(key, "content-align") || !strcmp(key, "clip"));
+    }
+    if (!*out && fitted)
+    {
+        litryn_authored_handle body, image = litryn_authored_handle_null();
+        TRY(declaration_body(c, h, &body));
+        if (litryn_authored_handle_is_valid(body))
+        {
+            TRY(figure_group_image(c, body, 0, &image));
+        }
+        *out = !litryn_authored_handle_is_valid(image);
     }
     return LITRYN_OK;
 }
@@ -34552,6 +34570,18 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
     TRY(object_plan_finish(source, plan.edits, plan.count, bytes, capacity));
     *out = plan;
     return LITRYN_OK;
+}
+
+litryn_result litryn_publishing_length_spelling(litryn_quantity_length value, char *out,
+                                                size_t size)
+{
+    if (!out || !size || value.em.numerator || !value.absolute.denominator)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const int n = inches(out, size, "", value.absolute.negative && value.absolute.numerator,
+                         value.absolute.numerator, value.absolute.denominator);
+    return n < 0 || (size_t)n >= size ? LITRYN_ERROR_LIMIT : LITRYN_OK;
 }
 
 /* `origin` moved `shift` bytes on, an empty one kept empty. */
