@@ -1,6 +1,7 @@
 // Visual input's state and dependencies: typing on the page that waits for the exact next caret
 // (its continuation), which the page hands what is typed meanwhile, and the format states of the
 // selection (EDITOR_APP "Typing and Undo").
+import type { ActionLog } from './action_log';
 import type { FormatInfo } from '../protocol';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
@@ -34,6 +35,8 @@ export interface VisualInputDeps {
     /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
     message(text: string, kind?: MessageKind): void;
     status(): void;
+    /** The person's actions, for a problem report (core/action_log.ts). */
+    actions: Pick<ActionLog, 'key' | 'text' | 'press'>;
 }
 
 interface VisualInputState {

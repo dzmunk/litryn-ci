@@ -20,6 +20,8 @@
         {"name": "editor_workspace_browser", "lane": "acceptance", "seconds": 22},
         {"name": "editor_draw_browser", "lane": "acceptance", "args": ["{worker}", "{browser}"], "seconds": 30},
         {"name": "editor_interaction_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 18},
+        {"name": "editor_action_sequences_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}", "--actions", "100", "--shrink-seconds", "30", "--missing-edits", "table"], "seconds": 90},
+        {"name": "editor_problem_report_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 40},
         {"name": "editor_history_caret_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 60},
         {"name": "editor_enter_block_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 40},
         {"name": "editor_format_browser", "lane": "acceptance", "seconds": 15},
