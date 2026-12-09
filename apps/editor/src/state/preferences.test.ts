@@ -10,7 +10,7 @@ const memory = () => {
     };
 };
 
-test('the workspace, theme, declaration format, left tab and the sections left open or closed survive a reload', () => {
+test('the workspace, theme, declaration format and collapsed sections survive a reload', () => {
     const storage = memory();
     const kept = {
         workspace: 'review',
@@ -19,8 +19,7 @@ test('the workspace, theme, declaration format, left tab and the sections left o
         declarations: 'compact',
         steadyCaret: true,
         animateCaret: false,
-        leftTab: 'outline',
-        toggled: ['Page:Composition'],
+        collapsed: ['Page:Composition'],
     } as const;
     savePreferences(storage, kept);
     assert.deepEqual(loadPreferences(storage), kept);
@@ -28,22 +27,22 @@ test('the workspace, theme, declaration format, left tab and the sections left o
 
 test('an unknown or unreadable choice is left at its default', () => {
     const storage = memory();
-    storage.setItem(
-        'litryn-workspace',
-        '{"workspace":"writing","theme":"sepia","leftTab":"styles"}',
-    );
+    storage.setItem('litryn-workspace', '{"workspace":"writing","theme":"sepia"}');
     assert.deepEqual(loadPreferences(storage), {});
     storage.setItem('litryn-workspace', 'not json');
     assert.deepEqual(loadPreferences(storage), {});
     assert.deepEqual(loadPreferences(null), {});
 });
 
-test('the sections left open or closed are kept as a bounded list of short keys', () => {
+test('collapsed sections are kept as a bounded list of short keys', () => {
     const storage = memory();
     const many = Array.from({ length: 70 }, (_, i) => `Page:Section ${i}`);
-    storage.setItem('litryn-workspace', JSON.stringify({ toggled: [...many, 7, 'x'.repeat(97)] }));
-    assert.deepEqual(loadPreferences(storage).toggled, many.slice(-64));
-    storage.setItem('litryn-workspace', '{"toggled":"Page:Document"}');
+    storage.setItem(
+        'litryn-workspace',
+        JSON.stringify({ collapsed: [...many, 7, 'x'.repeat(97)] }),
+    );
+    assert.deepEqual(loadPreferences(storage).collapsed, many.slice(-64));
+    storage.setItem('litryn-workspace', '{"collapsed":"Page:Document"}');
     assert.deepEqual(loadPreferences(storage), {});
 });
 
@@ -60,7 +59,6 @@ test('storage that refuses a write keeps the tab working', () => {
         declarations: 'readable',
         steadyCaret: false,
         animateCaret: true,
-        leftTab: 'pages',
-        toggled: [],
+        collapsed: [],
     });
 });

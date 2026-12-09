@@ -154,23 +154,11 @@ try {
                 ),
                 'closed',
             );
-            // No flow warning in the status bar; File › Document Info… names the kind.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('typography.view')}).textContent`,
                 ),
-                '',
-            );
-            await click(hook('menu.file'));
-            await click(hook('file.document-info'));
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('document-info.kind', ' input')})?.value==='Publication'`,
-                ),
-            );
-            await click(hook('document-info.close'));
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('document-info.dialog')}).open`),
+                'Publication',
             );
             await shot('startup');
 
@@ -406,7 +394,7 @@ try {
                 // Browser-owned recovery keeps the exact readable bytes and admitted PNG;
                 // Restore is a fresh untrusted owner with empty history.
                 stage = 'local-recovery';
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 await click(hook('recovery.enabled'));
                 // The first checkpoint can be source-only while the profile/files are
                 // still collected; restore the complete one (its row is rebuilt on upgrade).
