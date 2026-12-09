@@ -1,0 +1,41 @@
+.kit-section + .kit-section {
+    border-top: var(--line-width) solid var(--c-line-soft);
+}
+.kit-section__head {
+    width: 100%;
+    min-height: var(--h-control);
+    justify-content: flex-start;
+    gap: var(--s-2);
+    padding: 0 var(--s-4);
+    border-radius: 0;
+    font-size: var(--fs-sm);
+    font-weight: var(--w-strong);
+}
+.kit-section__head svg {
+    width: var(--icon-xs);
+    height: var(--icon-xs);
+    transition: transform 0.12s;
+}
+.kit-section__head[aria-expanded='false'] svg {
+    transform: rotate(-90deg);
+}
+.kit-section__title {
+    flex: 1;
+    text-align: left;
+}
+.kit-section__count {
+    min-width: var(--kit-count-min);
+    padding: 0 var(--s-2);
+    border-radius: var(--r-1);
+    background: var(--c-accent-weak);
+    color: var(--c-accent-text);
+    font-size: var(--fs-xs);
+    font-weight: var(--w-regular);
+}
+.kit-section__body {
+    display: grid;
+    /* One column as wide as the panel: a wide row shrinks or wraps, never widens the panel. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-3);
+    padding: var(--s-2) var(--s-4) var(--s-4);
+}

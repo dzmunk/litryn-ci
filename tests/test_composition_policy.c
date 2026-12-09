@@ -1,0 +1,307 @@
+#include "composition_policy.h"
+#include "test.h"
+#include <stdint.h>
+#include <string.h>
+
+static bool capacities(void)
+{
+    litryn_composition_spec policy = litryn_composition_defaults();
+    litryn_spacing_policy_request q = {
+        .key = {.size = {.absolute = {1, 1, false}, .em = {0, 1, false}}},
+        .design_advance = 3,
+        .units_per_em = 4};
+    litryn_spacing_capacity capacity;
+    /* The default range, 80% to 133%: a 0.75in space stretches 33% of 3221225472 units,
+     * 1063004405.76, and shrinks 20%, 644245094.4, each rounded once. */
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK);
+    CHECK(capacity.adjustable && capacity.stretch == INT64_C(1063004406) &&
+          capacity.shrink == INT64_C(644245094));
+    /* word-spacing (min: 75%, max: 150%) from here on. */
+    policy.word_spacing[LITRYN_RANGE_MAX] = 150;
+    policy.word_spacing[LITRYN_RANGE_MIN] = 75;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK);
+    CHECK(capacity.adjustable && capacity.stretch == INT64_C(1610612736) &&
+          capacity.shrink == INT64_C(805306368));
+    q.key.size.absolute.numerator = 2;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK);
+    CHECK(capacity.stretch == INT64_C(3221225472) && capacity.shrink == INT64_C(1610612736));
+    /* One-sided ranges: (min: 100%) shrinks no space, (max: 100%) stretches none. */
+    litryn_composition_spec closed = policy;
+    closed.word_spacing[LITRYN_RANGE_MIN] = 100;
+    CHECK(litryn_prose_spacing(&closed, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == INT64_C(3221225472) && capacity.shrink == 0);
+    closed = policy;
+    closed.word_spacing[LITRYN_RANGE_MAX] = 100;
+    CHECK(litryn_prose_spacing(&closed, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 0 && capacity.shrink == INT64_C(1610612736));
+    q.line_end_suppressed = true;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK);
+    CHECK(!capacity.adjustable && !capacity.stretch && !capacity.shrink);
+    q.line_end_suppressed = false;
+    q.space = LITRYN_SPACING_EXPLICIT_SPACE;
+    q.design_advance = 0;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.design_advance = -7;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    /* Independent ties-even examples: one Q31.32 unit at 50%=0, three at 50%=2. */
+    q.key.size.absolute = (litryn_quantity_rational){1, UINT64_C(4294967296), false};
+    q.units_per_em = 1;
+    for (int64_t advance = 1; advance <= 3; advance += 2)
+    {
+        q.design_advance = advance;
+        CHECK(litryn_prose_spacing(&policy, &q, &capacity) == LITRYN_OK);
+        CHECK(capacity.stretch == (advance == 1 ? 0 : 2));
+        litryn_spacing_intrinsic_request iq = {
+            .key = q.key, .design_advance = advance, .units_per_em = 1};
+        litryn_spacing_intrinsic_certificate cert;
+        CHECK(litryn_prose_spacing_intrinsic(&policy, &iq, &cert) == LITRYN_OK);
+        CHECK(cert.unsuppressed_valid && cert.suppressed_valid &&
+              cert.capacity.stretch == (advance == 1 ? 0 : 2));
+    }
+    q.key.size.absolute = (litryn_quantity_rational){UINT64_MAX, 1, false};
+    litryn_spacing_capacity unchanged = {true, 41, 73};
+    capacity = unchanged;
+    CHECK(litryn_prose_spacing(&policy, &q, &capacity) != LITRYN_OK);
+    CHECK(!memcmp(&capacity, &unchanged, sizeof(capacity)));
+    return true;
+}
+
+static bool latin_profiles(void)
+{
+    /* Glyph scaling 99.9999% to 102%, letter spacing -0.4% to 0.8%. */
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.glyph_scaling[LITRYN_RANGE_MAX] = 1020000;
+    policy.glyph_scaling[LITRYN_RANGE_MIN] = 999999;
+    policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
+    policy.letter_spacing[LITRYN_RANGE_MIN] = -40;
+    litryn_font_expansion_policy_request expansion = {.face = {1},
+                                                      .script = {{'L', 'a', 't', 'n'}},
+                                                      .shaping_direction = LITRYN_TYPESETTING_LTR,
+                                                      .units_per_em = 1000};
+    litryn_font_expansion_limit limit;
+    CHECK(litryn_prose_expansion(&policy, &expansion, &limit) == LITRYN_OK && limit.adjustable &&
+          limit.stretch_ppm == 20000 && limit.shrink_ppm == 1);
+    expansion.script = (litryn_typesetting_script){{'A', 'r', 'a', 'b'}};
+    CHECK(litryn_prose_expansion(&policy, &expansion, &limit) == LITRYN_OK && !limit.adjustable &&
+          !limit.stretch_ppm && !limit.shrink_ppm);
+    litryn_tracking_cluster c = {.display_utf8 = (const unsigned char *)"fi",
+                                 .display_length = 2,
+                                 .logical_length = 2,
+                                 .origin_mask = LITRYN_FONT_EXPANSION_ORIGINAL,
+                                 .key = {.size = {.absolute = {1, 1, false}, .em = {0, 1, false}}},
+                                 .face = {1},
+                                 .script = {{'L', 'a', 't', 'n'}},
+                                 .shaping_direction = LITRYN_TYPESETTING_LTR,
+                                 .final_direction = LITRYN_TYPESETTING_LTR,
+                                 .units_per_em = 1000,
+                                 .design_advance = 500,
+                                 .natural_advance = LITRYN_LAYOUT_ONE_INCH / 2};
+    /* Face 1's space is a quarter em; face 2 has none; face 3 is listed with no space. */
+    const litryn_prose_face_space spaces[] = {{{1}, 1000, 250}, {{3}, 1000, 0}};
+    litryn_prose_letter_spacing letters = {&policy, spaces, 2};
+    litryn_tracking_policy_request q = {.left = c, .right = c};
+    litryn_tracking_capacity capacity;
+    /* At one inch the space is 2^30 units: 0.8% of it is 8589934.592, 0.4% 4294967.296. */
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 8589935 && capacity.shrink == 4294967);
+    q.left.key.size.absolute.numerator = 2;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.right.key.size.absolute.numerator = 2;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 17179869 && capacity.shrink == 8589935);
+    /* The face's own space, not the cluster's advance: a glyph's width changes nothing. */
+    q.left.design_advance = q.right.design_advance = 900;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 17179869 && capacity.shrink == 8589935);
+    /* Rounded once from the rounded space: 52 units at a fifth-em space is 10.4, so 10, and 5%
+     * of 10 is 0.5, so 0 (ties even), where 5% of 10.4 would round to 1. */
+    const litryn_prose_face_space fifth[] = {{{1}, 1000, 200}};
+    litryn_composition_spec wide = policy;
+    wide.letter_spacing[LITRYN_RANGE_MAX] = 500;
+    wide.letter_spacing[LITRYN_RANGE_MIN] = -500;
+    litryn_prose_letter_spacing tiny = {&wide, fifth, 1};
+    q.left = q.right = c;
+    q.left.key.size.absolute = q.right.key.size.absolute =
+        (litryn_quantity_rational){13, UINT64_C(1073741824), false}; /* 52 units, reduced */
+    CHECK(litryn_prose_tracking(&tiny, &q, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 0 && capacity.shrink == 0);
+    q.left.key.size.absolute = q.right.key.size.absolute =
+        (litryn_quantity_rational){15, UINT64_C(1073741824), false}; /* 60 units */
+    CHECK(litryn_prose_tracking(&tiny, &q, &capacity) == LITRYN_OK && capacity.stretch == 1 &&
+          capacity.shrink == 1);
+    /* A face without a space, or not listed at all, has no capacity. */
+    q.left = q.right = c;
+    q.left.face.value = q.right.face.value = 3;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable &&
+          !capacity.stretch && !capacity.shrink);
+    q.left.face.value = q.right.face.value = 2;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    litryn_prose_letter_spacing none = {&policy, NULL, 0};
+    q.left = q.right = c;
+    CHECK(litryn_prose_tracking(&none, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.right.face.value = 2;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.right = c;
+    q.left = c;
+    q.left.display_utf8 = (const unsigned char *)" ";
+    q.left.display_length = 1;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.left = c;
+    q.left.natural_advance = -1;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.left = c;
+    q.left.origin_mask |= LITRYN_FONT_EXPANSION_INSERTION;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    q.left = c;
+    q.left.final_direction = LITRYN_TYPESETTING_RTL;
+    CHECK(litryn_prose_tracking(&letters, &q, &capacity) == LITRYN_OK && !capacity.adjustable);
+    return true;
+}
+
+/* microtype's default protrusion (TEXT_COMPOSITION "Optical margin alignment"), in thousandths of
+ * the edge cluster's advance, rounded down: letters, digits, quotes, punctuation, hyphens and
+ * dashes, accented letters as their base letter; nothing for other letters, straight quotes,
+ * brackets, a cluster of several scalars or an overlong form. */
+static bool optical_table(void)
+{
+    static const struct
+    {
+        const char *text;
+        int left, right;
+    } rows[] = {
+        {"A", 50, 50},        {"T", 50, 50},        {"V", 50, 50},        {"W", 50, 50},
+        {"Y", 50, 50},        {"F", 0, 50},         {"J", 50, 0},         {"L", 0, 50},
+        {"r", 0, 50},         {"v", 50, 50},        {"y", 0, 50},         {"1", 50, 50},
+        {"7", 50, 50},        {"2", 0, 0},          {"\u00c1", 50, 50},   {"\u00ff", 0, 50},
+        {"\u0141", 0, 50},    {"\u00c6", 50, 0},    {"\u2018", 300, 400}, {"\u2019", 300, 400},
+        {"\u201c", 300, 300}, {"\u201d", 300, 300}, {"\u201e", 400, 400}, {"\u00ab", 200, 200},
+        {"(", 100, 0},        {")", 0, 200},        {",", 0, 500},        {".", 0, 700},
+        {":", 0, 500},        {";", 0, 300},        {"!", 0, 100},        {"?", 0, 100},
+        {"-", 500, 500},      {"\u00ad", 500, 500}, {"\u2010", 500, 500}, {"\u2013", 200, 200},
+        {"\u2014", 150, 150}, {"a", 0, 0},          {"\"", 0, 0},         {"'", 0, 0},
+        {"[", 0, 0},          {"..", 0, 0},         {" ", 0, 0},          {"--", 0, 0},
+        {"\u201ca", 0, 0},    {"A\u0301", 0, 0},    {"\xc1\x81", 0, 0},   {"\xe0\x81\x81", 0, 0}};
+
+    for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); ++i)
+    {
+        for (unsigned side = 0; side < 2; ++side)
+        {
+            litryn_margin_protrusion_policy_request q = {
+                .display_utf8 = (const unsigned char *)rows[i].text,
+                .display_length = strlen(rows[i].text),
+                .geometry = {.script = {{'L', 'a', 't', 'n'}},
+                             .face = {1},
+                             .natural_advance = 1000,
+                             .side = side ? LITRYN_MARGIN_PROTRUSION_RIGHT
+                                          : LITRYN_MARGIN_PROTRUSION_LEFT}};
+            litryn_margin_protrusion_limit limit;
+            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK);
+            const int amount = side ? rows[i].right : rows[i].left;
+            CHECK(limit.amount == amount && limit.enabled == (amount != 0));
+            /* Rounded down: 13 units of a full stop hang 9 (9.1), of a hyphen 6 (6.5). */
+            q.geometry.natural_advance = 13;
+            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK &&
+                  limit.amount == 13 * amount / 1000);
+            q.geometry.natural_advance = 0;
+            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && !limit.enabled);
+            q.geometry.natural_advance = 1000;
+            memcpy(q.geometry.script.tag, "Arab", 4);
+            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && !limit.enabled);
+            memcpy(q.geometry.script.tag, "Zyyy", 4);
+            CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK && limit.amount == amount);
+        }
+    }
+    /* No product is formed: a huge advance hangs its exact share. */
+    litryn_margin_protrusion_policy_request q = {
+        .display_utf8 = (const unsigned char *)".",
+        .display_length = 1,
+        .geometry = {.script = {{'L', 'a', 't', 'n'}},
+                     .face = {1},
+                     .natural_advance = INT64_MAX,
+                     .side = LITRYN_MARGIN_PROTRUSION_RIGHT}};
+    litryn_margin_protrusion_limit limit;
+    CHECK(litryn_prose_protrusion(NULL, &q, &limit) == LITRYN_OK &&
+          limit.amount == INT64_MAX / 1000 * 700 + INT64_MAX % 1000 * 700 / 1000);
+    return true;
+}
+
+/* Desired spacing (LANGUAGE §6): each run's word spacing less 100% and its letter spacing,
+ * rounded once from the face's rounded space; capacities are measured from the desired value. */
+static bool desired_amounts(void)
+{
+    litryn_composition_spec policy = litryn_composition_defaults();
+    policy.word_spacing[LITRYN_RANGE_DESIRED] = 90;
+    policy.letter_spacing[LITRYN_RANGE_MIN] = -100;
+    policy.letter_spacing[LITRYN_RANGE_DESIRED] = -50;
+    policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
+    CHECK(litryn_composition_validate(&policy) == LITRYN_DOCUMENT_CONFIG_RESOLVED &&
+          litryn_composition_desired(&policy));
+    const litryn_prose_face_space spaces[] = {{{1}, 1000, 250}, {{3}, 1000, 0}};
+    litryn_prose_letter_spacing letters = {&policy, spaces, 2};
+    litryn_desired_request q = {.key = {.size = {.absolute = {1, 1, false}, .em = {0, 1, false}}},
+                                .face = {1},
+                                .script = {{'L', 'a', 't', 'n'}},
+                                .shaping_direction = LITRYN_TYPESETTING_LTR,
+                                .units_per_em = 1000};
+    litryn_desired_spacing d;
+    /* At one inch the space is 2^30 units: -0.5% of it is -5368709.12. */
+    CHECK(litryn_prose_desired(&letters, &q, &d) == LITRYN_OK && d.word == -10 &&
+          d.letter == -5368709);
+    /* No letter spacing for other scripts, right-to-left shaping, tabs, drop caps, or a face
+     * without a space; word spacing is every run's. */
+    litryn_desired_request other = q;
+    other.script = (litryn_typesetting_script){{'A', 'r', 'a', 'b'}};
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && d.word == -10 && !d.letter);
+    other = q;
+    other.shaping_direction = LITRYN_TYPESETTING_RTL;
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && !d.letter);
+    other = q;
+    other.tab = true;
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && !d.letter);
+    other = q;
+    other.drop_cap = true;
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && !d.letter);
+    other = q;
+    other.face.value = 3;
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && !d.letter);
+    other.face.value = 2;
+    CHECK(litryn_prose_desired(&letters, &other, &d) == LITRYN_OK && !d.letter);
+    /* A word space's desired spacing: 90% of a 500-unit space at one inch is 10% less, rounded
+     * once, ties even: 2^31 / 10 = 214748364.8 → 214748365. */
+    litryn_layout_unit amount;
+    CHECK(litryn_desired_space_amount(500, &q.key, 1000, -10, &amount) == LITRYN_OK &&
+          amount == -214748365);
+    CHECK(litryn_desired_space_amount(500, &q.key, 1000, 0, &amount) == LITRYN_OK && !amount);
+    CHECK(litryn_desired_space_amount(0, &q.key, 1000, 50, &amount) == LITRYN_OK && !amount);
+    /* Capacities from desired: 90% to the default 133% stretches 43%, down to 80% shrinks 10%. */
+    litryn_spacing_policy_request space = {
+        .key = q.key, .design_advance = 500, .units_per_em = 1000};
+    litryn_spacing_capacity capacity;
+    CHECK(litryn_prose_spacing(&policy, &space, &capacity) == LITRYN_OK && capacity.adjustable &&
+          capacity.stretch == 923417969 && capacity.shrink == 214748365);
+    /* Letter spacing from -0.5% up to 0.8% and down to -1%: 1.3% and 0.5% of the space. */
+    litryn_tracking_cluster c = {.display_utf8 = (const unsigned char *)"fi",
+                                 .display_length = 2,
+                                 .logical_length = 2,
+                                 .origin_mask = LITRYN_FONT_EXPANSION_ORIGINAL,
+                                 .key = q.key,
+                                 .face = {1},
+                                 .script = {{'L', 'a', 't', 'n'}},
+                                 .shaping_direction = LITRYN_TYPESETTING_LTR,
+                                 .final_direction = LITRYN_TYPESETTING_LTR,
+                                 .units_per_em = 1000,
+                                 .design_advance = 500,
+                                 .natural_advance = LITRYN_LAYOUT_ONE_INCH / 2};
+    policy.justify = true;
+    litryn_tracking_policy_request pair = {.left = c, .right = c};
+    litryn_tracking_capacity track;
+    CHECK(litryn_prose_tracking(&letters, &pair, &track) == LITRYN_OK && track.adjustable &&
+          track.stretch == 13958644 && track.shrink == 5368709);
+    puts("PASS desired spacing amounts and capacities measured from desired");
+    return true;
+}
+
+int main(void)
+{
+    return capacities() && latin_profiles() && optical_table() && desired_amounts() ? 0 : 1;
+}

@@ -1,0 +1,10 @@
+Hyphenation patterns for Kazakh (hyph-kk.tex) (kk), version 0.1 Date 7 june 2025.
+Copyright (C) 2010 Mojca Miklavec, 2025 Robert Ermers, 2026 Arthur Rosendahl
+Authors: Mojca Miklavec, Robert Ermers, Arthur Rosendahl.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-kk.tex is the original source, and upstream/hyph-kk.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/kk.hyph is generated from hyph-kk.pat.txt by tools/compile_hyphenation.py,
+leaving out the 1 pattern over the hyphen-minus (docs/TEXT_COMPOSITION.md "Alphabets").
+
+Licence: LicenseRef-public-domain; see LICENSE.

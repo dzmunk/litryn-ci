@@ -1,0 +1,10 @@
+\document(align: justify, hyphenate: true)
+\paginate(text, width: 2.5in, height: 5in, margin: (top: 0.5in, bottom: 0.5in)){
+Some hyphenation
+
+Some hyphenation
+
+\identity{Some hyphenation}
+}
+
+\command(identity, takes: inline){ return doc.forward(body) }

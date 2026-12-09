@@ -1,0 +1,1331 @@
+#include "native_edit.h"
+#include "native_inspection_packet.h"
+#include "test.h"
+#include "test_page_boxes.h"
+#undef CHECK
+#include <stdio.h>
+#include <string.h>
+#define CHECK(x) \
+    do \
+    { \
+        if (!(x)) \
+        { \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
+            return 1; \
+        } \
+    } while (0)
+
+#include "test_native_answers.h"
+#include "test_native_blank.h"
+#include "test_native_cross_range.h"
+#include "test_native_frames.h"
+#include "test_native_gap.h"
+#include "test_native_word.h"
+
+/* Text on both sides of a wrap: a row's two stretches are consecutive lines
+ * sharing one band. A vertical step passes the row's other stretch and takes the nearest
+ * placement in any stretch of the next row. Lines 0 (x 0 to 20) and 1 (x 60 to 80) share the band
+ * 0 to 10; line 2 spans x 0 to 80 below them. */
+static int row_queries(void)
+{
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+
+    static const struct
+    {
+        litryn_u32 line;
+        litryn_i64 left, top;
+    } at[] = {{0, 0, 0},  {0, 10, 0},  {1, 60, 0},  {1, 70, 0},
+              {2, 0, 10}, {2, 20, 10}, {2, 40, 10}, {2, 60, 10}};
+
+    litryn_native_edit_cell cells[8];
+    for (size_t i = 0; i < 8; ++i)
+    {
+        cells[i] = (litryn_native_edit_cell){.target = 0,
+                                             .page = 0,
+                                             .line = at[i].line,
+                                             .cluster = i,
+                                             .start = 2 * i,
+                                             .length = 2,
+                                             .left = at[i].left,
+                                             .top = at[i].top,
+                                             .right = at[i].left + (at[i].line == 2 ? 20 : 10),
+                                             .bottom = at[i].top + 10,
+                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
+    }
+    litryn_page_box boxes[1];
+    test_page_boxes(boxes, 1);
+    const litryn_native_edit_descriptors d = {id, 1, 1, 3, 8, cells, 8, boxes, false, NULL, NULL};
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+    test_allocator_state allocations = {0};
+    litryn_native_edit *v = NULL;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+          LITRYN_OK);
+    litryn_native_edit_hit h;
+    /* Down from the left stretch: past the right one, to the row below near x 5. */
+    CHECK(litryn_native_edit_move(v, id, 0, LITRYN_NATIVE_EDIT_DOWN, 5, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.line == 2 && h.stop.x == 0);
+    /* Down from the right stretch: to the row below near x 65. */
+    CHECK(litryn_native_edit_move(v, id, 4, LITRYN_NATIVE_EDIT_DOWN, 65, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.line == 2 && h.stop.x == 60);
+    /* Up from below: the nearest stretch of the row above, the right one near x 78, the left
+     * one near x 3 (a tie between two placements would be ambiguous). */
+    CHECK(litryn_native_edit_move(v, id, 14, LITRYN_NATIVE_EDIT_UP, 78, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.line == 1 && h.stop.x == 80);
+    CHECK(litryn_native_edit_move(v, id, 8, LITRYN_NATIVE_EDIT_UP, 3, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.line == 0 && h.stop.x == 0);
+    /* Up from either stretch of the first row: nothing above it, not the stretch beside it. */
+    CHECK(litryn_native_edit_move(v, id, 4, LITRYN_NATIVE_EDIT_UP, 65, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_NONE);
+    CHECK(litryn_native_edit_move(v, id, 0, LITRYN_NATIVE_EDIT_UP, 5, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_NONE);
+    /* Right from the left stretch's end crosses the gap into the right stretch. */
+    CHECK(litryn_native_edit_move(v, id, 3, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.line == 1);
+    litryn_native_edit_destroy(v);
+    CHECK(!allocations.live_count);
+    puts("PASS rows: a vertical step passes a row's other stretch, takes the nearest of the next");
+    return 0;
+}
+
+/* Home and End (litryn_native_edit_line_edge): the first and last caret positions of a stop's
+ * line. row_queries' lines 0 and 1 meet at a soft wrap (logical 4 is cell 1's end on line 0 and
+ * cell 2's start on line 1): End stays on line 0 there and Home on line 1, each idempotent; a
+ * stretch beside a wrap is a line of its own; a right-to-left line starts at its right edge. */
+static int line_edges(void)
+{
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+
+    static const struct
+    {
+        litryn_u32 line;
+        litryn_i64 left, top;
+    } at[] = {{0, 0, 0},  {0, 10, 0},  {1, 60, 0},  {1, 70, 0},
+              {2, 0, 10}, {2, 20, 10}, {2, 40, 10}, {2, 60, 10}};
+
+    litryn_native_edit_cell cells[8];
+    for (size_t i = 0; i < 8; ++i)
+    {
+        cells[i] = (litryn_native_edit_cell){.target = 0,
+                                             .page = 0,
+                                             .line = at[i].line,
+                                             .cluster = i,
+                                             .start = 2 * i,
+                                             .length = 2,
+                                             .left = at[i].left,
+                                             .top = at[i].top,
+                                             .right = at[i].left + (at[i].line == 2 ? 20 : 10),
+                                             .bottom = at[i].top + 10,
+                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
+    }
+    litryn_page_box boxes[1];
+    test_page_boxes(boxes, 1);
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+
+    static const struct
+    {
+        size_t from;
+        bool end;
+        size_t to;
+        litryn_u32 line;
+        litryn_i64 x;
+    } moves[] = {{0, true, 3, 0, 20},  {3, true, 3, 0, 20},  {2, false, 0, 0, 0},
+                 {0, false, 0, 0, 0},  {4, false, 4, 1, 60}, {7, false, 4, 1, 60},
+                 {4, true, 7, 1, 80},  {7, true, 7, 1, 80},  {11, false, 8, 2, 0},
+                 {8, true, 15, 2, 80}, {15, true, 15, 2, 80}};
+
+    test_allocator_state allocations = {0};
+    {
+        const litryn_native_edit_descriptors d = {id, 1,     1,     3,    8,   cells,
+                                                  8,  boxes, false, NULL, NULL};
+        litryn_native_edit *v = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+              LITRYN_OK);
+        for (size_t k = 0; k < sizeof(moves) / sizeof(moves[0]); ++k)
+        {
+            litryn_native_edit_hit h;
+            CHECK(litryn_native_edit_line_edge(v, id, moves[k].from, moves[k].end, &h) ==
+                      LITRYN_OK &&
+                  h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == moves[k].to &&
+                  h.stop.line == moves[k].line && h.stop.x == moves[k].x &&
+                  h.stop.after == (moves[k].to % 2 != 0) && h.visits > 0);
+        }
+        litryn_native_edit_destroy(v);
+    }
+    {
+        /* One right-to-left line: logical 0 to 6 placed from x 60 down to 0. */
+        for (size_t i = 0; i < 3; ++i)
+        {
+            cells[i] = (litryn_native_edit_cell){.target = 0,
+                                                 .page = 0,
+                                                 .line = 0,
+                                                 .cluster = i,
+                                                 .start = 2 * i,
+                                                 .length = 2,
+                                                 .left = 40 - 20 * (litryn_i64)i,
+                                                 .top = 0,
+                                                 .right = 60 - 20 * (litryn_i64)i,
+                                                 .bottom = 10,
+                                                 .rtl = true,
+                                                 .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
+        }
+        const litryn_native_edit_descriptors d = {id, 1,     1,     1,    3,   cells,
+                                                  3,  boxes, false, NULL, NULL};
+        litryn_native_edit *v = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+              LITRYN_OK);
+        litryn_native_edit_hit h;
+        CHECK(litryn_native_edit_line_edge(v, id, 2, false, &h) == LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 1 && h.stop.logical == 0 &&
+              h.stop.x == 60 && !h.stop.after);
+        CHECK(litryn_native_edit_line_edge(v, id, 1, true, &h) == LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 4 && h.stop.logical == 6 &&
+              h.stop.x == 0 && h.stop.after);
+        litryn_native_edit_destroy(v);
+    }
+    {
+        /* One physical line: a Text (cells 0 and 1, x 0 to 40), an inline picture of its own
+         * target in it (cell 2, x 40 to 60) and the Text's next target after it (cell 3, x 60 to
+         * 80); then a stretch beside a wrap at the same height, a line of its own (cell 4, line
+         * 1, x 100 to 120). End from anywhere on the first line lands after cell 3 and Home
+         * before cell 0, from the picture too; the stretch keeps its own edges. */
+        static const struct
+        {
+            size_t target, line;
+            litryn_i64 left, right;
+        } line[] = {
+            {0, 0, 0, 20}, {0, 0, 20, 40}, {1, 0, 40, 60}, {2, 0, 60, 80}, {3, 1, 100, 120}};
+
+        for (size_t i = 0; i < 5; ++i)
+        {
+            cells[i] = (litryn_native_edit_cell){.target = line[i].target,
+                                                 .page = 0,
+                                                 .line = (litryn_u32)line[i].line,
+                                                 .cluster = i,
+                                                 .start = 2 * i,
+                                                 .length = 2,
+                                                 .left = line[i].left,
+                                                 .top = 0,
+                                                 .right = line[i].right,
+                                                 .bottom = 10,
+                                                 .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
+        }
+        const litryn_native_edit_descriptors d = {id, 4,     1,     2,    5,   cells,
+                                                  5,  boxes, false, NULL, NULL};
+        litryn_native_edit *v = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+              LITRYN_OK);
+
+        static const struct
+        {
+            size_t from;
+            bool end;
+            size_t to;
+        } edges[] = {{0, true, 7},  {3, true, 7},  {4, true, 7},  {5, false, 0}, {4, false, 0},
+                     {7, false, 0}, {6, false, 0}, {1, false, 0}, {8, true, 9},  {9, false, 8}};
+
+        for (size_t k = 0; k < sizeof(edges) / sizeof(edges[0]); ++k)
+        {
+            litryn_native_edit_hit h;
+            CHECK(litryn_native_edit_line_edge(v, id, edges[k].from, edges[k].end, &h) ==
+                      LITRYN_OK &&
+                  h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == edges[k].to &&
+                  h.stop.after == (edges[k].to % 2 != 0));
+        }
+        litryn_native_edit_destroy(v);
+        /* The picture first: cell 0 its own target, the Text cells 1 and 2 after it. */
+        for (size_t i = 0; i < 3; ++i)
+        {
+            cells[i].target = i ? 1 : 0;
+            cells[i].left = 20 * (litryn_i64)i;
+            cells[i].right = 20 * (litryn_i64)i + 20;
+        }
+        const litryn_native_edit_descriptors first = {id, 2,     1,     1,    3,   cells,
+                                                      3,  boxes, false, NULL, NULL};
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &first, limits, &v) ==
+              LITRYN_OK);
+        litryn_native_edit_hit h;
+        CHECK(litryn_native_edit_line_edge(v, id, 3, false, &h) == LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 0 && !h.stop.after);
+        CHECK(litryn_native_edit_line_edge(v, id, 0, true, &h) == LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 5 && h.stop.after);
+        litryn_native_edit_destroy(v);
+    }
+    CHECK(!allocations.live_count);
+    puts("PASS line edges: Home and End at a soft wrap stay on their line, a stretch is a line, "
+         "a right-to-left line starts at its right edge, an inline picture at a line's start, "
+         "middle or end is in its line and a stretch beside it is not");
+    return 0;
+}
+
+/* A formula broken over three lines (litryn_native_edit_cell.continuation): "ab" (target 0) on
+ * line 0, the formula (target 1, logical 2 to 8) from x 20 on line 0 through line 1 to x 30 on line
+ * 2, "c" (target 2) after it. Its start stop is its opening continuation's left, its end its own
+ * cell's right, and it has no other; arrows, points and Delete/Backspace reach them; the flags
+ * anywhere else are refused. */
+static int broken_formula_stops(void)
+{
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+
+    static const struct
+    {
+        litryn_u32 target, line, start, length;
+        litryn_i64 left, right;
+        bool continuation, continued, opening;
+    } at[] = {{0, 0, 0, 1, 0, 10, false, false, false}, {0, 0, 1, 1, 10, 20, false, false, false},
+              {1, 0, 2, 6, 20, 100, true, false, true}, {1, 1, 2, 6, 0, 100, true, false, false},
+              {1, 2, 2, 6, 0, 30, false, true, false},  {2, 2, 8, 1, 30, 40, false, false, false}};
+
+    litryn_native_edit_cell cells[6];
+    for (size_t i = 0; i < 6; ++i)
+    {
+        cells[i] = (litryn_native_edit_cell){.target = at[i].target,
+                                             .line = at[i].line,
+                                             .cluster = i,
+                                             .start = at[i].start,
+                                             .length = at[i].length,
+                                             .left = at[i].left,
+                                             .top = 10 * (litryn_i64)at[i].line,
+                                             .right = at[i].right,
+                                             .bottom = 10 * (litryn_i64)at[i].line + 10,
+                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                             .continuation = at[i].continuation,
+                                             .continued = at[i].continued,
+                                             .opening = at[i].opening};
+    }
+    litryn_page_box boxes[1];
+    test_page_boxes(boxes, 1);
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+    test_allocator_state allocations = {0};
+    const litryn_allocator a = test_allocator_make(&allocations);
+    litryn_native_edit_descriptors d = {id, 3, 1, 3, 6, cells, 6, boxes, false, NULL, NULL};
+    litryn_native_edit *v = NULL;
+    CHECK(litryn_native_edit_create(a, &d, limits, &v) == LITRYN_OK);
+    litryn_native_edit_stop stop;
+    CHECK(litryn_native_edit_stop_get(v, id, 4, &stop) == LITRYN_OK && stop.logical == 2 &&
+          !stop.after && stop.line == 0 && stop.x == 20);
+    CHECK(litryn_native_edit_stop_get(v, id, 9, &stop) == LITRYN_OK && stop.logical == 8 &&
+          stop.after && stop.line == 2 && stop.x == 30);
+    static const size_t none[] = {5, 6, 7, 8};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK(litryn_native_edit_stop_get(v, id, none[i], &stop) != LITRYN_OK);
+    }
+    litryn_native_edit_hit h;
+    CHECK(litryn_native_edit_move(v, id, 9, LITRYN_NATIVE_EDIT_LEFT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 4);
+    CHECK(litryn_native_edit_move(v, id, 4, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 9);
+    /* From "ab"'s end, the boundary the formula's start shares: past it to its end, two lines
+     * down. */
+    CHECK(litryn_native_edit_move(v, id, 3, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.logical == 8);
+    /* From "c"'s start, the boundary its end shares: past it to its start, two lines up. */
+    CHECK(litryn_native_edit_move(v, id, 10, LITRYN_NATIVE_EDIT_LEFT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 4);
+
+    static const struct
+    {
+        litryn_i64 x, y;
+        size_t stop;
+    } points[] = {{25, 5, 4}, {95, 5, 9}, {5, 15, 4}, {95, 15, 9}, {5, 25, 4}, {25, 25, 9}};
+
+    for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); ++i)
+    {
+        CHECK(litryn_native_edit_frame_point(v, id, 1, SIZE_MAX, 0, points[i].x, points[i].y, &h) ==
+                  LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == points[i].stop);
+    }
+    CHECK(litryn_native_edit_adjacent(v, id, 9, false, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 4);
+    CHECK(litryn_native_edit_adjacent(v, id, 4, true, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 9);
+    litryn_native_edit_destroy(v);
+    /* Refused: an opening cell that is no continuation, a continuation that is continued, a
+     * continued cell right to left or with a word edge before it. */
+    for (unsigned k = 0; k < 4; ++k)
+    {
+        litryn_native_edit_cell wrong[6];
+        memcpy(wrong, cells, sizeof(wrong));
+        if (k == 0)
+        {
+            wrong[4].opening = true;
+        }
+        else if (k == 1)
+        {
+            wrong[3].continued = true;
+        }
+        else if (k == 2)
+        {
+            wrong[4].rtl = true;
+        }
+        else
+        {
+            wrong[4].logical_before_word = LITRYN_NATIVE_WORD_START;
+        }
+        d.cells = wrong;
+        CHECK(litryn_native_edit_create(a, &d, limits, &v) != LITRYN_OK);
+    }
+    CHECK(!allocations.live_count);
+    puts("PASS a broken formula: its start stop where it starts, its end where it ends, none "
+         "between; arrows, points and Delete/Backspace reach them; misplaced flags refused");
+    return 0;
+}
+
+/* A grapheme of several cells (litryn_native_edit_cell.joined_before): "x" (target 0), then a
+ * grapheme whose base ends target 0 and whose mark opens target 1, shaped as one cluster, so the
+ * two pieces share cluster 1. No stop stands at the junction; Delete from before the grapheme and
+ * Backspace from after it reach its far edge in the other text; Right steps over it whole. The
+ * index refuses a lone joined half, a partner on another line, a word edge at a junction and a
+ * shared cluster that is no piece of another text. */
+static int joined_cells(void)
+{
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+    litryn_native_edit_cell cells[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        cells[i] = (litryn_native_edit_cell){.target = i == 2 ? 1 : 0,
+                                             .page = 0,
+                                             .line = 0,
+                                             .cluster = i ? 1 : 0,
+                                             .start = i,
+                                             .length = 1,
+                                             .left = 10 * (litryn_i64)i,
+                                             .top = 0,
+                                             .right = 10 * (litryn_i64)i + 10,
+                                             .bottom = 10,
+                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
+    }
+    cells[1].joined_after = true;
+    cells[2].joined_before = true;
+    litryn_page_box boxes[1];
+    test_page_boxes(boxes, 1);
+    const litryn_native_edit_descriptors d = {id, 2, 1, 1, 2, cells, 3, boxes, false, NULL, NULL};
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+    test_allocator_state allocations = {0};
+    litryn_native_edit *v = NULL;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+          LITRYN_OK);
+    CHECK(litryn_native_edit_has_stop(&cells[1], false) &&
+          !litryn_native_edit_has_stop(&cells[1], true));
+    CHECK(!litryn_native_edit_has_stop(&cells[2], false) &&
+          litryn_native_edit_has_stop(&cells[2], true));
+    litryn_native_edit_hit h;
+    CHECK(litryn_native_edit_adjacent(v, id, 1, true, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 5 && h.stop.target == 1);
+    CHECK(litryn_native_edit_adjacent(v, id, 5, false, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 2 && h.stop.target == 0);
+    CHECK(litryn_native_edit_move(v, id, 2, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 5);
+    CHECK(litryn_native_edit_move(v, id, 5, LITRYN_NATIVE_EDIT_LEFT, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 2);
+    litryn_native_edit_destroy(v);
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_native_edit_cell bad[3] = {cells[0], cells[1], cells[2]};
+        if (k == 0)
+        {
+            bad[2].joined_before = false; /* A lone joined half. */
+        }
+        else if (k == 1)
+        {
+            bad[2].line = 1; /* Its partner on another line. */
+            bad[2].left = 0;
+            bad[2].right = 10;
+            bad[2].top = 10;
+            bad[2].bottom = 20;
+        }
+        else if (k == 2)
+        {
+            bad[1].logical_after_word = 2; /* A word edge at the junction. */
+        }
+        else
+        {
+            bad[2].target = 0; /* A shared cluster in one text. */
+        }
+        const litryn_native_edit_descriptors e = {id, 2, 1, 2, 2, bad, 3, boxes, false, NULL, NULL};
+        v = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &e, limits, &v) !=
+                  LITRYN_OK &&
+              !v);
+    }
+    CHECK(!allocations.live_count);
+    puts("PASS joined cells: a grapheme across texts has no stop at its junction, keys and arrows "
+         "step over it whole, and a lone, distant, word-edged or one-text piece is refused");
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    CHECK(broken_formula_stops() == 0);
+    CHECK(joined_cells() == 0);
+    CHECK(row_queries() == 0);
+    CHECK(line_edges() == 0);
+    CHECK(hardline_queries() == 0);
+    CHECK(frame_queries(argc == 3 && !strcmp(argv[1], "--frame-packet") ? argv[2] : NULL) == 0);
+    CHECK(coinciding_frames() == 0);
+    CHECK(word_oracle(argc == 4 && !strcmp(argv[1], "--word") ? argv[2] : NULL,
+                      argc == 4 && !strcmp(argv[1], "--word") ? argv[3] : NULL) == 0);
+    CHECK(cross_range_locality() == 0);
+    CHECK(cross_range_oracle(argc == 4 && !strcmp(argv[1], "--cross-range") ? argv[2] : NULL,
+                             argc == 4 && !strcmp(argv[1], "--cross-range") ? argv[3] : NULL) == 0);
+    CHECK(gap_queries(argc == 3 && !strcmp(argv[1], "--gap-packet") ? argv[2] : NULL) == 0);
+    CHECK(blank_queries(argc == 3 && !strcmp(argv[1], "--blank-packet") ? argv[2] : NULL) == 0);
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+    const litryn_native_edit_cell cells[] = {{.target = 0,
+                                              .page = 0,
+                                              .line = 0,
+                                              .cluster = 0,
+                                              .start = 0,
+                                              .length = 2,
+                                              .left = -20,
+                                              .top = -10,
+                                              .right = 0,
+                                              .bottom = 10,
+                                              .rtl = false,
+                                              .suppressed = false,
+                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                              .singleton_right = false,
+                                              .navigation_group = 0,
+                                              .logical_before_word = 0,
+                                              .logical_after_word = 0},
+                                             {.target = 0,
+                                              .page = 0,
+                                              .line = 0,
+                                              .cluster = 1,
+                                              .start = 4,
+                                              .length = 2,
+                                              .left = 0,
+                                              .top = -10,
+                                              .right = 20,
+                                              .bottom = 10,
+                                              .rtl = true,
+                                              .suppressed = false,
+                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                              .singleton_right = false,
+                                              .navigation_group = 0,
+                                              .logical_before_word = 0,
+                                              .logical_after_word = 0},
+                                             {.target = 0,
+                                              .page = 0,
+                                              .line = 0,
+                                              .cluster = 2,
+                                              .start = 2,
+                                              .length = 2,
+                                              .left = 20,
+                                              .top = -10,
+                                              .right = 40,
+                                              .bottom = 10,
+                                              .rtl = true,
+                                              .suppressed = false,
+                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                              .singleton_right = false,
+                                              .navigation_group = 0,
+                                              .logical_before_word = 0,
+                                              .logical_after_word = 0},
+                                             {.target = 0,
+                                              .page = 1,
+                                              .line = 1,
+                                              .cluster = 3,
+                                              .start = 6,
+                                              .length = 2,
+                                              .left = 0,
+                                              .top = 0,
+                                              .right = 20,
+                                              .bottom = 20,
+                                              .rtl = false,
+                                              .suppressed = false,
+                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                              .singleton_right = false,
+                                              .navigation_group = 0,
+                                              .logical_before_word = 0,
+                                              .logical_after_word = 0},
+                                             {.target = 1,
+                                              .page = 1,
+                                              .line = 2,
+                                              .cluster = 4,
+                                              .start = 8,
+                                              .length = 2,
+                                              .left = 0,
+                                              .top = 20,
+                                              .right = 0,
+                                              .bottom = 40,
+                                              .rtl = false,
+                                              .suppressed = false,
+                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                              .singleton_right = false,
+                                              .navigation_group = 1,
+                                              .logical_before_word = 0,
+                                              .logical_after_word = 0}};
+    litryn_page_box boxes_d[2];
+    test_page_boxes(boxes_d, 2);
+    const litryn_native_edit_descriptors d = {id, 2, 2, 3, 5, cells, 5, boxes_d, false, NULL, NULL};
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+    /* One cell chunk per page (up to 1024 pages below): more live allocations than the default
+     * bookkeeping. */
+    static test_allocation tracking[4096];
+    test_allocator_state allocations = {.tracking = tracking, .tracking_capacity = 4096};
+    litryn_native_edit *v = NULL;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
+          LITRYN_OK);
+    {
+        /* Without movement indexes: every locating answer is the same, movement refuses. */
+        litryn_native_edit_limits located = limits;
+        located.without_movement = true;
+        test_allocator_state located_memory = {0};
+        litryn_native_edit *u = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&located_memory), &d, located, &u) ==
+              LITRYN_OK);
+        for (size_t i = 1; i <= located_memory.attempts; ++i)
+        {
+            test_allocator_state fail = {.fail_on_attempt = i};
+            litryn_native_edit *candidate = u;
+            CHECK(litryn_native_edit_create(test_allocator_make(&fail), &d, located, &candidate) ==
+                      LITRYN_ERROR_OUT_OF_MEMORY &&
+                  candidate == u && !fail.live_count);
+        }
+        CHECK(litryn_native_edit_storage(u) < litryn_native_edit_storage(v) &&
+              !litryn_native_edit_navigation_storage(u) && !litryn_native_edit_word_storage(u) &&
+              litryn_native_edit_navigation_storage(v));
+        for (size_t page = 0; page < 2; ++page)
+            for (litryn_i64 y = -12; y < 42; ++y)
+                for (litryn_i64 x = -22; x < 42; ++x)
+                {
+                    const size_t target = page == 1 && y >= 20 ? 1 : 0;
+                    litryn_native_edit_hit a = {0}, b = {0};
+                    CHECK(litryn_native_edit_frame_point(v, id, target, SIZE_MAX, page, x, y, &a) ==
+                              LITRYN_OK &&
+                          litryn_native_edit_frame_point(u, id, target, SIZE_MAX, page, x, y, &b) ==
+                              LITRYN_OK &&
+                          a.outcome == b.outcome && a.stop.id == b.stop.id);
+                }
+        for (size_t stop = 0; stop < 10; ++stop)
+        {
+            litryn_native_edit_stop a, b;
+            CHECK(litryn_native_edit_stop_get(v, id, stop, &a) ==
+                  litryn_native_edit_stop_get(u, id, stop, &b));
+            for (unsigned next = 0; next < 2; ++next)
+            {
+                litryn_native_edit_hit x = {0}, y = {0};
+                CHECK(litryn_native_edit_adjacent(v, id, stop, next, &x) ==
+                          litryn_native_edit_adjacent(u, id, stop, next, &y) &&
+                      x.outcome == y.outcome && x.stop.id == y.stop.id);
+            }
+            for (size_t end = 0; end < 10; ++end)
+            {
+                size_t scratch_a[20], scratch_b[20], ra[20], rb[20], na = 0, nb = 0, wa = 0, wb = 0;
+                const litryn_result sa = litryn_native_edit_range(
+                    v, id, stop, end, (litryn_inspection_scratch){scratch_a, 20}, ra, 20, &na, &wa);
+                CHECK(sa == litryn_native_edit_range(u, id, stop, end,
+                                                     (litryn_inspection_scratch){scratch_b, 20}, rb,
+                                                     20, &nb, &wb) &&
+                      na == nb && (sa != LITRYN_OK || !memcmp(ra, rb, na * sizeof(size_t))));
+            }
+        }
+        litryn_native_edit_hit refused = {0};
+        CHECK(litryn_native_edit_move(u, id, 1, LITRYN_NATIVE_EDIT_RIGHT, 0, &refused) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_native_edit_word_move(u, id, 1, LITRYN_NATIVE_EDIT_WORD_FORWARD, &refused) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_native_edit_move(v, id, 1, LITRYN_NATIVE_EDIT_RIGHT, 0, &refused) ==
+              LITRYN_OK);
+        litryn_native_edit_destroy(u);
+        CHECK(!located_memory.live_count);
+    }
+    for (unsigned sorted = 0; sorted < 2; ++sorted)
+    {
+        /* Without movement and points: cells already in both orders keep no stored order (the
+         * second pass: the same cells sorted), cells out of order keep theirs (the first), and
+         * stops, adjacency and ranges (across targets too) answer as the full index does. */
+        litryn_native_edit_cell in_order[5] = {cells[0], cells[2], cells[1], cells[3], cells[4]};
+        for (size_t i = 0; i < 5; ++i)
+        {
+            in_order[i].cluster = i; /* Clusters stay in cell order. */
+        }
+        litryn_native_edit_descriptors e = d;
+        if (sorted)
+        {
+            e.cells = in_order;
+        }
+        litryn_native_edit *full = NULL;
+        CHECK(litryn_native_edit_create(litryn_allocator_system(), &e, limits, &full) == LITRYN_OK);
+        litryn_native_edit_limits bare = limits;
+        bare.without_movement = bare.without_points = true;
+        test_allocator_state t = {0};
+        litryn_native_edit *u = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&t), &e, bare, &u) == LITRYN_OK);
+        {
+            litryn_native_edit_limits kept = limits;
+            kept.without_points = true;
+            litryn_native_edit *w = NULL;
+            CHECK(litryn_native_edit_create(litryn_allocator_system(), &e, kept, &w) == LITRYN_OK);
+            const size_t ordered = litryn_native_edit_storage(w) -
+                                   litryn_native_edit_navigation_storage(w) -
+                                   litryn_native_edit_word_storage(w);
+            CHECK(sorted ? litryn_native_edit_storage(u) < ordered
+                         : litryn_native_edit_storage(u) == ordered);
+            litryn_native_edit_destroy(w);
+        }
+        for (size_t i = 1; i <= t.attempts; ++i)
+        {
+            test_allocator_state fail = {.fail_on_attempt = i};
+            litryn_native_edit *candidate = u;
+            CHECK(litryn_native_edit_create(test_allocator_make(&fail), &e, bare, &candidate) ==
+                      LITRYN_ERROR_OUT_OF_MEMORY &&
+                  candidate == u && !fail.live_count);
+        }
+        for (size_t stop = 0; stop < 10; ++stop)
+        {
+            litryn_native_edit_stop sa, sb;
+            CHECK(litryn_native_edit_stop_get(full, id, stop, &sa) ==
+                  litryn_native_edit_stop_get(u, id, stop, &sb));
+            for (unsigned next = 0; next < 2; ++next)
+            {
+                litryn_native_edit_hit x = {0}, y = {0};
+                CHECK(litryn_native_edit_adjacent(full, id, stop, next, &x) ==
+                          litryn_native_edit_adjacent(u, id, stop, next, &y) &&
+                      x.outcome == y.outcome && x.stop.id == y.stop.id);
+            }
+            for (size_t end = 0; end < 10; ++end)
+            {
+                size_t scratch_a[20], scratch_b[20], ra[20], rb[20], na = 0, nb = 0, wa = 0, wb = 0;
+                const litryn_result ga = litryn_native_edit_range(
+                    full, id, stop, end, (litryn_inspection_scratch){scratch_a, 20}, ra, 20, &na,
+                    &wa);
+                CHECK(ga == litryn_native_edit_range(u, id, stop, end,
+                                                     (litryn_inspection_scratch){scratch_b, 20}, rb,
+                                                     20, &nb, &wb) &&
+                      na == nb && (ga != LITRYN_OK || !memcmp(ra, rb, na * sizeof(size_t))));
+            }
+        }
+        litryn_native_edit_destroy(u);
+        litryn_native_edit_destroy(full);
+        CHECK(!t.live_count);
+    }
+    for (unsigned sorted = 0; sorted < 2; ++sorted)
+    {
+        /* From page chunks alone (litryn_native_edit_assemble_pages): every page kept from an
+         * index, the first made anew, and none kept; each answers as the full index does, in
+         * order or not (then assembled the general way), under every allocation failure. */
+        litryn_native_edit_cell in_order[5] = {cells[0], cells[2], cells[1], cells[3], cells[4]};
+        for (size_t i = 0; i < 5; ++i)
+        {
+            in_order[i].cluster = i;
+        }
+        litryn_native_edit_descriptors e = d;
+        if (sorted)
+        {
+            e.cells = in_order;
+        }
+        litryn_native_edit_limits bare = limits;
+        bare.without_movement = bare.without_points = true;
+        litryn_native_edit *full = NULL;
+        litryn_native_edit *base = NULL;
+        CHECK(litryn_native_edit_create(litryn_allocator_system(), &e, limits, &full) == LITRYN_OK);
+        CHECK(litryn_native_edit_create(litryn_allocator_system(), &e, bare, &base) == LITRYN_OK);
+        litryn_native_edit_view bv;
+        CHECK(litryn_native_edit_get(base, &bv) == LITRYN_OK && bv.segment_count == 2);
+        litryn_native_edit_segment segs[2];
+        CHECK(litryn_native_edit_segment_get(base, 0, &segs[0]) == LITRYN_OK &&
+              litryn_native_edit_segment_get(base, 1, &segs[1]) == LITRYN_OK);
+        litryn_native_edit_descriptors bare_d = e;
+        bare_d.cells = NULL;
+        const size_t kept_all[2] = {0, 1};
+        const size_t kept_second[2] = {SIZE_MAX, 1};
+        const size_t kept_none[2] = {SIZE_MAX, SIZE_MAX};
+        const size_t *forms[3] = {kept_all, kept_second, kept_none};
+        for (size_t f = 0; f < 3; ++f)
+        {
+            test_allocator_state t = {0};
+            litryn_native_edit *u = NULL;
+            const litryn_native_edit *from_index[2] = {f == 2 ? NULL : base, f == 2 ? NULL : base};
+            CHECK(litryn_native_edit_assemble_pages(test_allocator_make(&t), &bare_d, segs,
+                                                    from_index, forms[f], 2, bare,
+                                                    &u) == LITRYN_OK);
+            for (size_t i = 1; i <= t.attempts; ++i)
+            {
+                test_allocator_state fail = {.fail_on_attempt = i};
+                litryn_native_edit *candidate = u;
+                CHECK(litryn_native_edit_assemble_pages(test_allocator_make(&fail), &bare_d, segs,
+                                                        from_index, forms[f], 2, bare,
+                                                        &candidate) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                      candidate == u && !fail.live_count);
+            }
+            for (size_t i = 0; i < 5; ++i)
+            {
+                litryn_native_edit_cell x, y;
+                CHECK(litryn_native_edit_read_cell(full, i, &x) == LITRYN_OK &&
+                      litryn_native_edit_read_cell(u, i, &y) == LITRYN_OK && x.target == y.target &&
+                      x.start == y.start && x.page == y.page && x.line == y.line &&
+                      x.cluster == y.cluster && x.left == y.left);
+            }
+            for (size_t stop = 0; stop < 10; ++stop)
+            {
+                litryn_native_edit_stop sa, sb;
+                CHECK(litryn_native_edit_stop_get(full, id, stop, &sa) ==
+                      litryn_native_edit_stop_get(u, id, stop, &sb));
+                for (unsigned next = 0; next < 2; ++next)
+                {
+                    litryn_native_edit_hit x = {0}, y = {0};
+                    CHECK(litryn_native_edit_adjacent(full, id, stop, next, &x) ==
+                              litryn_native_edit_adjacent(u, id, stop, next, &y) &&
+                          x.outcome == y.outcome && x.stop.id == y.stop.id);
+                }
+                for (size_t end = 0; end < 10; ++end)
+                {
+                    size_t scratch_a[20], scratch_b[20], ra[20], rb[20], na = 0, nb = 0, wa = 0,
+                                                                         wb = 0;
+                    const litryn_result ga = litryn_native_edit_range(
+                        full, id, stop, end, (litryn_inspection_scratch){scratch_a, 20}, ra, 20,
+                        &na, &wa);
+                    CHECK(ga == litryn_native_edit_range(u, id, stop, end,
+                                                         (litryn_inspection_scratch){scratch_b, 20},
+                                                         rb, 20, &nb, &wb) &&
+                          na == nb && (ga != LITRYN_OK || !memcmp(ra, rb, na * sizeof(size_t))));
+                }
+            }
+            /* Prepared, its points, moves and word moves are the full index's: they are sized by
+             * its cells and word edges, which assembly counts. */
+            CHECK(litryn_native_edit_prepare(u, true, true) == LITRYN_OK);
+            CHECK(!prepared_answers(full, u, id));
+            litryn_native_edit_destroy(u);
+            CHECK(!t.live_count);
+        }
+        litryn_native_edit_destroy(base);
+        litryn_native_edit_destroy(full);
+    }
+    {
+        /* Without the bounding tree: ranges, adjacency and stops answer the same, points refuse
+         * and the tree's storage is gone. */
+        litryn_native_edit_limits pointless = limits;
+        pointless.without_points = true;
+        test_allocator_state t = {0};
+        litryn_native_edit *u = NULL;
+        CHECK(litryn_native_edit_create(test_allocator_make(&t), &d, pointless, &u) == LITRYN_OK);
+        for (size_t i = 1; i <= t.attempts; ++i)
+        {
+            test_allocator_state fail = {.fail_on_attempt = i};
+            litryn_native_edit *candidate = u;
+            CHECK(litryn_native_edit_create(test_allocator_make(&fail), &d, pointless,
+                                            &candidate) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                  candidate == u && !fail.live_count);
+        }
+        CHECK(litryn_native_edit_storage(u) < litryn_native_edit_storage(v));
+        litryn_native_edit_hit refused = {0};
+        CHECK(litryn_native_edit_frame_point(u, id, 0, SIZE_MAX, 0, 0, 0, &refused) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_native_edit_frame_point(u, id, 0, SIZE_MAX, 0, 0, 0, &refused) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        for (size_t stop = 0; stop < 10; ++stop)
+        {
+            litryn_native_edit_stop a, b;
+            CHECK(litryn_native_edit_stop_get(v, id, stop, &a) ==
+                  litryn_native_edit_stop_get(u, id, stop, &b));
+            for (unsigned next = 0; next < 2; ++next)
+            {
+                litryn_native_edit_hit x = {0}, y = {0};
+                CHECK(litryn_native_edit_adjacent(v, id, stop, next, &x) ==
+                          litryn_native_edit_adjacent(u, id, stop, next, &y) &&
+                      x.outcome == y.outcome && x.stop.id == y.stop.id);
+            }
+            for (size_t end = 0; end < 10; ++end)
+            {
+                size_t scratch_a[20], scratch_b[20], ra[20], rb[20], na = 0, nb = 0, wa = 0, wb = 0;
+                const litryn_result sa = litryn_native_edit_range(
+                    v, id, stop, end, (litryn_inspection_scratch){scratch_a, 20}, ra, 20, &na, &wa);
+                CHECK(sa == litryn_native_edit_range(u, id, stop, end,
+                                                     (litryn_inspection_scratch){scratch_b, 20}, rb,
+                                                     20, &nb, &wb) &&
+                      na == nb && (sa != LITRYN_OK || !memcmp(ra, rb, na * sizeof(size_t))));
+            }
+        }
+        litryn_native_edit_destroy(u);
+        CHECK(!t.live_count);
+    }
+    {
+        /* Adopted cells, with spare capacity, in both index forms: the same answers as copied
+         * cells, freed at their capacity; after any refusal the caller still owns them. */
+        for (unsigned form = 0; form < 2; ++form)
+        {
+            litryn_native_edit_limits l = limits;
+            l.without_movement = form != 0;
+            for (size_t fail = 0;; ++fail)
+            {
+                test_allocator_state t = {0};
+                const litryn_allocator ta = test_allocator_make(&t);
+                void *held = NULL;
+                CHECK(litryn_allocate(ta, 8 * sizeof(*cells), _Alignof(litryn_native_edit_cell),
+                                      &held) == LITRYN_OK);
+                memcpy(held, cells, sizeof(cells));
+                litryn_native_edit_descriptors given = d;
+                given.cells = held;
+                t.fail_on_attempt = fail ? t.attempts + fail : 0;
+                litryn_native_edit *u = NULL;
+                const litryn_result made = litryn_native_edit_adopt(ta, &given, 8, l, &u);
+                t.fail_on_attempt = 0;
+                if (made != LITRYN_OK)
+                {
+                    CHECK(made == LITRYN_ERROR_OUT_OF_MEMORY && !u && t.live_count == 1);
+                    litryn_deallocate(ta, held, 8 * sizeof(*cells),
+                                      _Alignof(litryn_native_edit_cell));
+                    CHECK(!t.live_count && !t.metadata_error);
+                    continue;
+                }
+                litryn_native_edit_view got;
+                CHECK(litryn_native_edit_get(u, &got) == LITRYN_OK && got.count == 5);
+                for (size_t page = 0; page < 2; ++page)
+                    for (litryn_i64 y = -12; y < 42; y += 3)
+                        for (litryn_i64 x = -22; x < 42; x += 3)
+                        {
+                            const size_t target = page == 1 && y >= 20 ? 1 : 0;
+                            litryn_native_edit_hit a = {0}, b = {0};
+                            CHECK(litryn_native_edit_frame_point(v, id, target, SIZE_MAX, page, x,
+                                                                 y, &a) == LITRYN_OK &&
+                                  litryn_native_edit_frame_point(u, id, target, SIZE_MAX, page, x,
+                                                                 y, &b) == LITRYN_OK &&
+                                  a.outcome == b.outcome && a.stop.id == b.stop.id);
+                        }
+                litryn_native_edit_release_queries(u);
+                litryn_native_edit_destroy(u);
+                CHECK(!t.live_count && !t.metadata_error);
+                if (fail)
+                    break; /* The sweep reached an attempt past every allocation. */
+            }
+        }
+        litryn_native_edit *refused = NULL;
+        CHECK(litryn_native_edit_adopt(test_allocator_make(&allocations), &d, 4, limits,
+                                       &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+              !refused);
+    }
+    for (size_t page = 0; page < 2; ++page)
+        for (litryn_i64 y = -12; y < 42; ++y)
+            for (litryn_i64 x = -22; x < 42; ++x)
+            {
+                size_t target = page == 1 && y >= 20 ? 1 : 0;
+                litryn_native_edit_hit h;
+                CHECK(litryn_native_edit_frame_point(v, id, target, SIZE_MAX, page, x, y, &h) ==
+                      LITRYN_OK);
+                litryn_native_edit_outcome expected = LITRYN_NATIVE_EDIT_NONE;
+                size_t stop = 0;
+                for (size_t i = 0; i < 5; ++i)
+                {
+                    const litryn_native_edit_cell *c = &cells[i];
+                    if (c->page != page || c->target != target || y < c->top || y >= c->bottom ||
+                        x < c->left || x > c->right || (x == c->right && c->right != c->left))
+                        continue;
+                    litryn_i64 dl = x - c->left;
+                    litryn_i64 dr = c->right - x;
+                    if (dl == dr)
+                        expected = LITRYN_NATIVE_EDIT_AMBIGUOUS;
+                    else
+                    {
+                        expected = LITRYN_NATIVE_EDIT_CARET;
+                        stop = 2 * i + (dl > dr ? 1u : 0u);
+                    }
+                }
+                CHECK(h.outcome == expected);
+                if (expected == LITRYN_NATIVE_EDIT_CARET)
+                    CHECK(h.stop.id == stop);
+            }
+    litryn_native_edit_stop stop;
+    CHECK(litryn_native_edit_stop_get(v, id, 2, &stop) == LITRYN_OK && stop.logical == 6 &&
+          stop.after);
+    CHECK(litryn_native_edit_stop_get(v, id, 3, &stop) == LITRYN_OK && stop.logical == 4 &&
+          !stop.after);
+    CHECK(litryn_native_edit_stop_get(v, id, 6, &stop) == LITRYN_OK && stop.logical == 6 &&
+          !stop.after && stop.page == 1);
+    size_t scratch[20];
+    size_t out[20];
+    size_t count = 99;
+    size_t work = 99;
+    CHECK(litryn_native_edit_range(v, id, 0, 7, (litryn_inspection_scratch){scratch, 20}, out, 20,
+                                   &count, &work) == LITRYN_OK);
+    CHECK(count == 4 && out[0] == 0 && out[1] == 2 && out[2] == 1 && out[3] == 3);
+    size_t reverse[20];
+    size_t n = 0;
+    size_t w = 0;
+    CHECK(litryn_native_edit_range(v, id, 7, 0, (litryn_inspection_scratch){scratch, 20}, reverse,
+                                   20, &n, &w) == LITRYN_OK &&
+          n == count && !memcmp(out, reverse, n * sizeof(size_t)));
+    count = 99;
+    for (size_t i = 0; i < 20; ++i)
+        out[i] = 999;
+    CHECK(litryn_native_edit_range(v, id, 0, 7, (litryn_inspection_scratch){scratch, 20}, out, 1,
+                                   &count, &work) == LITRYN_ERROR_LIMIT &&
+          count == 99 && out[0] == 999);
+    for (size_t i = 0; i < 20; ++i)
+        CHECK(out[i] == 999);
+    CHECK(litryn_native_edit_range(v, id, 0, 8, (litryn_inspection_scratch){scratch, 20}, out, 20,
+                                   &count, &work) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          count == 99);
+    litryn_native_edit_hit h;
+    CHECK(litryn_native_edit_adjacent(v, id, 1, true, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.logical == 4);
+    CHECK(litryn_native_edit_adjacent(v, id, 6, false, &h) == LITRYN_OK && h.stop.logical == 4);
+    litryn_inspection_identity wrong = id;
+    wrong.frame++;
+    CHECK(litryn_native_edit_stop_get(v, wrong, 0, &stop) == LITRYN_ERROR_INVALID_ARGUMENT);
+    size_t attempts = allocations.attempts;
+    for (size_t i = 1; i <= attempts; ++i)
+    {
+        test_allocator_state fail = {.fail_on_attempt = i};
+        litryn_native_edit *candidate = v;
+        CHECK(litryn_native_edit_create(test_allocator_make(&fail), &d, limits, &candidate) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              candidate == v && !fail.live_count);
+        fail.fail_on_attempt = 0;
+        CHECK(litryn_native_edit_create(test_allocator_make(&fail), &d, limits, &candidate) ==
+              LITRYN_OK);
+        CHECK(litryn_native_edit_stop_get(candidate, id, 2, &stop) == LITRYN_OK &&
+              stop.logical == 6);
+        litryn_native_edit_destroy(candidate);
+        CHECK(!fail.live_count && !fail.metadata_error);
+    }
+    /* Independent overlap, suppressed wrap gap and per-axis limit witnesses. */
+    litryn_native_edit_cell overlap[] = {{.target = 0,
+                                          .page = 0,
+                                          .line = 0,
+                                          .cluster = 0,
+                                          .start = 0,
+                                          .length = 1,
+                                          .left = -10,
+                                          .top = 0,
+                                          .right = 10,
+                                          .bottom = 10,
+                                          .rtl = false,
+                                          .suppressed = false,
+                                          .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                          .singleton_right = false,
+                                          .navigation_group = 0,
+                                          .logical_before_word = 0,
+                                          .logical_after_word = 0},
+                                         {.target = 0,
+                                          .page = 0,
+                                          .line = 0,
+                                          .cluster = 1,
+                                          .start = 1,
+                                          .length = 1,
+                                          .left = -5,
+                                          .top = 0,
+                                          .right = 15,
+                                          .bottom = 10,
+                                          .rtl = true,
+                                          .suppressed = false,
+                                          .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                          .singleton_right = false,
+                                          .navigation_group = 0,
+                                          .logical_before_word = 0,
+                                          .logical_after_word = 0},
+                                         {.target = 0,
+                                          .page = 0,
+                                          .line = 0,
+                                          .cluster = 2,
+                                          .start = 2,
+                                          .length = 1,
+                                          .left = 15,
+                                          .top = 0,
+                                          .right = 15,
+                                          .bottom = 10,
+                                          .rtl = false,
+                                          .suppressed = true,
+                                          .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                          .singleton_right = false,
+                                          .navigation_group = 0,
+                                          .logical_before_word = 0,
+                                          .logical_after_word = 0},
+                                         {.target = 0,
+                                          .page = 1,
+                                          .line = 1,
+                                          .cluster = 3,
+                                          .start = 3,
+                                          .length = 1,
+                                          .left = -10,
+                                          .top = 0,
+                                          .right = 0,
+                                          .bottom = 10,
+                                          .rtl = false,
+                                          .suppressed = false,
+                                          .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                          .singleton_right = false,
+                                          .navigation_group = 0,
+                                          .logical_before_word = 0,
+                                          .logical_after_word = 0}};
+    litryn_page_box boxes_od[2];
+    test_page_boxes(boxes_od, 2);
+    litryn_native_edit_descriptors od = {id, 1, 2, 2, 4, overlap, 4, boxes_od, false, NULL, NULL};
+    litryn_native_edit *ov = NULL;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &od, limits, &ov) ==
+          LITRYN_OK);
+    CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, -4, 5, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS);
+    CHECK(litryn_native_edit_stop_get(ov, id, 4, &stop) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_native_edit_range(ov, id, 0, 7, (litryn_inspection_scratch){scratch, 20}, out, 20,
+                                   &count, &work) == LITRYN_OK &&
+          count == 3 && out[0] == 0 && out[1] == 1 && out[2] == 3);
+    CHECK(litryn_native_edit_adjacent(ov, id, 2, true, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.logical == 3 &&
+          h.stop.id == 6); /* skip suppressed source group to an actual edge */
+    litryn_native_edit_destroy(ov);
+    litryn_native_edit_cell extreme = {.target = 0,
+                                       .page = 0,
+                                       .line = 0,
+                                       .cluster = 0,
+                                       .start = 0,
+                                       .length = 1,
+                                       .left = INT64_MIN,
+                                       .top = INT64_MIN,
+                                       .right = INT64_MAX,
+                                       .bottom = INT64_MAX,
+                                       .rtl = false,
+                                       .suppressed = false,
+                                       .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                       .singleton_right = false,
+                                       .navigation_group = 0,
+                                       .logical_before_word = 0,
+                                       .logical_after_word = 0};
+    litryn_page_box boxes_ed[1];
+    test_page_boxes(boxes_ed, 1);
+    litryn_native_edit_descriptors ed = {id, 1, 1, 1, 1, &extreme, 1, boxes_ed, false, NULL, NULL};
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &ed, limits, &ov) ==
+          LITRYN_OK);
+    CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, -1, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 0);
+    CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, 0, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == 1);
+    CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, INT64_MAX, 0, &h) == LITRYN_OK &&
+          h.outcome == LITRYN_NATIVE_EDIT_NONE);
+    litryn_native_edit_destroy(ov);
+    for (unsigned axis = 0; axis < 3; ++axis)
+    {
+        for (size_t delta = 0; delta < 3; ++delta)
+        {
+            litryn_native_edit_limits tight = limits;
+            if (axis == 0)
+                tight.targets = 1 + delta;
+            if (axis == 1)
+                tight.stops = 9 + delta;
+            if (axis == 2)
+                tight.records = 4 + delta;
+            ov = v;
+            litryn_result r =
+                litryn_native_edit_create(test_allocator_make(&allocations), &d, tight, &ov);
+            CHECK(r == (delta ? LITRYN_OK : LITRYN_ERROR_LIMIT));
+            if (delta)
+                litryn_native_edit_destroy(ov);
+            else
+                CHECK(ov == v);
+        }
+    }
+    size_t storage = litryn_native_edit_storage(v);
+    for (size_t delta = 0; delta < 3; ++delta)
+    {
+        litryn_native_edit_limits bytes = limits;
+        bytes.storage_bytes = storage - 1 + delta;
+        ov = v;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, bytes, &ov) ==
+              (delta ? LITRYN_OK : LITRYN_ERROR_LIMIT));
+        if (delta)
+            litryn_native_edit_destroy(ov);
+        else
+            CHECK(ov == v);
+    }
+    size_t construction = litryn_native_edit_construction(v);
+    for (size_t delta = 0; delta < 3; ++delta)
+    {
+        litryn_native_edit_limits visits = limits;
+        visits.construction_visits = construction - 1 + delta;
+        ov = v;
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, visits, &ov) ==
+              (delta ? LITRYN_OK : LITRYN_ERROR_LIMIT));
+        if (delta)
+            litryn_native_edit_destroy(ov);
+        else
+            CHECK(ov == v);
+    }
+    litryn_native_edit_limits tight = limits;
+    tight.visits = 1;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, tight, &ov) ==
+          LITRYN_OK);
+    h.visits = 999;
+    CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, -15, 0, &h) ==
+              LITRYN_ERROR_LIMIT &&
+          h.visits == 999);
+    litryn_native_edit_destroy(ov);
+    tight = limits;
+    tight.regions = 3;
+    CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, tight, &ov) ==
+          LITRYN_OK);
+    count = 999;
+    out[0] = 888;
+    CHECK(litryn_native_edit_range(ov, id, 0, 7, (litryn_inspection_scratch){scratch, 20}, out, 20,
+                                   &count, &work) == LITRYN_ERROR_LIMIT &&
+          count == 999 && out[0] == 888);
+    litryn_native_edit_destroy(ov);
+    for (size_t pages = 1; pages <= 1024; pages *= 32)
+    {
+        litryn_native_edit_cell *many = NULL;
+        CHECK(litryn_allocate(test_allocator_make(&allocations), pages * sizeof(*many),
+                              _Alignof(litryn_native_edit_cell), (void **)&many) == LITRYN_OK);
+        for (size_t i = 0; i < pages; ++i)
+        {
+            many[i] = (litryn_native_edit_cell){.target = 0,
+                                                .page = (litryn_u32)(i),
+                                                .line = (litryn_u32)(i),
+                                                .cluster = i,
+                                                .start = i,
+                                                .length = 1,
+                                                .left = 0,
+                                                .top = 0,
+                                                .right = 10,
+                                                .bottom = 10,
+                                                .rtl = false,
+                                                .suppressed = false,
+                                                .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                                .singleton_right = false,
+                                                .navigation_group = 0,
+                                                .logical_before_word = 0,
+                                                .logical_after_word = 0};
+        }
+        litryn_page_box boxes_md[1024];
+        test_page_boxes(boxes_md, pages);
+        litryn_native_edit_descriptors md = {id,    1,        pages, pages, pages, many,
+                                             pages, boxes_md, false, NULL,  NULL};
+        litryn_native_edit_limits ml = {1,      2048,  1024,  1000000, 100000, 1024,
+                                        400000, 10000, 10000, 10000,   false,  false};
+        CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &md, ml, &ov) ==
+              LITRYN_OK);
+        size_t before = allocations.attempts;
+        CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, pages - 1, 2, 2, &h) ==
+                  LITRYN_OK &&
+              h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == (pages - 1) * 2 &&
+              h.visits <= 21);
+        CHECK(litryn_native_edit_range(ov, id, (pages - 1) * 2, (pages - 1) * 2 + 1,
+                                       (litryn_inspection_scratch){scratch, 20}, out, 20, &count,
+                                       &work) == LITRYN_OK &&
+              count == 1 && work <= 12 && allocations.attempts == before);
+        litryn_native_edit_hit movement;
+        CHECK(litryn_native_edit_move(ov, id, 0, LITRYN_NATIVE_EDIT_RIGHT, 0, &movement) ==
+                  LITRYN_OK &&
+              movement.visits == 2);
+        CHECK(litryn_native_edit_move(ov, id, 0, LITRYN_NATIVE_EDIT_DOWN, 0, &movement) ==
+                  LITRYN_OK &&
+              movement.visits <= 6);
+        CHECK(allocations.attempts == before);
+        printf("navigation pages=%zu horizontal=2 vertical=%zu index bytes=%zu\n", pages,
+               movement.visits, litryn_native_edit_navigation_storage(ov));
+        printf("native edit locality pages=%zu point=%zu range=%zu query allocations=0\n", pages,
+               h.visits, work);
+        litryn_native_edit_destroy(ov);
+        litryn_deallocate(test_allocator_make(&allocations), many, pages * sizeof(*many),
+                          _Alignof(litryn_native_edit_cell));
+    }
+    {
+        litryn_inspection_region regions[5];
+        size_t contributors[5] = {0};
+        for (size_t i = 0; i < 5; ++i)
+        {
+            const litryn_native_edit_cell *c = &cells[i];
+            regions[i] = (litryn_inspection_region){.left = c->left,
+                                                    .right = c->right,
+                                                    .top = c->top,
+                                                    .bottom = c->bottom,
+                                                    .page = (litryn_u32)(c->page),
+                                                    .line = (litryn_u32)(c->line),
+                                                    .cluster = c->cluster,
+                                                    .first_contributor = (litryn_u32)(i),
+                                                    .contributor_count = 1,
+                                                    .kind = LITRYN_INSPECTION_CELL,
+                                                    .edit_state = LITRYN_INSPECTION_EDIT_TARGET,
+                                                    .edit_target = c->target};
+            if (c->left == c->right)
+            {
+                regions[i].left--;
+                regions[i].right++;
+                regions[i].kind = LITRYN_INSPECTION_OUTLINE;
+            }
+        }
+        litryn_inspection_component component = {SIZE_MAX, 1};
+        litryn_inspection_descriptors description = {.identity = id,
+                                                     .pages = 2,
+                                                     .lines = 3,
+                                                     .clusters = 5,
+                                                     .components = &component,
+                                                     .component_count = 1,
+                                                     .regions = regions,
+                                                     .region_count = 5,
+                                                     .contributors = contributors,
+                                                     .contributor_count = 5,
+                                                     .edit_target_count = 2,
+                                                     .page_boxes = d.page_boxes};
+        litryn_native_inspection *inspection = NULL;
+        CHECK(litryn_native_inspection_create(
+                  test_allocator_make(&allocations), &description,
+                  (litryn_inspection_limits){100, 100000, 10, 10000, 100, 100, false, false, 0},
+                  &inspection) == LITRYN_OK);
+        litryn_vector packet = {0};
+        CHECK(litryn_native_inspection_encode(test_allocator_make(&allocations), inspection, v,
+                                              100000, &packet) == LITRYN_OK);
+        if (argc == 3 && !strcmp(argv[1], "--packet"))
+        {
+            FILE *file = fopen(argv[2], "wb");
+            CHECK(file && fwrite(packet.data, 1, packet.length, file) == packet.length &&
+                  fclose(file) == 0);
+        }
+        litryn_native_inspection *decoded = NULL;
+        litryn_native_edit *decoded_edit = NULL;
+        CHECK(litryn_native_inspection_decode(
+                  test_allocator_make(&allocations), packet.data, packet.length, 100000,
+                  (litryn_inspection_limits){100, 100000, 10, 10000, 100, 100, false, false, 0},
+                  &decoded, &decoded_edit) == LITRYN_OK);
+        CHECK(litryn_native_edit_range(decoded_edit, id, 0, 7,
+                                       (litryn_inspection_scratch){scratch, 20}, out, 20, &count,
+                                       &work) == LITRYN_OK &&
+              count == 4);
+        size_t decode_sites = allocations.attempts;
+        litryn_native_inspection *again = NULL;
+        litryn_native_edit *again_edit = NULL;
+        CHECK(litryn_native_inspection_decode(
+                  test_allocator_make(&allocations), packet.data, packet.length, 100000,
+                  (litryn_inspection_limits){100, 100000, 10, 10000, 100, 100, false, false, 0},
+                  &again, &again_edit) == LITRYN_OK);
+        decode_sites = allocations.attempts - decode_sites;
+        litryn_native_edit_destroy(again_edit);
+        litryn_native_inspection_destroy(again);
+        for (size_t fail = 1; fail <= decode_sites; ++fail)
+        {
+            test_allocator_state fm = {.fail_on_attempt = fail};
+            again = decoded;
+            again_edit = decoded_edit;
+            CHECK(litryn_native_inspection_decode(
+                      test_allocator_make(&fm), packet.data, packet.length, 100000,
+                      (litryn_inspection_limits){100, 100000, 10, 10000, 100, 100, false, false, 0},
+                      &again, &again_edit) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                  again == decoded && again_edit == decoded_edit && !fm.live_count &&
+                  !fm.metadata_error);
+            fm.fail_on_attempt = 0;
+            CHECK(litryn_native_inspection_decode(
+                      test_allocator_make(&fm), packet.data, packet.length, 100000,
+                      (litryn_inspection_limits){100, 100000, 10, 10000, 100, 100, false, false, 0},
+                      &again, &again_edit) == LITRYN_OK);
+            CHECK(litryn_native_edit_stop_get(again_edit, id, 2, &stop) == LITRYN_OK &&
+                  stop.logical == 6);
+            litryn_native_edit_destroy(again_edit);
+            litryn_native_inspection_destroy(again);
+            CHECK(!fm.live_count && !fm.metadata_error);
+        }
+        litryn_native_edit_destroy(decoded_edit);
+        litryn_native_inspection_destroy(decoded);
+        litryn_vector_destroy(&packet);
+        litryn_native_inspection_destroy(inspection);
+    }
+    CHECK(!deferred_index(test_allocator_make(&allocations), &d, limits, v, id));
+    litryn_native_edit_destroy(v);
+    CHECK(!allocations.live_count && !allocations.metadata_error);
+    printf("native edit: 6912 exhaustive points; bidi/range/adjacency; %zu allocation sites\n",
+           attempts);
+    return 0;
+}
