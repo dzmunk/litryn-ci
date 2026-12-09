@@ -44,18 +44,6 @@ typedef struct wide_box
 
 /* The head, the regions, their contributors and the wide regions' boxes in region order, in one
  * allocation. */
-/* One line's regions in a chunk, [first, first + count), and their extent (range_extent). */
-typedef struct chunk_line
-{
-    size_t first, count;
-    litryn_inspection_chunk_extent extent;
-    unsigned kinds;             /* Bit 1 << kind of each. */
-    bool targets, contributors; /* Any an edit target; any with contributors. */
-    /* Its contributors' count, and whether each region's follow the last's. */
-    size_t contributor_count;
-    bool tiled;
-} chunk_line;
-
 struct litryn_inspection_chunk
 {
     litryn_allocator allocator;
@@ -63,10 +51,6 @@ struct litryn_inspection_chunk
     size_t region_count, contributor_count, wide_count;
     const wide_box *wide;
     litryn_inspection_chunk_extent extent; /* Relative to its segment's bases. */
-    /* Its lines in region order, when each line's regions follow the last's and its contributors
-     * theirs (line_count 0 otherwise): a range of whole lines takes its extent from them. */
-    const chunk_line *lines;
-    size_t line_count;
 };
 
 #define CHUNK_HEAD \
@@ -197,105 +181,6 @@ static litryn_inspection_chunk_extent range_extent(const litryn_inspection_chunk
     return e;
 }
 
-/* The extent of regions [a's, then b's]: range_extent over both, a's first. */
-static void extent_merge(litryn_inspection_chunk_extent *a, const litryn_inspection_chunk_extent *b)
-{
-    a->max_line = b->max_line > a->max_line ? b->max_line : a->max_line;
-    a->min_line = b->min_line < a->min_line ? b->min_line : a->min_line;
-    if (b->has_clusters)
-    {
-        a->first_cluster = !a->has_clusters || b->first_cluster < a->first_cluster
-                               ? b->first_cluster
-                               : a->first_cluster;
-        a->last_cluster = !a->has_clusters || b->last_cluster > a->last_cluster ? b->last_cluster
-                                                                                : a->last_cluster;
-        a->has_clusters = true;
-    }
-    if (b->has_targets)
-    {
-        a->max_target =
-            !a->has_targets || b->max_target > a->max_target ? b->max_target : a->max_target;
-        a->min_target =
-            !a->has_targets || b->min_target < a->min_target ? b->min_target : a->min_target;
-        a->has_targets = true;
-    }
-    if (b->has_components)
-    {
-        a->max_component = !a->has_components || b->max_component > a->max_component
-                               ? b->max_component
-                               : a->max_component;
-        a->min_component = !a->has_components || b->min_component < a->min_component
-                               ? b->min_component
-                               : a->min_component;
-        a->has_components = true;
-    }
-    a->placed = a->placed || b->placed;
-    if (b->has_cells)
-    {
-        a->cell_top = !a->has_cells || b->cell_top < a->cell_top ? b->cell_top : a->cell_top;
-        a->cell_bottom =
-            !a->has_cells || b->cell_bottom > a->cell_bottom ? b->cell_bottom : a->cell_bottom;
-        a->has_cells = true;
-    }
-    a->left = b->left < a->left ? b->left : a->left;
-    a->top = b->top < a->top ? b->top : a->top;
-    a->right = b->right > a->right ? b->right : a->right;
-    a->bottom = b->bottom > a->bottom ? b->bottom : a->bottom;
-}
-
-/* The extent of chunk regions [first, end) when they are whole lines of its line table: false
- * otherwise. */
-/* The entry of c's line table starting at region `first`, or line_count. */
-static size_t line_starting(const litryn_inspection_chunk *c, size_t first)
-{
-    size_t lo = 0;
-    size_t hi = c->line_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (c->lines[mid].first < first)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return lo < c->line_count && c->lines[lo].first == first ? lo : c->line_count;
-}
-
-static bool lines_extent(const litryn_inspection_chunk *c, size_t first, size_t end,
-                         litryn_inspection_chunk_extent *out)
-{
-    if (!c->line_count || first >= end)
-    {
-        return false;
-    }
-    const size_t lo = line_starting(c, first);
-    if (lo == c->line_count)
-    {
-        return false;
-    }
-    litryn_inspection_chunk_extent e = c->lines[lo].extent;
-    size_t at = first + c->lines[lo].count;
-    for (size_t k = lo + 1; at < end; ++k)
-    {
-        if (k == c->line_count || c->lines[k].first != at)
-        {
-            return false;
-        }
-        extent_merge(&e, &c->lines[k].extent);
-        at += c->lines[k].count;
-    }
-    if (at != end)
-    {
-        return false;
-    }
-    *out = e;
-    return true;
-}
-
 litryn_inspection_segment litryn_inspection_segment_range(const litryn_inspection_segment *g,
                                                           size_t first, size_t end)
 {
@@ -313,59 +198,9 @@ litryn_inspection_segment litryn_inspection_segment_range(const litryn_inspectio
     r.contributors = g->contributors + (from - g->contributor_shift);
     r.contributor_count = to - from;
     r.contributor_shift = from;
-    /* Whole lines take their extent from the chunk's line table (its regions are the chunk's
-     * from the segment's first on). */
-    const litryn_inspection_chunk_region *all =
-        (const litryn_inspection_chunk_region *)(const void *)((const unsigned char *)g->chunk +
-                                                               CHUNK_HEAD);
-    const size_t base = (size_t)(g->regions - all);
-    if (!lines_extent(g->chunk, base + first, base + end, &r.extent))
-    {
-        r.extent =
-            range_extent(g->chunk, r.regions, r.region_count, r.contributors, r.contributor_count);
-    }
+    r.extent =
+        range_extent(g->chunk, r.regions, r.region_count, r.contributors, r.contributor_count);
     return r;
-}
-
-bool litryn_inspection_segment_line_run(const litryn_inspection_segment *g, size_t at,
-                                        litryn_inspection_line_run *out)
-{
-    const litryn_inspection_chunk *c = g->chunk;
-    if (!c || !c->line_count || at >= g->region_count)
-    {
-        return false;
-    }
-    const litryn_inspection_chunk_region *all =
-        (const litryn_inspection_chunk_region *)(const void *)((const unsigned char *)c +
-                                                               CHUNK_HEAD);
-    const size_t base = (size_t)(g->regions - all);
-    const size_t k = line_starting(c, base + at);
-    if (k == c->line_count || c->lines[k].count > g->region_count - at)
-    {
-        return false;
-    }
-    const chunk_line *l = &c->lines[k];
-    const litryn_inspection_chunk_extent *e = &l->extent;
-    *out = (litryn_inspection_line_run){.end = at + l->count,
-                                        .kinds = l->kinds,
-                                        .targets = l->targets,
-                                        .contributors = l->contributors,
-                                        .first_contributor = g->first_contributor +
-                                                             g->regions[at].first_contributor -
-                                                             g->contributor_shift,
-                                        .contributor_count = l->contributor_count,
-                                        .tiled = l->tiled,
-                                        .left = e->left + g->x,
-                                        .top = e->top + g->y,
-                                        .right = e->right + g->x,
-                                        .bottom = e->bottom + g->y,
-                                        .min_cluster = g->cluster + e->first_cluster,
-                                        .min_target = g->target + e->min_target,
-                                        .min_component = g->component + e->min_component,
-                                        .has_cluster = e->has_clusters,
-                                        .has_target = e->has_targets,
-                                        .has_component = e->has_components};
-    return true;
 }
 
 /* Regions [first, end) of in, one page's, and their contributors as one chunk; the segment's
@@ -382,18 +217,8 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_inspection_regi
     size_t component = SIZE_MAX;
     size_t target = SIZE_MAX;
     size_t wide = 0;
-    /* Its lines' runs of regions, a table when their contributors follow one another too. */
-    size_t runs = 0;
-    bool tiled = true;
     for (size_t i = first; i < end; ++i)
     {
-        if (i == first || in[i].line != in[i - 1].line)
-        {
-            ++runs;
-            tiled = tiled &&
-                    (i == first || in[i].first_contributor ==
-                                       in[i - 1].first_contributor + in[i - 1].contributor_count);
-        }
         wide += !narrow(&in[i]);
         line = in[i].line < line ? in[i].line : line;
         cluster = in[i].cluster < cluster ? in[i].cluster : cluster;
@@ -433,16 +258,7 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_inspection_regi
     {
         return LITRYN_ERROR_LIMIT;
     }
-    const size_t boxed_end = wide ? boxes + wide * sizeof(wide_box) : packed;
-    /* The line table after them, at its alignment. */
-    runs = tiled && runs > 1 ? runs : 0;
-    const size_t table =
-        (boxed_end + _Alignof(chunk_line) - 1) / _Alignof(chunk_line) * _Alignof(chunk_line);
-    if (table < boxed_end || runs > (SIZE_MAX - table) / sizeof(chunk_line))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t bytes = runs ? table + runs * sizeof(chunk_line) : boxed_end;
+    const size_t bytes = wide ? boxes + wide * sizeof(wide_box) : packed;
     litryn_inspection_chunk *c = NULL;
     TRY(litryn_allocate(a, bytes, _Alignof(litryn_inspection_chunk), (void **)&c));
     wide_box *kept_boxes = wide ? (wide_box *)(void *)((unsigned char *)c + boxes) : NULL;
@@ -519,42 +335,6 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_inspection_regi
     {
         c->extent = range_extent(c, regions, out->region_count, kept, contributors);
         out->extent = c->extent;
-    }
-    if (s == LITRYN_OK && runs)
-    {
-        chunk_line *lines = (chunk_line *)(void *)((unsigned char *)c + table);
-        size_t k = 0;
-        for (size_t i = 0; i < out->region_count; ++k)
-        {
-            size_t e = i + 1;
-            while (e < out->region_count && regions[e].line == regions[i].line)
-            {
-                ++e;
-            }
-            const size_t from = regions[i].first_contributor;
-            const size_t to =
-                (size_t)regions[e - 1].first_contributor + regions[e - 1].contributor_count;
-            lines[k] =
-                (chunk_line){.first = i,
-                             .count = e - i,
-                             .extent = range_extent(c, regions + i, e - i, kept + from, to - from)};
-            lines[k].contributor_count = to - from;
-            lines[k].tiled = true;
-            for (size_t j = i; j < e; ++j)
-            {
-                lines[k].tiled =
-                    lines[k].tiled && (j == i || regions[j].first_contributor ==
-                                                     regions[j - 1].first_contributor +
-                                                         regions[j - 1].contributor_count);
-                lines[k].kinds |= 1u << (regions[j].kind & 7u);
-                lines[k].targets = lines[k].targets || (unsigned)regions[j].kind >> 3 ==
-                                                           (unsigned)LITRYN_INSPECTION_EDIT_TARGET;
-                lines[k].contributors = lines[k].contributors || regions[j].contributor_count;
-            }
-            i = e;
-        }
-        c->lines = lines;
-        c->line_count = k;
     }
     if (s != LITRYN_OK)
     {

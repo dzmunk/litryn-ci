@@ -93,29 +93,12 @@ typedef struct target_run
  * assembling an index from the chunk without reading its cells needs (litryn_native_edit_
  * assemble_pages): its cells' extent and whether they are in both orders, with each target's
  * first cell when they are. */
-/* One line's cells in a chunk, [first, first + count), their extent (range_extent) and the kinds
- * they hold (bit 1 << kind). */
-typedef struct chunk_line
-{
-    size_t first, count;
-    litryn_native_edit_extent extent;
-    unsigned kinds;
-    /* The bounds of all its cells and their smallest cluster (has_cluster: some has one). */
-    litryn_i64 left, top, right, bottom;
-    litryn_u32 min_cluster;
-    bool has_cluster;
-} chunk_line;
-
 struct litryn_native_edit_chunk
 {
     litryn_allocator allocator;
     size_t references, bytes, count, target_runs;
     bool ordered;
     litryn_native_edit_extent extent;
-    /* Its lines in cell order when each line's cells follow the last's (line_count 0 otherwise):
-     * a range of whole lines takes its extent from them. */
-    const chunk_line *lines;
-    size_t line_count;
 };
 
 #define CHUNK_HEAD \
@@ -318,20 +301,6 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
         }
         bytes = at + out->count * sizeof(litryn_native_edit_bend);
     }
-    /* Its lines' runs of cells, a table after the rest when there are several. */
-    size_t line_runs = 0;
-    for (size_t i = first; i < end; ++i)
-    {
-        line_runs += i == first || in[i].line != in[i - 1].line;
-    }
-    line_runs = line_runs > 1 ? line_runs : 0;
-    const size_t table =
-        (bytes + _Alignof(chunk_line) - 1) / _Alignof(chunk_line) * _Alignof(chunk_line);
-    if (table < bytes || line_runs > (SIZE_MAX - table) / sizeof(chunk_line))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    bytes = line_runs ? table + line_runs * sizeof(chunk_line) : bytes;
     litryn_native_edit_chunk *c = NULL;
     TRY(litryn_allocate(a, bytes, _Alignof(litryn_native_edit_chunk), (void **)&c));
     *c = (litryn_native_edit_chunk){.allocator = a,
@@ -407,44 +376,6 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
     }
     c->extent = range_extent(c, cells, out->count);
     out->extent = c->extent;
-    if (line_runs)
-    {
-        chunk_line *lines = (chunk_line *)(void *)((unsigned char *)c + table);
-        size_t k = 0;
-        for (size_t i = 0; i < out->count; ++k)
-        {
-            size_t e = i + 1;
-            while (e < out->count && cells[e].line == cells[i].line)
-            {
-                ++e;
-            }
-            lines[k] = (chunk_line){
-                .first = i, .count = e - i, .extent = range_extent(c, cells + i, e - i)};
-            chunk_line *l = &lines[k];
-            l->left = cells[i].left;
-            l->top = cells[i].top;
-            l->right = cells[i].right;
-            l->bottom = cells[i].bottom;
-            l->min_cluster = UINT32_MAX;
-            for (size_t j = i; j < e; ++j)
-            {
-                const litryn_native_edit_chunk_cell *w = &cells[j];
-                l->kinds |= 1u << (w->kind & 31u);
-                l->left = w->left < l->left ? w->left : l->left;
-                l->top = w->top < l->top ? w->top : l->top;
-                l->right = w->right > l->right ? w->right : l->right;
-                l->bottom = w->bottom > l->bottom ? w->bottom : l->bottom;
-                if (w->cluster != UINT32_MAX)
-                {
-                    l->min_cluster = w->cluster < l->min_cluster ? w->cluster : l->min_cluster;
-                    l->has_cluster = true;
-                }
-            }
-            i = e;
-        }
-        c->lines = lines;
-        c->line_count = k;
-    }
     return LITRYN_OK;
 }
 
@@ -556,109 +487,6 @@ litryn_result litryn_native_edit_chunk_build(litryn_allocator a,
     return chunk_make(a, cells, bends, 0, count, out);
 }
 
-static void extent_join(litryn_native_edit_extent *x, const litryn_native_edit_extent *y);
-
-/* The entry of c's line table starting at cell `first`, or line_count. */
-static size_t line_starting(const litryn_native_edit_chunk *c, size_t first)
-{
-    size_t lo = 0;
-    size_t hi = c->line_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (c->lines[mid].first < first)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return lo < c->line_count && c->lines[lo].first == first ? lo : c->line_count;
-}
-
-/* The extent of chunk cells [first, end) when they are whole lines of its line table: false
- * otherwise. */
-static bool lines_extent(const litryn_native_edit_chunk *c, size_t first, size_t end,
-                         litryn_native_edit_extent *out)
-{
-    if (!c->line_count || first >= end)
-    {
-        return false;
-    }
-    size_t k = line_starting(c, first);
-    if (k == c->line_count)
-    {
-        return false;
-    }
-    litryn_native_edit_extent e = c->lines[k].extent;
-    size_t at = first + c->lines[k].count;
-    for (++k; at < end; ++k)
-    {
-        if (k == c->line_count || c->lines[k].first != at)
-        {
-            return false;
-        }
-        extent_join(&e, &c->lines[k].extent);
-        at += c->lines[k].count;
-    }
-    if (at != end)
-    {
-        return false;
-    }
-    *out = e;
-    return true;
-}
-
-bool litryn_native_edit_segment_line_measure(const litryn_native_edit_segment *g, size_t at,
-                                             litryn_native_edit_line_measure *out)
-{
-    const litryn_native_edit_chunk *c = g->chunk;
-    if (!c || !c->line_count || at >= g->count)
-    {
-        return false;
-    }
-    const size_t base = (size_t)(g->cells - chunk_cells(c));
-    const size_t k = line_starting(c, base + at);
-    if (k == c->line_count || c->lines[k].count > g->count - at)
-    {
-        return false;
-    }
-    const chunk_line *l = &c->lines[k];
-    *out = (litryn_native_edit_line_measure){.end = at + l->count,
-                                             .bends = l->extent.bent,
-                                             .left = l->left + g->x,
-                                             .top = l->top + g->y,
-                                             .right = l->right + g->x,
-                                             .bottom = l->bottom + g->y,
-                                             .min_cluster = g->cluster + l->min_cluster,
-                                             .min_target = g->target + l->extent.min_target,
-                                             .min_group = g->navigation_group + l->extent.min_group,
-                                             .min_start = g->start + l->extent.min_start,
-                                             .has_cluster = l->has_cluster};
-    return true;
-}
-
-bool litryn_native_edit_segment_line_run(const litryn_native_edit_segment *g, size_t at,
-                                         size_t *end, unsigned *kinds)
-{
-    const litryn_native_edit_chunk *c = g->chunk;
-    if (!c || !c->line_count || at >= g->count)
-    {
-        return false;
-    }
-    const size_t base = (size_t)(g->cells - chunk_cells(c));
-    const size_t k = line_starting(c, base + at);
-    if (k == c->line_count || c->lines[k].count > g->count - at)
-    {
-        return false;
-    }
-    *end = at + c->lines[k].count;
-    *kinds = c->lines[k].kinds;
-    return true;
-}
-
 litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_edit_segment *g,
                                                             size_t first, size_t end)
 {
@@ -670,12 +498,7 @@ litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_
     r.cells = g->cells + first;
     r.bends = g->bends ? g->bends + first : NULL;
     r.count = end - first;
-    /* Whole lines take their extent from the chunk's line table. */
-    const size_t base = (size_t)(g->cells - chunk_cells(g->chunk));
-    if (!lines_extent(g->chunk, base + first, base + end, &r.extent))
-    {
-        r.extent = range_extent(g->chunk, r.cells, r.count);
-    }
+    r.extent = range_extent(g->chunk, r.cells, r.count);
     return r;
 }
 
@@ -690,15 +513,8 @@ bool litryn_native_edit_segment_join(litryn_native_edit_segment *a,
     {
         return false;
     }
-    extent_join(&a->extent, &b->extent);
-    a->count += b->count;
-    return true;
-}
-
-/* Extent y, of the cells following x's in their chunk, joined to x. */
-static void extent_join(litryn_native_edit_extent *x, const litryn_native_edit_extent *yp)
-{
-    const litryn_native_edit_extent y = *yp;
+    litryn_native_edit_extent *x = &a->extent;
+    const litryn_native_edit_extent y = b->extent;
 #define LEAST(f) x->f = y.f < x->f ? y.f : x->f
 #define MOST(f) x->f = y.f > x->f ? y.f : x->f
     LEAST(min_line);
@@ -725,6 +541,8 @@ static void extent_join(litryn_native_edit_extent *x, const litryn_native_edit_e
         const size_t end = y.first_run + y.runs;
         x->runs = end > x->first_run + x->runs ? end - x->first_run : x->runs;
     }
+    a->count += b->count;
+    return true;
 }
 
 /* Segment g placed with the bases these cells give: their smallest numbers less g's smallest

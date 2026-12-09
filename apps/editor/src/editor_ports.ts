@@ -42,8 +42,6 @@ export interface RootPorts {
     readonly menus: { readonly isOpen: boolean; close(): void };
     /** Copies the session's facts into the store. */
     mirror(): void;
-    /** Copies at once what commitment decides (the history, the work in flight) into the store. */
-    mirrorCommit(): void;
     showObject(object: ObjectSubject | null, chosen?: boolean): void;
     /** Whether the page's text holds a caret or a range. */
     showCaret(present: boolean): void;
@@ -100,7 +98,6 @@ const ROOT = [
     'stageTiming',
     'menus',
     'mirror',
-    'mirrorCommit',
     'showObject',
     'showCaret',
     'showPage',

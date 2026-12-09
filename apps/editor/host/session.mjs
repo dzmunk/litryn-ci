@@ -1,4 +1,4 @@
-import { base64Text, base64Decode, base64Encode } from './project.mjs';
+import { base64Text, base64Decode as decodeBytes, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
 import { compareProjectProfile } from './project.mjs';
 import { projectProfile } from './project_profile.mjs';
@@ -11,6 +11,12 @@ import { shell, verifySections, snapshotVersion } from './sections.mjs';
 import { encodeChanges } from './protocol.mjs';
 import { SOURCE_PIECES, copyReply } from './source_delta.mjs';
 import { compositionWireValue } from './composition_values.mjs';
+// Decoded bytes as this host's Buffer: project.mjs gives a page Uint8Arrays, and the browser
+// engine's host writes them into frames with Buffer's own methods.
+const base64Decode = (text) => {
+    const bytes = decodeBytes(text);
+    return bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+};
 // The numbered kinds a counter style selects, in protocol order (operation 84).
 const COUNTED = ['heading', 'figure', 'list', 'table', 'footnote', 'endnote', 'equation'];
 const UINT64 = (1n << 64n) - 1n;
