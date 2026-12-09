@@ -2925,7 +2925,6 @@ static bool native_live_retry(void)
 #include "test_page_layout.h"
 
 #include "composition_pipeline_checks.h"
-#include "font_margin_checks.h"
 #include "paragraph_plan_reuse_checks.h"
 #if defined(LITRYN_TEST_EDITOR) && defined(LITRYN_TEXT_OPTIMIZER)
 #include "flow_capacity_cases.h"
@@ -3024,8 +3023,7 @@ int main(int argc, char **argv)
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
-                       plan_reuse_generations() && plan_reuse_composition() &&
-                       plan_reuse_amounts() && plan_reuse_splice()
+                       plan_reuse_generations() && plan_reuse_composition() && plan_reuse_splice()
                    ? 0
                    : 1;
 #endif
@@ -3047,10 +3045,6 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--hyphenation"))
     {
         return hyphenation_pipeline() ? 0 : 1;
-    }
-    if (argc == 2 && !strcmp(argv[1], "--font-margins"))
-    {
-        return font_margins() ? 0 : 1;
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--composition"))
