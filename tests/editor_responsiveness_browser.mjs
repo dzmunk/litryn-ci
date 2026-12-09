@@ -19,7 +19,6 @@ import {
     openEditStyle,
     setStyleField,
     closeEditStyle,
-    selectObject,
 } from './editor_browser_driver.mjs';
 import { documentSource, fixtures, paragraph } from './editor_prose_fixtures.mjs';
 import {
@@ -39,7 +38,7 @@ import {
     validateFrameEndpoints,
     visualSummary,
 } from './editor_responsiveness_observation.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [
@@ -1269,14 +1268,14 @@ try {
             // directions are timed separately and retain their exact byte witnesses.
             await openProperties();
             await choose(hook('story.choice'), 'article');
-            await selectObject(b, 'article-open');
-            await fill(fieldControl('frame.width'), '6.5in');
+            await choose(hook('frame.choice'), 'article-open');
+            await fill(hook('frame.width'), '6.5');
             const narrowed = row.source.replace(
                 'width: 6.7in, height: 3.6in',
                 'width: 6.5in, height: 3.6in',
             );
             assert.notEqual(narrowed, row.source);
-            await action('frame-width', narrowed, 1, () => b.key('Enter'));
+            await action('frame-width', narrowed, 1, () => click(hook('frame.apply')));
             await click(hook('properties.toggle'));
             await action('width-undo', row.source, -1, () => click(hook('edit.undo')));
             await action('width-redo', narrowed, 1, () => click(hook('edit.redo')));

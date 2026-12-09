@@ -309,15 +309,11 @@ the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), styleshe
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
 the second machine, 4 December 2026:
 
-The stylesheet is held to 49,152 bytes on the native route and to 8,192 Brotli bytes as the
-browser-engine route serves it, its faces' names hashed: each surface rebuilt on the kit deletes the
-styles of the one it replaces (on 9 December 2026, with a text frame's Properties rebuilt, 48,093
-and about 8,170; the hashed names cost about 60 of those Brotli bytes).
-
-The journey runs on both routes wherever the journeys run: the native route in the acceptance
-lane and the browser-engine route, whose byte budgets count the Brotli files it serves, in the
-browser-engine lane, so a load over either route's budget fails the run rather than waiting for
-a measurement by hand.
+The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
+while the controls they replace are still served: each surface rebuilt on the kit deletes the
+styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
+lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
+switch).
 
 The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
 budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in

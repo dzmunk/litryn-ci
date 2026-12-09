@@ -70,7 +70,7 @@ export class ProtocolWorker {
             typing,
             this.viewport,
         ].forEach((v, i) => frame.writeBigUInt64BE(BigInt(v), 4 + i * 8));
-        frame.set(payload, 4 + REQUEST_HEADER);
+        payload.copy(frame, 4 + REQUEST_HEADER);
         return new Promise((resolve, reject) => {
             this.pending = {
                 resolve,

@@ -9,6 +9,7 @@
    Latin subsets; text outside their range falls back to the system faces. */
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 400;
     font-display: swap;
     src: url(inter-latin-400-normal.woff2) format('woff2');
@@ -18,6 +19,7 @@
 }
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 500;
     font-display: swap;
     src: url(inter-latin-500-normal.woff2) format('woff2');
@@ -27,6 +29,7 @@
 }
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 600;
     font-display: swap;
     src: url(inter-latin-600-normal.woff2) format('woff2');
@@ -36,6 +39,7 @@
 }
 @font-face {
     font-family: 'JetBrains Mono';
+    font-style: normal;
     font-weight: 400;
     font-display: swap;
     src: url(jetbrains-mono-latin-400-normal.woff2) format('woff2');
@@ -45,6 +49,7 @@
 }
 @font-face {
     font-family: 'JetBrains Mono';
+    font-style: normal;
     font-weight: 500;
     font-display: swap;
     src: url(jetbrains-mono-latin-500-normal.woff2) format('woff2');
@@ -72,6 +77,7 @@
     --s-4: 8px;
     --s-5: 12px;
     --s-6: 16px;
+    --s-7: 20px;
     --s-8: 24px;
     /* sizes */
     --h-control: 22px;
@@ -137,6 +143,7 @@
     --c-bar: #e1e2e5;
     --c-field: #f6f6f7;
     --c-hover: #dcdde1;
+    --c-press: #cfd1d6;
     --c-line: #cbccd1;
     --c-line-soft: #d9dade;
     --c-line-strong: #a9acb3;
@@ -144,6 +151,7 @@
     --c-fg-2: #44474e;
     --c-fg-3: #5c5f67;
     --c-accent: #2a5fcc;
+    --c-accent-press: #224fae;
     --c-accent-weak: #d2ddf4;
     --c-accent-faint: #e3e9f6;
     --c-accent-line: #b7c8ea;
@@ -164,14 +172,24 @@
     --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.14);
     --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
     --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.26), 0 0 0 1px rgba(0, 0, 0, 0.1);
+    --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.22);
     /* canvas marks (the same in both themes: they draw on the page) */
+    --k-sel: #2f7bf0;
+    --k-sel-weak: rgba(47, 123, 240, 0.12);
+    --k-overset: #d7261e;
+    --k-guide: #19b3c9;
+    --k-margin: #c86bd8;
+    --k-text-sel: rgba(47, 123, 240, 0.28);
     --k-mask: #5e2a84;
     --k-mask-tint: #5e2a8418;
     /* source syntax and find */
     --x-cmd: #2349a3;
+    --x-opt: #6d4c9e;
     --x-str: #6b470b;
     --x-num: #0b5c4f;
     --x-com: #4f5258;
+    --x-mark: rgba(47, 123, 240, 0.14);
+    --x-field: #2a5fcc;
     --x-find: #ffde8066;
     --x-find-edge: #e0b95766;
     --x-find-current: #ffc75699;
@@ -191,6 +209,7 @@
     --c-bar: #232427;
     --c-field: #1d1e21;
     --c-hover: #35363b;
+    --c-press: #404248;
     --c-line: #3a3c41;
     --c-line-soft: #323338;
     --c-line-strong: #565961;
@@ -198,6 +217,7 @@
     --c-fg-2: #bcbfc6;
     --c-fg-3: #a2a6af;
     --c-accent: #3b6dd4;
+    --c-accent-press: #325fbf;
     --c-accent-weak: #2c3d62;
     --c-accent-faint: #262f45;
     --c-accent-line: #3b5487;
@@ -218,12 +238,16 @@
     --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
     --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
     --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
     --k-mask: #b48ad6;
     --k-mask-tint: #b48ad62a;
     --x-cmd: #a9c4ff;
+    --x-opt: #c9a6f2;
     --x-str: #e8c88c;
     --x-num: #8fdcca;
     --x-com: #babec6;
+    --x-mark: rgba(122, 165, 255, 0.16);
+    --x-field: #7aa5ff;
     --x-find: #d9a92a2b;
     --x-find-edge: #d9a92a88;
     --x-find-current: #d9a92a40;
@@ -243,6 +267,7 @@
         --c-bar: #232427;
         --c-field: #1d1e21;
         --c-hover: #35363b;
+        --c-press: #404248;
         --c-line: #3a3c41;
         --c-line-soft: #323338;
         --c-line-strong: #565961;
@@ -250,6 +275,7 @@
         --c-fg-2: #bcbfc6;
         --c-fg-3: #a2a6af;
         --c-accent: #3b6dd4;
+        --c-accent-press: #325fbf;
         --c-accent-weak: #2c3d62;
         --c-accent-faint: #262f45;
         --c-accent-line: #3b5487;
@@ -270,12 +296,16 @@
         --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
         --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
         --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+        --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
         --k-mask: #b48ad6;
         --k-mask-tint: #b48ad62a;
         --x-cmd: #a9c4ff;
+        --x-opt: #c9a6f2;
         --x-str: #e8c88c;
         --x-num: #8fdcca;
         --x-com: #babec6;
+        --x-mark: rgba(122, 165, 255, 0.16);
+        --x-field: #7aa5ff;
         --x-find: #d9a92a2b;
         --x-find-edge: #d9a92a88;
         --x-find-current: #d9a92a40;
