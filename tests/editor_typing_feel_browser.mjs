@@ -187,7 +187,7 @@ try {
                 `(async()=>{const r=await fetch('state');if(!r.ok)throw Error(await r.text());return r.json()})()`,
             );
             last = Buffer.from(s.source, 'base64').toString();
-            return { source: last, preview: s.preview, artifact: s.artifact };
+            return { source: last, preview: s.preview };
         };
         const frame = `document.querySelector(${jsHook('preview.frame')})`;
         // Shown current with `text` (a long document may take longer than the driver's wait).
@@ -200,7 +200,7 @@ try {
                         s.source === text &&
                         s.preview === 'current' &&
                         (await b.evaluate(
-                            `(()=>{const p=${frame}.contentWindow.litrynPreview;return p?.isActive()===true&&p.identity.publication===${JSON.stringify(s.artifact?.publication)}})()`,
+                            `${frame}.contentWindow.litrynPreview?.isActive()===true`,
                         ))
                     )
                         return;

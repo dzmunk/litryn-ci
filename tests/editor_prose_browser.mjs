@@ -9,7 +9,6 @@ import {
     awaitPublication,
     check,
     openSourcePane,
-    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [
@@ -32,11 +31,15 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await openSourcePane(b);
+        const ready = () =>
+            b.evaluate(
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')})?.contentWindow;return w?.litrynPreview?.isActive()&&JSON.parse(w.document.querySelector('#snapshot').textContent).revision===${JSON.stringify(app.snapshot().revision)};})()`,
+            );
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
         };
-        await awaitPublication(b);
+        await b.wait(ready);
         await b.evaluate('window.confirm=()=>true');
         const document = app.snapshot().document;
         await click(hook('file.examples'));
@@ -44,8 +47,8 @@ try {
         await b.wait(
             () => app.snapshot().document !== document && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
-        await awaitPublication(b);
+        await b.wait(ready);
+        await awaitPublication(b, app);
         const v1 = app.snapshot().source,
             before = structuredClone(app.snapshot().usage);
         // Line breaking minimizes positive overflow first: the repeated long word fits without
@@ -63,7 +66,7 @@ try {
         await b.click(point.x, point.y);
         await b.type('Z');
         await b.wait(() => app.snapshot().source !== v1 && app.snapshot().preview === 'current');
-        await awaitPublication(b);
+        await b.wait(ready);
         check(
             Buffer.from(app.snapshot().source, 'base64').toString() ===
                 Buffer.from(v1, 'base64').toString().replace('{\nhyphenation', '{\nZhyphenation'),
@@ -71,8 +74,8 @@ try {
         );
         await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().source === v1 && app.snapshot().preview === 'current');
-        await awaitPublication(b);
-        await awaitPublication(b);
+        await b.wait(ready);
+        await awaitPublication(b, app);
         check(app.snapshot().usage.overfull === before.overfull, 'Undo restores the layout');
         const files = new Set(await fs.readdir(b.downloadDir));
         await click(
@@ -80,14 +83,19 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
-        const whole = downloadCheck(
-            b.downloadDir,
-            files,
-            '.litryn',
-            Buffer.from(v1, 'base64').length,
-        );
         let file;
-        await b.wait(async () => !!(file = await whole()));
+        await b.wait(async () => {
+            file = (await fs.readdir(b.downloadDir)).find(
+                (n) => n.endsWith('.litryn') && !files.has(n),
+            );
+            return (
+                !!file &&
+                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, file))).size ===
+                    Buffer.from(v1, 'base64').length
+            );
+        });
+        file = path.join(b.downloadDir, file);
         check((await fs.readFile(file)).toString('base64') === v1, 'Exact source is downloaded');
         const identity = app.snapshot().document;
         await b.wait(
@@ -104,8 +112,8 @@ try {
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized);
         await b.wait(() => app.snapshot().preview === 'current');
-        await awaitPublication(b);
-        await awaitPublication(b);
+        await b.wait(ready);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.overfull === 0 &&
                 JSON.stringify(app.snapshot().usage.lineDetails) ===
@@ -122,8 +130,8 @@ try {
                 app.snapshot().document !== previousDocument &&
                 app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
-        await awaitPublication(b);
+        await b.wait(ready);
+        await awaitPublication(b, app);
         const book = structuredClone(app.snapshot().usage);
         // Opening replays in its final pass the plans its sizing pass searched; the usage reports
         // that search, so the open shows its certified fitting.
@@ -143,8 +151,8 @@ try {
         await b.wait(
             () => app.snapshot().source !== bookSource && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
-        await awaitPublication(b);
+        await b.wait(ready);
+        await awaitPublication(b, app);
         // An edit composes once at the last page counts: the edited paragraph is searched again.
         check(
             app.snapshot().usage.searchDetails.fitting_certified > 0,
@@ -159,7 +167,7 @@ try {
         await b.wait(
             () => app.snapshot().source === bookSource && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
+        await b.wait(ready);
         await click(hook('source.editor'));
         await b.key('Home', ['Control']);
         await b.key('f', ['Control']);
@@ -180,7 +188,7 @@ try {
         await b.wait(
             () => app.snapshot().source !== bookSource && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
+        await b.wait(ready);
         check(
             Buffer.from(app.snapshot().source, 'base64').toString() ===
                 Buffer.from(bookSource, 'base64')
@@ -192,7 +200,7 @@ try {
         await b.wait(
             () => app.snapshot().source === bookSource && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
+        await b.wait(ready);
         check(!b.errors.length, JSON.stringify(b.errors));
         console.log(
             JSON.stringify({

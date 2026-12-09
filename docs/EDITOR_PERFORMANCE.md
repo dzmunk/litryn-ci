@@ -298,6 +298,12 @@ the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), styleshe
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
 the second machine, 4 December 2026:
 
+The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
+while the controls they replace are still served: each surface rebuilt on the kit deletes the
+styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
+lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
+switch).
+
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
 | Native, Chrome | 216 | 352 | 68 | 148 |

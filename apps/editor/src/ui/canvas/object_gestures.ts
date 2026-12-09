@@ -58,10 +58,10 @@ export function bindObject(h: Handles, o: ObjectHandle) {
         o.layer.addEventListener(
             'dblclick',
             (event) => {
-                if (!event.isTrusted) return;
+                if (!event.isTrusted || !inst.current()) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                inst.ports.edit?.(o.object, inst.context);
+                inst.ports.edit?.(o.object);
             },
             { signal },
         );
@@ -208,12 +208,10 @@ function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
     const { inst, gestures } = h;
     const object = o.object;
     if (!event.isTrusted) return;
-    // Neither a read nor a publication on its way takes Enter into the frame's text away: the
-    // entry waits for the page, and refuses if the handle's source has changed.
-    if (event.key === 'Enter' && 'story' in object) {
+    if (event.key === 'Enter' && 'story' in object && inst.current()) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        inst.ports.edit?.(object, inst.context);
+        inst.ports.edit?.(object);
         return;
     }
     if (event.key === 'Escape') {

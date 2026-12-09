@@ -1,6 +1,6 @@
 // Explicit extensions: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
-import { emptyParagraph, ownParagraphChanges, paragraphBounds } from './vocabulary_source.ts';
+import { ownParagraphChanges, paragraphBounds } from './vocabulary_source.ts';
 
 // Native \heading needs no document setup. Input is the source projection (BOM
 // excluded by the native mapper). Each change is one CodeMirror transaction on
@@ -88,13 +88,6 @@ export function headingChanges(source: string, from: number, to: number, level: 
     if (from === to && text.trim() !== '' && to !== source.length) {
         const paragraph = paragraphBounds(source, from);
         const body = source.slice(paragraph.start, paragraph.end);
-        // An empty paragraph becomes a heading to type over.
-        if (emptyParagraph(body))
-            return ownParagraphChanges(
-                paragraph.start,
-                paragraph.end,
-                `${headingOf(level)}{Heading}`,
-            );
         if (!/[\\{}]/.test(body) && !/^[ \t]*--/m.test(body))
             return ownParagraphChanges(
                 paragraph.start,
@@ -115,6 +108,25 @@ export function headingChanges(source: string, from: number, to: number, level: 
         !/^[ \t]*--/.test(text);
     if (!plain) throw refusal('edits.heading-plain');
     return ownParagraphChanges(line.start, line.end, `${headingOf(level)}{${text.trim()}}`);
+}
+
+/**
+ * Promotes (`step` -1) or demotes (+1) the heading whose header line or text holds the caret: its
+ * `level:` (1, the default, unwritten) one up or down, within 1 to 6, as Ctrl+Alt+1 to 6 set it.
+ */
+export function headingStepChanges(source: string, from: number, to: number, step: -1 | 1) {
+    if (from < 0 || to < from || to > source.length)
+        throw Error('Invalid source heading selection.');
+    const line = lineBounds(source, from, to);
+    const existing = headingHeader(source, line.start, source.slice(line.start, line.end), from);
+    if (!existing) throw refusal('edits.heading-caret');
+    const written = /(?:^|,)\s*level\s*:\s*([^,]*)/.exec(existing.options ?? '');
+    const level = written ? Number(written[1]!.trim()) : 1;
+    // A level written as other than a whole number is changed in source.
+    if (!Number.isInteger(level) || level < 1 || level > 6) throw refusal('edits.heading-level');
+    if (level + step < 1 || level + step > 6)
+        throw refusal(step < 0 ? 'edits.heading-top' : 'edits.heading-bottom');
+    return headingChanges(source, from, to, level + step);
 }
 
 /**

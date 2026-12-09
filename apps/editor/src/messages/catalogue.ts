@@ -107,7 +107,11 @@ export const MESSAGES = Object.freeze({
     "edits.fraction": "A fraction needs a denominator above zero.",
     "edits.frame-flat": "This frame is flattened to a line or a point on the page, so it has no room for a caret: use Show in Source to edit its text.",
     "edits.hanging-zero": "A hanging indent is more than zero.",
+    "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
+    "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
+    "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
     "edits.heading-plain": "Select one line of plain text to make it a heading.",
+    "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
     "edits.image-fitted": "A group fits this image to its box: resize the group in Layers, or choose Fit once to place the image itself.",
@@ -209,9 +213,7 @@ export const MESSAGES = Object.freeze({
     "input.copied-not-cut": "The text was copied but not cut: cut it again.",
     "input.copy-failed": "This selection could not be copied.",
     "input.cut": "Cut to the clipboard.",
-    "input.move-again": "Too many keys were pressed while the document updated: move the caret again.",
     "input.paste-again": "The document is still updating, so that was not pasted: paste it again.",
-    "input.place-caret": "Click in the text to place the caret: that key had no caret to act at.",
     "input.retype": "The document is still updating, so that was not typed: type it again.",
     "input.select-to-copy": "Select text to copy or cut.",
     "input.selection-changed": "The selection changed meanwhile: select the text again.",
@@ -401,12 +403,6 @@ export const MESSAGES = Object.freeze({
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
     "refusals.edit-cell-boundary": "An edit cannot cross a table cell's edge: join or move cells in Source.",
-    "refusals.edit-empty": "This would leave formatting, a block or one side of the change with no text: select its whole extent instead.",
-    "refusals.edit-profile": "This element or style does not take that edit: a caption holds one paragraph, and a style's own formatting changes in the style.",
-    "refusals.edit-selection": "No one edit can rewrite everything this selection holds: select within one paragraph or one formatted run.",
-    "refusals.edit-source": "This text is written in a form only Source edits, such as malformed bytes or an escape the edit would cut.",
-    "refusals.edit-spacing": "Spacing or a comment written at this edge would change: make this change in Source.",
-    "refusals.edit-structure": "This would split or join across a block, note, field or command written here: make this change in Source.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
     "refusals.fit-generated": "The thread's last frame is on a page a paginate makes, which cannot be copied. Move that frame to a page you designed.",
@@ -602,7 +598,11 @@ export interface MessageValues {
     "edits.fraction": {};
     "edits.frame-flat": {};
     "edits.hanging-zero": {};
+    "edits.heading-bottom": {};
+    "edits.heading-caret": {};
+    "edits.heading-level": {};
     "edits.heading-plain": {};
+    "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
     "edits.image-fitted": {};
@@ -704,9 +704,7 @@ export interface MessageValues {
     "input.copied-not-cut": {};
     "input.copy-failed": {};
     "input.cut": {};
-    "input.move-again": {};
     "input.paste-again": {};
-    "input.place-caret": {};
     "input.retype": {};
     "input.select-to-copy": {};
     "input.selection-changed": {};
@@ -896,12 +894,6 @@ export interface MessageValues {
     "recovery.unnamed": {};
     "refusals.edit": {};
     "refusals.edit-cell-boundary": {};
-    "refusals.edit-empty": {};
-    "refusals.edit-profile": {};
-    "refusals.edit-selection": {};
-    "refusals.edit-source": {};
-    "refusals.edit-spacing": {};
-    "refusals.edit-structure": {};
     "refusals.fit": {};
     "refusals.fit-composition": {};
     "refusals.fit-generated": {};

@@ -1,4 +1,4 @@
-// Native \list, \quote, \link and \ref need no document setup. Each helper returns
+// Native \list, \quote, \link, \ref and \figure need no document setup. Each helper returns
 // the changes for one CodeMirror transaction on the native source queue, so every
 // insertion is one ordinary Undo step and the result is plain source.
 // Explicit extension: the tests load this module in Node directly.
@@ -6,7 +6,7 @@ import { refusal } from '../messages/say.ts';
 /** An id the editor writes: a letter, then letters and digits, hyphens between them. */
 export const label = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/;
 
-export function lineBounds(source: string, from: number, to: number) {
+function lineBounds(source: string, from: number, to: number) {
     // lastIndexOf reads a negative position as 0, which would find a line break at 0.
     const start = from > 0 ? source.lastIndexOf('\n', from - 1) + 1 : 0;
     let end = source.indexOf('\n', to);
@@ -37,32 +37,6 @@ export function paragraphBounds(source: string, at: number) {
         end = stop;
     }
     if (end > start && source[end - 1] === '\r') --end;
-    return innerBounds(source, start, end, at);
-}
-
-/** The paragraph's own text within `start`..`end`: past the headers of bodies its first line
- * opens and before the closings its last line ends with, which it does not close or open itself
- * (`\\paginate(text){First.` … `Last.}`), so a story's first and last paragraphs convert as the
- * others do. Those headers and closings stay where they are written. */
-function innerBounds(source: string, start: number, end: number, at: number) {
-    const open: number[] = [];
-    let close = -1;
-    for (let i = start; i < end; ++i) {
-        const c = source[i];
-        if (c === '\\') {
-            ++i;
-            continue;
-        }
-        if (c === '{') open.push(i);
-        else if (c === '}') {
-            if (open.length) open.pop();
-            else if (close < 0) close = i;
-        }
-    }
-    const headers = /^(?:[ \t]*\\[A-Za-z][A-Za-z0-9-]*(?:\([^(){}\r\n]*\))?\{)+$/;
-    const last = open.length ? open[open.length - 1] : -1;
-    if (last >= 0 && last < at && headers.test(source.slice(start, last + 1))) start = last + 1;
-    if (close >= at && /^[\s}]*$/.test(source.slice(close, end))) end = close;
     return { start, end };
 }
 
@@ -84,9 +58,6 @@ function linesOf(source: string, from: number, to: number) {
     return paragraphBounds(source, from);
 }
 
-/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
-export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
-
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
 }
@@ -105,8 +76,7 @@ export function listChanges(source: string, from: number, to: number, ordered: b
     const open = ordered ? '\\list(kind: numbered){' : '\\list{';
     const { start, end } = linesOf(source, from, to);
     const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
+    if (text.trim() === '') return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const lines = from === to ? [text.trim().replace(/\s*\r?\n\s*/g, ' ')] : text.split(/\r?\n/);
     if (lines.some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
@@ -123,8 +93,7 @@ export function quoteChanges(source: string, from: number, to: number) {
     checkRange(source, from, to);
     const { start, end } = linesOf(source, from, to);
     const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
+    if (text.trim() === '') return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
     if (text.split(/\r?\n/).some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
         throw refusal('edits.quote-plain');
     const body = text.replace(/^\s+|\s+$/g, '');
@@ -317,4 +286,103 @@ export function discretionaryHyphenChanges(source: string, from: number, to: num
     if (from !== to) throw refusal('edits.hyphen-caret');
     if (source[to] === '-') throw refusal('edits.hyphen-before-hyphen');
     return [{ from, to, insert: '\\-' }];
+}
+
+/** A story-owned figure on its own line, following the text around it. */
+export function figureChanges(
+    source: string,
+    from: number,
+    to: number,
+    file: string,
+    figure: string,
+) {
+    checkRange(source, from, to);
+    if (!imageFile(file)) throw refusal('text.figure-needs-image');
+    if (!label.test(figure)) throw refusal('edits.figure-id');
+    const { start, end } = lineBounds(source, from, to);
+    const text = source.slice(start, end);
+    const body =
+        `\\figure(${figure}){\\group(width: 3in, height: 2in, fit: contain, alt: ""){\\image("${file}")}` +
+        `\\caption{Caption}}`;
+    if (text.trim() === '') return [{ from: start, to: end, insert: body }];
+    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
+}
+
+/** A story-owned figure showing a declared artwork, its use written directly as the picture at
+ * its natural size (LANGUAGE §8), with its alternative text and a caption below it. */
+export function artworkFigureChanges(
+    source: string,
+    from: number,
+    to: number,
+    artwork: string,
+    figure: string,
+) {
+    checkRange(source, from, to);
+    if (!label.test(artwork)) throw refusal('text.no-artwork');
+    if (!label.test(figure)) throw refusal('edits.figure-id');
+    const { start, end } = lineBounds(source, from, to);
+    const text = source.slice(start, end);
+    const body = `\\figure(${figure}){\\${artwork}(alt: "")\n\\caption{Caption}}`;
+    if (text.trim() === '') return [{ from: start, to: end, insert: body }];
+    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
+}
+
+/** The artworks this source declares, first written first, for a figure's picture. */
+export function artworkNames(source: string) {
+    const names = [...source.matchAll(/\\artwork\(\s*([A-Za-z][A-Za-z0-9_-]*)\s*[,)]/g)].map(
+        (match) => match[1],
+    );
+    return [...new Set(names)].filter((name) => label.test(name));
+}
+
+/** A declared artwork's use in its line at the caret, at its natural size (LANGUAGE §5): `{}`
+ * ends its name when what follows would continue it or open its options or body, as the editor
+ * ends one that text is typed after. */
+export function inlineArtworkChanges(source: string, from: number, to: number, artwork: string) {
+    checkRange(source, from, to);
+    if (from !== to) throw refusal('edits.no-selection');
+    if (!label.test(artwork)) throw refusal('text.no-artwork');
+    const ended = /[A-Za-z0-9_.({[-]/.test(source.charAt(to)) ? '{}' : '';
+    return [{ from, to, insert: `\\${artwork}${ended}` }];
+}
+
+/** A drawn shape in its line at the caret (LANGUAGE §5), drawn as an artwork holding it alone
+ * would be, at its natural size: a small black square, which Source edits to any shape, size,
+ * paint or anchor. */
+export function inlineShapeChanges(source: string, from: number, to: number) {
+    checkRange(source, from, to);
+    if (from !== to) throw refusal('edits.no-selection');
+    return [{ from, to, insert: '\\rectangle(width: 3mm, height: 3mm, fill: black)' }];
+}
+
+/** An image in its line at the caret, at its file's natural size (LANGUAGE §5): a large letter
+ * of the text, which `width:` or `height:` written in Source scales in proportion. */
+export function inlineImageChanges(source: string, from: number, to: number, file: string) {
+    checkRange(source, from, to);
+    if (from !== to) throw refusal('edits.no-selection');
+    if (!imageFile(file)) throw refusal('text.inline-needs-image');
+    return [{ from, to, insert: `\\image("${file}")` }];
+}
+
+// A project path an image may name, as litryn_resource_path_valid admits it: `/`-separated
+// segments of letters, digits, `.`, `_` and `-`, none `.` or `..`, ending in .png, .jpg, .jpeg,
+// .tif, .tiff, .pdf or .svg.
+function imageFile(path: string) {
+    return (
+        path.length > 4 &&
+        path.length < 256 &&
+        /\.(?:png|jpe?g|tiff?|pdf|svg)$/.test(path) &&
+        path
+            .split('/')
+            .every(
+                (segment) =>
+                    /^[A-Za-z0-9._-]+$/.test(segment) && segment !== '.' && segment !== '..',
+            )
+    );
+}
+
+/** The files this source's images name, first written first, for choosing a figure's picture. */
+export function imageFiles(source: string) {
+    const files = [...source.matchAll(/\\image\(\s*"([^"\\]*)"/g)].map((match) => match[1]);
+    return [...new Set(files)].filter(imageFile);
 }

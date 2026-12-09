@@ -5,7 +5,7 @@
 import { keepLanguages } from '../edits/languages';
 import { say } from '../messages/say';
 import { COLLAPSED_KEPT } from '../state/preferences';
-import type { EditorState, ThemeChoice, WorkspaceName } from '../state/slices';
+import type { EditorState, LeftTab, ThemeChoice, WorkspaceName } from '../state/slices';
 import {
     documentCommand as command,
     find,
@@ -58,8 +58,13 @@ async function history(context: CommandContext, kind: 'undo' | 'redo') {
 }
 
 function showWorkspace(context: CommandContext, name: WorkspaceName) {
+    // Write opens Outline on the left; the other workspaces keep the tab.
     context.workspace.set(
-        name === 'review' ? { workspace: name } : { workspace: name, lastWorkspace: name },
+        name === 'review'
+            ? { workspace: name }
+            : name === 'write'
+              ? { workspace: name, lastWorkspace: name, leftTab: 'outline' }
+              : { workspace: name, lastWorkspace: name },
     );
 }
 const workspace = (name: WorkspaceName, label: string, digit: number): CommandSpec => ({
@@ -96,7 +101,7 @@ const theme = (name: ThemeChoice, label: string): CommandSpec => ({
 });
 const toggle = (
     id: string,
-    name: 'pages' | 'properties',
+    name: 'pages' | 'layers' | 'outline' | 'properties',
     label: string,
     options: Pick<CommandSpec, 'menuTest'>,
 ): CommandSpec => ({
@@ -151,6 +156,13 @@ const fileSpecs: readonly CommandSpec[] = [
         scope: application,
         menuTest: 'file.document-settings',
         run: ({ events }) => void events.emit('show-document'),
+    },
+    {
+        id: 'file.document-info',
+        label: 'Document Info…',
+        scope: application,
+        menuTest: 'file.document-info',
+        run: ({ events }) => void events.emit('open-dialog', 'document-info'),
     },
     command('file.project-files', 'Dependencies…', ({ services }) => services.openDependencies(), {
         menuTest: 'file.dependencies',
@@ -307,6 +319,8 @@ const viewSpecs: readonly CommandSpec[] = [
 
 const windowSpecs: readonly CommandSpec[] = [
     toggle('window.pages', 'pages', 'Pages', { menuTest: 'pages.toggle' }),
+    toggle('window.layers', 'layers', 'Layers', { menuTest: 'layers.toggle' }),
+    toggle('window.outline', 'outline', 'Outline', { menuTest: 'outline.toggle' }),
     toggle('window.properties', 'properties', 'Properties', { menuTest: 'properties.toggle' }),
     {
         id: 'window.styles',
@@ -339,6 +353,13 @@ const windowSpecs: readonly CommandSpec[] = [
                 collapsed: open ? others : [...others, key].slice(-COLLAPSED_KEPT),
             });
         },
+    },
+    {
+        // The left panel's tab, remembered per browser.
+        id: 'left-panel.tab',
+        label: 'Show a Left Panel Tab',
+        scope: application,
+        run: (context, arg) => context.workspace.set({ leftTab: arg as LeftTab }),
     },
     command('help.about', 'About Litryn', dialog('about'), { menuTest: 'about.open' }),
     command('session.reconnect', 'Retry Connection', (context) => reconnect(context, false)),
