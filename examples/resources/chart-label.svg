@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="0.5in" viewBox="0 0 200 50">
+  <!-- An original Litryn drawing: a chart's cartouche, its words set in the document's Tinos, its name underlined, its bearing underlined by a wave. -->
+  <rect x="1.5" y="1.5" width="197" height="47" rx="6" fill="#fdf6e3" stroke="#5c4a24" stroke-width="3"/>
+  <g font-family="'Tinos', serif" fill="#5c4a24" text-anchor="middle">
+    <text x="100" y="24" font-size="17" text-decoration="underline">North Cape</text>
+    <text x="100" y="41" font-size="10" fill="#7a1f1f" font-style="italic" font-weight="normal" style="text-decoration: underline wavy">bearing true north</text>
+  </g>
+</svg>
