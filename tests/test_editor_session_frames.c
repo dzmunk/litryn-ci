@@ -948,8 +948,9 @@ static bool grown_frame_follows_edits(void)
         CHECK(equals_reference(session, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "inset:0.1in){AInside the quay,\n\nbeside") &&
-              strstr(bytes, "through:[b,c]){AInside the quay,\n\nbeside"));
+        /* The space after the break starts the next paragraph, as written. */
+        CHECK(strstr(bytes, "inset:0.1in){AInside the quay,\n\n beside") &&
+              strstr(bytes, "through:[b,c]){AInside the quay,\n\n beside"));
         /* Undo the last paragraph break: c shrinks back by a line. */
         litryn_editor_command undo = {.sequence = sequence++,
                                       .revision = litryn_editor_session_state(session).revision,
