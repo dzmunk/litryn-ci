@@ -206,7 +206,7 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
         fprintf(stderr, "shaping refusal %d at %zu\n", s->shaped.outcome, s->shaped.logical_start);
     CHECK(s->shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->shaped.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, &s->breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, NULL, &s->breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s->breaks.result, &s->bv) == LITRYN_OK);
     return true;
@@ -326,8 +326,12 @@ static bool wrapping(void)
                  {"a\\format{b} cd", 30, 2, {3, 5}, {30, 20}},
                  {"אב abc", 60, 1, {8}, {60}},
                  {"a\n\nb c", 20, 3, {1, 3, 4}, {10, 20, 10}},
-                 {"a\\strong{b\n\nc} d", 30, 2, {2, 5}, {20, 30}},
-                 {"a\\format(font-weight: 700){b\n\nc} d", 30, 2, {2, 5}, {20, 30}},
+                 {"a\\strong{b}\n\n\\strong{c} d", 30, 2, {2, 5}, {20, 30}},
+                 {"a\\format(font-weight: 700){b}\n\n\\format(font-weight: 700){c} d",
+                  30,
+                  2,
+                  {2, 5},
+                  {20, 30}},
                  {"\\strong{ }", 1, 0, {0}, {0}},
                  {"", 1, 0, {0}, {0}}};
 
@@ -468,9 +472,10 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
         SBUInt32 text[4096];
         CHECK(p->scalar_count <= 4096);
         for (size_t i = 0; i < p->scalar_count; ++i)
-            text[i] = s->tv.scalars[p->first_scalar + i].kind == LITRYN_TEXT_ITEM_HARD_BREAK
+            text[i] = litryn_typesetting_scalar_at(&s->tv, p->first_scalar + i).kind ==
+                              LITRYN_TEXT_ITEM_HARD_BREAK
                           ? 0x2028
-                          : s->tv.scalars[p->first_scalar + i].value;
+                          : litryn_typesetting_scalar_at(&s->tv, p->first_scalar + i).value;
         SBCodepointSequence seq = {.stringEncoding = SBStringEncodingUTF32,
                                    .stringBuffer = text,
                                    .stringLength = p->scalar_count};
@@ -487,10 +492,12 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
             size_t first = 0;
             size_t last = 0;
             while (first < p->scalar_count &&
-                   s->tv.scalars[p->first_scalar + first].logical_start < line->logical_start)
+                   litryn_typesetting_scalar_at(&s->tv, p->first_scalar + first).logical_start <
+                       line->logical_start)
                 ++first;
-            while (last < p->scalar_count && s->tv.scalars[p->first_scalar + last].logical_start <
-                                                 line->logical_start + line->logical_length)
+            while (last < p->scalar_count &&
+                   litryn_typesetting_scalar_at(&s->tv, p->first_scalar + last).logical_start <
+                       line->logical_start + line->logical_length)
                 ++last;
             SBLineRef bl = SBParagraphCreateLine(bp, first, last - first);
             CHECK(bl != NULL);
@@ -499,11 +506,13 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
             for (size_t i = 0; i < line->bidi_run_count; ++i)
             {
                 const litryn_lineflow_bidi_run *r = &v->bidi_runs[line->first_bidi_run + i];
-                size_t lo = s->tv.scalars[p->first_scalar + runs[i].offset].logical_start;
+                size_t lo = litryn_typesetting_scalar_at(&s->tv, p->first_scalar + runs[i].offset)
+                                .logical_start;
                 size_t after = runs[i].offset + runs[i].length;
                 size_t hi = after == p->scalar_count
                                 ? p->logical_start + p->logical_length
-                                : s->tv.scalars[p->first_scalar + after].logical_start;
+                                : litryn_typesetting_scalar_at(&s->tv, p->first_scalar + after)
+                                      .logical_start;
                 CHECK(r->line == li && r->level == runs[i].level && r->logical_start == lo &&
                       r->logical_length == hi - lo);
             }
@@ -515,7 +524,8 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
             CHECK(s->tv.cluster_count <= 4096);
             for (size_t j = 0; j < s->tv.cluster_count; ++j)
             {
-                const litryn_typesetting_cluster *c = &s->tv.clusters[j];
+                const litryn_typesetting_cluster c_value = litryn_typesetting_cluster_at(&s->tv, j);
+                const litryn_typesetting_cluster *c = &c_value;
                 if (c->logical_start >= line->logical_start &&
                     c->logical_start + c->logical_length <=
                         line->logical_start + line->logical_length)
@@ -531,7 +541,9 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
                 CHECK(r->typesetting_cluster < s->tv.cluster_count &&
                       !seen[r->typesetting_cluster]);
                 seen[r->typesetting_cluster] = true;
-                const litryn_typesetting_cluster *c = &s->tv.clusters[r->typesetting_cluster];
+                const litryn_typesetting_cluster c_value =
+                    litryn_typesetting_cluster_at(&s->tv, r->typesetting_cluster);
+                const litryn_typesetting_cluster *c = &c_value;
                 CHECK(r->typesetting_run == c->run && c->logical_start >= line->logical_start &&
                       c->logical_start + c->logical_length <=
                           line->logical_start + line->logical_length);
@@ -561,9 +573,9 @@ static bool bidi(void)
         litryn_typesetting_cluster clusters[100];
         CHECK(s.tv.glyph_count < 100 && s.tv.cluster_count < 100);
         if (s.tv.glyph_count)
-            memcpy(glyphs, s.tv.glyphs, s.tv.glyph_count * sizeof(*glyphs));
+            memcpy(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs));
         if (s.tv.cluster_count)
-            memcpy(clusters, s.tv.clusters, s.tv.cluster_count * sizeof(*clusters));
+            memcpy(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters));
         size_t fonts = b.fonts;
         size_t shapes = b.shapes;
         litryn_lineflow_report r;
@@ -571,9 +583,9 @@ static bool bidi(void)
         CHECK(execute(&s, t == 4 ? 70 : 1000, &r, &v));
         CHECK(fonts == b.fonts && shapes == b.shapes && visual_oracle(&s, &v));
         CHECK(!s.tv.glyph_count ||
-              memcmp(glyphs, s.tv.glyphs, s.tv.glyph_count * sizeof(*glyphs)) == 0);
+              memcmp(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs)) == 0);
         CHECK(!s.tv.cluster_count ||
-              memcmp(clusters, s.tv.clusters, s.tv.cluster_count * sizeof(*clusters)) == 0);
+              memcmp(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters)) == 0);
         if (t < 2)
         {
             CHECK(v.line_count == 1 && v.bidi_run_count == 2 && v.visual_cluster_count == 5 &&
@@ -601,8 +613,8 @@ static bool bidi(void)
                   v.lines[0].natural_advance == 70 && v.lines[1].natural_advance == 30);
             bool original = false, reset = false;
             for (size_t j = 0; j < s.tv.scalar_count; ++j)
-                if (s.tv.scalars[j].logical_start == 8)
-                    original = s.tv.scalars[j].level == 2;
+                if (litryn_typesetting_scalar_at(&s.tv, j).logical_start == 8)
+                    original = litryn_typesetting_scalar_at(&s.tv, j).level == 2;
             for (size_t j = 0; j < v.lines[0].bidi_run_count; ++j)
                 if (v.bidi_runs[j].logical_start == 8)
                     reset = v.bidi_runs[j].level == 1;
@@ -815,12 +827,14 @@ static bool reference_width(const setup *s, size_t start, size_t end, int64_t *o
         int64_t advance = 0;
         for (size_t c = run->first_cluster; c < run->first_cluster + run->cluster_count; ++c)
         {
-            const litryn_typesetting_cluster *cluster = &s->tv.clusters[c];
+            const litryn_typesetting_cluster cluster_value =
+                litryn_typesetting_cluster_at(&s->tv, c);
+            const litryn_typesetting_cluster *cluster = &cluster_value;
             if (cluster->logical_start >= start &&
                 cluster->logical_start + cluster->logical_length <= end)
                 for (size_t g = cluster->first_glyph;
                      g < cluster->first_glyph + cluster->glyph_count; ++g)
-                    advance += s->tv.glyphs[g].x_advance;
+                    advance += litryn_typesetting_glyph_at(&s->tv, g).x_advance;
         }
         litryn_layout_unit size;
         litryn_layout_unit scaled;
@@ -842,7 +856,9 @@ static bool provenance_and_limits(void)
     CHECK(execute(&s, 20, &r, &v));
     CHECK(v.line_count == 2 && v.lines[0].consumed_boundary == 2);
     const litryn_lineflow_visual_cluster *ref = &v.visual_clusters[1];
-    const litryn_typesetting_cluster *cluster = &s.tv.clusters[ref->typesetting_cluster];
+    const litryn_typesetting_cluster cluster_value =
+        litryn_typesetting_cluster_at(&s.tv, ref->typesetting_cluster);
+    const litryn_typesetting_cluster *cluster = &cluster_value;
     CHECK(cluster->logical_start == 1 && cluster->logical_length == 1);
     size_t pieces = 0;
     for (size_t i = 0; i < s.text.mapping_count; ++i)
@@ -962,7 +978,8 @@ static bool boundary_directory(void)
         for (size_t byte = 0; byte <= strlen(texts[t]) + 1; ++byte)
         {
             size_t expected = 0;
-            while (expected < v.cluster_count && v.clusters[expected].logical_start < byte)
+            while (expected < v.cluster_count &&
+                   litryn_typesetting_cluster_at(&v, expected).logical_start < byte)
                 ++expected;
             CHECK(litryn_flow_cluster_lower(plain, byte) == expected);
             CHECK(litryn_flow_cluster_lower(indexed, byte) == expected);

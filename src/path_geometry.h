@@ -51,7 +51,7 @@ litryn_result litryn_path_rectangle_segments(int64_t left, int64_t top, int64_t 
 litryn_result litryn_path_ellipse_segments(int64_t left, int64_t top, int64_t right, int64_t bottom,
                                            litryn_path_segment out[6]);
 
-/* Rounded corners (LANGUAGE_12 §5), radii top-left, top-right, bottom-right, bottom-left: each
+/* Rounded corners (LANGUAGE §5), radii top-left, top-right, bottom-right, bottom-left: each
  * limited to half the box's shorter side, so arcs never overlap and stay circular; a negative one
  * is zero. */
 void litryn_path_corners_clamp(int64_t width, int64_t height, int64_t radius[4]);
@@ -63,7 +63,7 @@ litryn_result litryn_path_rounded_rectangle_segments(int64_t left, int64_t top, 
                                                      int64_t bottom, const int64_t radius[4],
                                                      litryn_path_segment out[10], size_t *count);
 /* The same box's outline open at its top edge (`top_open`) or its bottom edge, whose corners must
- * be square: a box broken there (a paragraph box across columns, LANGUAGE_12 §6). It runs
+ * be square: a box broken there (a paragraph box across columns, LANGUAGE §6). It runs
  * clockwise from the open edge's end round to its start, each corner as above, and stays open; its
  * implied closing edge is the open one. At most eight segments. */
 litryn_result litryn_path_rounded_open_segments(int64_t left, int64_t top, int64_t right,
@@ -80,7 +80,7 @@ litryn_result litryn_path_rounded_open_segments(int64_t left, int64_t top, int64
 litryn_result litryn_path_corner_arc(int64_t x, int64_t y, int64_t radius, unsigned corner,
                                      bool halves, litryn_path_segment *out);
 
-/* An arrowhead (LANGUAGE_12 §5) for a stroke `width` wide whose end is at x, y, going on along
+/* An arrowhead (LANGUAGE §5) for a stroke `width` wide whose end is at x, y, going on along
  * dx, dy, filled in the stroke's paint: 1 `arrow`, a barbed head with its notch at the end, its
  * tip three widths beyond and its back corners one width behind, two widths to each side; 2
  * `triangle`, its base across the end, four widths wide, and its tip four widths beyond; 3
@@ -116,7 +116,7 @@ litryn_result litryn_path_flatten(const litryn_path_segment *, size_t count, siz
  * open: no edge closes it except a written close, after which nothing may follow (*closed true).
  * It starts at its origin, or at a first move, and holds one subpath; a move after an edge is
  * another, LITRYN_ERROR_INVALID_ARGUMENT. Text
- * on a path follows these edges (LANGUAGE_12 §5). Failure leaves `edges` at its earlier length. */
+ * on a path follows these edges (LANGUAGE §5). Failure leaves `edges` at its earlier length. */
 litryn_result litryn_path_flatten_open(const litryn_path_segment *, size_t count, size_t limit,
                                        litryn_vector *edges, bool *closed);
 
@@ -124,7 +124,7 @@ litryn_result litryn_path_flatten_open(const litryn_path_segment *, size_t count
  * inches: floor(sqrt((dx^2 + dy^2) * 2^32)) exactly, so under 2^-32 inch short of the real one. */
 litryn_result litryn_path_chord_length(int64_t dx, int64_t dy, int64_t *out);
 
-/* A straight piece of a path text follows (LANGUAGE_12 §5, STATUS "Text on a path"): its ends in
+/* A straight piece of a path text follows (LANGUAGE §5): its ends in
  * Q31.32 inches, its length (litryn_path_chord_length) and the distance along the path to its
  * start, the sum of the lengths before it. */
 typedef struct litryn_path_chord
@@ -147,7 +147,7 @@ litryn_result litryn_path_place(const litryn_path_chord *, size_t count, int64_t
 
 /* The unit vector of (dx, dy), each within 2^61: each part times 2^32 over floor(sqrt(dx^2 +
  * dy^2)), exact ratios truncated toward zero, as a chord's direction is (litryn_path_place);
- * INVALID_ARGUMENT for the zero vector. Text on a path's gravity (STATUS "Text on a path"). */
+ * INVALID_ARGUMENT for the zero vector. Text on a path's gravity. */
 litryn_result litryn_path_unit(int64_t dx, int64_t dy, int64_t out[2]);
 
 typedef enum litryn_path_combine_kind

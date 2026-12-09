@@ -8,7 +8,7 @@
   decorations: (first: [band], rest: [folio]))
 
 \artwork(band){
-  \rectangle(x: 0mm, y: 0mm, width: 148mm, height: 12mm, fill: (r: 214, g: 226, b: 236))
+  \rectangle(width: 148mm, height: 12mm, fill: (r: 214, g: 226, b: 236))
 }
 
 \artwork(folio){

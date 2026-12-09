@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromeSurfaceMatrix } from './ime_surface_probe.mjs';
 import { requireDesktopIme } from './ime_platform_driver.mjs';
+import { browserEnvironment, temporaryDirectory } from './temporary_directory.mjs';
 requireDesktopIme();
 
 const outputPath = process.argv[2];
@@ -24,7 +25,7 @@ const python = (args, env = process.env) => {
     return result.stdout.trim();
 };
 let info;
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'litryn-ime-platform-'));
+const profile = temporaryDirectory('litryn-ime-platform-');
 const title = `Litryn IME probe ${path.basename(profile)}`;
 const result = {
     status: 'UNRUN',
@@ -104,7 +105,7 @@ try {
             `--user-data-dir=${profile}`,
             'about:blank',
         ],
-        { env, stdio: ['ignore', 'ignore', 'pipe'] },
+        { env: browserEnvironment(env), stdio: ['ignore', 'ignore', 'pipe'] },
     );
     const endpoint = await waitOutput(
         browser,

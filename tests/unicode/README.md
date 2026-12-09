@@ -28,6 +28,12 @@ BidiCharacterTest vectors, plus Jurc/Pcun/Seal range and script controls. Its li
 reordering checks are test-only; production keeps logical order. The
 `litryn.bidi_wrong_level_control` test must fail an intentionally wrong expectation.
 
+The core's word and sentence boundaries (default UAX29, no locale tailoring) are checked by
+`litryn.unicode_word` against the pinned `data/WordBreakTest.txt` (1944 vectors) and
+`data/SentenceBreakTest.txt` (512 vectors); `tools/generate_word_tables.py` builds their one
+property table from the pinned `WordBreakProperty.txt` and `SentenceBreakProperty.txt`, and
+`--check` proves the checked-in table matches.
+
 ```sh
 build-validation/gcc-release/litryn_bidi_conformance \
   tests/unicode/data/BidiTest.txt tests/unicode/data/BidiCharacterTest.txt
@@ -53,11 +59,10 @@ Configure a Release build with the optional proof targets:
 cmake -S . -B build-unicode-gcc -DCMAKE_BUILD_TYPE=Release \
   -DLITRYN_BUILD_UNICODE_PROBE=ON
 cmake --build build-unicode-gcc -j
-ctest --test-dir build-unicode-gcc -R 'litryn.(unicode_|editing|deletion_witness)' \
+ctest --test-dir build-unicode-gcc -R 'litryn.(unicode_|editing)' \
   --output-on-failure
 build-unicode-gcc/tests/unicode/litryn_grapheme_probe \
   tests/unicode/data/GraphemeBreakTest.txt
-build-unicode-gcc/tests/unicode/litryn_unicode_editing_probe --unicode-witness
 ~~~
 
 The grapheme probe requires the exact pinned version and all official vectors. Its
@@ -110,7 +115,14 @@ cmake --build build-unicode-gcc -j
 python3 tests/unicode/work_sharing.py build-unicode-gcc /tmp/litryn-unicode \
   --controls --backend-trap
 /tmp/litryn-unicode/work-sharing
-/tmp/litryn-unicode/action-reference --full-pair
+~~~
+
+In a build configured with `-DLITRYN_PROFILE=editor`, which has the editor host and its
+session corpus, the generator also links `session-reference` (in another build it says so and
+skips it):
+
+~~~sh
+/tmp/litryn-unicode/session-reference
 ~~~
 
 Run executables from the repository root (the corpus path is relative). Generation
@@ -124,7 +136,7 @@ and platforms retain the independent conformance/mapping targets.
 
 The three renamed objects (`observed`, `reference`, `full_pair`) each isolate all ten
 stream exports, including `validate_range`, `boundary_query` and
-`boundary_validate_range`, `boundary_validate_join`, `validate_document_seam` and
+`boundary_validate_range`, `validate_text_seam`, `validate_document_seam` and
 `boundary_validate_replacement`. Replacement checks its two actual payload seams
 without requiring a valid direct deletion seam.
 Document survivor validation omits the selected interval and carries grapheme state
@@ -144,18 +156,24 @@ trap. Fixture/Paragraph projection acquisition allocates before that interval; t
 owned projection stays alive until all stream queries finish. The backend trap
 rejects allocation/deallocation inside utf8proc itself.
 
+The harness builds each fixture on the authored frontend alone (lex, parse, lower) and
+takes the first Paragraph's formatted text as the session's planners acquire it; it compiles
+and links like `litryn_unicode_work_sharing`, a probe-build target on `litryn::editing` that is
+never built itself.
 The cold array oracle retains direct sole-Text fixtures and official raw scalar
 boundary assertions. Ordinary whitespace folds and HardBreak formatting coverage
 are applied explicitly for source-adapter comparisons: 853 official vectors retain
 2,756 original boundary positions, while normalized adapter queries comprise 5,508
 direction cases. Explicit atoms keep complete source extents. Generic `\paragraph`
-fixtures assert unsupported presentation; eligible explicit bodies use `\document`.
+fixtures have no formatted text; eligible explicit bodies use `\document`.
 Hand-specified projected scalar/source representatives cover Strong/Emphasis
 nesting, cross-wrapper combining marks and regional indicators, space/break atoms,
 checked ranges, both navigation directions, dual-representative exact resolution and
 complete outward correction validation. Cross-leaf navigation grants no deletion
-permission. Reference-linked action/host suites retain their independent source,
-caret, revision/publication, reconstruction, failure and repeated-cycle witnesses.
+permission. `session-reference` is the session's text-edit corpus
+(`litryn.session_text_edits`) linked with the reference stream in place of the production
+one, built where the editor host is: every row's exact bytes, equality to a cold session and
+one Undo step hold on either stream.
 
 Named semantic controls must compile, run and exit normally with status 1 at their
 specified independent assertion. A transform/link failure, crash or sanitizer report

@@ -16,4 +16,4 @@ The editing adapter decodes Litryn source spans directly without changing docume
 or ownership. Typesetting decodes itemization-owned logical UTF-8 instead; it never
 reads source or calls editing. Discretionary shaping segments its owned transformed
 display UTF-8 without changing logical itemization. Preserve upstream files byte-for-byte. Upgrade rules/data/tests and
-notices together as specified in [the Unicode note](../../docs/UNICODE_DELETION.md).
+notices together as specified in [EDITING](../../docs/EDITING.md#unicode-boundaries).

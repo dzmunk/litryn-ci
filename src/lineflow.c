@@ -53,7 +53,8 @@ static litryn_result visual_line(builder *b, size_t index)
         {
             size_t c = (r->level & 1U) ? last - 1 - (j - first) : j;
             litryn_lineflow_visual_cluster v = {.typesetting_cluster = c,
-                                                .typesetting_run = b->text.clusters[c].run,
+                                                .typesetting_run =
+                                                    litryn_typesetting_cluster_at(&b->text, c).run,
                                                 .line_level = r->level};
             TRY(litryn_vector_append(&b->result->visual, &v, 1));
         }
@@ -85,7 +86,7 @@ static litryn_result build(builder *b)
             while (first <= last)
             {
                 litryn_flow_selection s;
-                TRY(litryn_flow_select(b->engine, p, start, first, last, start, 0, &s));
+                TRY(litryn_flow_select(b->engine, p, start, first, last, start, 0, NULL, &s));
                 if (s.outcome != LITRYN_LINEFLOW_READY)
                 {
                     b->report.outcome = s.outcome;

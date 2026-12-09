@@ -26,17 +26,6 @@ typedef struct litryn_authored_plan_draft
 {
     litryn_authored_edit_post_selection post_selection;
     litryn_authored_edit_measurement measurement;
-    const litryn_authored_result *literal_insert_result; /* Comparison tokens only. */
-    const litryn_authored_result *paragraph_break_result;
-    litryn_authored_handle paragraph_break_owner;
-    const litryn_authored_result *deletion_result;
-    litryn_authored_handle deletion_owner;
-    const litryn_authored_result *wrapper_result;
-    litryn_authored_wrapper_proof wrapper;
-    const litryn_authored_result *replacement_result;
-    litryn_authored_replacement_proof replacement;
-    const litryn_authored_result *region_result;
-    litryn_authored_paragraph_region region;
 } litryn_authored_plan_draft;
 
 /* Roles are part of the post-selection before validation. Owning planners prove
@@ -66,9 +55,5 @@ litryn_result litryn_authored_plan_map_retained(const litryn_authored_text_edit_
 
 /* Requires a nonnull, unpublished plan. The borrowed pointer expires with it. */
 litryn_authored_plan_draft *litryn_authored_plan_draft_get(litryn_authored_text_edit_plan *plan);
-
-/* Requires a prepared nonempty batch; used to copy its finalized change into
- * operation evidence without exposing mutable edit storage. */
-litryn_text_change litryn_authored_plan_first_change(const litryn_authored_text_edit_plan *plan);
 
 #endif

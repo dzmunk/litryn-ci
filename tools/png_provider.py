@@ -17,9 +17,8 @@ PINS = {
         "d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389",
         "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz",
         "LICENSE AUTHORS README png.c pngerror.c pngget.c pngmem.c pngpread.c pngread.c "
-        "pngrio.c pngrtran.c pngrutil.c pngset.c pngtrans.c pngwio.c pngwrite.c pngwtran.c "
-        "pngwutil.c png.h pngconf.h pngdebug.h pnginfo.h pngpriv.h pngstruct.h "
-        "scripts/pnglibconf.h.prebuilt",
+        "pngrio.c pngrtran.c pngrutil.c pngset.c pngtrans.c png.h pngconf.h pngdebug.h "
+        "pnginfo.h pngpriv.h pngstruct.h scripts/pnglibconf.h.prebuilt",
     ),
     "zlib": (
         "1.3.2",

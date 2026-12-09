@@ -43,25 +43,7 @@ typedef struct litryn_native_scene_view
     size_t line_count, story_count, visits, storage_bytes, peak_bytes;
 } litryn_native_scene_view;
 
-/* One child per graph story, in authored reading order, all produced for the
- * same nonreused publication and original Source/authored graph association.
- * This only assembles already-produced children; it cannot reset per-story
- * evaluation/composition budgets. The host must bound those producers together.
- * Owns detached combined queries and opaque ID maps, no duplicate Source/history.
- * Failure preserves *out and every child. Borrow inputs during construction;
- * afterward only the child presentations must remain alive. Each used immutable
- * PNG is retained; the caller owns the original resource acquisition/memory cap.
- * Resources are resolved by exact encoded-byte digest, never array position.
- * Missing/ambiguous resources refuse. A build without the optional PNG provider
- * refuses image graphs; text/shape publications need no image resources. */
-litryn_result litryn_native_scene_create(litryn_allocator, const litryn_source *,
-                                         const litryn_authored_result *, const litryn_publishing *,
-                                         litryn_u64 publication,
-                                         const litryn_native_presentation *const *children,
-                                         size_t count, litryn_raster_image *const *resources,
-                                         size_t resource_count, litryn_native_scene_limits,
-                                         litryn_native_scene **out);
-/* Shadows' and glows' pixels kept across publications (LANGUAGE_12 §5), keyed by everything
+/* Shadows' and glows' pixels kept across publications (LANGUAGE §5), keyed by everything
  * that makes them: the effect's content as painted (each outline, map, clip and opacity), its
  * grid, paint and opacity, compared byte for byte, never by a digest alone. A scene built with it
  * takes a kept effect whose key equals its own instead of rasterizing, and shares its bytes; after
@@ -71,7 +53,7 @@ litryn_result litryn_native_scene_create(litryn_allocator, const litryn_source *
 typedef struct litryn_effect_cache litryn_effect_cache;
 litryn_result litryn_effect_cache_create(litryn_allocator, size_t limit, litryn_effect_cache **);
 void litryn_effect_cache_destroy(litryn_effect_cache *);
-/* Effects taken from it, effects computed into it, and entries now held. */
+/* Test hook: effects taken from it, effects computed into it, and entries now held. */
 void litryn_effect_cache_counts(const litryn_effect_cache *, size_t *hits, size_t *misses,
                                 size_t *entries);
 
@@ -90,16 +72,40 @@ typedef struct litryn_native_scene_effects
     bool verify;
     /* Optional: filled when the scene is refused at an effect (LITRYN_ERROR_INVALID_ARGUMENT). */
     litryn_native_scene_refusal *refusal;
+    /* The faces the document's stories are set in, which set a placed SVG's runs of text too;
+     * without them a drawing holding a run is refused at its image. */
+    litryn_font_opentype *fonts;
 } litryn_native_scene_effects;
 
-/* The same, with retained[i] marking a child bound to an earlier revision: see replace_child, and
- * optional kept effects (NULL: none). */
+/* One child per graph story, in authored reading order, all produced for the
+ * same nonreused publication and original Source/authored graph association.
+ * This only assembles already-produced children; it cannot reset per-story
+ * evaluation/composition budgets. The host must bound those producers together.
+ * Owns detached combined queries and opaque ID maps, no duplicate Source/history.
+ * Failure preserves *out and every child. Borrow inputs during construction;
+ * afterward only the child presentations must remain alive. Each used immutable
+ * PNG is retained; the caller owns the original resource acquisition/memory cap.
+ * Resources are resolved by exact encoded-byte digest, never array position.
+ * Missing/ambiguous resources refuse. A build without the optional PNG provider
+ * refuses image graphs; text/shape publications need no image resources. retained[i]
+ * (optional) marks a child bound to an earlier revision: see replace_child; kept effects are
+ * optional (NULL: none). */
 litryn_result litryn_native_scene_create_retained(
     litryn_allocator, const litryn_source *, const litryn_authored_result *,
     const litryn_publishing *, litryn_u64 publication,
     const litryn_native_presentation *const *children, const bool *retained, size_t count,
     litryn_raster_image *const *resources, size_t resource_count, litryn_native_scene_limits,
     const litryn_native_scene_effects *effects, litryn_native_scene **out);
+/* Where each copy of a use of an artwork holding text written in text stands, in the scene's
+ * order (each story's figures in line order, then its repeated rows'): the places the graph builds
+ * that text with (litryn_publishing_occurrences.places). Borrowed while the scene lives. */
+void litryn_native_scene_text_places(const litryn_native_scene *,
+                                     const litryn_publishing_text_place **items, size_t *count);
+/* Where each object written in text with a wrap stands, in the scene's order (each story's
+ * figures in line order): the places the graph composes the text beside
+ * (litryn_publishing_occurrences.anchor_wraps). Borrowed while the scene lives. */
+void litryn_native_scene_anchor_wraps(const litryn_native_scene *,
+                                      const litryn_publishing_anchor_wrap **items, size_t *count);
 /* The scene's inspection and editing index are its one story's own, so that story keeps its
  * query index while the scene lives (see native_scene.c, assemble). */
 bool litryn_native_scene_borrowed(const litryn_native_scene *);
@@ -136,6 +142,10 @@ litryn_result litryn_native_scene_svg(const litryn_native_scene *, litryn_alloca
 litryn_result litryn_native_scene_svg_paged(const litryn_native_scene *, litryn_allocator,
                                             litryn_text_svg_limits, litryn_vector *,
                                             litryn_text_svg_work *, litryn_text_svg_paging *);
+/* The owner of the file picture with this digest that the scene paints, borrowed for the
+ * scene's life; NULL when it paints none. */
+litryn_raster_image *litryn_native_scene_image(const litryn_native_scene *,
+                                               const unsigned char digest[32]);
 /* One standalone SVG page, including authored bleed, unchanged paper origin and
  * self-contained native outline/image resources. Same raw/preflight boundary. */
 litryn_result litryn_native_scene_svg_page(const litryn_native_scene *, litryn_allocator,
@@ -147,7 +157,7 @@ litryn_result litryn_native_scene_pdf(const litryn_native_scene *, litryn_alloca
                                       litryn_text_svg_limits, litryn_vector *,
                                       litryn_text_svg_work *);
 
-/* The same as PDF/X-4 (LIVE_PUBLISHING "PDF/X-4"), made at `time` (seconds since 1970 UTC):
+/* The same as PDF/X-4 (OUTPUT "PDF/X-4"), made at `time` (seconds since 1970 UTC):
  * refused (INVALID_ARGUMENT) where litryn_native_scene_pdfx finds a problem. */
 litryn_result litryn_native_scene_pdf_x4(const litryn_native_scene *, litryn_allocator,
                                          int64_t time, litryn_text_svg_limits, litryn_vector *,
@@ -162,11 +172,11 @@ litryn_result litryn_native_scene_pdf_x4(const litryn_native_scene *, litryn_all
  * (icc.h, LITRYN_PUBLISHING_WARNING_PDFX_ICC_VERSION): the output intent at its option, an image's
  * own at its \image, and a placed page's at its \image, once a version; `version` is the
  * profile's header's (a placed page's 0x04300000 or 0x04400000). */
-typedef struct litryn_native_pdfx_problem
+typedef struct litryn_native_output_problem
 {
     litryn_publishing_hint hint;
     litryn_authored_origin origin;
-} litryn_native_pdfx_problem;
+} litryn_native_output_problem;
 
 typedef struct litryn_native_pdfx_warning
 {
@@ -175,7 +185,7 @@ typedef struct litryn_native_pdfx_warning
 } litryn_native_pdfx_warning;
 
 litryn_result litryn_native_scene_pdfx(const litryn_native_scene *, const litryn_publishing *,
-                                       litryn_allocator, litryn_native_pdfx_problem *problems,
+                                       litryn_allocator, litryn_native_output_problem *problems,
                                        size_t cap, size_t *count,
                                        litryn_native_pdfx_warning *warnings, size_t warning_cap,
                                        size_t *warning_count);
@@ -227,4 +237,21 @@ typedef struct litryn_native_image_use
  * is unchanged. Reads the scene only. */
 litryn_result litryn_native_scene_image_uses(const litryn_native_scene *, litryn_allocator,
                                              litryn_vector *out);
+/* Each declared face whose licence lets no output carry its outlines (litryn_font_embedding
+ * RESTRICTED, read from its file by the graph) and whose glyphs the scene draws, in declaration
+ * order: problem LITRYN_PUBLISHING_HINT_FONT_EMBEDDING at its \\font, a library's face at its
+ * \\use. A face whose file's SHA-256 is one of the `licensed_count` digests at `licensed` (32
+ * bytes each), a licence to embed it the person running the host holds (LANGUAGE "Fonts"), is
+ * admitted. The first `cap` in problems[], how many in all in *count, zero when output may carry
+ * every face drawn. Every PDF and SVG output is refused with them (litryn_publication_proof). */
+litryn_result litryn_native_scene_embedding(const litryn_native_scene *, const litryn_publishing *,
+                                            litryn_allocator, const unsigned char *licensed,
+                                            size_t licensed_count,
+                                            litryn_native_output_problem *problems, size_t cap,
+                                            size_t *count);
+/* The face values (litryn_typesetting_face.value, font_resources.h) every story's glyphs are drawn
+ * in, each once, ascending: a variable face's instances in use, read from the scene alone. Replaces
+ * *out (a vector of litryn_u64, or zero-filled) on success; on failure *out is unchanged. */
+litryn_result litryn_native_scene_face_uses(const litryn_native_scene *, litryn_allocator,
+                                            litryn_vector *out);
 #endif

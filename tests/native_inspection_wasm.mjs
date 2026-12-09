@@ -5,9 +5,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readerModule } from './inspection_reader.mjs';
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 export async function inspectionParity(executable, assets) {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-inspection-parity-'));
+    const directory = temporaryDirectory('litryn-inspection-parity-');
     try {
         const filename = path.join(directory, 'inspection.bin');
         const result = spawnSync(executable, ['--packet', filename], { encoding: 'utf8' });
@@ -19,7 +21,13 @@ export async function inspectionParity(executable, assets) {
         const create = async (...options) => readerModule(await createModule(...options));
         const engine = await create(),
             pointer = engine._malloc(bytes.length);
-        assert.equal(engine._litryn_inspection_abi_version(), 14);
+        // One interface version: the reader returns cli/inspection_abi.h's, and its assets record it.
+        assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
+        const recorded = JSON.parse(
+            await fs.readFile(path.resolve(assets, 'litryn_inspection.json'), 'utf8'),
+        );
+        assert.equal(recorded.abi, inspectionAbi());
+        assert(!('bridge' in recorded));
         assert(pointer);
         engine.HEAPU8.set(bytes, pointer);
         assert.equal(engine._litryn_inspection_load(pointer, bytes.length), 0);

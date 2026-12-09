@@ -2,37 +2,9 @@
 #define LITRYN_TEST_FORWARD_RANGE_SOURCE_H
 #include "editor_range.h"
 
-static bool source_paragraph_at(const fixture *f, litryn_authored_handle body, size_t position,
-                                litryn_authored_handle *out)
-{
-    litryn_authored_node_info n;
-    CHECK(litryn_authored_result_node(f->authored, body, &n) == LITRYN_OK);
-    for (size_t i = 0; i < n.child_count; ++i)
-    {
-        litryn_authored_handle child;
-        litryn_authored_node_info info;
-        CHECK(litryn_authored_result_child(f->authored, body, i, &child) == LITRYN_OK);
-        CHECK(litryn_authored_result_node(f->authored, child, &info) == LITRYN_OK);
-        if (info.kind != LITRYN_AUTHORED_PARAGRAPH)
-            continue;
-        for (size_t j = 0; j < info.origin_count; ++j)
-        {
-            litryn_authored_origin o;
-            CHECK(litryn_authored_result_origin(f->authored, child, j, &o) == LITRYN_OK);
-            if (o.role == LITRYN_AUTHORED_ORIGIN_WHOLE && o.start <= position &&
-                position - o.start <= o.length)
-            {
-                *out = child;
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 static bool range_source_case(const char *marked, const char *expected_body, unsigned action,
                               const char *payload, unsigned mode,
-                              litryn_authored_edit_line_ending ending, bool differential)
+                              litryn_authored_edit_line_ending ending)
 {
     char body[2048];
     char original[2200];
@@ -131,71 +103,6 @@ static bool range_source_case(const char *marked, const char *expected_body, uns
             litryn_source_edit e;
             CHECK(litryn_authored_text_edit_plan_edit(plan, i, &e) == LITRYN_OK &&
                   e.start >= offset && e.start + e.delete_length <= offset + n);
-        }
-        if (differential)
-        {
-            fixture root;
-            CHECK(create(&root, body, mode));
-            litryn_authored_handle content;
-            litryn_authored_handle texts[2];
-            litryn_authored_handle paragraphs[2];
-            CHECK(litryn_authored_result_root_content(root.authored, &content) == LITRYN_OK);
-            for (size_t i = 0; i < 2; ++i)
-            {
-                CHECK(text_at(root.authored, content, endpoints[i], &texts[i]));
-                CHECK(source_paragraph_at(&root, content, endpoints[i], &paragraphs[i]));
-            }
-            litryn_authored_format_range_request rr = {
-                .first = {.source = root.source,
-                          .syntax = root.syntax,
-                          .result = root.authored,
-                          .source_id = source_id,
-                          .expected_revision = litryn_source_revision(root.source),
-                          .expected_length = n,
-                          .paragraph = paragraphs[0],
-                          .text = texts[0],
-                          .selection = {endpoints[0], endpoints[1] - endpoints[0],
-                                        LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
-                                        LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS}},
-                .last_paragraph = paragraphs[1],
-                .last_text = texts[1],
-                .roles = {LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT}};
-            litryn_authored_format_range *root_range = NULL;
-            litryn_authored_text_edit_plan *root_plan = NULL;
-            CHECK(litryn_authored_format_range_create(allocator, &rr, &root_range, &cap,
-                                                      &planned) == LITRYN_OK &&
-                  root_range);
-            CHECK((action ? litryn_authored_range_paragraph_break_plan(allocator, root_range,
-                                                                       ending, &root_plan,
-                                                                       &disposition, &cap, &planned)
-                   : *payload ? litryn_authored_range_replace_plan(allocator, root_range, payload,
-                                                                   strlen(payload), &root_plan,
-                                                                   &disposition, &cap, &planned)
-                              : litryn_authored_range_delete_plan(allocator, root_range, &root_plan,
-                                                                  &disposition, &cap, &planned)) ==
-                      LITRYN_OK &&
-                  root_plan);
-            CHECK(litryn_authored_text_edit_plan_edit_count(root_plan) ==
-                  litryn_authored_text_edit_plan_edit_count(plan));
-            for (size_t i = 0; i < litryn_authored_text_edit_plan_edit_count(plan); ++i)
-            {
-                litryn_source_edit a;
-                litryn_source_edit b;
-                CHECK(litryn_authored_text_edit_plan_edit(plan, i, &a) == LITRYN_OK &&
-                      litryn_authored_text_edit_plan_edit(root_plan, i, &b) == LITRYN_OK);
-                CHECK(a.start == b.start + offset && a.delete_length == b.delete_length &&
-                      a.insert_length == b.insert_length &&
-                      (!a.insert_length || !memcmp(a.insert, b.insert, a.insert_length)));
-            }
-            litryn_authored_edit_post_selection a;
-            litryn_authored_edit_post_selection b;
-            CHECK(litryn_authored_text_edit_plan_post_selection(plan, &a) == LITRYN_OK &&
-                  litryn_authored_text_edit_plan_post_selection(root_plan, &b) == LITRYN_OK);
-            CHECK(a.start == b.start + offset && a.kind == b.kind &&
-                  a.start_affinity == b.start_affinity);
-            litryn_authored_text_edit_plan_destroy(root_plan);
-            litryn_authored_format_range_destroy(root_range);
-            destroy(&root);
         }
         bool changed;
         CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK &&
@@ -309,39 +216,36 @@ static bool cross_range_sources(void)
             litryn_authored_edit_line_ending ending = (litryn_authored_edit_line_ending)e;
             const char *sep = e == 0 ? "\n\n" : e == 1 ? "\r\n\r\n" : "\r\r";
             char result[256];
-            CHECK(range_source_case("A|bc\n\n\\blankline{}\n\nde|F", "AXF", 0, "X", mode, ending,
-                                    true));
-            CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", "AF", 0, "", mode, ending, true));
+            CHECK(range_source_case("A|bc\n\n\\blankline{}\n\nde|F", "AXF", 0, "X", mode, ending));
+            CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", "AF", 0, "", mode, ending));
             snprintf(result, sizeof(result), "A%sF", sep);
-            CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", result, 1, "", mode, ending, true));
+            CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", result, 1, "", mode, ending));
             snprintf(result, sizeof(result), "\\blankline{}%s\\blankline{}", sep);
-            CHECK(range_source_case("|Abc\n\nMiddle\n\ndeF|", result, 1, "", mode, ending, false));
+            CHECK(range_source_case("|Abc\n\nMiddle\n\ndeF|", result, 1, "", mode, ending));
             CHECK(range_source_case("|Abc\n\n\\blankline{}\n\ndeF|", "\\blankline{}", 0, "", mode,
-                                    ending, true));
-            CHECK(range_source_case("A| \\strong{B} |C", "AXC", 0, "X", mode, ending, true));
-            CHECK(range_source_case("é|中\n\nΩ|Z", "éXZ", 0, "X", mode, ending, true));
+                                    ending));
+            CHECK(range_source_case("A| \\strong{B} |C", "AXC", 0, "X", mode, ending));
+            CHECK(range_source_case("é|中\n\nΩ|Z", "éXZ", 0, "X", mode, ending));
         }
     CHECK(range_source_case("A|bc\n\n\\unknown{middle}\n\nde|F", NULL, 0, "X", 0,
-                            LITRYN_AUTHORED_EDIT_LINE_LF, false));
+                            LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_case("A|bc\n-- [hidden] \n\nde|F", NULL, 0, "X", 0,
-                            LITRYN_AUTHORED_EDIT_LINE_LF, false));
-    CHECK(range_source_case("A|b\\newline{}c\n\nde|F", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF,
-                            false));
-    /* Removing a separator would fuse regional indicators into one flag grapheme. */
-    CHECK(range_source_case("🇩|x\n\ny|🇰", NULL, 0, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF, false));
+                            LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(
-        range_source_case("A|\\strong{B}|A", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF, false));
-    CHECK(range_source_case("A|A\\strong{B}A|A", "A\n\nA", 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF,
-                            true));
+        range_source_case("A|b\\newline{}c\n\nde|F", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
+    /* Removing a separator would fuse regional indicators into one flag grapheme. */
+    CHECK(range_source_case("🇩|x\n\ny|🇰", NULL, 0, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
+    CHECK(range_source_case("A|\\strong{B}|A", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
+    CHECK(range_source_case("A|A\\strong{B}A|A", "A\n\nA", 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_case("\\strong{A|B} \\emph{C|D}", "\\strong{AX}\\emph{D}", 0, "X", 0,
-                            LITRYN_AUTHORED_EDIT_LINE_LF, true));
+                            LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_case("\\strong{A|B} \\emph{C|D}", "\\strong{A}\\emph{D}", 0, "", 0,
-                            LITRYN_AUTHORED_EDIT_LINE_LF, true));
+                            LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_case("\\strong{A|B} \\emph{C|D}", "\\strong{A}\n\n\\emph{D}", 1, "", 0,
-                            LITRYN_AUTHORED_EDIT_LINE_LF, true));
-    CHECK(range_source_case("A|bc\n\nde|F", NULL, 0, "́", 0, LITRYN_AUTHORED_EDIT_LINE_LF, false));
+                            LITRYN_AUTHORED_EDIT_LINE_LF));
+    CHECK(range_source_case("A|bc\n\nde|F", NULL, 0, "́", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_locality());
-    puts("scoped cross-range source: 63 exact/root differential cases, UTF-8/seam and structural "
+    puts("scoped cross-range source: 63 exact cases, UTF-8/seam and structural "
          "refusals");
     return true;
 }

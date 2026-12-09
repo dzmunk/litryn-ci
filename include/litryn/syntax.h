@@ -22,6 +22,7 @@ typedef enum litryn_syntax_kind
     LITRYN_SYNTAX_EMPHASIS,
     LITRYN_SYNTAX_STRONG,
     LITRYN_SYNTAX_STRIKE,
+    LITRYN_SYNTAX_UNDERLINE,
 
     LITRYN_SYNTAX_STANDALONE_CONSTRUCT,
     LITRYN_SYNTAX_CONSTRUCT,
@@ -70,7 +71,7 @@ typedef enum litryn_syntax_kind
      * { is ordinary text, and a { after the closing } is ordinary prose grouping. */
     LITRYN_SYNTAX_SUPERSCRIPT,
     LITRYN_SYNTAX_SUBSCRIPT,
-    /* A `|` directly in a \\row's body (LANGUAGE_12 §8): one TOKEN ending a cell. Inside
+    /* A `|` directly in a \\row's body (LANGUAGE §8): one TOKEN ending a cell. Inside
      * \\cell{…}, nested braces or any other body a `|` is text; `\\|` writes one. */
     LITRYN_SYNTAX_CELL_SEPARATOR
 } litryn_syntax_kind;
@@ -132,7 +133,7 @@ typedef enum litryn_syntax_diagnostic_code
         21,                             /* `name: {…}`: an option value is never text in braces. */
     LITRYN_SYNTAX_DIAG_BARE_GROUP = 22, /* `a {b} c`: a `{` opening no body; `\{` writes one. */
     LITRYN_SYNTAX_DIAG_OPERATOR_SPACING =
-        23 /* `1+2`, `a -b`: a binary `+` or `-` needs a space on each side (LANGUAGE_12 §12). */
+        23 /* `1+2`, `a -b`: a binary `+` or `-` needs a space on each side (LANGUAGE §12). */
 } litryn_syntax_diagnostic_code;
 
 typedef struct litryn_syntax_diagnostic

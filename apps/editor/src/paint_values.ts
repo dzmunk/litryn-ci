@@ -1,6 +1,6 @@
 /** A colour value's screen channels from its spelling: an sRGB record, "(r: 180, g: 80, b: 40)",
  * or a print colour with its preview after it, "(c: 80%, m: 10%, y: 0%, k: 20%) #29b8cc" or
- * "(spot: \"Harbour Blue\") 40% #93c9f5" (LANGUAGE_12 §5); null for any other value. */
+ * "(spot: \"Harbour Blue\") 40% #93c9f5" (LANGUAGE §5); null for any other value. */
 export function colorOf(spelled: string): [number, number, number] | null {
     const m = /^\(r: (\d+), g: (\d+), b: (\d+)\)$/.exec(spelled);
     if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];

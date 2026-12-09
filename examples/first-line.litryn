@@ -4,18 +4,21 @@
 -- the line's words are, so the line ends at the last break where its styled words still fit, and
 -- the lines after it are composed as usual. Nothing is written into the text: edit the opening
 -- and the small capitals follow its new first line. With a drop cap, the cap keeps its own
--- style and the rest of the first line takes the first line's.
+-- style and the rest of the first line takes the first line's. With hyphenation on, a first line
+-- whose style keeps the paragraph's face (small capitals, colour, tracking) may end at a hyphen
+-- like any other line; one that changes the face (a bold or another family) ends at a word end.
 \font("Source Serif 4", file: "mixed-publication/fonts/SourceSerif4-Regular.ttf")
-\style(basic, font-family: "Source Serif 4", font-size: 11pt, leading: 14pt, align: justify)
-\document(style: basic, size: a5, margin: 20mm)
+\document(font-family: "Source Serif 4", font-size: 11pt, leading: 14pt, align: justify, size: a5,
+  margin: 20mm)
 \style(for: \heading, font-weight: 400, font-size: 16pt)
 \style(smallcaps, caps: small, tracking: 0.04em)
 \style(opening, first-line-style: smallcaps)
 \style(capital, color: (r: 150, g: 40, b: 30))
+\style(hyphenated, first-line-style: smallcaps)
 \style(chapter, drop-cap: 2, drop-cap-style: capital, first-line-style: smallcaps)
 
 \paginate(story){
-\heading(level: 1){The harbour}
+\heading{The harbour}
 
 \block(opening){When the tide went out of the harbour that spring it went farther than anyone
 could remember, and for three days the boats lay on their sides in the mud while the children
@@ -24,11 +27,19 @@ walked out to the end of the breakwater and back without wetting their feet.}
 The paragraphs after the opening are set as usual: only the first line of the opening takes
 the small capitals, wherever the measure ends it.
 
-\heading(level: 1){The river}
+\heading{The river}
 
 \block(chapter){Upstream the river kept its own time, rising with the rain in the hills rather
 than with the moon, and the mill wheel turned whether or not the sea had come in to meet it.}
 
 The chapter style adds a drop cap: the cap is red, the rest of its first line in small
+capitals.
+
+\heading{The ferry}
+
+\block(hyphenated){Notwithstanding the commissioners' recommendations, the harbourmaster kept the
+breakwater closed until the ferry could cross at any tide.}
+
+With hyphenation on, the first line of the hyphenated style ends inside a word, still in small
 capitals.
 }

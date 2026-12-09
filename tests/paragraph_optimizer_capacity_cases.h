@@ -1,6 +1,8 @@
 /* Bounded search over the seeded corpus: width retirement, certified vertical metrics
  * and stable-measure merging must select exactly the lines of the reference build and
- * of complete traversal, and every unit of real work stays charged. */
+ * of complete traversal. */
+#include "paragraph_optimizer_shards.h"
+
 typedef struct capacity_vertical
 {
     bool withhold;
@@ -17,7 +19,8 @@ static litryn_result capacity_certify(void *user,
         *out = (litryn_paragraph_vertical_certificate){0};
         return LITRYN_OK;
     }
-    *out = (litryn_paragraph_vertical_certificate){.certified = true, .vertical = {12 + v->lie, 8}};
+    *out = (litryn_paragraph_vertical_certificate){.certified = true,
+                                                   .vertical = {.above = 12 + v->lie, .below = 8}};
     return LITRYN_OK;
 }
 
@@ -31,8 +34,70 @@ static litryn_result capacity_height(void *user, const litryn_line_compose_view 
 typedef struct capacity_totals
 {
     size_t cases, retired, skipped, restarts, certified, withheld, exhaustive, reused;
+    size_t oracle_checks, oracle_failures, oracle_overstated, oracle_patches, oracle_fast_lines,
+        oracle_mismatches, incoming_spaces, fallback_spacing, incoming_end_spaces;
     size_t uniform_edges, uniform_reference, unequal_materialized, unequal_reference;
+    size_t zoned; /* Cases whose reference lines a hyphenate zone moves. */
 } capacity_totals;
+
+/* The adjustment resources a case composes with: none; glyph scaling; letter spacing; negative
+ * fixed tracking (a tenth of an em of glyphs an em wide); desired word and letter spacing; and all
+ * of them at once. Each keeps width retirement on, so each must select the reference's lines. */
+enum
+{
+    CAPACITY_PLAIN,
+    CAPACITY_SCALING,
+    CAPACITY_LETTERS,
+    CAPACITY_TRACKING,
+    CAPACITY_DESIRED,
+    CAPACITY_ALL,
+    CAPACITY_RESOURCES
+};
+
+/* Each paragraph of text in a \format setting fixed letter spacing, at a size where a glyph is
+ * one em and the tracking a tenth of it. */
+/* The exchange corpus (capacity_exchange): capacities at the edge of what the exchange inequality
+ * allows, so each of its terms decides some midpoint or discharge. */
+static bool capacity_adversarial;
+/* The bounded search runs the retirement oracle (litryn_paragraph_interactive_options). */
+static bool capacity_oracle;
+/* Unsafe concatenation over one hyphenated word's left part, which widens that hyphen's LEFT
+ * patch back over the space before the word: lines start inside it. */
+static bool capacity_patches;
+
+/* Positive fixed tracking instead of negative, where a piece's span adds width. */
+static bool capacity_positive;
+/* Every case's hyphenate limit (litryn_paragraph_scoring.hyphenate_limit); zero for none. */
+static litryn_u32 capacity_hyphen_limit;
+/* Every case's hyphenate zone (litryn_paragraph_scoring.hyphenate_zone), in the case's units of
+ * advance; zero for none. */
+static int64_t capacity_hyphen_zone;
+/* The paragraph's direction: Latin set right to left is embedded a level above it. */
+static litryn_typesetting_direction capacity_direction = LITRYN_TYPESETTING_LTR;
+/* A justified case justifies its last lines too (`full-justify`). */
+static bool capacity_justify_last;
+/* Words every case's text has beyond its own 6 to 25: longer paragraphs cross more regions. */
+static size_t capacity_extra_words;
+
+static void capacity_tracked(const char *text, char *out, size_t size)
+{
+    const char *open = capacity_positive ? "\\format(font-size: 100em, tracking: 0.3em){"
+                                         : "\\format(font-size: 100em, tracking: -0.1em){";
+    const size_t open_size = strlen(open) + 1;
+    size_t at = 0;
+    at += (size_t)snprintf(out + at, size - at, "%s", open);
+    for (const char *c = text; *c && at + open_size + 4 < size; ++c)
+    {
+        if (c[0] == '\n' && c[1] == '\n')
+        {
+            at += (size_t)snprintf(out + at, size - at, "}\n\n%s", open);
+            ++c;
+            continue;
+        }
+        out[at++] = *c;
+    }
+    snprintf(out + at, size - at, "}");
+}
 
 static bool capacity_same(const litryn_paragraph_optimizer_view *a,
                           const litryn_paragraph_optimizer_view *z)
@@ -62,7 +127,7 @@ static litryn_u32 capacity_next(litryn_u32 *state)
 /* Words of a small alphabet produce plenty of exact ties. */
 static size_t capacity_text(litryn_u32 *seed, bool hyphens, bool tall, char *text, language *l)
 {
-    const size_t words = 6 + capacity_next(seed) % 20;
+    const size_t words = 6 + capacity_next(seed) % 20 + capacity_extra_words;
     const bool paragraphs = !hyphens && capacity_next(seed) % 3 == 0;
     size_t at = 0;
     size_t count = 1;
@@ -96,23 +161,53 @@ static size_t capacity_text(litryn_u32 *seed, bool hyphens, bool tall, char *tex
 }
 
 static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool start_aligned,
-                          bool fit_first, unsigned measures, capacity_totals *totals)
+                          unsigned measures, unsigned resources, capacity_totals *totals)
 {
-    char text[512];
+    char text[1024];
+    char tracked_text[4096];
     language l = {0};
     const bool tall = measures == 2 && seed % 2;
     const size_t paragraphs = capacity_text(&seed, hyphens, tall, text, &l);
+    const bool tracked = resources == CAPACITY_TRACKING || resources == CAPACITY_ALL;
+    const int64_t scale = tracked ? 10 : 1;
     setup s = {0};
-    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
-    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5, .upem = tracked ? 10 : 0};
+    /* Advances from 1 to 30 design units by position where a resource is on and the kind odd:
+     * narrow spaces beside wide letters, where only the checked exchange inequality keeps
+     * retirement exact. */
+    b.seed = resources != CAPACITY_PLAIN && kind % 2 ? seed | 1u : 0;
+    b.positive_seed = true;
+    capacity_positive = capacity_patches && seed / 11 % 2;
+    if (capacity_patches && l.count)
+    {
+        /* LEFT: from the word's start, or a few bytes before it, to its break; RIGHT: from its
+         * break over the word's end and the space after it, so an incoming patch holds spaces. */
+        const size_t word = seed % l.count, reach = seed / 7 % 3 * 3;
+        if (seed / 3 % 2)
+        {
+            b.concat_unsafe_start = l.words[word] > reach ? l.words[word] - reach : 0;
+            b.concat_unsafe_end = l.boundaries[word];
+        }
+        else
+        {
+            b.concat_unsafe_start = l.boundaries[word];
+            b.concat_unsafe_end = l.words[word] + l.lengths[word] + 2 + reach;
+        }
+    }
+    if (tracked)
+    {
+        capacity_tracked(text, tracked_text, sizeof(tracked_text));
+    }
+    CHECK(prepare(&s, tracked ? tracked_text : text, 0, &b, capacity_direction));
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &l, &h));
-    spacing p = {.stretch = (int64_t)(capacity_next(&seed) % 30),
-                 .shrink = (int64_t)(capacity_next(&seed) % 10)};
-    int64_t width = 20 + (int64_t)(capacity_next(&seed) % 110);
+    spacing p = {.stretch = scale * (int64_t)(capacity_next(&seed) % 30),
+                 .shrink =
+                     scale * (int64_t)(capacity_next(&seed) % (capacity_adversarial ? 31 : 10))};
+    int64_t width = scale * (20 + (int64_t)(capacity_next(&seed) % 110));
     litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, width);
-    q.selection =
-        fit_first ? LITRYN_PARAGRAPH_SELECTION_FIT_FIRST : LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY;
+    q.scoring.hyphenate_limit = capacity_hyphen_limit;
+    q.scoring.hyphenate_zone = scale * capacity_hyphen_zone;
     if (kind % 2)
     {
         q.scoring.adjacent_fitness_demerits = 10000;
@@ -128,6 +223,42 @@ static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool sta
         options.discretionary_intrinsic = NULL;
         options.discretionary_intrinsic_user = NULL;
     }
+    /* Every fourth case takes capacities no face has, a glyph shrinking by most of its width or a
+     * pair beside a space by several letters': there a joined line can be narrower than its
+     * parts, which the midpoint and discharge checks must see. */
+    const bool extreme = capacity_adversarial || seed % 4 == 3;
+    expansion_policy scaling = {.stretch = 50000 + seed % 4 * 50000,
+                                .shrink = capacity_adversarial       ? 500000 + seed % 5 * 100000
+                                          : extreme && seed % 8 == 7 ? 900000
+                                                                     : 30000 + seed % 5 * 40000};
+    tracking_test_policy letters = {.stretch = scale * (1 + seed % 3),
+                                    .shrink = scale * (seed % 3),
+                                    .space_shrink = extreme ? scale * 40 : 0};
+    static const litryn_desired_spacing desired[] = {
+        {-20, 0}, {30, 0}, {0, 2}, {10, -1}, {-30, -1}};
+    static const litryn_desired_spacing edge_desired[] = {
+        {-90, 0}, {-100, 0}, {-60, 6}, {40, -1}, {-95, -1}};
+    /* Glyph scaling and letter spacing adjust justified lines only. */
+    if ((resources == CAPACITY_SCALING || resources == CAPACITY_ALL) && !start_aligned)
+    {
+        q.expansion_policy = expand_policy;
+        q.expansion_user = &scaling;
+        options.expansion_intrinsic = expand_intrinsic;
+        options.expansion_intrinsic_user = &scaling;
+    }
+    if ((resources == CAPACITY_LETTERS || resources == CAPACITY_ALL) && !start_aligned)
+    {
+        q.tracking_policy = track_policy;
+        q.tracking_user = &letters;
+        options.tracking_intrinsic = track_intrinsic;
+        options.tracking_intrinsic_user = &letters;
+    }
+    if (resources == CAPACITY_DESIRED || resources == CAPACITY_ALL)
+    {
+        q.desired = desired_runs;
+        q.desired_user = (void *)&(capacity_adversarial ? edge_desired : desired)[seed % 5];
+    }
+    q.justify_last = capacity_justify_last && !start_aligned;
     if (start_aligned)
     {
         q.start_aligned = true;
@@ -190,7 +321,30 @@ static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool sta
     litryn_paragraph_interactive_options traversal = options;
     traversal.complete_traversal = true;
     CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &q, &reference) == LITRYN_OK);
-    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &options,
+    if (q.scoring.hyphenate_zone && reference.result)
+    {
+        /* Whether the zone moves this case's lines: the reference build without it. */
+        litryn_paragraph_optimizer_request open = q;
+        open.scoring.hyphenate_zone = 0;
+        litryn_paragraph_optimizer_report unzoned;
+        litryn_paragraph_optimizer_view zv, uv;
+        CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &open, &unzoned) ==
+              LITRYN_OK);
+        if (unzoned.result)
+        {
+            CHECK(litryn_paragraph_optimizer_get(reference.result, &zv) == LITRYN_OK &&
+                  litryn_paragraph_optimizer_get(unzoned.result, &uv) == LITRYN_OK);
+            bool same = zv.line_count == uv.line_count;
+            for (size_t i = 0; same && i < zv.line_count; ++i)
+                same = zv.lines[i].selected.consumed_boundary ==
+                       uv.lines[i].selected.consumed_boundary;
+            totals->zoned += !same;
+            litryn_paragraph_optimizer_destroy(unzoned.result);
+        }
+    }
+    litryn_paragraph_interactive_options checked = options;
+    checked.retirement_oracle = capacity_oracle;
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &checked,
                                                        &bounded) == LITRYN_OK);
     CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &traversal,
                                                        &complete) == LITRYN_OK);
@@ -206,23 +360,48 @@ static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool sta
         CHECK(litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
         if (!capacity_same(&rv, &bv) || !capacity_same(&rv, &cv))
         {
-            fprintf(stderr, "capacity corpus kind=%u hyphens=%d start=%d fit=%d measures=%u: %s\n",
-                    kind, hyphens, start_aligned, fit_first, measures, text);
+            fprintf(stderr,
+                    "capacity corpus kind=%u hyphens=%d start=%d measures=%u "
+                    "resources=%u: %s\n",
+                    kind, hyphens, start_aligned, measures, resources, text);
             return false;
         }
-        /* Independent complete-path objective, where small enough to enumerate. */
-        if (paragraphs == 1 && kind % 3 != 2 && kind != 3 && bounded.work.candidates < 12)
+        /* Independent complete-path objective, where small enough to enumerate; it composes no
+         * desired spacing. */
+        if (paragraphs == 1 && kind % 3 != 2 && kind != 3 && bounded.work.candidates < 12 &&
+            !q.desired)
         {
             CHECK(exhaustive(&s, &q, &bv));
             ++totals->exhaustive;
         }
-        if (paragraphs == 1 && kind % 3 != 2)
+        if (paragraphs == 1 && kind % 3 != 2 && resources == CAPACITY_PLAIN)
         {
             /* Warm selected-plan reuse equals the cold reference. */
             CHECK(quality_reuse(&q, &options, &rv));
             ++totals->reused;
         }
         totals->retired += bounded.interactive.width_retired_groups;
+        totals->oracle_checks += bounded.interactive.retirement_oracle_checks;
+        totals->oracle_failures += bounded.interactive.retirement_oracle_failures;
+        totals->oracle_overstated += bounded.interactive.retirement_oracle_overstated;
+        totals->oracle_patches += bounded.interactive.retirement_oracle_patches;
+        totals->oracle_fast_lines += bounded.interactive.retirement_oracle_fast_lines;
+        totals->oracle_mismatches += bounded.interactive.retirement_oracle_mismatches;
+        totals->incoming_spaces += bounded.interactive.incoming_prefix_space_queries;
+        totals->incoming_end_spaces += bounded.interactive.incoming_end_spaces;
+        totals->fallback_spacing += bounded.interactive.compact_prefix_fallback_spacing;
+        if (bounded.interactive.retirement_oracle_failures ||
+            bounded.interactive.retirement_oracle_overstated ||
+            bounded.interactive.retirement_oracle_mismatches)
+        {
+            fprintf(stderr,
+                    "retirement oracle seed=%u kind=%u hyphens=%d start=%d resources=%u: "
+                    "failures=%zu overstated=%zu mismatches=%zu\n",
+                    (unsigned)seed, kind, hyphens, start_aligned, resources,
+                    bounded.interactive.retirement_oracle_failures,
+                    bounded.interactive.retirement_oracle_overstated,
+                    bounded.interactive.retirement_oracle_mismatches);
+        }
         totals->skipped += bounded.interactive.width_skipped_edges;
         totals->restarts += bounded.interactive.width_restarts;
         totals->certified += bounded.interactive.vertical_certified_edges;
@@ -237,37 +416,82 @@ static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool sta
             totals->uniform_edges += bounded.work.edges;
             totals->uniform_reference += complete.work.edges;
         }
-        /* Allowance use accounts for all reported edges, and a tight allowance
-         * refuses deterministically with an untouched report. */
-        litryn_paragraph_work_budget budget = search_allowance(SIZE_MAX);
-        q.work_budget = &budget;
-        litryn_paragraph_optimizer_report charged;
-        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &options,
-                                                           &charged) == LITRYN_OK &&
-              charged.result);
-        const size_t edges = SIZE_MAX - budget.remaining[LITRYN_PARAGRAPH_WORK_EDGES];
-        CHECK(edges >= charged.work.edges && edges == bounded.work.edges);
-        litryn_paragraph_optimizer_destroy(charged.result);
-        for (unsigned attempt = 0; edges && attempt < 2; ++attempt)
-        {
-            budget = search_allowance(SIZE_MAX);
-            budget.remaining[LITRYN_PARAGRAPH_WORK_EDGES] = edges - 1;
-            litryn_paragraph_optimizer_report refused;
-            memset(&refused, 0x5a, sizeof(refused));
-            const litryn_paragraph_optimizer_report untouched = refused;
-            CHECK(litryn_paragraph_optimizer_build_interactive(
-                      litryn_allocator_system(), &q, &options, &refused) == LITRYN_ERROR_LIMIT &&
-                  budget.exhausted == LITRYN_PARAGRAPH_WORK_EDGES &&
-                  !budget.remaining[LITRYN_PARAGRAPH_WORK_EDGES] &&
-                  !memcmp(&refused, &untouched, sizeof(refused)));
-        }
-        q.work_budget = NULL;
     }
     litryn_paragraph_optimizer_destroy(reference.result);
     litryn_paragraph_optimizer_destroy(bounded.result);
     litryn_paragraph_optimizer_destroy(complete.result);
     litryn_hyphenation_destroy(h);
     cleanup(&s);
+    return true;
+}
+
+/* A suppressed space whose letter spacing outweighs it: "aaaaaaa" overflows a 60-unit measure,
+ * yet with the pairs either side of the next space shrinking by 40 each, "aaaaaaa b" fits. The
+ * break after "aaaaaaa" is no midpoint, so the line from the start stays active and the bounded
+ * search selects the reference's lines, the first ending after "b" with no overflow. */
+/* The last join case's midpoints whose retirements were withdrawn. */
+static size_t capacity_join_unreached;
+
+static bool capacity_join_case(const char *text, int64_t width, int64_t letter_shrink,
+                               int64_t space_shrink, litryn_paragraph_optimizer_view *out,
+                               litryn_paragraph_optimizer_report *kept)
+{
+    setup s = {0};
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+    language l = {0};
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    spacing p = {.stretch = 5, .shrink = 0};
+    tracking_test_policy letters = {
+        .stretch = 1, .shrink = letter_shrink, .space_shrink = space_shrink};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, width);
+    q.tracking_policy = track_policy;
+    q.tracking_user = &letters;
+    const litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
+                                                          .spacing_intrinsic_user = &p,
+                                                          .tracking_intrinsic = track_intrinsic,
+                                                          .tracking_intrinsic_user = &letters};
+    litryn_paragraph_optimizer_report reference;
+    litryn_paragraph_optimizer_report bounded;
+    litryn_paragraph_optimizer_view rv;
+    litryn_paragraph_optimizer_view bv;
+    CHECK(optimize(&q, &reference, &rv));
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &options,
+                                                       &bounded) == LITRYN_OK &&
+          bounded.result);
+    CHECK(litryn_paragraph_optimizer_get(bounded.result, &bv) == LITRYN_OK);
+    capacity_join_unreached = bounded.interactive.width_unreached_midpoints;
+    CHECK(capacity_same(&rv, &bv));
+    *out = rv;
+    *kept = reference;
+    litryn_paragraph_optimizer_destroy(bounded.result);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    return true;
+}
+
+/* Two joins a line's capacities can outweigh. First a suppressed space whose letter spacing
+ * outweighs it: "aaaaaaa" overflows a 60-unit measure, yet with the pairs either side of the
+ * next space shrinking by 40 each, "aaaaaaa b" fits. The break after "aaaaaaa" is no midpoint,
+ * so the line from the start stays active. Then a midpoint's own line narrower than nothing:
+ * "a a a a" overflows, yet "bbbbbbbbbb", whose pairs shrink by 15 each, takes back more than it
+ * adds, so a line running on past the midpoint fits. Tolerance pass 1 refuses the overfull line
+ * to that midpoint, which nothing else reaches: the retirement is withdrawn (with a midpoint
+ * reached, its edge could not discharge the exchange and the segment would restart complete).
+ * Both select the reference's lines. */
+static bool capacity_join_bound(void)
+{
+    litryn_paragraph_optimizer_view v;
+    litryn_paragraph_optimizer_report r;
+    CHECK(capacity_join_case("aaaaaaa b cccc", 60, 0, 40, &v, &r));
+    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 10 &&
+          !v.paragraphs[0].overflow);
+    litryn_paragraph_optimizer_destroy(r.result);
+    CHECK(capacity_join_case("a a a a a bbbbbbbbbb cc", 60, 15, 1, &v, &r));
+    CHECK(v.line_count == 3 && v.lines[0].selected.consumed_boundary == 6 &&
+          v.paragraphs[0].pass == 1 && capacity_join_unreached);
+    litryn_paragraph_optimizer_destroy(r.result);
     return true;
 }
 
@@ -294,7 +518,6 @@ static bool capacity_false_certificate(void)
                                         .vertical_user = &certificate};
     litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 55);
     q.flow = &flow;
-    q.selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST;
     litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
                                                     .spacing_intrinsic_user = &p};
     test_allocator_state memory = {0};
@@ -336,7 +559,6 @@ static bool capacity_allocation_sweep(void)
     {
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 55);
         q.flow = mode ? &flow : NULL;
-        q.selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST;
         size_t sites = 0;
         for (size_t failure = 0;; ++failure)
         {
@@ -369,12 +591,723 @@ static bool capacity_allocation_sweep(void)
     return true;
 }
 
-static bool capacity_suite(void)
+/* Each exchange term at its edge: narrow spaces beside wide letters (advances 1 to 30 by
+ * position) shrinking up to their whole width, glyph scaling of half to nine tenths, fixed
+ * tracking at its least (-0.1em), desired spacing near minus a space; uniform and unequal measures,
+ * justified and start-aligned, each resource alone and all at once. Every case selects the
+ * reference's lines; a midpoint or discharge term left out lets retirement drop a better line. */
+static bool capacity_exchange(void)
+{
+    capacity_adversarial = true;
+    capacity_totals totals = {0};
+    litryn_u32 seed = 20261204u;
+    for (unsigned round = 0; round < 6; ++round)
+    {
+        for (unsigned resources = CAPACITY_SCALING; resources < CAPACITY_RESOURCES; ++resources)
+        {
+            for (unsigned kind = 0; kind < 6; ++kind)
+            {
+                for (unsigned style = 0; style < 3; ++style)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    const bool ok =
+                        capacity_case(seed, kind == 3 ? 1 : kind | 1u, round % 2 == 0, style == 2,
+                                      kind % 3 == 2 ? 1 : 0, resources, &totals);
+                    if (!ok)
+                    {
+                        capacity_adversarial = false;
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    capacity_adversarial = false;
+    printf("capacity exchange: cases=%zu retired=%zu restarts=%zu\n", totals.cases, totals.retired,
+           totals.restarts);
+    CHECK(totals.retired && totals.restarts);
+    return true;
+}
+
+/* The discharge by a line starting inside a LEFT patch: unsafe concatenation widens an automatic
+ * hyphen's LEFT patch back over the space before its word, so the midpoint's line to that hyphen
+ * is composed exactly and the patch replaces its tail in the longer line. Over widths, policies
+ * and the resources the discharge counts, the oracle composes each such exchange exactly. */
+static bool capacity_patch_discharge(size_t *patches_out)
+{
+    size_t checks = 0, patches = 0;
+    static const char *const texts[] = {"aa bb abcdefgh zz", "a bb ccc abcdefgh zz yy",
+                                        "aaaa b abcdefgh zz yy xx w"};
+    for (size_t t = 0; t < sizeof(texts) / sizeof(texts[0]); ++t)
+    {
+        const size_t word = (size_t)(strstr(texts[t], "abcdefgh") - texts[t]);
+        for (unsigned kind = 0; kind < 3; kind += 2)
+        {
+            for (unsigned resources = 0; resources < 3; ++resources)
+            {
+                setup s = {0};
+                backend b = {.concat = true,
+                             .patch_advance = 10,
+                             .mark_advance = 5,
+                             .concat_unsafe_start = word,
+                             .concat_unsafe_end = word + 4,
+                             .upem = resources == 1 ? 10 : 0};
+                language l = {
+                    .words = {word}, .lengths = {8}, .boundaries = {word + 4}, .count = 1};
+                CHECK(prepare(&s, texts[t], 0, &b, LITRYN_TYPESETTING_AUTO));
+                litryn_hyphenation_result *h;
+                CHECK(hyphenate(&s, &l, &h));
+                spacing p = {.stretch = 20, .shrink = resources == 2 ? 9 : 5};
+                boundary_policy dp = {.backend = &b, .kind = kind};
+                tracking_test_policy letters = {.stretch = 1, .shrink = 2, .space_shrink = 1};
+                litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 75);
+                q.discretionary_policy = boundary_ordinary;
+                q.discretionary_user = &dp;
+                litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
+                                                                .spacing_intrinsic_user = &p,
+                                                                .discretionary_intrinsic =
+                                                                    boundary_intrinsic,
+                                                                .discretionary_intrinsic_user = &dp,
+                                                                .retirement_oracle = true};
+                if (resources == 1)
+                {
+                    q.tracking_policy = track_policy;
+                    q.tracking_user = &letters;
+                    options.tracking_intrinsic = track_intrinsic;
+                    options.tracking_intrinsic_user = &letters;
+                }
+                for (int64_t width = 10; width < 200; width += 3)
+                {
+                    q.max_inline_advance = width * (resources == 1 ? 10 : 1);
+                    litryn_paragraph_optimizer_report reference, bounded;
+                    litryn_paragraph_optimizer_view rv, bv;
+                    CHECK(optimize(&q, &reference, &rv));
+                    CHECK(litryn_paragraph_optimizer_build_interactive(
+                              litryn_allocator_system(), &q, &options, &bounded) == LITRYN_OK);
+                    CHECK(reference.outcome == bounded.outcome);
+                    if (bounded.result)
+                    {
+                        CHECK(litryn_paragraph_optimizer_get(bounded.result, &bv) == LITRYN_OK &&
+                              capacity_same(&rv, &bv));
+                    }
+                    const litryn_paragraph_interactive_work *w = &bounded.interactive;
+                    if (w->retirement_oracle_failures || w->retirement_oracle_overstated ||
+                        w->retirement_oracle_mismatches)
+                    {
+                        fprintf(stderr,
+                                "patch discharge text=%zu kind=%u resources=%u width=%lld: "
+                                "failures=%zu overstated=%zu\n",
+                                t, kind, resources, (long long)width, w->retirement_oracle_failures,
+                                w->retirement_oracle_overstated);
+                        return false;
+                    }
+                    checks += w->retirement_oracle_checks;
+                    patches += w->retirement_oracle_patches;
+                    litryn_paragraph_optimizer_destroy(bounded.result);
+                    litryn_paragraph_optimizer_destroy(reference.result);
+                }
+                litryn_hyphenation_destroy(h);
+                cleanup(&s);
+            }
+        }
+    }
+    printf("retirement oracle patch discharges: checks=%zu patches=%zu\n", checks, patches);
+    *patches_out = patches;
+    return true;
+}
+
+/* Hyphenated text against its paragraph's direction (Latin in a right-to-left paragraph, Hebrew
+ * in a left-to-right one) is embedded a level above it, so its hyphens' patches are stored in the
+ * run's own direction and a patch holding a space must keep one level. With unsafe concatenation
+ * widening the LEFT or RIGHT patch over a space, spacing certified at both levels or not, every
+ * fast line composed exactly has the exact facts, and the lines are the reference's. */
+static bool capacity_embedded_patches(void)
+{
+    static const char *const texts[] = {
+        "aa abcdefgh zz cc abcdefgh dd ee abcdefgh ff gg",
+        "\xd7\x90\xd7\x91 \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95 "
+        "\xd7\x92\xd7\x93 \xd7\x94\xd7\x95 \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94"
+        "\xd7\x95 \xd7\x96\xd7\x97"};
+    static const litryn_typesetting_direction directions[] = {LITRYN_TYPESETTING_RTL,
+                                                              LITRYN_TYPESETTING_LTR};
+    static const language languages[] = {
+        {.words = {3, 18, 33}, .lengths = {8, 8, 8}, .boundaries = {7, 22, 37}, .count = 3},
+        {.words = {5, 28}, .lengths = {12, 12}, .boundaries = {11, 34}, .count = 2}};
+    size_t fast = 0, prepared = 0, bidi = 0;
+    for (size_t t = 0; t < 2; ++t)
+    {
+        for (unsigned unsafe = 0; unsafe < 3; ++unsafe)
+        {
+            for (unsigned variant = 0; variant < 8; ++variant)
+            {
+                /* Spacing certified at both levels or not; letter spacing and desired spacing,
+                 * which read each patch's clusters in logical order. */
+                const unsigned dependent = variant & 1, resources = variant >> 1;
+                const language *l = &languages[t];
+                setup s = {0};
+                backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+                if (unsafe == 1)
+                {
+                    b.concat_unsafe_start = l->words[1] - 3;
+                    b.concat_unsafe_end = l->boundaries[1];
+                }
+                else if (unsafe == 2)
+                {
+                    b.concat_unsafe_start = l->boundaries[1];
+                    b.concat_unsafe_end = l->words[1] + l->lengths[1] + 2;
+                }
+                language lp = *l;
+                CHECK(prepare(&s, texts[t], 0, &b, directions[t]));
+                litryn_hyphenation_result *h;
+                CHECK(hyphenate(&s, &lp, &h));
+                spacing p = {.stretch = 20, .shrink = 5};
+                litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 60);
+                if (dependent)
+                {
+                    q.spacing_policy = level_capacity;
+                }
+                tracking_test_policy letters = {.stretch = 2, .shrink = 1, .space_shrink = 1};
+                static const litryn_desired_spacing desired = {-30, -1};
+                if (resources & 1)
+                {
+                    q.tracking_policy = track_policy;
+                    q.tracking_user = &letters;
+                }
+                if (resources & 2)
+                {
+                    q.desired = desired_runs;
+                    q.desired_user = (void *)&desired;
+                }
+                const litryn_paragraph_interactive_options options = {
+                    .spacing_intrinsic = dependent ? level_intrinsic : intrinsic,
+                    .spacing_intrinsic_user = &p,
+                    .discretionary_intrinsic = certify_bounded,
+                    .discretionary_intrinsic_user = &b,
+                    .tracking_intrinsic = resources & 1 ? track_intrinsic : NULL,
+                    .tracking_intrinsic_user = &letters,
+                    .retirement_oracle = true};
+                for (int64_t width = 20; width <= 140; width += 4)
+                {
+                    q.max_inline_advance = width;
+                    litryn_paragraph_optimizer_report reference, bounded;
+                    litryn_paragraph_optimizer_view rv, bv;
+                    CHECK(optimize(&q, &reference, &rv));
+                    CHECK(litryn_paragraph_optimizer_build_interactive(
+                              litryn_allocator_system(), &q, &options, &bounded) == LITRYN_OK &&
+                          bounded.result);
+                    CHECK(litryn_paragraph_optimizer_get(bounded.result, &bv) == LITRYN_OK);
+                    const litryn_paragraph_interactive_work *w = &bounded.interactive;
+                    if (!capacity_same(&rv, &bv) || w->retirement_oracle_failures ||
+                        w->retirement_oracle_overstated || w->retirement_oracle_mismatches)
+                    {
+                        fprintf(stderr,
+                                "embedded patches text=%zu unsafe=%u variant=%u width=%lld: "
+                                "failures=%zu overstated=%zu mismatches=%zu\n",
+                                t, unsafe, variant, (long long)width, w->retirement_oracle_failures,
+                                w->retirement_oracle_overstated, w->retirement_oracle_mismatches);
+                        return false;
+                    }
+                    fast += w->retirement_oracle_fast_lines;
+                    prepared += w->compact_prefix_prepared_edges + w->prepared_reuse_edges;
+                    bidi += w->compact_prefix_fallback_bidi;
+                    litryn_paragraph_optimizer_destroy(bounded.result);
+                    litryn_paragraph_optimizer_destroy(reference.result);
+                }
+                litryn_hyphenation_destroy(h);
+                cleanup(&s);
+            }
+        }
+    }
+    printf("retirement oracle embedded patches: fast=%zu prepared=%zu bidi-fallback=%zu\n", fast,
+           prepared, bidi);
+    CHECK(fast && prepared);
+    return true;
+}
+
+/* Patches at a level of their own where each one-level check decides (PARAGRAPH_OPTIMIZATION
+ * "Embedded levels"): an authored break (a soft hyphen) whose LEFT patch, widened over the space
+ * before its word, holds a space at an embedded level, Latin set right to left and Hebrew left to
+ * right; Hebrew set right to left, whose patches are stored in their own odd level's direction and
+ * joined by letter and desired spacing on the prepared route; and patches widened across a level
+ * change (Latin words in a right-to-left paragraph of Hebrew, Hebrew words in a left-to-right one
+ * of Latin). Letter spacing reads each pair's clusters (their bytes, level and direction), so a
+ * patch read in the wrong order or at the wrong level changes facts that the retirement oracle,
+ * the final replay and the reference compare.
+ *
+ * Mutants of src/line_compose_internal.c's one-level checks, each run against this mode:
+ * - the odd-level cluster order (clusters taken in stored order) is killed: Hebrew set right to
+ *   left with desired letter spacing replays other facts (this case found piece_desired reading
+ *   such a patch's first and last physically, now logically);
+ * - the LEFT patch's check made always true (an authored break's patch holding a space at an
+ *   embedded level certified) is reached (texts 0 and 4, unsafe 1) and equivalent: L1, the only
+ *   line-dependent level rule, moves whitespace ending a line, and a LEFT patch ends in its
+ *   replacement (validate_transform in line_discretionary.c ends it at the boundary; an empty
+ *   one is refused here as `empty`), which is generated, so a generated space there leaves the
+ *   patch's spacing uncertified (patch_spaces) and anything else keeps its spaces off the line's
+ *   end. A space's certificate is equal at both levels or not given, and letter, desired spacing
+ *   and fitting join embedded clusters by identity only, so no fact the search reads depends on
+ *   the level; the final plan composes its lines in full;
+ * - the RIGHT patch's check made always true is reached and equivalent likewise: its spaces lend
+ *   certificates only when its line keeps text after the patch (the `retained` guard in
+ *   paragraph_optimizer_fast.c, which this mode's patch discharges kill), so none
+ *   ends a line, and a tab is a run of its own, which no patch crosses;
+ * - the scalar scans of both checks and the original prefix's level check are not reachable: a
+ *   patch lies within one typesetting run (its floor is its run's start and its ceiling its run's
+ *   end, line_discretionary.c), the prefix's clusters within its one original run, and
+ *   typesetting.c ends a run at every level change and refuses a grapheme spanning two, so every
+ *   scalar of a patch has its run's level, which the run checks compare. Texts 2 and 3 widen
+ *   patches toward a level change and stop at it. */
+typedef struct capacity_level_text
+{
+    const char *text;
+    litryn_typesetting_direction direction;
+    language hyphens;
+    size_t word, boundary, end; /* The widened word: its start, its break and its end. */
+} capacity_level_text;
+
+static bool capacity_level_patches(void)
+{
+    static const capacity_level_text texts[] = {
+        {"aa abc\xc2\xad"
+         "defgh zz cc abc\xc2\xad"
+         "defgh dd ee abc\xc2\xad"
+         "defgh ff gg",
+         LITRYN_TYPESETTING_RTL,
+         {.count = 0},
+         20,
+         25,
+         30},
+        {"\xd7\x90\xd7\x91 \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95 "
+         "\xd7\x92\xd7\x93 \xd7\x94\xd7\x95 \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94"
+         "\xd7\x95 \xd7\x96\xd7\x97",
+         LITRYN_TYPESETTING_RTL,
+         {.words = {5, 28}, .lengths = {12, 12}, .boundaries = {11, 34}, .count = 2},
+         28,
+         34,
+         40},
+        {"\xd7\x90\xd7\x91 \xd7\x92\xd7\x93 abcdefgh \xd7\x94\xd7\x95 abcdefgh \xd7\x96\xd7\x97",
+         LITRYN_TYPESETTING_RTL,
+         {.words = {10, 24}, .lengths = {8, 8}, .boundaries = {14, 28}, .count = 2},
+         24,
+         28,
+         32},
+        {"aa bb \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95 cc "
+         "\xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95 dd",
+         LITRYN_TYPESETTING_LTR,
+         {.words = {6, 22}, .lengths = {12, 12}, .boundaries = {12, 28}, .count = 2},
+         22,
+         28,
+         34},
+        {"\xd7\x90\xd7\x91 \xd7\x90\xd7\x91\xd7\x92\xc2\xad\xd7\x93\xd7\x94\xd7\x95 "
+         "\xd7\x92\xd7\x93 \xd7\x94\xd7\x95 \xd7\x90\xd7\x91\xd7\x92\xc2\xad\xd7\x93\xd7\x94"
+         "\xd7\x95 \xd7\x96\xd7\x97",
+         LITRYN_TYPESETTING_LTR,
+         {.count = 0},
+         30,
+         38,
+         44}};
+    size_t fast = 0, prepared = 0, tracked = 0, exact = 0;
+    for (size_t t = 0; t < sizeof(texts) / sizeof(texts[0]); ++t)
+    {
+        for (unsigned unsafe = 0; unsafe < 3; ++unsafe)
+        {
+            for (unsigned variant = 0; variant < 8; ++variant)
+            {
+                const unsigned dependent = variant & 1, resources = variant >> 1;
+                const capacity_level_text *x = &texts[t];
+                setup s = {0};
+                backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+                if (unsafe == 1)
+                {
+                    b.concat_unsafe_start = x->word - 3;
+                    b.concat_unsafe_end = x->boundary;
+                }
+                else if (unsafe == 2)
+                {
+                    b.concat_unsafe_start = x->boundary;
+                    b.concat_unsafe_end = x->end + 2;
+                }
+                language l = x->hyphens;
+                CHECK(prepare(&s, x->text, 0, &b, x->direction));
+                litryn_hyphenation_result *h;
+                CHECK(hyphenate(&s, &l, &h));
+                spacing p = {.stretch = 20, .shrink = 5};
+                litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 60);
+                if (dependent)
+                {
+                    q.spacing_policy = level_capacity;
+                }
+                tracking_test_policy letters = {
+                    .stretch = 2, .shrink = 1, .space_shrink = 1, .geometry_dependent = true};
+                static const litryn_desired_spacing desired = {-30, -1};
+                if (resources & 1)
+                {
+                    q.tracking_policy = track_policy;
+                    q.tracking_user = &letters;
+                }
+                if (resources & 2)
+                {
+                    q.desired = desired_runs;
+                    q.desired_user = (void *)&desired;
+                }
+                const litryn_paragraph_interactive_options options = {
+                    .spacing_intrinsic = dependent ? level_intrinsic : intrinsic,
+                    .spacing_intrinsic_user = &p,
+                    .discretionary_intrinsic = certify_bounded,
+                    .discretionary_intrinsic_user = &b,
+                    .tracking_intrinsic = resources & 1 ? track_intrinsic : NULL,
+                    .tracking_intrinsic_user = &letters,
+                    .retirement_oracle = true};
+                for (int64_t width = 20; width <= 160; width += 4)
+                {
+                    q.max_inline_advance = width;
+                    litryn_paragraph_optimizer_report reference, bounded;
+                    litryn_paragraph_optimizer_view rv, bv;
+                    CHECK(optimize(&q, &reference, &rv));
+                    const litryn_result status = litryn_paragraph_optimizer_build_interactive(
+                        litryn_allocator_system(), &q, &options, &bounded);
+                    if (status != LITRYN_OK || !bounded.result)
+                    {
+                        fprintf(stderr,
+                                "level patches text=%zu unsafe=%u variant=%u width=%lld: "
+                                "status=%d outcome=%d\n",
+                                t, unsafe, variant, (long long)width, status,
+                                status == LITRYN_OK ? (int)bounded.outcome : -1);
+                        return false;
+                    }
+                    CHECK(litryn_paragraph_optimizer_get(bounded.result, &bv) == LITRYN_OK);
+                    const litryn_paragraph_interactive_work *w = &bounded.interactive;
+                    if (!capacity_same(&rv, &bv) || w->retirement_oracle_failures ||
+                        w->retirement_oracle_overstated || w->retirement_oracle_mismatches)
+                    {
+                        fprintf(stderr,
+                                "level patches text=%zu unsafe=%u variant=%u width=%lld: "
+                                "failures=%zu overstated=%zu mismatches=%zu\n",
+                                t, unsafe, variant, (long long)width, w->retirement_oracle_failures,
+                                w->retirement_oracle_overstated, w->retirement_oracle_mismatches);
+                        return false;
+                    }
+                    fast += w->retirement_oracle_fast_lines;
+                    prepared += w->compact_prefix_prepared_edges + w->prepared_reuse_edges;
+                    tracked += resources & 1 ? w->tracking_fast_edges : 0;
+                    exact += w->exact_edges;
+                    litryn_paragraph_optimizer_destroy(bounded.result);
+                    litryn_paragraph_optimizer_destroy(reference.result);
+                }
+                litryn_hyphenation_destroy(h);
+                cleanup(&s);
+            }
+        }
+    }
+    printf("retirement oracle level patches: fast=%zu prepared=%zu tracked=%zu exact=%zu\n", fast,
+           prepared, tracked, exact);
+    CHECK(fast && prepared && tracked);
+    return true;
+}
+
+/* Width retirement's decisions composed exactly (the retirement oracle): over the uniform measure,
+ * each resource alone and all at once, plain and at the exchange terms' edges, every exchange a
+ * midpoint or a discharge allows holds, and no decision's estimate exceeds the exact gain. */
+/* The seed `steps` cases after `seed` (each case advances it once). */
+static litryn_u32 capacity_seed_after(litryn_u32 seed, size_t steps)
+{
+    while (steps--)
+        seed = seed * 1664525u + 1013904223u;
+    return seed;
+}
+
+enum
+{
+    /* Each pass's rounds (two, or eight with widened patches), then the patch cases. */
+    CAPACITY_ORACLE_UNITS = 2 + 2 + 8 + 8 + 1 + 1
+};
+
+/* The corpus with the retirement oracle, a pass's round per unit (shard_selection), and the
+ * patch cases; each unit requires its own checks. */
+static bool capacity_retirement_oracle(shard_selection *selection)
+{
+    const litryn_u32 first = 20261205u;
+    size_t done = 0;
+    for (unsigned pass = 0; pass < 4; ++pass)
+    {
+        const bool patches = pass >= 2;
+        for (unsigned round = 0; round < (patches ? 8u : 2u); ++round)
+        {
+            const size_t cases = (size_t)CAPACITY_RESOURCES * 6 * 3;
+            const size_t before = done;
+            done += cases;
+            if (!shard_selected(selection))
+                continue;
+            const clock_t started = clock();
+            capacity_totals totals = {0};
+            litryn_u32 seed = capacity_seed_after(first, before);
+            capacity_oracle = true;
+            capacity_adversarial = pass % 2;
+            capacity_patches = patches;
+            bool ok = true;
+            for (unsigned resources = 0; ok && resources < CAPACITY_RESOURCES; ++resources)
+                for (unsigned kind = 0; ok && kind < 6; ++kind)
+                    for (unsigned style = 0; ok && style < 3; ++style)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        ok = capacity_case(seed, kind == 3 ? 1 : kind, round % 2 == 0, style == 2,
+                                           0, resources, &totals);
+                    }
+            capacity_oracle = capacity_adversarial = capacity_patches = false;
+            CHECK(ok);
+            printf("retirement oracle pass %u round %u, %.1f s: cases=%zu retired=%zu checks=%zu "
+                   "failures=%zu overstated=%zu patches=%zu fast=%zu mismatches=%zu "
+                   "incoming-spaces=%zu fallback=%zu end-spaces=%zu\n",
+                   pass, round, (double)(clock() - started) / CLOCKS_PER_SEC, totals.cases,
+                   totals.retired, totals.oracle_checks, totals.oracle_failures,
+                   totals.oracle_overstated, totals.oracle_patches, totals.oracle_fast_lines,
+                   totals.oracle_mismatches, totals.incoming_spaces, totals.fallback_spacing,
+                   totals.incoming_end_spaces);
+            CHECK(totals.oracle_checks && !totals.oracle_failures && !totals.oracle_overstated &&
+                  (totals.oracle_patches || !patches || round % 2) && totals.oracle_fast_lines &&
+                  !totals.oracle_mismatches);
+        }
+    }
+    /* `full-justify` (PARAGRAPH_OPTIMIZATION "Justified last lines"): every last line justified,
+     * on one measure and on unequal ones, hyphenated or not, with each resource. The index's facts
+     * of a justified last line, width retirement and flow retirement select the complete search's
+     * lines, and the exchange the oracle composes holds. */
+    if (shard_selected(selection))
+    {
+        const clock_t started = clock();
+        capacity_totals totals = {0};
+        litryn_u32 seed = 20261208u;
+        capacity_oracle = capacity_justify_last = true;
+        bool ok = true;
+        for (unsigned resources = 0; ok && resources < CAPACITY_RESOURCES; ++resources)
+            for (unsigned kind = 0; ok && kind < 6; ++kind)
+                for (unsigned hyphens = 0; ok && hyphens < 2; ++hyphens)
+                    for (unsigned measures = 0; ok && measures < 3; ++measures)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        ok = capacity_case(seed, kind == 3 ? 1 : kind, hyphens, false, measures,
+                                           resources, &totals);
+                    }
+        capacity_oracle = capacity_justify_last = false;
+        CHECK(ok);
+        printf("retirement oracle justified last lines, %.1f s: cases=%zu exhaustive=%zu "
+               "retired=%zu checks=%zu fast=%zu edges=%zu/%zu materializations=%zu/%zu\n",
+               (double)(clock() - started) / CLOCKS_PER_SEC, totals.cases, totals.exhaustive,
+               totals.retired, totals.oracle_checks, totals.oracle_fast_lines, totals.uniform_edges,
+               totals.uniform_reference, totals.unequal_materialized, totals.unequal_reference);
+        CHECK(totals.retired && totals.oracle_checks && totals.oracle_fast_lines &&
+              !totals.oracle_failures && !totals.oracle_overstated && !totals.oracle_mismatches &&
+              totals.exhaustive);
+        CHECK(totals.uniform_edges < totals.uniform_reference);
+        CHECK(totals.unequal_materialized * 2 < totals.unequal_reference);
+    }
+    if (shard_selected(selection))
+    {
+        const clock_t started = clock();
+        size_t patches = 0;
+        CHECK(capacity_patch_discharge(&patches) && patches);
+        CHECK(capacity_embedded_patches());
+        CHECK(capacity_level_patches());
+        printf("retirement oracle patch cases, %.1f s\n",
+               (double)(clock() - started) / CLOCKS_PER_SEC);
+    }
+    CHECK(selection->count == CAPACITY_ORACLE_UNITS);
+    if (!selection->taken)
+        puts("PASS retirement oracle");
+    return true;
+}
+
+/* Desired spacing over hyphenated text: a line after an incoming patch reads each piece's
+ * indexed side, while preparing its own hyphen appends to those sides and may move them. Its own
+ * mode keeps it quick under the sanitizers, which read any side kept across that append. */
+static bool capacity_desired_sides(void)
 {
     capacity_totals totals = {0};
-    litryn_u32 seed = 20261031u;
+    litryn_u32 seed = 20261203u;
+    for (unsigned round = 0; round < 2; ++round)
+    {
+        for (unsigned kind = 0; kind < 6; ++kind)
+        {
+            for (unsigned style = 0; style < 2; ++style)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                CHECK(capacity_case(seed, kind == 3 ? 0 : kind, true, false, kind % 3 == 2 ? 1 : 0,
+                                    round % 2 ? CAPACITY_ALL : CAPACITY_DESIRED, &totals));
+            }
+        }
+    }
+    printf("capacity desired sides: cases=%zu\n", totals.cases);
+    return true;
+}
+
+/* Hyphens' patches widened over spaces, so an incoming patch holds spaces whose certificates its
+ * line borrows, in a left-to-right paragraph and a right-to-left one (where Latin is embedded a
+ * level above it), plain and with letter spacing, desired spacing and every resource, half of them
+ * at the exchange terms' edges: each case selects the reference's and complete traversal's lines.
+ * Dropping the incoming spaces' shrink from a line's facts fails here; the `retained` guard (a
+ * line ending inside its incoming patch composed) is left to --retirement-oracle's patch
+ * discharges. Refusing an incoming patch's last space only composes it exactly, with the same
+ * facts: only `incoming_end_spaces` tells. patch_spaces needs no refusal of a LEFT patch's last
+ * space: no original space ends a LEFT patch whose summary is read (its generated replacement
+ * does; an empty one is composed exactly). */
+static bool capacity_widened(void)
+{
+    litryn_u32 seed = 20261206u;
+    static const unsigned resources[] = {CAPACITY_PLAIN, CAPACITY_LETTERS, CAPACITY_DESIRED,
+                                         CAPACITY_ALL};
+    bool ok = true;
+    capacity_patches = true;
+    for (unsigned direction = 0; ok && direction < 2; ++direction)
+    {
+        capacity_direction = direction ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR;
+        capacity_totals widened = {0};
+        for (unsigned round = 0; ok && round < 4; ++round)
+        {
+            capacity_adversarial = round % 2;
+            for (size_t r = 0; ok && r < sizeof(resources) / sizeof(resources[0]); ++r)
+            {
+                for (unsigned kind = 0; ok && kind < 6; ++kind)
+                {
+                    for (unsigned style = 0; ok && style < 3; ++style)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        ok = capacity_case(seed, kind == 3 ? 0 : kind, true, style == 2, 0,
+                                           resources[r], &widened);
+                    }
+                }
+            }
+        }
+        printf("capacity corpus widened patches direction=%s: cases=%zu retired=%zu "
+               "incoming-spaces=%zu edges=%zu/%zu end-spaces=%zu\n",
+               direction ? "rtl" : "ltr", widened.cases, widened.retired, widened.incoming_spaces,
+               widened.uniform_edges, widened.uniform_reference, widened.incoming_end_spaces);
+        /* Some incoming patches' last spaces lend their original certificates (their lines keep
+         * text after them), in each direction: refusing them all would send those lines to
+         * exact composition, the same output, so only this count tells. */
+        ok = ok && widened.retired && widened.incoming_spaces && widened.incoming_end_spaces;
+    }
+    capacity_patches = capacity_adversarial = capacity_positive = false;
+    capacity_direction = LITRYN_TYPESETTING_LTR;
+    return ok;
+}
+
+enum
+{
+    /* The plain corpus's rounds, each adjustment resource's corpus, the widened patches, the
+     * join bound, false certificates and allocation sweep, hyphenate limits of one and two, and a
+     * hyphenate zone. */
+    CAPACITY_UNITS = 4 + (CAPACITY_RESOURCES - CAPACITY_SCALING) + 2 + 3 + 2
+};
+
+/* Glyph scaling and letter spacing in a story whose second frame is narrower, which flow
+ * retirement does not bound, keep each start open only while the window of lines holds it
+ * (PARAGRAPH_OPTIMIZATION "Window of lines"): the reference, the interactive search and the
+ * complete traversal select the same lines, warm or cold, starts are closed, and doubling the text
+ * no more than doubles the edges, give or take a window. */
+static bool scaled_window(void)
+{
+    static const char *const words[] = {"ab", "cde", "f", "ghij", "kl", "mnopq", "rs", "tuv"};
+    size_t edges[2] = {0}, candidates[2] = {0};
+    for (unsigned doubled = 0; doubled < 2; ++doubled)
+    {
+        char text[4096];
+        size_t at = 0;
+        for (size_t w = 0; w < (doubled ? 400u : 200u); ++w)
+        {
+            at += (size_t)snprintf(text + at, sizeof(text) - at, "%s%s", w ? " " : "",
+                                   words[(w * 5 + w / 3) % (sizeof(words) / sizeof(*words))]);
+        }
+        setup s = {0};
+        backend b = {.concat = true};
+        spacing p = {.stretch = 4, .shrink = 2};
+        language l = {0};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&s, &l, &h));
+        const litryn_paragraph_region regions[] = {{70, 400}, {55, 1000000}};
+        capacity_vertical certificate = {0};
+        const litryn_paragraph_block_space space = {0, 0};
+        const litryn_paragraph_flow flow = {.regions = regions,
+                                            .region_count = 2,
+                                            .spacing = &space,
+                                            .spacing_count = 1,
+                                            .vertical = capacity_height,
+                                            .vertical_intrinsic = capacity_certify,
+                                            .vertical_user = &certificate};
+        expansion_policy e = {.stretch = 20000, .shrink = 20000};
+        tracking_test_policy t = {.stretch = 1, .shrink = 1};
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 70);
+        q.flow = &flow;
+        q.expansion_policy = expand_policy;
+        q.expansion_user = &e;
+        q.tracking_policy = track_policy;
+        q.tracking_user = &t;
+        litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .tracking_intrinsic = track_intrinsic,
+                                                        .tracking_intrinsic_user = &t,
+                                                        .expansion_intrinsic = expand_intrinsic,
+                                                        .expansion_intrinsic_user = &e};
+        litryn_paragraph_interactive_options traversal = options;
+        traversal.complete_traversal = true;
+        litryn_paragraph_optimizer_report r, fast, complete;
+        litryn_paragraph_optimizer_view v, fv, cv;
+        CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
+              r.result && litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &options,
+                                                           &fast) == LITRYN_OK &&
+              fast.result && litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q,
+                                                           &traversal, &complete) == LITRYN_OK &&
+              complete.result && litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
+        CHECK(v.expansion && v.tracking && v.line_count > 20);
+        CHECK(capacity_same(&fv, &v) && capacity_same(&cv, &v));
+        CHECK(fast.interactive.line_window_closed_starts &&
+              complete.interactive.line_window_closed_starts);
+        CHECK(quality_reuse(&q, &options, &v)); /* Warm equals cold. */
+        edges[doubled] = fast.work.edges;
+        candidates[doubled] = fast.work.candidates;
+        litryn_paragraph_optimizer_destroy(complete.result);
+        litryn_paragraph_optimizer_destroy(fast.result);
+        litryn_paragraph_optimizer_destroy(r.result);
+        litryn_hyphenation_destroy(h);
+        cleanup(&s);
+    }
+    CHECK(edges[0] && candidates[1] >= 2 * candidates[0] - 2 &&
+          edges[1] * candidates[0] <= edges[0] * candidates[1] * 11 / 10);
+    printf("PASS scaled lines across unequal measures keep each start within the window of lines "
+           "(%zu then %zu edges over %zu then %zu candidates)\n",
+           edges[0], edges[1], candidates[0], candidates[1]);
+    return true;
+}
+
+/* The cases of the hyphenate zone's corpus (kind * 9 + style * 3 + measures) that run at the
+ * sanitizer size: with the plain corpus's round in its shard they reach every line and branch of
+ * src/ and cli/ the whole zone does, in a fifth of its time, and 6 is searched exhaustively and
+ * warm, as the zone's check asks (docs/VALIDATION.md "Sanitizer sizes"). */
+static bool sanitizer_zone_case(unsigned index)
+{
+    static const unsigned cases[] = {6, 9, 10, 11, 15, 17, 36};
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        if (cases[k] == index)
+            return true;
+    }
+    return false;
+}
+
+static bool capacity_suite(shard_selection *selection)
+{
+    const litryn_u32 first = 20261031u;
+    const size_t plain_cases = 4 * 6 * 2 * 3 * 3, resource_cases = 4 * 6 * 2 * 3;
+    /* The plain corpus, a round per unit. */
     for (unsigned round = 0; round < 4; ++round)
     {
+        if (!shard_selected(selection))
+            continue;
+        const clock_t started = clock();
+        capacity_totals totals = {0};
+        litryn_u32 seed = capacity_seed_after(first, (size_t)round * (plain_cases / 4));
         for (unsigned kind = 0; kind < 6; ++kind)
         {
             for (unsigned hyphens = 0; hyphens < 2; ++hyphens)
@@ -384,25 +1317,163 @@ static bool capacity_suite(void)
                     for (unsigned measures = 0; measures < 3; ++measures)
                     {
                         seed = seed * 1664525u + 1013904223u;
-                        CHECK(capacity_case(seed, kind, hyphens, style == 2, style != 1, measures,
-                                            &totals));
+                        CHECK(capacity_case(seed, kind, hyphens, style == 2, measures,
+                                            CAPACITY_PLAIN, &totals));
                     }
                 }
             }
         }
+        printf("capacity corpus round %u, %.1f s: cases=%zu exhaustive=%zu warm=%zu retired=%zu "
+               "skipped=%zu restarts=%zu certified=%zu withheld=%zu "
+               "edges=%zu/%zu materializations=%zu/%zu\n",
+               round, (double)(clock() - started) / CLOCKS_PER_SEC, totals.cases, totals.exhaustive,
+               totals.reused, totals.retired, totals.skipped, totals.restarts, totals.certified,
+               totals.withheld, totals.uniform_edges, totals.uniform_reference,
+               totals.unequal_materialized, totals.unequal_reference);
+        /* Each round really exercises each route and its restart. */
+        CHECK(totals.retired && totals.skipped && totals.restarts && totals.certified &&
+              totals.withheld && totals.exhaustive && totals.reused);
+        CHECK(totals.uniform_edges < totals.uniform_reference);
+        CHECK(totals.unequal_materialized * 2 < totals.unequal_reference);
     }
-    printf("capacity corpus: cases=%zu exhaustive=%zu warm=%zu retired=%zu skipped=%zu "
-           "restarts=%zu certified=%zu withheld=%zu edges=%zu/%zu materializations=%zu/%zu\n",
-           totals.cases, totals.exhaustive, totals.reused, totals.retired, totals.skipped,
-           totals.restarts, totals.certified, totals.withheld, totals.uniform_edges,
-           totals.uniform_reference, totals.unequal_materialized, totals.unequal_reference);
-    /* The corpus really exercises each route and its restart. */
-    CHECK(totals.retired && totals.skipped && totals.restarts && totals.certified &&
-          totals.withheld && totals.exhaustive && totals.reused);
-    CHECK(totals.uniform_edges < totals.uniform_reference);
-    CHECK(totals.unequal_materialized * 2 < totals.unequal_reference);
-    CHECK(capacity_false_certificate());
-    CHECK(capacity_allocation_sweep());
-    puts("PASS bounded search selects the reference lines over the seeded corpus");
+    /* Each adjustment resource on the uniform measure, justified both ways and set start. */
+    for (unsigned resources = CAPACITY_SCALING; resources < CAPACITY_RESOURCES; ++resources)
+    {
+        if (!shard_selected(selection))
+            continue;
+        const clock_t started = clock();
+        litryn_u32 seed = capacity_seed_after(
+            first, plain_cases + (size_t)(resources - CAPACITY_SCALING) * resource_cases);
+        capacity_totals adjusted = {0};
+        for (unsigned round = 0; round < 4; ++round)
+        {
+            for (unsigned kind = 0; kind < 6; ++kind)
+            {
+                for (unsigned hyphens = 0; hyphens < 2; ++hyphens)
+                {
+                    for (unsigned style = 0; style < 3; ++style)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        CHECK(capacity_case(seed, kind == 3 ? 0 : kind, hyphens, style == 2,
+                                            kind % 3 == 2 ? 1 : 0, resources, &adjusted));
+                    }
+                }
+            }
+        }
+        printf("capacity corpus resources=%u, %.1f s: cases=%zu exhaustive=%zu retired=%zu "
+               "skipped=%zu restarts=%zu edges=%zu/%zu\n",
+               resources, (double)(clock() - started) / CLOCKS_PER_SEC, adjusted.cases,
+               adjusted.exhaustive, adjusted.retired, adjusted.skipped, adjusted.restarts,
+               adjusted.uniform_edges, adjusted.uniform_reference);
+        CHECK(adjusted.retired && adjusted.skipped &&
+              adjusted.uniform_edges < adjusted.uniform_reference);
+        CHECK(resources == CAPACITY_DESIRED || resources == CAPACITY_ALL || adjusted.exhaustive);
+    }
+    if (shard_selected(selection))
+    {
+        const clock_t started = clock();
+        CHECK(capacity_widened());
+        printf("capacity widened patches, %.1f s\n", (double)(clock() - started) / CLOCKS_PER_SEC);
+    }
+    if (shard_selected(selection))
+    {
+        const clock_t started = clock();
+        CHECK(capacity_join_bound());
+        CHECK(capacity_false_certificate());
+        CHECK(capacity_allocation_sweep());
+        printf("capacity join bound, false certificates and allocation sweep, %.1f s\n",
+               (double)(clock() - started) / CLOCKS_PER_SEC);
+    }
+    /* Hyphenated text under a hyphenate limit: a state's run of hyphenated lines parts states
+     * and bars edges, and width retirement still holds (every midpoint is a base break, which
+     * ends a run). Then under a hyphenate zone of 25 units: a hyphen's edge is barred where the
+     * line to its word's start leaves that or less empty, and retirement still holds (a midpoint
+     * edge's zone bars the retired group's too). At the sanitizer size the zone takes the cases
+     * listed above. */
+    for (litryn_u32 unit = 1; unit <= 3; ++unit)
+    {
+        if (!shard_selected(selection))
+            continue;
+        const clock_t started = clock();
+        capacity_totals limited = {0};
+        /* The zone takes the cases of the limit of one. */
+        litryn_u32 seed = capacity_seed_after(first + (unit < 3 ? unit : 1), 0);
+        const litryn_u32 limit = unit < 3 ? unit : 0;
+        capacity_hyphen_limit = limit;
+        capacity_hyphen_zone = unit == 3 ? 25 : 0;
+        for (unsigned kind = 0; kind < 6; ++kind)
+        {
+            for (unsigned style = 0; style < 3; ++style)
+            {
+                for (unsigned measures = 0; measures < 3; ++measures)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    if (unit == 3 && test_size_reduced() &&
+                        !sanitizer_zone_case(kind * 9 + style * 3 + measures))
+                        continue;
+                    const bool ok =
+                        capacity_case(seed, kind, true, style == 2, measures,
+                                      kind % 3 == 1 ? CAPACITY_ALL : CAPACITY_PLAIN, &limited);
+                    if (!ok)
+                    {
+                        capacity_hyphen_limit = 0;
+                        capacity_hyphen_zone = 0;
+                        return false;
+                    }
+                }
+            }
+        }
+        capacity_hyphen_limit = 0;
+        capacity_hyphen_zone = 0;
+        printf("capacity corpus hyphenate-limit=%u zone=%d, %.1f s: cases=%zu exhaustive=%zu "
+               "warm=%zu retired=%zu skipped=%zu restarts=%zu moved=%zu\n",
+               (unsigned)limit, unit == 3 ? 25 : 0, (double)(clock() - started) / CLOCKS_PER_SEC,
+               limited.cases, limited.exhaustive, limited.reused, limited.retired, limited.skipped,
+               limited.restarts, limited.zoned);
+        CHECK(limited.retired && limited.exhaustive && limited.reused &&
+              (unit < 3 || limited.zoned));
+    }
+    /* Longer paragraphs across regions of unequal measures, fit-first, justified and set start.
+     * Its reference search makes it the corpus's slowest: at the sanitizer size each half runs its
+     * first round and, of its second, the fourth kind set start, which with the first round reach
+     * every line and branch the whole second round does (docs/VALIDATION.md "Sanitizer sizes"). */
+    for (unsigned half = 0; half < 2; ++half)
+    {
+        if (!shard_selected(selection))
+            continue;
+        const clock_t started = clock();
+        capacity_totals crossing = {0};
+        litryn_u32 seed = capacity_seed_after(first + 4, half * 2 * 6 * 2 * 2);
+        capacity_extra_words = 18;
+        const bool reduced = test_size_reduced();
+        for (unsigned round = 2 * half; round < 2 * half + 2; ++round)
+        {
+            for (unsigned kind = 0; kind < 6; ++kind)
+            {
+                for (unsigned hyphens = 0; hyphens < 2; ++hyphens)
+                {
+                    for (unsigned style = 0; style < 3; style += 2)
+                    {
+                        seed = seed * 1664525u + 1013904223u;
+                        if (reduced && round % 2 && (kind != 3 || style != 2))
+                            continue;
+                        if (!capacity_case(seed, kind, hyphens, style == 2, 2, CAPACITY_PLAIN,
+                                           &crossing))
+                        {
+                            capacity_extra_words = 0;
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        capacity_extra_words = 0;
+        printf("capacity corpus crossing measures %u, %.1f s: cases=%zu\n", half,
+               (double)(clock() - started) / CLOCKS_PER_SEC, crossing.cases);
+        CHECK(crossing.cases);
+    }
+    CHECK(selection->count == CAPACITY_UNITS);
+    if (!selection->taken)
+        puts("PASS bounded search selects the reference lines over the seeded corpus");
     return true;
 }

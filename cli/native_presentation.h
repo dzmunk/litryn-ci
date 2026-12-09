@@ -29,9 +29,23 @@ litryn_native_capture_limits litryn_native_capture_default_limits(void);
 typedef struct litryn_live_native_policy
 {
     litryn_font_opentype *fonts; /* Immutable, initialized once; caller lifetime. */
-    /* Optional: the release's maths face (LANGUAGE_12 §7), added after a document's faces when it
+    /* Optional: the release's maths face (LANGUAGE §7), added after a document's faces when it
      * holds maths; caller lifetime. Without it maths is refused where it stands. */
     litryn_font_resource math_font;
+    /* Optional: called while math_font is empty and a document holding maths needs it, so a
+     * host reads (a browser fetches) the face on first use; it fills math_font or leaves it
+     * empty. */
+    void (*load_math_font)(void *user);
+    void *load_math_font_user;
+    /* Optional: the release's font catalogue (font_catalogue.h), one slot a catalogue face, empty
+     * until loaded; caller lifetime. Each family a document names joins its faces, after them, once
+     * all the family's faces are loaded (docs/LANGUAGE.md "Font catalogue"). */
+    litryn_font_resource *catalogue;
+    /* Optional: called while a family a document names has empty slots, so a host reads (a
+     * browser fetches) its files on first use; it fills that family's slots or leaves them empty.
+     */
+    void (*load_catalogue)(void *user, size_t family);
+    void *load_catalogue_user;
     litryn_layout_unit measure, page_extent;
     /* Paper for uniform prose, borrowed for this call; NULL none. A publishing story
      * has its paper in the graph, so the source never supplies this value. */
@@ -48,9 +62,15 @@ typedef struct litryn_live_native_policy
     const struct litryn_semantic_index *semantics;
     size_t story_retention_bytes; /* Retained story results' bound; zero is the default. */
     litryn_paragraph_reuse *reuse;
-    const litryn_native_capture_limits *capture_limits; /* Optional remaining stage ceilings. */
-    litryn_paragraph_work_budget *search_budget;        /* Optional shared mutable allowance. */
-    litryn_serialization_profile *serialization;        /* Borrowed, opt-in request observation. */
+    /* Optional, the caller's for every call: HarfBuzz buffers and each font's kerning facts
+     * (typesetting_harfbuzz.h). NULL makes them for each layout. Answers never depend on it. */
+    struct litryn_typesetting_harfbuzz_cache *shaping;
+    /* Optional, the host's across calls: the hyphenation packs, read on first use
+     * (hyphenation_liang.h); NULL, no language has any. */
+    struct litryn_hyphenation_liang_registry *hyphenation;
+    /* Optional remaining stage ceilings. A session takes only its inspection's part_regions. */
+    const litryn_native_capture_limits *capture_limits;
+    litryn_serialization_profile *serialization; /* Borrowed, opt-in request observation. */
     /* Optional, borrowed for the call: this story's last presentation. Its display's pages are
      * matched to the new ones by signature; with verify_pages, a matched page whose records
      * differ refuses the capture (the independent check behind every page it lets be reused). */
@@ -68,8 +88,10 @@ typedef struct litryn_live_native_policy
     bool update_sections; /* Private app render operation. */
     bool reuse_plans;     /* Opt-in immutable product backend; session owns the store. */
     bool flat_snapshot;   /* Snapshot 3 of a publication: same-build control. */
-    bool glyph_runs;      /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
-    bool layout_only;     /* Capture only: layout report, no frame/outline/inspection/edit. */
+    /* A complete publication's output in one buffer, not by reference: same-build control. */
+    bool one_buffer;
+    bool glyph_runs;  /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
+    bool layout_only; /* Capture only: layout report, no frame/outline/inspection/edit. */
     /* Called once with the laid-out display before a layout-only capture releases it, with each
      * paragraph's break before it (litryn_text_layout_frames.break_before; none without). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
@@ -81,9 +103,56 @@ typedef struct litryn_live_native_policy
     bool queries_elsewhere;
     bool profile_optimizer;
     bool reference_search; /* Oracle control; no product route sets it. */
-    bool refuse_overset;   /* litryn_text_layout_request.refuse_overset. */
     bool verify_pages;
+    /* The same-build control of the paragraph-local fast path (LITRYN_PARAGRAPH_EDITS=full): no
+     * capture takes an edit as one paragraph's (litryn_paragraph_edit_outcome). */
+    bool paragraph_edits_full;
+    /* A capture's pages [0, exact_pages) are exact and every later page is pending (PUBLISHING
+     * "Pending pages"): composition and placement stay whole, while display, capture and
+     * inspection stop at the last line of the last exact page. Zero: every page. A presentation
+     * that serializes itself captures every page. */
+    size_t exact_pages;
+    /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
+     * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop
+     * later than exact_pages. */
+    const size_t *exact_sources;
+    size_t exact_source_count;
+    /* With exact_sources: a later story's stop reads this one's
+     * (litryn_text_display_request.sources_read_later). */
+    bool sources_read_later;
+    /* With exact_pages: the pages the session holds a last paint of
+     * (litryn_text_display_request.painted_pages). */
+    size_t painted_pages;
 } litryn_live_native_policy;
+
+/* Whether a story's capture took its edit as one paragraph's (PUBLISHING "The
+ * paragraph-local edit"), and if not, the first part of the proof that failed. */
+typedef enum litryn_paragraph_edit_outcome
+{
+    LITRYN_PARAGRAPH_EDIT_NONE,       /* No last capture of the story, or the control. */
+    LITRYN_PARAGRAPH_EDIT_TAKEN,      /* Proved: one paragraph's records and lines changed. */
+    LITRYN_PARAGRAPH_EDIT_PARAGRAPHS, /* The story's paragraph count changed. */
+    LITRYN_PARAGRAPH_EDIT_RECORDS,    /* Not exactly one paragraph's records changed. */
+    LITRYN_PARAGRAPH_EDIT_CONTEXTS,   /* The story's typography contexts changed. */
+    LITRYN_PARAGRAPH_EDIT_CONTENT,    /* The paragraph or story holds what others read. */
+    LITRYN_PARAGRAPH_EDIT_LINES,      /* The paragraph's lines changed in count or extent. */
+    LITRYN_PARAGRAPH_EDIT_PLACEMENT,  /* Another line or page was not taken as it stood. */
+    LITRYN_PARAGRAPH_EDIT_OUTCOMES
+} litryn_paragraph_edit_outcome;
+
+/* The stages that skipped their work for the rest of the story by the proof: each counted in the
+ * snapshot's paragraphEdits after the splices, a bit of litryn_native_presentation.taken. */
+typedef enum litryn_paragraph_stage
+{
+    LITRYN_PARAGRAPH_STAGE_TARGETS, /* Every other paragraph's editing targets taken. */
+    LITRYN_PARAGRAPH_STAGE_PAGES,   /* A page's semantics taken without reading its items. */
+    LITRYN_PARAGRAPH_STAGE_DISPLAY, /* A page's display signature taken unsigned. */
+    /* The story's realization taken but for the edited item (litryn_document_spliced). */
+    LITRYN_PARAGRAPH_STAGE_REALIZATION,
+    /* The story's evaluated view taken but for the edited paragraph (litryn_evaluated_report). */
+    LITRYN_PARAGRAPH_STAGE_VIEW,
+    LITRYN_PARAGRAPH_STAGES
+} litryn_paragraph_stage;
 
 typedef enum litryn_native_phase
 {
@@ -95,6 +164,19 @@ typedef enum litryn_native_phase
     LITRYN_NATIVE_READY
 } litryn_native_phase;
 
+/* Why a capture asked to leave pages pending captured every page instead (PUBLISHING "Pending
+ * pages"): an exact page's output would read what the stop left out. */
+typedef enum litryn_native_stop_refusal
+{
+    LITRYN_NATIVE_STOP_TAKEN = 0,
+    /* A table's footer rows repeated on an exact page stand on a pending one. */
+    LITRYN_NATIVE_STOP_REPEATED_ROWS,
+    /* A pending page would have no last paint to keep: the session shows none of it yet, or the
+     * text runs to more pages than it last did (litryn_text_display_request.painted_pages). */
+    LITRYN_NATIVE_STOP_UNPAINTED,
+    LITRYN_NATIVE_STOP_CAUSES
+} litryn_native_stop_refusal;
+
 typedef struct litryn_native_report
 {
     litryn_native_phase phase;
@@ -102,7 +184,8 @@ typedef struct litryn_native_report
     litryn_evaluated_work projection;
     litryn_inspection_work inspection;
     size_t inspection_capture_visits, gap_visits;
-    /* Host clock() microseconds (see native_timing.h): semantic preview, shaping, linebreak,
+    /* CPU microseconds of the worker's thread (litryn_native_cpu_now): semantic preview, shaping,
+     * linebreak,
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
      */
     litryn_u64 cpu_us[10];
@@ -112,6 +195,7 @@ typedef struct litryn_native_report
     litryn_authored_origin origin;
     /* Why layout refused the text there, when a hint names it (a split paragraph's). */
     litryn_publishing_hint hint;
+    size_t stops_refused[LITRYN_NATIVE_STOP_CAUSES]; /* By cause; [0] unused. */
 } litryn_native_report;
 
 /* One placed block figure: where layout put its line. Its paint is derived on every
@@ -120,20 +204,22 @@ typedef struct litryn_native_figure
 {
     size_t line; /* Local display line of its object paragraph. */
     litryn_quantity_length width, height;
-    /* An \\artwork's name, or the SHA-256 of an image's file path (32 bytes). */
-    char resource[LITRYN_PUBLISHING_ID_BYTES];
-    bool artwork; /* `resource` names an \\artwork. */
+    /* With `artwork` an \\artwork's name (or a drawn picture's key), held in its presentation's
+     * names; else the SHA-256 of an image's file path in `digest`. */
+    const char *resource;
+    unsigned char digest[32];
+    bool artwork;
     /* An image's group: fit, content-align position (0 to 8) and `clip: bounds`. */
     unsigned fit, align;
     bool clip;
-    /* An anchored visual (LANGUAGE_12 §5), no \figure: it takes no figure number, tag or
+    /* An anchored visual (LANGUAGE §5), no \figure: it takes no figure number, tag or
      * editor figure. */
     bool anchored;
     /* An inline object (`anchor: inline`), in its line's text: its box's left edge, where its
      * cluster starts (paper-local, as its line's inline origin is), its bottom on the baseline. */
     bool in_line;
     litryn_layout_unit inline_start;
-    /* An inline object in a turned table cell (`rotation`, LANGUAGE_12 §8): its cluster's turn
+    /* An inline object in a turned table cell (`rotation`, LANGUAGE §8): its cluster's turn
      * (litryn_glyph_turn), by which its box, placed unturned on its line as above, stands turned
      * with its line's glyphs (place + axes(p - anchor)); all zero upright. */
     litryn_layout_unit axes[4], place[2], anchor[2];
@@ -141,6 +227,20 @@ typedef struct litryn_native_figure
      * margin beside its anchor line. */
     bool margin;
     litryn_layout_unit margin_x, margin_y;
+    /* Its `x` and `y` (LANGUAGE §5): painted this far right and down from the place above,
+     * which layout gave it without them; zero when unwritten. */
+    litryn_layout_unit nudge[2];
+    /* An object in its line's text, in its line or in a margin beside it: its first logical byte,
+     * where its Figure (an `alt:`) is read (litryn_text_svg_graphic.in_text). */
+    bool in_text;
+    size_t logical;
+    /* An anchored object's text wrap (LANGUAGE "Text wrap"), kind none without one. One on lines
+     * of its own with one takes no room in its text and `stands` with its box's top left at
+     * stand_x, stand_y, paper-local (stand_place): the scene gives each such box to the graph,
+     * whose text goes around it (litryn_publishing_anchor_wrap). */
+    litryn_publishing_wrap wrap;
+    bool stands;
+    litryn_layout_unit stand_x, stand_y;
 } litryn_native_figure;
 
 /* One run of a story's text that is a link: its result-global logical bytes and where it goes,
@@ -151,10 +251,10 @@ typedef struct litryn_native_link
     size_t tag; /* Its element in the presentation's tags. */
     size_t logical_start, logical_length;
     size_t uri, uri_length;
-    char label[LITRYN_SEMANTIC_LABEL_BYTES];
+    const char *label; /* In its presentation's names; "" for an address. */
 } litryn_native_link;
 
-/* A maths object of the story's text (LANGUAGE_12 §12): its Formula element and its TeX source,
+/* A maths object of the story's text (LANGUAGE §12): its Formula element and its TeX source,
  * semantic_bytes[text, + text_length), which the PDF reads it as. */
 typedef struct litryn_native_formula
 {
@@ -175,11 +275,11 @@ typedef struct litryn_native_span
 /* The first placed line of what carries a label: where a reference to that label goes. */
 typedef struct litryn_native_label
 {
-    size_t line; /* Local display line. */
-    char label[LITRYN_SEMANTIC_LABEL_BYTES];
+    size_t line;       /* Local display line. */
+    const char *label; /* In its presentation's names. */
 } litryn_native_label;
 
-/* A heading of the story as placed (LANGUAGE_12 §8, running heads): its rank among the story's
+/* A heading of the story as placed (LANGUAGE §8, running heads): its rank among the story's
  * entries in the index its text read, and its first line (local display line), never a page or
  * a handle, so a retained result keeps it: the story's key fixes both. */
 typedef struct litryn_native_heading
@@ -205,7 +305,7 @@ typedef struct litryn_native_tag
     size_t title, title_length; /* An H's plain text in semantic_bytes, its bookmark's title. */
 } litryn_native_tag;
 
-/* A run of paragraphs sharing one paragraph box (LANGUAGE_12 §6), as layout placed it: its box in
+/* A run of paragraphs sharing one paragraph box (LANGUAGE §6), as layout placed it: its box in
  * the presentation's boxes, its first and last placed lines in composition order (their
  * input_line), and how far its lines with text reach from their columns' left edges, for
  * `box-width: text` (text_left > text_right when none has text). */
@@ -214,18 +314,22 @@ typedef struct litryn_native_box_run
     size_t box;
     size_t first, last;
     litryn_layout_unit text_left, text_right;
+    /* In a table's cell: its content's edges from its column's left edge, which the box spans in
+     * place of the column; both zero outside tables. */
+    litryn_layout_unit cell_left, cell_right;
 } litryn_native_box_run;
 
-/* One part a table paints (LANGUAGE_12 §8): box `box` of the presentation's boxes at `rect` (left,
+/* One part a table paints (LANGUAGE §8): box `box` of the presentation's boxes at `rect` (left,
  * top, right, bottom on its page), in the column of local display line `line`, the table's first
- * placed line. A table's records are consecutive, in paint order. */
+ * placed line. A table's records are consecutive, in paint order. A rule's part spans its gradient
+ * over `span`, the whole table's box (LANGUAGE §5); all zero for any other part. */
 typedef struct litryn_native_table_paint
 {
     size_t line, box;
-    litryn_layout_unit rect[4];
+    litryn_layout_unit rect[4], span[4];
 } litryn_native_table_paint;
 
-/* A line of a table's header or footer rows painted again where the table breaks (LANGUAGE_12
+/* A line of a table's header or footer rows painted again where the table breaks (LANGUAGE
  * §8): display line `line` on page `page`, moved by the offsets, painted just before display line
  * `anchor` (a header row's, above its part's first row) or just after it (`after`: a footer row's,
  * below its part's last row). Paint only: generated, it has no caret, edit or reading order. */
@@ -255,6 +359,8 @@ typedef struct litryn_native_presentation
     litryn_native_edit_capture interaction;
     litryn_page_semantics page_semantics; /* Empty without editing capture. */
     size_t reused_records; /* Pages whose regions and cells came from the last presentation. */
+    litryn_paragraph_edit_outcome paragraph_edit; /* How this capture took its edit. */
+    unsigned taken; /* Bit k: stage k (litryn_paragraph_stage) took the last capture's. */
     /* Per page: the page of the last presentation, captured for publication record_publication,
      * whose regions and cells this page's are copies of, or SIZE_MAX. Empty when none is. */
     litryn_vector record_pages;
@@ -262,38 +368,55 @@ typedef struct litryn_native_presentation
      * alike (both captures passed it on), or SIZE_MAX. Empty when none is. */
     litryn_vector record_lines;
     litryn_u64 record_publication;
-    /* Its snapshot chunks as last written (litryn_native_html_story.chunk_bytes): bytes, size_t
-     * cumulative ends and bool known per chunk. Filled at capture with the chunks equal to the last
-     * presentation's, and whole once a publication has written it. */
-    litryn_vector chunk_bytes, chunk_ends, chunk_known;
+    /* Its snapshot chunks as last written (litryn_native_html_story.chunk_units): a unit per
+     * chunk, NULL where unknown, each held. Filled at capture with the last presentation's units of
+     * equal chunks, and whole once a publication has written it; made in `records`. */
+    litryn_vector chunk_units;
+    litryn_allocator records;
+    /* Its snapshot contexts as last written (litryn_native_html_story.contexts_bytes), known when
+     * contexts_known: at capture when the last presentation's were known and equal, and once a
+     * publication has written them. */
+    litryn_vector contexts_bytes;
+    bool contexts_known;
     litryn_vector source, html;
+    /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
+     * where its text is written (LANGUAGE "Problems and their stand-ins"). */
+    litryn_vector stand_ins;
     litryn_vector figures;        /* litryn_native_figure in line order. */
     litryn_vector placements;     /* litryn_native_placement per input paragraph. */
     litryn_vector links, labels;  /* litryn_native_link, litryn_native_label. */
+    litryn_held_text names;       /* Their labels and its figures' artworks, held whole. */
     litryn_vector formulas;       /* litryn_native_formula in logical order. */
     litryn_vector spans;          /* litryn_native_span in logical order. */
     litryn_vector headings;       /* litryn_native_heading of each placed heading, in order. */
     litryn_vector placed_tables;  /* litryn_native_heading of each table: its first placed line. */
-    litryn_vector placed_figures; /* And of each figure, for lists of figures (LANGUAGE_12 §8). */
+    litryn_vector placed_figures; /* And of each figure, for lists of figures (LANGUAGE §8). */
     litryn_vector semantic_bytes; /* What those records' offsets index. */
     litryn_vector tags;           /* litryn_native_tag in logical order. */
     litryn_vector line_tags;      /* size_t per display line; SIZE_MAX none. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
      * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
-     * no paragraph has a box. */
-    litryn_vector boxes, box_runs, line_runs;
+     * no paragraph has a box. A line standing apart from the boxes (an object at its column's top
+     * or bottom, a margin note) is true in line_apart: a run's part passes over it. */
+    litryn_vector boxes, box_runs, line_runs, line_apart;
+    /* The lists its boxes name (litryn_paragraph_box_translate), its own, so a retained
+     * presentation's boxes outlive the typography that read them. */
+    litryn_stop_table stops;
     /* Tables: their parts' paint (litryn_native_table_paint) and, per display line, one more than
      * the first record of the table it is the first placed line of, or zero. Empty without one. */
     litryn_vector table_paints, line_tables;
     litryn_vector table_repeats; /* litryn_native_table_repeat, by part and line. */
+    /* Set when this capture, asked to stop, cannot: it is then made again whole. */
+    litryn_native_stop_refusal stop_refused;
     /* Where they stand, as inspection bands (litryn_inspection_band, in line order): a point
      * there finds the repetition, read-only, and no caret. */
     litryn_vector table_bands;
     litryn_layout_unit table_measure; /* What tables resolve against: the narrowest column. */
-    /* What a spanning table resolves against (LANGUAGE_12 §8, `span`): [n] for n columns side by
-     * side (2 to 16), [17] all of them, [0] the narrowest column; a span past the frames'
-     * columns is all of them, and in frames of one column every span is the column. */
-    litryn_layout_unit table_spans[18];
+    /* What a spanning table resolves against (LANGUAGE §8, `span`), litryn_layout_unit: [n] for
+     * n columns side by side, the last all of the thread's columns, [0] the narrowest column; a
+     * span past the frames' columns is all of them, and in frames of one column (one entry)
+     * every span is the column. */
+    litryn_vector table_spans;
     size_t language, language_length;  /* The story's own, in the semantic bytes. */
     const litryn_font_opentype *fonts; /* Identity for Writing plan reuse. */
     litryn_font_outline_work bounds;

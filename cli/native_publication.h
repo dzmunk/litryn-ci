@@ -3,7 +3,8 @@
 #include "native_scene.h"
 
 /* The occurrences composition found a break to decide (litryn_publishing_page_mark), ordered by
- * flow and occurrence, in storage sized to them (ROADMAP D11). A zeroed value is empty. */
+ * flow and occurrence, in storage sized to them (DEVELOPMENT "No artificial limits"). A zeroed
+ * value is empty. */
 typedef struct litryn_native_page_marks
 {
     litryn_allocator allocator;
@@ -56,6 +57,8 @@ typedef struct litryn_native_publication_request
     const litryn_syntax_tree *syntax;
     litryn_u64 publication;
     litryn_font_opentype *fonts;
+    struct litryn_typesetting_harfbuzz_cache *shaping;     /* litryn_live_native_policy.shaping */
+    struct litryn_hyphenation_liang_registry *hyphenation; /* ...native_policy.hyphenation */
     litryn_evaluated_limits projection;
     litryn_native_capture_limits capture;
     litryn_native_scene_limits scene;
@@ -77,20 +80,50 @@ typedef struct litryn_native_publication_request
     /* Whether a story's display pages are matched to its last ones (ON), and each match checked
      * against its records (VERIFY). OFF is the independent cold route. */
     litryn_publication_reuse pages;
+    /* Pages from the first made exact; every later one is pending (PUBLISHING "Pending pages"):
+     * composed and placed, carrying its last paint, with no records. 0: every page. */
+    size_t exact_pages;
+    /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
+     * pages are exact too (litryn_live_native_policy.exact_sources). A story they stop later
+     * raises the stop of every story captured after it (litryn_native_publication_stops). */
+    const size_t *exact_sources;
+    size_t exact_source_count;
+    /* With exact_pages: the pages the session holds a last paint of
+     * (litryn_publication_retention_painted); a story running to more is captured whole. */
+    size_t painted_pages;
+    /* Compositions of this revision made before this one that stopped a story at fewer pages than
+     * another's sources asked for (litryn_native_publication_stops), stated in its snapshot. */
+    size_t stop_passes;
+    /* With pages ON or VERIFY: see litryn_live_native_policy.paragraph_edits_full. */
+    bool paragraph_edits_full;
     /* Optional kept shadows and glows (native_scene.h); NULL cache computes every effect. */
     litryn_native_scene_effects effects;
     litryn_u64 authored_lineage; /* The session's; see litryn_live_native_policy. */
-    /* Independent oracle control for tests: complete paragraph traversal under an
-     * unlimited allowance. It must select the same lines; no product route sets it. */
+    /* The edits since the session's last publication (litryn_document_local_edit): a story whose
+     * retained evaluation is of revision local.since may take it but for the edited item. */
+    litryn_document_local_edit local;
+    /* The session took its faces from the last selection, the edits since stated (snapshot's
+     * paragraphEdits). */
+    bool faces_kept;
+    /* The compile built no minimum graph: it composed with the caller's graph at its occurrences
+     * (snapshot's paragraphEdits; litryn_publication_compile_request.counted). */
+    bool graph_counted;
+    /* Independent oracle control for tests: complete paragraph traversal. It must select the
+     * same lines; no product route sets it. */
     bool reference_search;
     /* Optional, seeded by the caller: one place per page written in a paginate's text, in page
      * order. A story captured here writes the places its layout gives its own written pages
-     * (LANGUAGE_12 §4 rule 3); a retained story's stay as seeded. */
+     * (LANGUAGE §4 rule 3); a retained story's stay as seeded. */
     unsigned *anchors;
     size_t anchor_count;
     /* Optional, seeded by the caller: the marks of every flow (litryn_native_page_marks). A story
      * captured here replaces its flows' with those its layout gives; a retained story's stay. */
     litryn_native_page_marks *marks;
+    /* Objects written in text with a wrap settle (LANGUAGE "Text wrap"): `wraps_settling` while
+     * the document has or last had any, so each story's result composed beside the first pass's
+     * wraps (none) is kept beside its settled one; `wraps_provisional` for that first pass, whose
+     * results are those kept beside. */
+    bool wraps_settling, wraps_provisional;
 } litryn_native_publication_request;
 
 typedef struct litryn_native_publication_report
@@ -98,15 +131,27 @@ typedef struct litryn_native_publication_report
     size_t story, completed, live_bytes, peak_bytes;
     /* Stories evaluated and captured, and stories whose retained result was reused. */
     size_t stories_captured, stories_retained;
+    /* Problems standing in, in the stories evaluated (litryn_document_problem_count); a story
+     * holding one is never retained, so every one is counted. */
+    size_t problems;
+    /* The first calls to no command among them (litryn_document_unknown), for a report naming
+     * those no story's index lists; unknown_count counts them all. */
+    litryn_semantic_issue unknown[8];
+    size_t unknown_count;
     litryn_document_report document; /* Diagnostic only: result always NULL. */
     litryn_native_report native;     /* Current story or aggregate-scene diagnostic. */
     litryn_native_report total;      /* Cumulative successful work; no owned frame/display. */
     litryn_document_limits document_remaining;
     litryn_evaluated_limits projection_remaining;
     litryn_native_capture_limits capture_remaining;
-    size_t search_used[4];
-    unsigned search_exhausted;
 } litryn_native_publication_report;
+
+/* The fewest exact pages of its stopped stories (SIZE_MAX when every story is whole), and the stop
+ * it asked of its last story (PUBLISHING "Pending pages"): the request's exact_pages raised by
+ * every story's exact sources. A story stopped at fewer leaves pending what another's sources
+ * asked for: its compile composes again with that stop. */
+void litryn_native_publication_stops(const litryn_native_publication *, size_t *lowest,
+                                     size_t *highest);
 
 /* Per-page paint and packet bytes of the last complete publication. A later
  * serialization reuses a page's bytes only when its complete key or relative packet
@@ -122,23 +167,29 @@ void litryn_native_publication_retain(litryn_native_publication *, litryn_public
                                       litryn_publication_reuse);
 /* Control: this publication's snapshot stays flat (version 3). */
 void litryn_native_publication_flat_snapshot(litryn_native_publication *, bool);
-/* The editor's paint form (TEXT_DISPLAY, Glyph runs); off writes one `<use>` per glyph. */
+/* The complete output written into one buffer: the same-build control of the output by reference
+ * (the svg, the packet and the writer's filled buffers as pieces), whose bytes are the same. */
+void litryn_native_publication_one_buffer(litryn_native_publication *, bool);
+/* The editor's paint form (OUTPUT, Glyph runs); off writes one `<use>` per glyph. */
 void litryn_native_publication_glyph_runs(litryn_native_publication *, bool);
-/* Pages and packet units reused by the last serialization. */
+/* The pages, from the first, whose last paint, key and outline definitions it holds for font
+ * resources `resources`: what a later publication drawn with them may leave pending (PUBLISHING
+ * "Pending pages"). */
+size_t litryn_publication_retention_painted(const litryn_publication_retention *,
+                                            litryn_u64 resources);
+/* Test hook: pages and packet units reused by the last serialization. */
 void litryn_publication_retention_reused(const litryn_publication_retention *, size_t *paint,
                                          size_t *packet);
 
 typedef enum litryn_native_flow_outcome
 {
     LITRYN_NATIVE_FLOW_READY,
-    /* A continuing story left text overset before its flow reached capacity:
-     * some line or kept group fits no body region. */
+    /* A continuing story left text overset before its flow reached capacity, or more pages
+     * placed no more of it: some line or kept group fits no body region (problem 3091, standing
+     * in as the text left out from there). */
     LITRYN_NATIVE_FLOW_UNPLACEABLE,
     /* The flow reached the page/frame ceiling with text still overset. */
-    LITRYN_NATIVE_FLOW_LIMIT,
-    /* Sizing the continuing story exhausted the bounded paragraph search
-     * (search_exhausted names the kind). */
-    LITRYN_NATIVE_FLOW_SEARCH
+    LITRYN_NATIVE_FLOW_LIMIT
 } litryn_native_flow_outcome;
 
 /* The search work of passes whose plans a later composition replays: litryn_text_layout_report's
@@ -165,7 +216,7 @@ typedef struct litryn_native_flow_report
      * position falls on (zero before it is known): `counts + count`, in the same allocation. */
     unsigned *after;
     size_t after_count;
-    /* What breaks made of each flow's occurrences (LANGUAGE_12 §7): the pages a `break-before`
+    /* What breaks made of each flow's occurrences (LANGUAGE §7): the pages a `break-before`
      * page break opens and the blank pages side breaks insert. Owned; released with the counts. */
     litryn_native_page_marks marks;
     /* Each auto-size frame's measured text area by its ordinal (litryn_publishing_frame.grown),
@@ -173,12 +224,24 @@ typedef struct litryn_native_flow_report
      * grown_count of them, owned and released with the counts. */
     int64_t *grown;
     size_t grown_count;
+    /* Where composition set each copy of a use of an artwork holding text written in text
+     * (litryn_publishing_occurrences.places), place_count of them; owned with `places_allocator`
+     * and released with the counts. Sizing carries them; production finds them. */
+    litryn_publishing_text_place *places;
+    size_t place_count;
+    litryn_allocator places_allocator;
+    /* Where composition stood each object written in text with a wrap
+     * (litryn_publishing_occurrences.anchor_wraps), anchor_wrap_count of them, once they settle;
+     * owned with `places_allocator` and released with the counts. */
+    litryn_publishing_anchor_wrap *anchor_wraps;
+    size_t anchor_wrap_count;
     size_t passes; /* Continuing stories composed on capacity graphs. */
+    /* Capacity graphs built: one a pass, and one to count a graph's pages only when a flow's
+     * first capacity could meet the page numbers' end. */
+    size_t graphs;
     /* What those passes searched. The final composition replays the plans they searched, so
      * its own counters show no search for them; a sized compilation reports both. */
     litryn_native_search_work search;
-    size_t search_used[4];
-    unsigned search_exhausted;
     /* The selected composition is unavailable in this build: a located source
      * refusal at policy_origin, never a bare failure. */
     bool unavailable_policy;
@@ -199,6 +262,17 @@ void litryn_native_flow_report_release(litryn_native_flow_report *);
  * with the allocator of its counts (set by litryn_native_flow_report_counts first). */
 litryn_result litryn_native_flow_report_grown(litryn_native_flow_report *, const int64_t *grown,
                                               size_t count);
+/* Gives a report its own copy of `count` places (its places), allocated with `a`, in place of
+ * those it held. */
+litryn_result litryn_native_flow_report_places(litryn_native_flow_report *, litryn_allocator a,
+                                               const litryn_publishing_text_place *places,
+                                               size_t count);
+/* Gives a report its own copy of `count` places of objects in text with a wrap (its
+ * anchor_wraps), allocated with `a`, in place of those it held. */
+litryn_result litryn_native_flow_report_anchor_wraps(litryn_native_flow_report *,
+                                                     litryn_allocator a,
+                                                     const litryn_publishing_anchor_wrap *items,
+                                                     size_t count);
 /* Gives a report its own counts, copied from `counts` (count of them, then after_count places of
  * written pages), with allocator `a`. */
 litryn_result litryn_native_flow_report_counts(litryn_native_flow_report *, litryn_allocator a,
@@ -210,8 +284,8 @@ litryn_result litryn_native_flow_report_counts(litryn_native_flow_report *, litr
  * composed once on a graph granting its flow the remaining page/frame
  * capacity (other flows at their already resolved counts, parent furniture
  * omitted: furniture does not change body regions). The count is the last
- * occurrence receiving a placed line, never below retention. Separate bounded
- * search budget; graphs and presentations are destroyed before return. */
+ * occurrence receiving a placed line, never below retention. Graphs and
+ * presentations are destroyed before return. */
 litryn_result litryn_native_publication_flow(litryn_allocator,
                                              const litryn_native_publication_request *,
                                              litryn_native_flow_report *);
@@ -252,19 +326,41 @@ litryn_result litryn_native_publication_create(litryn_allocator,
                                                litryn_native_publication **out,
                                                litryn_native_publication_report *);
 void litryn_native_publication_destroy(litryn_native_publication *);
+/* Gives back what a publication report holds past its publication: its story's diagnostic. */
+void litryn_native_publication_report_release(litryn_native_publication_report *);
 const litryn_native_scene *litryn_native_publication_scene(const litryn_native_publication *);
 /* The evaluated index this publication composed with; NULL when only the graph's applies. */
 const litryn_semantic_index *litryn_native_publication_semantics(const litryn_native_publication *);
 litryn_document_semantics *litryn_native_publication_semantics_shared(litryn_native_publication *);
-/* Page references (LANGUAGE_12 §12): every page value the publication's text read, with the
+/* Where its composition set each copy of a use of an artwork holding text written in text
+ * (litryn_native_scene_text_places), and whether those are exactly the places `graph`, the graph
+ * it composed, was built with: then each copy's text stands where its object does. */
+void litryn_native_publication_text_places(const litryn_native_publication *,
+                                           const litryn_publishing_text_place **items,
+                                           size_t *count);
+bool litryn_native_publication_text_places_held(const litryn_native_publication *,
+                                                const litryn_publishing_view *graph);
+/* Where its composition stood each object written in text with a wrap
+ * (litryn_native_scene_anchor_wraps). */
+void litryn_native_publication_anchor_wraps(const litryn_native_publication *,
+                                            const litryn_publishing_anchor_wrap **items,
+                                            size_t *count);
+/* Page references (LANGUAGE §12): every page value the publication's text read, with the
  * reference's origin in this revision, and where its text owners set each target with an id (a
- * label's first placed line's page), as a table for the next settle pass. */
+ * label's first placed line's page; a page's, frame's, story's or paginate's a reference read, from
+ * publishing, LANGUAGE §12), as a table for the next settle pass. */
 void litryn_native_publication_page_reads(const litryn_native_publication *,
                                           const litryn_semantic_page **items, size_t *count);
 litryn_result litryn_native_publication_page_table(const litryn_native_publication *,
+                                                   const litryn_publishing *publishing,
                                                    const litryn_publishing_view *graph,
                                                    const litryn_semantic_index *index,
-                                                   litryn_vector *out);
+                                                   litryn_vector *out, litryn_held_text *names);
+/* Each paragraph its stories set without lanes or a span it could not take, as that problem where
+ * its text is written in this revision (LANGUAGE "Problems and their stand-ins"), story by story:
+ * appended to `out`, a vector of litryn_publishing_problem. */
+litryn_result litryn_native_publication_stand_ins(const litryn_native_publication *,
+                                                  litryn_vector *out);
 /* The story's presentation with authority over the current source. A retained story has geometry
  * and no authority, so the first request evaluates and captures it from the current source, proves
  * the same display, and installs that in the scene. Everything a planner reads comes from this. */
@@ -289,6 +385,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *, b
                                                   const litryn_authored_edit_post_selection *,
                                                   litryn_native_report *,
                                                   litryn_serialization_profile *);
+/* The output's buffer: the whole output when it has no pieces (litryn_native_publication_pieces).
+ */
 litryn_result litryn_native_publication_html(const litryn_native_publication *,
                                              const unsigned char **, size_t *);
 /* Frees the serialized artifact once its one response has been written. Retention and the
@@ -300,8 +398,10 @@ litryn_result litryn_native_publication_unit_reuse(const litryn_native_publicati
                                                    const size_t **map, size_t *count,
                                                    litryn_u64 *base, litryn_u64 *generation);
 void litryn_native_publication_release_html(litryn_native_publication *);
-/* Sections only: what the sections refer to outside the html buffer, in logical order, and the
- * sections' whole length; no pieces means the buffer is the whole. */
+/* What the output refers to outside the html buffer, in logical order, and the output's whole
+ * length: in sections, retained units; in a complete output, the svg, the packet (its base64)
+ * and the writer's filled buffers, held with the output. No pieces means the buffer is the whole.
+ */
 litryn_result litryn_native_publication_pieces(const litryn_native_publication *,
                                                const litryn_section_piece **, size_t *count,
                                                size_t *length);

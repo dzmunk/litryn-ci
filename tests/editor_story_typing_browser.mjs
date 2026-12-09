@@ -1,18 +1,27 @@
 // Typing into an explicit story through the visible canvas: everything a person does while
-// writing, with exact bytes. An empty story offers a caret and no source marker; Enter,
+// writing, with exact bytes. An empty story offers a caret and no source marker; Enter (beside
+// a space, the caret at the new paragraph's text),
 // deletion across paragraphs, formatting, generated-page typing, sustained typing and Undo
 // work in a story because text belongs to one; Backspace in a block's paragraph beside a heading
-// deletes there, and never into the heading, and Enter over a selection there breaks that
-// paragraph; End and Home reach past an inline picture at a line's end or start, typing there
-// writes beside it, and Shift+End extends over it from another line. Empty files, unplaced
-// stories and unowned root
-// text keep their exact bytes and tell the truth about what they hold.
+// deletes there, and at its start joins it to the heading, and Enter over a selection there
+// breaks that paragraph; Enter in a heading's text splits it and Enter in a list item splits the
+// item, an empty item ending its list, and Backspace joins each back and removes an empty item;
+// in the Headings example Enter splits a heading whose text follows on the next line;
+// arrows cross from one list item to the next; End and Home reach past an inline picture at a
+// line's end or start, typing there writes beside it; Enter over a selection holding a note's
+// mark breaks its paragraph there, and in an item splits the item; and Shift+End extends over a
+// picture from another line. An id-less frame's selection (`@frame1`) is dropped when a frame
+// written before it takes its number. Empty files, unplaced stories and unowned root text keep
+// their exact bytes and tell the truth about what they hold.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser } from './editor_browser_driver.mjs';
+import { openSourcePane, withEditorBrowser } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { caretAtOffset } from './story_fixture.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -21,11 +30,11 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-story-typing-'));
+const directory = temporaryDirectory('litryn-story-typing-');
 const file = async (name, bytes) => {
     const at = path.join(directory, name);
     await fs.writeFile(at, bytes);
@@ -41,12 +50,12 @@ try {
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
         const preview = (expression) =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview${expression}`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
             );
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision})()`,
                 ),
             );
         const until = async (expected) => {
@@ -71,7 +80,7 @@ try {
         // Inch coordinates on a rendered page: a gesture input, not authority.
         const pagePoint = (page, x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelectorAll('svg.page')[${page}],at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}],at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
             );
         const clickPage = async (page, x, y) => {
             const point = await pagePoint(page, x, y);
@@ -81,13 +90,13 @@ try {
         const undoTo = async (expected, limit = 200) => {
             for (let i = 0; i < limit && (await source()) !== expected; i++) {
                 const before = (await state()).cursor;
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).cursor !== before);
             }
             await until(expected);
         };
         const open = async (name, bytes) => {
-            await b.files('#open-file', [await file(name, bytes)]);
+            await b.files(hook('file.open-input'), [await file(name, bytes)]);
             await b.wait(async () => (await source()) === bytes);
         };
 
@@ -96,7 +105,7 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')`,
+                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})`,
                 );
             } catch {
                 return false;
@@ -147,8 +156,10 @@ try {
         await b.key('End');
         for (let i = 0; i < 6; i++) await b.key('ArrowLeft', ['Shift']);
         await b.wait(() => preview(`.selectionState().nativeSelection?.collapsed===false`));
-        await b.wait(() => b.evaluate('!document.querySelector("[data-command=bold]").disabled'));
-        await click('[data-command=bold]');
+        await b.wait(() =>
+            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
+        );
+        await click(hook('format.strong'));
         await b.wait(async () => (await source()).includes('\\strong{world.}'));
         await ready();
         await undoTo(inStory('Hello world.\n\nSecond'));
@@ -165,7 +176,7 @@ try {
         await undoTo(blank);
         while ((await state()).cursor) {
             const before = (await state()).cursor;
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).cursor !== before);
         }
         await until(blank);
@@ -202,6 +213,28 @@ try {
         await b.type('Next');
         await until(inStory('\nHello.\n\nNext\n'));
         await undoTo(lined);
+
+        // Enter beside a space: the caret stands at the new paragraph's text (past the whitespace
+        // the separator leaves before it), so the next letter lands before `world.`
+        // (EDITING "Relocation").
+        for (const back of [6, 7]) {
+            stage = `Enter ${back === 6 ? 'after' : 'before'} a space puts the caret at the new paragraph's text`;
+            const spaced = inStory('Hello world.');
+            await open(`spaced-${back}.litryn`, spaced);
+            await ready();
+            await clickPage(0, 2, 0.85);
+            await b.key('End');
+            for (let i = 0; i < back; i++) await b.key('ArrowLeft');
+            await b.key('Enter');
+            await b.wait(async () => (await source()) !== spaced);
+            await ready();
+            const broken = await source();
+            assert(/Hello *\n\n *world\./.test(broken), broken);
+            await b.wait(() => preview(`.observe().nativeSelection?.collapsed===true`));
+            await b.type('Z');
+            await until(broken.replace('world.', 'Zworld.'));
+            await undoTo(spaced);
+        }
 
         stage = 'text on a generated page edits its story';
         const long = Array.from(
@@ -250,15 +283,15 @@ try {
         await ready();
         await b.key('Backspace');
         await until(blocked);
-        // At the paragraph's start Backspace would reach into the heading: it is refused, said so,
-        // and a letter typed next (from a fresh click) finds every other byte as it was.
+        // At the paragraph's start Backspace joins the paragraph to the heading, as it joins back
+        // what Enter split there; Undo restores it, and a letter typed next (from a fresh click)
+        // finds every other byte as it was.
         for (let i = typed.indexOf('X') - paragraph; i > 0; i--) await b.key('ArrowLeft');
         await b.key('Backspace');
-        await b.wait(() =>
-            b.evaluate(`/refused/.test(document.querySelector('#notice')?.textContent ?? '')`),
-        );
+        await until(blocked.replace('{Notes}\n\nThe tide turns.', '{NotesThe tide turns.}'));
         await ready();
-        assert.equal(await source(), blocked);
+        await undoTo(blocked);
+        await ready();
         await clickPage(0, 2, 0.85);
         await b.key('ArrowDown');
         await b.type('Y');
@@ -287,6 +320,161 @@ try {
         });
         await ready();
         await undoTo(blocked);
+
+        stage = "Enter in a heading's text splits it, as in Word: the rest is a heading of its own";
+        // In "Notes", after "No": "tes" is a second heading of the same level and style, and a
+        // letter typed next lands at its start.
+        await clickPage(0, 2, 0.85);
+        await b.key('Home');
+        for (let i = 0; i < 2; i++) await b.key('ArrowRight');
+        await b.key('Enter');
+        const headingSplit = blocked.replace('\\heading{Notes}', '\\heading{No}\n\n\\heading{tes}');
+        await until(headingSplit);
+        await ready();
+        await b.type('Z');
+        await until(headingSplit.replace('{tes}', '{Ztes}'));
+        await ready();
+        await undoTo(blocked);
+        await ready();
+
+        stage = 'Backspace after a heading split joins it back';
+        await clickPage(0, 2, 0.85);
+        await b.key('Home');
+        for (let i = 0; i < 2; i++) await b.key('ArrowRight');
+        await b.key('Enter');
+        await until(headingSplit);
+        await ready();
+        await b.key('Backspace');
+        await until(blocked);
+        await ready();
+
+        stage = 'Enter in the Headings example, a heading with its text on the next line';
+        // A heading ends the paragraph before it and starts the one after it, no blank line
+        // between: in its text the rest becomes a heading of its own, without the first's id, the
+        // text on the next line staying where it is; at that text's start an empty paragraph goes
+        // between. Undo restores each.
+        const headings = await fs.readFile('examples/headings.litryn', 'utf8');
+        const heading = '\\heading(intro){Recoverable writing}\nA native heading';
+        assert(headings.includes(heading));
+        await open('headings.litryn', headings);
+        await ready();
+        await clickPage(0, 2, 0.85);
+        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
+        for (let i = 0; i < 4; i++) await b.key('ArrowRight');
+        await b.key('Enter');
+        const headingRest = headings.replace(
+            heading,
+            '\\heading(intro){Reco}\n\n\\heading{verable writing}\nA native heading',
+        );
+        await until(headingRest);
+        await b.type('Z');
+        await until(headingRest.replace('{verable', '{Zverable'));
+        await undoTo(headings);
+        await clickPage(0, 2, 0.85);
+        for (let i = 0; i < 3; i++) await b.key('ArrowUp', ['Control']);
+        await b.key('ArrowDown', ['Control']);
+        await b.key('Enter');
+        const textStart = headings.replace(
+            heading,
+            '\\heading(intro){Recoverable writing}\n\\blankline{}\n\nA native heading',
+        );
+        await until(textStart);
+        await undoTo(headings);
+
+        stage = 'Enter in a list item splits it; Enter in an empty item ends the list';
+        const listed = inStory('\\list{\\item{Oars}\n\\item{Rope}}\n\nThe end.');
+        await open('list.litryn', listed);
+        await ready();
+        // At the first item's end: a new empty item after it; Enter again there ends the list:
+        // an empty paragraph between two lists.
+        await clickPage(0, 2, 0.85);
+        await b.key('End');
+        await b.key('Enter');
+        const opened = listed.replace('\\item{Oars}', '\\item{Oars}\n\\item{}');
+        await until(opened);
+        await ready();
+        await b.key('Enter');
+        await until(
+            listed.replace(
+                '\\item{Oars}\n\\item{Rope}',
+                '\\item{Oars}}\n\n\\blankline{}\n\n\\list{\\item{Rope}',
+            ),
+        );
+        await ready();
+        await undoTo(listed);
+        await ready();
+        // The new empty item takes a letter typed next.
+        await clickPage(0, 2, 0.85);
+        await b.key('End');
+        await b.key('Enter');
+        await until(opened);
+        await ready();
+        await b.type('S');
+        await until(opened.replace('\\item{}', '\\item{S}'));
+        await ready();
+        await undoTo(listed);
+        await ready();
+
+        stage = 'Backspace makes an item a paragraph, and a second joins it back, as in Word';
+        // At an item's start the first Backspace makes the item a paragraph between the list's two
+        // halves; the second joins it to the item before.
+        const parted = (before, text) =>
+            listed.replace(
+                '\\item{Oars}\n\\item{Rope}',
+                `\\item{${before}}}\n\n${text}\n\n\\list{\\item{Rope}`,
+            );
+        await clickPage(0, 2, 0.85);
+        await b.key('End');
+        await b.key('Enter');
+        await until(opened);
+        await ready();
+        await b.key('Backspace');
+        await until(parted('Oars', '\\blankline{}'));
+        await ready();
+        await b.key('Backspace');
+        await until(listed);
+        await ready();
+        // Enter inside "Oars" splits the item, the caret at the new item's start; Backspace there
+        // makes "rs" a paragraph, and a second joins it back.
+        await b.key('ArrowLeft');
+        await b.key('ArrowLeft');
+        await b.key('Enter');
+        await until(listed.replace('\\item{Oars}', '\\item{Oa}\n\\item{rs}'));
+        await ready();
+        await b.key('Backspace');
+        await until(parted('Oa', 'rs'));
+        await ready();
+        await b.key('Backspace');
+        await until(listed);
+        await ready();
+        await undoTo(listed);
+        await ready();
+
+        stage = 'Arrows cross from one item to the next and back';
+        // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace joins
+        // the items; Down from "Oars" reaches "Rope" and Up from "Rope" comes back to "Oars".
+        await clickPage(0, 2, 0.85);
+        await b.key('End');
+        await b.key('ArrowRight');
+        await b.key('Backspace');
+        await until(listed.replace('\\item{Oars}\n\\item{Rope}', '\\item{OarsRope}'));
+        await ready();
+        await undoTo(listed);
+        await ready();
+        await clickPage(0, 2, 0.85);
+        await b.key('End');
+        await b.key('ArrowDown');
+        await b.key('End');
+        await b.type('s');
+        await until(listed.replace('\\item{Rope}', '\\item{Ropes}'));
+        await ready();
+        await b.key('ArrowUp');
+        await b.key('Home');
+        await b.type('O');
+        await until(listed.replace('\\item{Oars}\n\\item{Rope}', '\\item{OOars}\n\\item{Ropes}'));
+        await ready();
+        await undoTo(listed);
+        await ready();
 
         stage = 'End before a line-final inline picture lands after it, Home before a first one';
         const picture = '\\group(width: 0.15in, height: 0.15in, alt: "Dot"){\\dot}';
@@ -320,7 +508,7 @@ try {
         await b.key('Home', ['Shift']);
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const s=document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
+                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
             ),
         );
         await b.key('Backspace');
@@ -353,6 +541,106 @@ try {
         await undoTo(edged);
         await ready();
 
+        stage = 'a paragraph-final page number has a caret after it; Enter after and before it';
+        // A field in text is one object of its paragraph: End lands after it, typing there ends
+        // its name with an empty body first, Enter there writes a paragraph after it, and Enter
+        // at its start splits its paragraph before it.
+        const numbered = blank.replace(
+            '\\paginate(text){}',
+            '\\paginate(text){Page \\page-number}',
+        );
+        await open('numbered.litryn', numbered);
+        await ready();
+        await clickPage(0, 1.6, 0.85);
+        await b.key('End');
+        await b.type('Z');
+        await until(numbered.replace('\\page-number}', '\\page-number{}Z}'));
+        await ready();
+        await undoTo(numbered);
+        await ready();
+        await clickPage(0, 1.6, 0.85);
+        await b.key('End');
+        await b.key('Enter');
+        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline{}}'));
+        await ready();
+        await undoTo(numbered);
+        await ready();
+        await clickPage(0, 1.6, 0.85);
+        await b.key('End');
+        await b.key('ArrowLeft');
+        await b.key('Enter');
+        await until(numbered.replace('Page \\page-number', 'Page \n\n\\page-number'));
+        await ready();
+
+        stage = 'Backspace before a page number starting its paragraph joins it to the one before';
+        // A join from the object's edge, as from a Text's, giving the bytes back: the caret stays
+        // before the object.
+        await b.key('Backspace');
+        await until(numbered);
+        await ready();
+        await b.type('X');
+        await until(numbered.replace('Page \\page-number', 'Page X\\page-number'));
+        await ready();
+
+        stage = "Enter at a paragraph's start keeps the caret at its text";
+        await b.key('Home');
+        await b.key('Enter');
+        await until(numbered.replace('Page \\page-number', '\\blankline{}\n\nPage X\\page-number'));
+        await ready();
+        await b.type('Y');
+        await until(
+            numbered.replace('Page \\page-number', '\\blankline{}\n\nYPage X\\page-number'),
+        );
+        await ready();
+        await undoTo(numbered);
+        await ready();
+
+        stage = "Enter over a selection holding a note's mark breaks the paragraph there";
+        // Shift+End from inside the text selects across the mark (its own target) to the line's
+        // end: Enter deletes the selection, the mark with its note, and leaves an empty paragraph
+        // after the rest; one Undo restores every byte.
+        const noted = inStory('Oars and\\footnote{Wet.} rope.');
+        await open('noted.litryn', noted);
+        await ready();
+        await clickPage(0, 1.6, 0.85);
+        await b.key('Home');
+        for (let i = 0; i < 4; i++) await b.key('ArrowRight');
+        await b.key('End', ['Shift']);
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
+            ),
+        );
+        await b.key('Enter');
+        await until(noted.replace('Oars and\\footnote{Wet.} rope.', 'Oars\n\n\\blankline{}'));
+        await ready();
+        await undoTo(noted);
+        await ready();
+
+        stage = "Enter over a selection holding a note's mark in an item splits the item there";
+        // The same selection in a list item's text: it goes, and the item's rule leaves an empty
+        // item after the rest.
+        const itemNoted = inStory('\\list{\\item{Oars and\\footnote{Wet.} rope.}}');
+        await open('item-noted.litryn', itemNoted);
+        await ready();
+        // The item's text stands right of its marker, as in the list stage above.
+        await clickPage(0, 2, 0.85);
+        await b.key('Home');
+        for (let i = 0; i < 4; i++) await b.key('ArrowRight');
+        await b.key('End', ['Shift']);
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
+            ),
+        );
+        await b.key('Enter');
+        await until(
+            itemNoted.replace('\\item{Oars and\\footnote{Wet.} rope.}', '\\item{Oars}\n\\item{}'),
+        );
+        await ready();
+        await undoTo(itemNoted);
+        await ready();
+
         stage = 'Shift+End from the line above extends over a picture ending the next line';
         // The anchor on the paragraph's first line, the focus moved to its second: Shift+End
         // takes the focus past the picture (its own target), and Backspace deletes it all.
@@ -371,13 +659,13 @@ try {
         // The focus on the next line, still in the anchor's Text.
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const s=document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget===s.focusTarget;})()`,
+                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget===s.focusTarget;})()`,
             ),
         );
         await b.key('End', ['Shift']);
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const s=document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
+                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection;return !!s&&!s.collapsed&&s.anchorTarget!==s.focusTarget;})()`,
             ),
         );
         await b.key('Backspace');
@@ -402,13 +690,15 @@ try {
             await ready();
             assert.equal(await preview(`.selectionState().pages`), 0);
             assert.equal(await source(), bytes, 'Open changes nothing');
-            await b.wait(() => b.evaluate(`!document.querySelector('#empty-state').hidden`));
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${jsHook('preview.empty')}).hidden`),
+            );
             assert.equal((await state()).cursor, 0);
         }
 
         stage = 'New from an empty document finds the real owner';
-        await click('#empty-state [data-command=new]');
-        await click('[data-command=new-publication]');
+        await click(hook('start.new'));
+        await click(hook('new.create'));
         await until(blank);
         await b.wait(() => preview(`?.selectionState().story==='text'`));
         await b.type('Q');
@@ -417,11 +707,11 @@ try {
         stage = 'each starter finds a real owner from its own structure';
         for (const [starter, owner] of [
             ['report', 'report'],
-            ['fixed-page', 'title'],
-            ['editorial', 'title'],
+            ['fixed-page', '@notice'],
+            ['editorial', '@title'],
         ]) {
             const bytes = await fs.readFile(`examples/starters/${starter}.litryn`, 'utf8');
-            await click('[data-command=new]');
+            await click(hook('file.new'));
             await click(`[data-starter=${starter}]`);
             await until(bytes);
             await b.wait(() => preview(`?.selectionState().story===${JSON.stringify(owner)}`));
@@ -431,11 +721,12 @@ try {
             const typed = await source();
             assert.equal(typed.replace('X', ''), bytes, `${starter}: one character, nothing else`);
             const at = typed.indexOf('X');
+            // A frame's own text is the story `@` and the frame's id.
             const opened = Math.max(
-                typed.lastIndexOf(`\\story(${owner}`, at),
                 typed.lastIndexOf(`\\paginate(${owner}`, at),
+                typed.lastIndexOf(`\\frame(${owner.slice(1)}`, at),
             );
-            assert(opened >= 0 && typed.indexOf('}', at) > at, `${starter}: inside story ${owner}`);
+            assert(opened >= 0 && typed.indexOf('}', at) > at, `${starter}: inside ${owner}`);
         }
 
         stage = 'an unplaced story stays source-editable and gets no caret';
@@ -463,6 +754,39 @@ try {
             'inside the headline frame',
         );
         await undoTo(framed);
+
+        stage =
+            "an id-less frame's selection is dropped when an id-less frame is written before it";
+        // The caption's frame has no id: it is `@frame1`, numbered among the id-less frames in
+        // source order. A frame written before it in Source makes the new one `@frame1`, so the
+        // selection is dropped, as a `#N` one is, never moved to the new frame.
+        const pressed = () =>
+            b.evaluate(
+                `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-frame][aria-pressed="true"]')].map(e=>e.dataset.publishingFrame)`,
+            );
+        const chosenFrame = () =>
+            b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value`);
+        await click(hook('tool.select'));
+        await b.wait(() =>
+            b.evaluate(
+                `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-frame="@frame1"]')`,
+            ),
+        );
+        await clickPage(0, 3, 7.6);
+        await b.wait(async () => (await pressed()).join() === '@frame1');
+        assert.equal(await chosenFrame(), '@frame1');
+        const captionFrame = framed.indexOf('\\frame(x: 0.75in, y: 7.2in');
+        assert(captionFrame > 0);
+        const credit = '\\frame(x:0.75in,y:8.1in,width:4.5in,height:0.5in){Credit} ';
+        await openSourcePane(b);
+        await caretAtOffset(b, captionFrame);
+        await b.type(credit);
+        await until(framed.slice(0, captionFrame) + credit + framed.slice(captionFrame));
+        await b.wait(
+            async () => (await pressed()).length === 0 && (await chosenFrame()) !== '@frame1',
+        );
+        await undoTo(framed);
+        await click(hook('tool.text'));
 
         stage = 'root text is refused at its bytes, which stay exact';
         const rootProse =

@@ -5,7 +5,7 @@ and an optional canvas-first page editor backed by native C or client-side Wasm.
 and supported visual edits share atomic transactions and one Undo/Redo journal.
 The same native layout supplies the pages, glyph geometry and editing targets.
 
-There is one source language and one composition model ([AUTHORING](docs/AUTHORING.md)).
+There is one source language and one composition model ([PUBLISHING](docs/PUBLISHING.md)).
 Text belongs to a declared owner: `\paginate{...}` sets it on as many generated pages as
 it needs, and a `\story` runs through the frames that read it. Pages, paginates, stories,
 threaded frames, named styles, decorations, PNG
@@ -13,8 +13,8 @@ images and basic graphics are readable declarations. Editing, SVG
 and vector PDF proofs use the same native layout with the document's authored
 composer; there is no separate final-layout step. **New** opens an empty paginate
 ready to type, and typing past the end of a page adds pages. The
-[continuous pages](docs/EDITOR_QUICKSTART.md#continuous-pages-walkthrough) and
-[four-page Field Notes](docs/EDITOR_QUICKSTART.md#field-notes-four-page-editorial-walkthrough)
+[continuous pages](docs/EDITOR_GUIDE.md#continuous-pages-walkthrough) and
+[four-page Field Notes](docs/EDITOR_GUIDE.md#field-notes-four-page-editorial-walkthrough)
 walkthroughs cover continuation, project packaging, recovery and the independent
 host. This development subset is not commercial-print or universal performance
 qualification. See [current capabilities, defaults and limitations](docs/STATUS.md).
@@ -37,9 +37,9 @@ commands, text has only inline maths `\( … \)`, prose `^{…}`/`_{…}`, the b
 text at command inputs and values; backticks, dollars, list-like prefixes and stars are ordinary
 punctuation.
 
-The language is moving to its [iteration-12 design](docs/LANGUAGE_12.md) in slices
-([LANGUAGE_12_TASK](docs/LANGUAGE_12_TASK.md)); [STATUS](docs/STATUS.md) says what is built and
-[ROADMAP](docs/ROADMAP.md) what the maintainer deferred.
+[LANGUAGE](docs/LANGUAGE.md) is the one specification of the language; [STATUS](docs/STATUS.md)
+says what is built and what is next, and [ROADMAP](docs/ROADMAP.md) the accepted decisions and
+what the maintainer deferred.
 
 ## Build and test
 
@@ -53,7 +53,7 @@ cmake --build build-core -j4
 python3 tools/validate.py --jobs 4 parser
 ```
 
-For the editor, follow the single [build, launch and Archive walkthrough](docs/EDITOR_QUICKSTART.md).
+For the editor, follow the [editor guide](docs/EDITOR_GUIDE.md#start-the-editor).
 It uses locked frontend packages, pinned native providers and matching Emscripten
 inspection assets. Startup identifies the worker, inspection assets, compiler and
 providers. Opening a document does not grant evaluation trust automatically.
@@ -77,14 +77,14 @@ requires fresh operator consent and is never enabled by ordinary automation.
 | Need | Start here |
 | --- | --- |
 | Current capabilities and remaining work | [STATUS](docs/STATUS.md) |
-| Active language and editor implementation task | [LANGUAGE_AND_EDITOR_TASK](docs/LANGUAGE_AND_EDITOR_TASK.md) |
+| Performance and capacity requirements | [EDITOR_PERFORMANCE](docs/EDITOR_PERFORMANCE.md#requirements) |
 | Code/target map and one edit's ownership | [DEVELOPMENT](docs/DEVELOPMENT.md) |
 | Build profiles, executable gates and evidence | [VALIDATION](docs/VALIDATION.md) |
 | Working rules and C style | [AGENTS](AGENTS.md), [STYLE](docs/STYLE.md) |
-| Source language and grammar | [LANGUAGE](docs/LANGUAGE.md), [GRAMMAR](docs/GRAMMAR.md) |
+| Source language and grammar | [LANGUAGE](docs/LANGUAGE.md), [FRONTEND](docs/FRONTEND.md) |
 | Source/visual session and wire contract | [EDITOR_APP](docs/EDITOR_APP.md) |
-| Document model, pages and continuation | [AUTHORING](docs/AUTHORING.md) |
-| Typography and paper coordinates | [EDITOR_TYPOGRAPHY](docs/EDITOR_TYPOGRAPHY.md), [PAGE_LAYOUT](docs/PAGE_LAYOUT.md) |
+| Document model, pages and continuation | [PUBLISHING](docs/PUBLISHING.md) |
+| Typography and paper coordinates | [TEXT_COMPOSITION](docs/TEXT_COMPOSITION.md), [PUBLISHING](docs/PUBLISHING.md) |
 
 Public C headers live in `include/litryn`, core implementation in `src`, private
 native application/hosts in `cli`, and browser/Node application code in `apps/editor`.
@@ -93,4 +93,4 @@ independent numerical/reference oracles. Git history holds superseded milestones
 
 The [heading example](examples/headings.litryn) demonstrates native headings, which
 need no setup. Browser-owned sessions also offer opt-in exact-source local recovery;
-see the [walkthrough](docs/EDITOR_QUICKSTART.md).
+see the [walkthrough](docs/EDITOR_GUIDE.md#recover-a-browser-owned-document).

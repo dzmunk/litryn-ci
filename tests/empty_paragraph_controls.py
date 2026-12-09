@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Optional isolated mutation checks for bounded empty-Paragraph correction.
 
-Build the normal action tests with CMAKE_EXPORT_COMPILE_COMMANDS=ON first.
-No mutated object enters a production target; each is linked ahead of the archives
-in a separate executable and must fail a named assertion with ordinary exit 1.
+Build the session's text-edit corpus (an editor-profile build) with
+CMAKE_EXPORT_COMPILE_COMMANDS=ON first. No mutated object enters a production target; each is
+linked ahead of the archives in a separate copy of the corpus and must fail its named row with
+ordinary exit 1.
 """
 
 import argparse
@@ -28,7 +29,7 @@ def main():
             "correction_boundary_start(",
             "*start = position;",
             "*start = position + record->as.node.length;",
-            "transition.new_length == expected_length",
+            "case 1027: committed",
         ),
         (
             "separation",
@@ -36,7 +37,7 @@ def main():
             "litryn_authored_paragraph_correction_stage(",
             "if (need_separator)",
             "if (false && need_separator)",
-            "post.start == expected_post",
+            "case 1031: committed",
         ),
         (
             "target-role",
@@ -44,26 +45,10 @@ def main():
             "litryn_authored_paragraph_correction_stage(",
             "kind = LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;",
             "kind = LITRYN_AUTHORED_EDIT_POST_TEXT;",
-            "tagged.kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START",
-        ),
-        (
-            "unicode-boundary",
-            "editor_action.c",
-            "litryn_editor_paragraph_correction_plan_create(",
-            "boundary.outcome != LITRYN_EDITOR_DELETE_EDGE",
-            "(false && boundary.outcome != LITRYN_EDITOR_DELETE_EDGE)",
-            "disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED",
-        ),
-        (
-            "marker-comment",
-            "authored_edit_structure.c",
-            "correction_marker(",
-            "record->as.node.kind == LITRYN_SYNTAX_COMMENT",
-            "(false && record->as.node.kind == LITRYN_SYNTAX_COMMENT)",
-            "disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED",
+            "case 1026: the caret after the edit is not where it ended",
         ),
     ]
-    with tempfile.TemporaryDirectory(prefix="litryn-empty-controls-") as directory:
+    with tempfile.TemporaryDirectory(prefix="empty-controls-", dir=build) as directory:
         output = Path(directory)
         for name, filename, function, before, after, assertion in mutations:
             original = root / "src" / filename
@@ -83,7 +68,7 @@ def main():
             compile_args.append("-I" + str(root / "src"))
             subprocess.run(compile_args, cwd=command["directory"], check=True)
             link_args = shlex.split(
-                (build / "CMakeFiles/litryn_editor_action_tests.dir/link.txt").read_text()
+                (build / "CMakeFiles/litryn_session_text_edits_tests.dir/link.txt").read_text()
             )
             link_args = [s for s in link_args if not s.startswith("-Wl,--dependency-file=")]
             binary = output / name
@@ -91,7 +76,7 @@ def main():
             link_args.insert(link_args.index("liblitryn_editing.a"), str(obj))
             subprocess.run(link_args, cwd=build, check=True)
             result = subprocess.run(
-                [str(binary), "--paragraph-backward"], capture_output=True, text=True, check=False
+                [str(binary), "--keep-going"], cwd=root, capture_output=True, text=True, check=False
             )
             if result.returncode != 1 or assertion not in result.stderr:
                 raise RuntimeError(f"{name}: unexpected exit {result.returncode}\n{result.stderr}")

@@ -60,6 +60,7 @@ typedef enum litryn_luajit_operation
     LITRYN_LUAJIT_OP_NONE,
     LITRYN_LUAJIT_OP_PERCENT,
     LITRYN_LUAJIT_OP_KIND,
+    LITRYN_LUAJIT_OP_DEGREES,
     LITRYN_LUAJIT_OP_ADD,
     LITRYN_LUAJIT_OP_SUBTRACT,
     LITRYN_LUAJIT_OP_MULTIPLY,
@@ -89,7 +90,8 @@ typedef enum litryn_luajit_operation
     LITRYN_LUAJIT_OP_TABLE,
     LITRYN_LUAJIT_OP_ROW,
     LITRYN_LUAJIT_OP_CELL,
-    LITRYN_LUAJIT_OP_FR
+    LITRYN_LUAJIT_OP_FR,
+    LITRYN_LUAJIT_OP_VISUAL /* A visual constructor: doc.rectangle{…}, doc.group{…}, … */
 } litryn_luajit_operation;
 
 typedef enum litryn_luajit_input_kind
@@ -162,20 +164,32 @@ typedef struct litryn_luajit_request
     /* Explicit native publishing context: one-based parent instance page, zero
      * unavailable. No ambient layout lookup; included in prepared replay identity. */
     litryn_u32 page_number;
-    /* That page's label (LANGUAGE_12 §7), NUL-terminated, what doc.page_number() writes. */
-    char page_label[64];
+    /* That page's label (LANGUAGE §7), what doc.page_number() writes: its `page_label_length`
+     * bytes, however long, borrowed for this call (none: NULL or "" and zero). */
+    const char *page_label;
+    size_t page_label_length;
     /* A library's setup: its qualifier, so `named = 'body'` in its Lua means its own
      * `house.body`. NULL for a document's setup. Borrowed for this call. */
     const char *style_qualifier;
 
-    /* With it, the library's own value names (its `\\let`s, then their records' fields), each
-     * NUL-terminated, `stride` bytes apart: an option's String naming one is the library's, so
-     * `stroke = 'rule'` is `house.rule` (LANGUAGE_12 §12 "Names"). Borrowed for this call. */
+    /* With it, the library's own value names (its `\\let`s, then their records' fields): the
+     * first record's name, each next one `stride` bytes further, each a NUL-terminated string: an
+     * option's String naming one is the library's, so `stroke = 'rule'` is `house.rule` (LANGUAGE
+     * §12 "Names"). Borrowed for this call. */
     struct
     {
-        const char *first;
+        const char *const *first;
         size_t stride, count;
     } library_values[2];
+
+    /* With it, the library's own artworks (its graph's owners' ids, read as the value names are):
+     * `doc.place{'header'}` in its Lua places its `house.header` (LANGUAGE §7). Borrowed for this
+     * call. */
+    struct
+    {
+        const char *const *first;
+        size_t stride, count;
+    } library_artworks;
 } litryn_luajit_request;
 
 typedef enum litryn_luajit_command_outcome
@@ -204,6 +218,9 @@ typedef struct litryn_luajit_call_source
     litryn_source_id source_id;
     litryn_u64 revision;
     size_t source_length;
+    /* The call names its library, `\\house.note`; false for `\\note` written in that library's
+     * artwork (LANGUAGE §7), whose one segment names the command. */
+    bool qualified;
 } litryn_luajit_call_source;
 
 typedef struct litryn_luajit_command_request
@@ -231,7 +248,7 @@ typedef struct litryn_luajit_command_request
      * name and no colour. */
     const litryn_command_values *values;
     /* The call already bound by its caller (a Lua-valued call in an option, bound by the graph
-     * build: LANGUAGE_12 §9a), used instead of binding the invocation; it takes no Content. NULL
+     * build: LANGUAGE §9), used instead of binding the invocation; it takes no Content. NULL
      * binds here. Borrowed for this call. */
     const litryn_command_binding *bound;
 } litryn_luajit_command_request;
@@ -323,11 +340,13 @@ typedef struct litryn_luajit_view
     bool has_line_range;
 } litryn_luajit_view;
 
-/* Fresh VM per request, no libraries; only the doc quantity/Content services. Both semantic
- * successes and refusals publish one owned result; operational errors leave *out unchanged. Result
- * bytes/metadata survive source, authored snapshot and VM destruction. The allocator must remain
- * alive until destroy. This is not process isolation. */
 bool litryn_luajit_limits_valid(litryn_luajit_limits limits);
+/* Test hook: one value evaluated alone, the entry the runtime's semantics, quota and failure tests
+ * drive; no product path calls it (SCRIPTING). Fresh VM per request, no libraries; only the doc
+ * quantity/Content services. Both semantic successes and refusals publish one owned result;
+ * operational errors leave *out unchanged. Result bytes/metadata survive source, authored snapshot
+ * and VM destruction. The allocator must remain alive until destroy. This is not process
+ * isolation. */
 litryn_result litryn_luajit_run(litryn_allocator allocator, const litryn_luajit_request *request,
                                 litryn_luajit_result **out);
 litryn_result litryn_luajit_invoke(litryn_allocator allocator,
