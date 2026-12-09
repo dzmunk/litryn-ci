@@ -5,8 +5,6 @@ import { embeddingOffers } from './ui/dialogs/embedding_licence';
 import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
 import { createOutlinePanel } from './outline_panel';
-import { restoredTarget, type Restored } from './edits/history_object';
-import { showRestored } from './ui/canvas/show_object';
 import { objectByKey, objectChange, type CanvasObject } from './edits/object_change';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
@@ -25,7 +23,6 @@ import type { EditorPorts } from './editor_ports';
 import { problemName } from './core/problem_names';
 import { problemItems } from './ui/dialogs/export_problems';
 import { objectSubject } from './core/selection';
-import { currentTextObjects } from './core/text_objects_reading';
 import type {
     PublishingState,
     PublishingChange,
@@ -44,7 +41,6 @@ import type {
 import { objectStyleChanges } from './edits/heading_source';
 import { nameableStyle } from './edits/styles';
 import { onChange } from './state/store';
-import { inTextCommands } from './edits/in_text_commands';
 import type { PageAction } from './state/events';
 import {
     add,
@@ -962,7 +958,6 @@ export function createPublishing(
     );
     // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
     onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
-    onChange(ports.store, (s) => s.model.textObjects, sync);
     $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
     $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
     // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
@@ -1423,7 +1418,6 @@ export function createPublishing(
                 text('publishing-query-error', '');
                 frameChoices();
                 await storyComposer();
-                void followRestored();
             } else {
                 // Every nonzero outcome is a source-located refusal of the whole graph.
                 const reason =
@@ -1492,10 +1486,8 @@ export function createPublishing(
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
-            inText: commandsInText(ports.store.get().model.textObjects, state),
         };
     }
-    const commandsInText = inTextCommands();
     /* Each frame's reach for visual text: plain, mapped by a translation, or refused with a reason. */
     function textStates() {
         return graph && graph.outcome === 0 ? frameTextStates(graph) : [];
@@ -1515,70 +1507,42 @@ export function createPublishing(
             (id) => textRefused(graph?.frames.find((frame) => frame.id === id)),
         );
     }
-    function selectOnCanvas(frame: CanvasObject) {
-        if (!graph) return;
-        $<HTMLDetailsElement>('publication-advanced').open = false;
-        selectedObject = objectKey(frame);
-        ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
-        selectedPage = graph.pages[frame.page].id;
-        panel.hidden = false;
-        panel.dataset.open = 'true';
-        if ('shape' in frame) {
-            graphicChoice.value = objectKey(frame);
-            graphicValues();
-            workspace();
-            return;
-        }
-        if ('digest' in frame) {
-            imageChoice.value = objectKey(frame);
-            imageValues();
-            workspace();
-            return;
-        }
-        const story = graph.stories[frame.story];
-        if (choice.value !== story.id) {
-            choice.value = story.id;
-            frameChoices();
-        }
-        frameChoice.value = frame.id;
-        frameValues();
-        workspace();
-    }
-    // Undo or Redo of an object's step selects the object it changed and shows it, once the
-    // publication of that revision is read (edits/history_object): at once when it already is,
-    // else after that reading, and never later, over a choice made since.
-    let restored: Restored | null = null;
-    ports.events.on('history-object', (r) => {
-        restored = r;
-        if (!reading) void followRestored();
-    });
-    async function followRestored() {
-        const r = restored;
-        const read = (at: Restored) => key === `${ports.current?.document}:${at.revision}`;
-        if (!r || ports.current?.revision !== r.revision) restored = null;
-        if (!r || !graph || graph.outcome !== 0 || !read(r)) return;
-        restored = null;
-        await ports.commands.run('object.read-in-text');
-        if (graph?.outcome !== 0 || !read(r)) return;
-        const objects = currentTextObjects(ports.store.get(), ports.current);
-        const target = restoredTarget(graph, objects, r, selectedObject);
-        const object = target?.kind === 'object' ? objectByKey(graph, target.key) : undefined;
-        if (object) selectOnCanvas(object);
-        else if (target) await ports.commands.run('object.select-in-text', target.key);
-        const page =
-            object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
-        const doc = ports.frame.contentDocument;
-        if (target && doc) requestAnimationFrame(() => showRestored(doc, target, page ?? null));
-    }
     const canvas = createCanvasOverlay({
         context: canvasContext,
         held: canvasKey,
         layerBlocked: (id) => layers?.blocked(id) ?? false,
-        select: selectOnCanvas,
+        select(frame) {
+            if (!graph) return;
+            $<HTMLDetailsElement>('publication-advanced').open = false;
+            selectedObject = objectKey(frame);
+            ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
+            selectedPage = graph.pages[frame.page].id;
+            panel.hidden = false;
+            panel.dataset.open = 'true';
+            if ('shape' in frame) {
+                graphicChoice.value = objectKey(frame);
+                graphicValues();
+                workspace();
+                return;
+            }
+            if ('digest' in frame) {
+                imageChoice.value = objectKey(frame);
+                imageValues();
+                workspace();
+                return;
+            }
+            const story = graph.stories[frame.story];
+            if (choice.value !== story.id) {
+                choice.value = story.id;
+                frameChoices();
+            }
+            frameChoice.value = frame.id;
+            frameValues();
+            workspace();
+        },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context) => void createObject(page, bounds, context),
-        readInText: (painted, wanted) =>
-            void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
+        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
         selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);
