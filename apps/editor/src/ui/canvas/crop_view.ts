@@ -220,14 +220,7 @@ function placedDrawing(
         sy = height / (box[3]! - box[1]!);
     const copy = scope.cloneNode(true) as SVGGraphicsElement;
     for (const element of [copy, ...copy.querySelectorAll('*')])
-        for (const name of [
-            'id',
-            'data-graphic',
-            'data-scope',
-            'data-figure',
-            'data-object',
-            'data-free',
-        ])
+        for (const name of ['id', 'data-graphic', 'data-scope', 'data-figure'])
             element.removeAttribute(name);
     copy.setAttribute(
         'transform',

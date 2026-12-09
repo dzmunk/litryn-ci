@@ -1,8 +1,8 @@
-// The select tool's handles over objects standing free in text (`anchor: free`, EDITOR_APP
-// "Objects in text"): native paint names each one by its story and its index among the story's
-// figures, and a drag of its box moves it (its `x` and `y`), of its corner, where its options
-// size it, resizes it (its width and height, a line's run), by exact sixty-fourths of an inch. The
-// session finds the object again in the current publication and writes only those values.
+// The select tool's handles over drawn shapes standing free in text (`anchor: free`, EDITOR_APP
+// "Drawing on a paginate's page"): native paint names each one by its story and its index among
+// the story's figures, and a drag of its box moves it (its `x` and `y`), of its corner resizes it
+// (its width and height, a line's run), by exact sixty-fourths of an inch. The session finds the
+// shape again in the current publication and writes only those values.
 import { say, shown } from '../../messages/say';
 import type { Installation } from './installation';
 import { pagePoint, setAttributes } from './svg';
@@ -15,19 +15,18 @@ type Handle = {
     story: string;
     figure: number;
     layer: SVGGElement;
-    corner: SVGRectElement | null;
+    corner: SVGRectElement;
     draw(dx?: number, dy?: number, resize?: boolean): void;
     drag: Drag | null;
 };
 
-/** A handle over each free object painted on the installation's pages. */
+/** A handle over each free shape painted on the installation's pages. */
 export function installFreeHandles(inst: Installation) {
     for (const page of inst.pages)
-        for (const shape of page.querySelectorAll<SVGGElement>('g[data-object][data-free]')) {
-            const named = /^(.+) ([0-9]+)$/.exec(shape.getAttribute('data-object') ?? '');
-            const sized = shape.getAttribute('data-free') === 'size';
+        for (const shape of page.querySelectorAll<SVGGElement>('g[data-free]')) {
+            const named = /^(.+) ([0-9]+)$/.exec(shape.getAttribute('data-free') ?? '');
             const box = paintedBox(page, shape);
-            if (named && box) bind(freeHandle(inst, page, named[1]!, Number(named[2]), box, sized));
+            if (named && box) bind(freeHandle(inst, page, named[1]!, Number(named[2]), box));
         }
 }
 
@@ -61,18 +60,15 @@ function freeHandle(
     story: string,
     figure: number,
     box: Box,
-    sized: boolean,
 ): Handle {
     const layer = inst.svg('g'),
         rect = inst.svg('rect'),
-        corner = sized ? inst.svg('rect') : null;
+        corner = inst.svg('rect');
     layer.dataset.publishingFree = `${story} ${figure}`;
     setAttributes(layer, {
         role: 'button',
         tabindex: '0',
-        'aria-label': sized
-            ? 'Object in text. Drag to move; drag its corner to resize.'
-            : 'Object in text. Drag to move.',
+        'aria-label': 'Shape in text. Drag to move; drag its corner to resize.',
         stroke: '#2254a2',
     });
     layer.style.touchAction = 'none';
@@ -82,18 +78,10 @@ function freeHandle(
         'stroke-dasharray': '.06 .03',
     });
     rect.style.cursor = 'move';
-    layer.append(rect);
-    if (corner) {
-        setAttributes(corner, {
-            width: '.1',
-            height: '.1',
-            fill: '#fff',
-            'stroke-width': '.015625',
-        });
-        corner.dataset.publishingResize = `${story} ${figure}`;
-        corner.style.cursor = 'nwse-resize';
-        layer.append(corner);
-    }
+    setAttributes(corner, { width: '.1', height: '.1', fill: '#fff', 'stroke-width': '.015625' });
+    corner.dataset.publishingResize = `${story} ${figure}`;
+    corner.style.cursor = 'nwse-resize';
+    layer.append(rect, corner);
     page.append(layer);
     inst.add(layer);
     const draw = (dx = 0, dy = 0, resize = false) => {
@@ -102,7 +90,7 @@ function freeHandle(
             width = Math.max(box.width + (resize ? dx / 64 : 0), 0),
             height = Math.max(box.height + (resize ? dy / 64 : 0), 0);
         setAttributes(rect, { x, y, width, height });
-        if (corner) setAttributes(corner, { x: x + width - 0.05, y: y + height - 0.05 });
+        setAttributes(corner, { x: x + width - 0.05, y: y + height - 0.05 });
     };
     draw();
     return { inst, page, story, figure, layer, corner, draw, drag: null };
@@ -112,10 +100,6 @@ function bind(h: Handle) {
     const signal = h.inst.signal;
     h.layer.addEventListener('pointerdown', (event) => press(h, event), { capture: true, signal });
     h.layer.addEventListener('pointermove', (event) => move(h, event), { signal });
-    // A click selects it, a drag too: Properties shows its options.
-    h.layer.addEventListener('click', () => h.inst.ports.selectInText?.(`${h.story} ${h.figure}`), {
-        signal,
-    });
     h.layer.addEventListener('pointerup', (event) => finish(h, event), { signal });
     for (const type of ['pointercancel', 'lostpointercapture'])
         h.layer.addEventListener(
@@ -139,7 +123,7 @@ function press(h: Handle, event: PointerEvent) {
     }
     try {
         const p = pagePoint(h.page, event);
-        const resize = h.corner !== null && event.target === h.corner;
+        const resize = event.target === h.corner;
         h.drag = { pointer: event.pointerId, x: p.x, y: p.y, dx: 0, dy: 0, resize };
         h.layer.setPointerCapture(event.pointerId);
         h.layer.focus({ preventScroll: true });
