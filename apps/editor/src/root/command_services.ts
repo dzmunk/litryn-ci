@@ -3,7 +3,7 @@
 // the services, so each is read when a command runs.
 import type { CommandServices } from '../commands/services';
 import type { Hosts } from '../editor_ports';
-import type { Formats, InTextSubject } from '../state/slices';
+import type { Formats } from '../state/slices';
 import type { Ui } from '../ui';
 import type { Parts } from './services';
 
@@ -21,7 +21,6 @@ export function commandServices(
         readonly hosts: Hosts;
         caretOnNewDocument(): void;
         showFormats(formats: Formats): void;
-        selectInText(subject: InTextSubject | null): void;
     },
 ): CommandServices {
     const ui = () => owners.ui;
@@ -56,6 +55,5 @@ export function commandServices(
         openDependencies: () => owners.dependencies.openDependencies(),
         openFile: () => root.hosts.openFile.click(),
         showFormats: (formats) => root.showFormats(formats),
-        selectInText: (subject) => root.selectInText(subject),
     };
 }

@@ -3,7 +3,6 @@
  * or billions of source edits. All checked operations below are production APIs. */
 #include "../app/live_session.c"
 #include "native_policy.h"
-#include "platform.h"
 #include "test.h"
 #include "test_live_native.h"
 
@@ -83,17 +82,17 @@ static bool host_memory_quota(void)
     static const char meminfo[] = "MemTotal:       15728640 kB\nMemFree:          1000 kB\n"
                                   "MemAvailable:    6291456 kB\nBuffers:            0 kB\n";
     uint64_t bytes = 0;
-    CHECK(litryn_platform_meminfo_available(meminfo, sizeof(meminfo) - 1, &bytes) &&
+    CHECK(litryn_native_meminfo_available(meminfo, sizeof(meminfo) - 1, &bytes) &&
           bytes == UINT64_C(6291456) * 1024);
-    CHECK(!litryn_platform_meminfo_available("MemTotal: 1 kB\n", 15, &bytes));
-    CHECK(!litryn_platform_meminfo_available("MemAvailable: x kB\n", 19, &bytes));
-    CHECK(!litryn_platform_meminfo_available("MemAvailable: 12", 16, &bytes));
+    CHECK(!litryn_native_meminfo_available("MemTotal: 1 kB\n", 15, &bytes));
+    CHECK(!litryn_native_meminfo_available("MemAvailable: x kB\n", 19, &bytes));
+    CHECK(!litryn_native_meminfo_available("MemAvailable: 12", 16, &bytes));
     /* A cgroup's room: memory.max less memory.current; "max" is no limit. */
-    CHECK(litryn_platform_cgroup_room("2147483648\n", 11, "1073741824\n", 11, &bytes) &&
+    CHECK(litryn_native_cgroup_room("2147483648\n", 11, "1073741824\n", 11, &bytes) &&
           bytes == UINT64_C(1073741824));
-    CHECK(litryn_platform_cgroup_room("100\n", 4, "200\n", 4, &bytes) && bytes == 0);
-    CHECK(!litryn_platform_cgroup_room("max\n", 4, "200\n", 4, &bytes));
-    CHECK(!litryn_platform_cgroup_room("", 0, "200\n", 4, &bytes));
+    CHECK(litryn_native_cgroup_room("100\n", 4, "200\n", 4, &bytes) && bytes == 0);
+    CHECK(!litryn_native_cgroup_room("max\n", 4, "200\n", 4, &bytes));
+    CHECK(!litryn_native_cgroup_room("", 0, "200\n", 4, &bytes));
     /* An eighth of headroom, at least 64 MiB, never more than half. */
     const uint64_t mib = UINT64_C(1) << 20;
     if (SIZE_MAX > UINT32_MAX)

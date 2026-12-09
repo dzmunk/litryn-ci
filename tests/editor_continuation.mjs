@@ -93,6 +93,19 @@ assert.equal(paste.takeCommand().action, 2);
 assert.equal(paste.pendingBytes, 0);
 paste.finish();
 assert(!paste.appendPaste('late'));
+
+// Shift+Enter while an edit lands: a line break, a command of its own between the typing.
+const broken = new VisualContinuation();
+assert(broken.begin('1', '1'));
+assert(broken.append('ab'));
+assert(broken.appendBreak());
+assert(broken.append('cd'));
+assert(!broken.append('\n'), 'a typed newline is no line break');
+assert.deepEqual(broken.takeCommand(), { text: 'ab', action: 0 });
+assert.deepEqual(broken.takeCommand(), { text: '\n', action: 0, paste: true });
+assert.deepEqual(broken.takeCommand(), { text: 'cd', action: 0 });
+broken.finish();
+assert(!broken.appendBreak());
 assert(paste.begin('1', '2'));
 for (const invalid of ['', '\r', '\0', '\x01', '\x0b', '\x7f', '\ud800'])
     assert(!paste.appendPaste(invalid));
@@ -122,12 +135,23 @@ assert(moves.appendAction(2));
 assert(moves.appendMove({ key: 'End', shift: false, unit: false }));
 assert(moves.appendAction(2));
 for (const invalid of [
-    { key: 'PageUp', shift: false, unit: false },
+    { key: 'PageUp', shift: false, unit: true },
     { key: 'a', shift: false, unit: false },
-    { key: 'Home', shift: false, unit: true },
     null,
 ])
     assert(!moves.appendMove(invalid));
+// PageDown and PageUp, and Ctrl+Home and Ctrl+End to the story's edges, are carried too.
+{
+    const pages = new VisualContinuation();
+    assert(pages.begin('4', '1'));
+    for (const move of [
+        { key: 'PageDown', shift: true, unit: false },
+        { key: 'End', shift: false, unit: true },
+    ]) {
+        assert(pages.appendMove(move));
+        assert.deepEqual(pages.takeCommand().move, move);
+    }
+}
 assert.deepEqual(moves.takeCommand(), { text: 'ab', action: 0 });
 assert.deepEqual(moves.takeCommand().move, { key: 'ArrowLeft', shift: true, unit: true });
 assert.deepEqual(moves.takeCommand(), { text: 'c', action: 0 });
@@ -146,5 +170,5 @@ assert.deepEqual(moves.recoveryActions, [
 ]);
 assert(!moves.moved);
 console.log(
-    'PASS caret keys carried in order between typing and deletions, never recovered as text',
+    'PASS caret keys and line breaks carried in order between typing and deletions, never recovered as text',
 );

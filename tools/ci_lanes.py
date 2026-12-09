@@ -2,8 +2,8 @@
 """The hosted CI's lanes (.github/workflows/ci.yml, docs/VALIDATION.md "CI mirror").
 
 ci_lanes.py scope [--lanes "LANE ..."] [--scope full|auto] [--base REV]
-    the lanes a run takes: those --lanes names, with the lanes they need (journeys and
-    windows: assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
+    the lanes a run takes: those --lanes names, with the lanes they need (journeys:
+    assets; browser-journeys: assets and wasm); else every lane for `full`; for `auto`,
     what the change from BASE (default HEAD^) to HEAD can affect: nothing for documents
     alone, the editor ctest when no C, header or build file changed, else the editor
     ctest, the Clang build, the product build and both sanitizer lanes. Prints
@@ -52,7 +52,6 @@ LANES = [
     "portability",
     "arm64",
     "macos",
-    "windows",
     "sanitizer",
     "editor-gcc",
     "editor-clang",
@@ -67,7 +66,7 @@ LANES = [
     "browser-journeys",
 ]
 # A selected lane brings the lanes its job needs (ci.yml `needs:`), so a selection never skips it.
-REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"], "windows": ["assets"]}
+REQUIRES = {"journeys": ["assets"], "browser-journeys": ["assets", "wasm"]}
 AUTO_CTEST = ["editor-gcc"]
 AUTO_FULL = ["editor-gcc", "editor-clang", "product", "sanitizer", "editor-sanitizer"]
 DOCUMENT = re.compile(r"^docs/|\.md$")
