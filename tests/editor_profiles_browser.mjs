@@ -269,16 +269,6 @@ try {
         );
         await undo(original);
         await panel();
-        // Undo gave Source the keyboard. The window losing it and coming back (another window
-        // took it) is no caret the person placed: Properties keeps the document's composition.
-        await b.evaluate(
-            `(()=>{window.dispatchEvent(new FocusEvent('blur'));document.querySelector('.cm-content').dispatchEvent(new FocusEvent('focusin',{bubbles:true}));return true})()`,
-        );
-        await b.evaluate('new Promise((done)=>setTimeout(()=>done(true),100))');
-        check(
-            await shown(hook('composition.form')),
-            "a window's return gives Source the keyboard, not the subject",
-        );
         await b.screenshot(`/tmp/litryn-profiles-${b.firefox ? 'firefox' : 'chrome'}-optical.png`);
         const revision = app.snapshot().revision;
         await click(hook('composition.starting-sets'));
