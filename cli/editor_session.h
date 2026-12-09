@@ -4,7 +4,6 @@
 #include "frame_fit.h"
 #include "live_session.h"
 #include "publishing.h"
-#include "scope_names.h"
 #include "source_history.h"
 #include "source_projection.h"
 
@@ -350,18 +349,7 @@ typedef struct litryn_editor_problem
     bool marked;
     size_t page, frame;
     litryn_i64 box[4];
-    /* Its first byte in the session's source, SIZE_MAX for one placed at an \include. */
-    size_t source_start;
 } litryn_editor_problem;
-
-/* What `litryn compile` says after `problem`'s text where only the source before it decides it
- * (cli/scope_names.h): for a value its option refuses (3034, 3035), what the option takes, "`align`
- * takes …", from its value matrix row. Writes it NUL-terminated into `note`, of at least
- * LITRYN_EDITOR_PROBLEM_NOTE_BYTES, and returns its length; 0 for none. */
-#define LITRYN_EDITOR_PROBLEM_NOTE_BYTES LITRYN_SCOPE_NOTE_BYTES
-size_t litryn_editor_session_problem_note(const litryn_editor_session *,
-                                          const litryn_editor_problem *problem, char *note,
-                                          size_t capacity);
 
 /* Current native syntax positions mapped through the same source projection, from the list's
  * `first` problem: a caller of any number of problems reads it in windows. Fixed caller

@@ -1,7 +1,6 @@
 // Page › Add Paginate (PUBLISHING "Paginate and page order"): a paginate with an empty text after the file's last
 // declaration, as large as the page the selection is about (the size written only where it is
-// not the one a paginate writing none takes, `\document`'s else A4, as the engine resolves it),
-// one Undo step; the page's caret then stands in its text.
+// not the default A4, 210mm by 297mm), one Undo step; the page's caret then stands in its text.
 import { lengthText } from '../edits/pages';
 import { say } from '../messages/say';
 import type { EditorState, Outcome } from '../state/slices';
@@ -13,16 +12,14 @@ import { showOnPage } from './text_place';
 const opened = (state: EditorState): Availability =>
     state.session.document ? true : say('text.insert-needs-document');
 
-/** The options of the new paginate: the chosen page's size where it is not the one the paginate
- * would take without them. */
+/** The options of the new paginate: the chosen page's size where it is not the default. */
 function sizeOptions(state: EditorState) {
     const graph = state.model.publishing?.graph;
     const page = graph?.pages.find((p) => p.id === state.selection.page) ?? graph?.pages[0];
     if (!page) return '';
-    const taken = graph?.pageSize;
     const options = [
-        ['width', lengthText(page.width), taken && lengthText(taken.width)],
-        ['height', lengthText(page.height), taken && lengthText(taken.height)],
+        ['width', lengthText(page.width), '210mm'],
+        ['height', lengthText(page.height), '297mm'],
     ]
         .filter(([, value, initial]) => value !== initial)
         .map(([name, value]) => `${name}: ${value}`);

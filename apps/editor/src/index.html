@@ -112,31 +112,80 @@
                 />
             </nav>
             <aside data-test="pages.panel" id="pages-panel" aria-label="Pages">
-                <header>
-                    <strong>Pages</strong
-                    ><button data-test="pages.close" id="pages-close" aria-label="Close Pages">
-                        ×
-                    </button>
-                </header>
-                <ol data-test="pages.list" id="page-list"></ol>
-                <section data-test="layers.panel" id="layers" aria-label="Layers">
-                    <h3>Layers <small data-test="layers.page" id="layers-page"></small></h3>
-                    <p class="layers-note">
-                        Front at the top. Order, groups and names are source; hide, isolate and lock
-                        stay in this workspace.
-                    </p>
+                <div id="left-pages">
+                    <ol data-test="pages.list" id="page-list"></ol>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Page actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add"
+                            id="pages-add"
+                            data-icon="file-plus"
+                            aria-label="Add Page"
+                            title="Add Page"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add-paginate"
+                            data-run="page-menu.add-paginate"
+                            data-icon="files"
+                            aria-label="Add Paginate"
+                            title="Add Paginate"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.settings"
+                            data-run="page-menu.settings"
+                            data-icon="sliders-horizontal"
+                            aria-label="Page Settings"
+                            title="Page Settings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="decoration.open"
+                            id="decorations-open"
+                            data-icon="layers"
+                            aria-label="Decorations"
+                            title="Decorations"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.delete"
+                            data-run="page-menu.delete"
+                            data-icon="trash-2"
+                            aria-label="Delete Page"
+                            title="Delete Page"
+                        ></button>
+                    </div>
+                    <form data-test="pages.parent-form" id="pages-master-form">
+                        <label
+                            >Master page
+                            <select data-test="pages.parent" id="pages-master"></select></label
+                        ><button
+                            data-test="pages.parent-apply"
+                            type="submit"
+                            id="pages-master-apply"
+                            title="Copies the master's frames, objects and own decorations into the selected page once; nothing stays linked"
+                        >
+                            Apply to this page
+                        </button>
+                    </form>
+                </div>
+                <section
+                    data-test="layers.panel"
+                    id="layers"
+                    aria-label="Layers"
+                    title="Front at the top. Order, groups and names are source; hide, isolate and lock stay in this workspace."
+                >
+                    <small data-test="layers.page" id="layers-page"></small>
                     <section
                         data-test="document-layers.panel"
+                        title="Top first. A non-printing layer lays out and shows here, and is left out of every export, tag and reference."
                         id="document-layers-section"
                         hidden
                         aria-label="Document layers"
                     >
                         <h4>Document layers</h4>
                         <ul data-test="document-layers.list" id="document-layers"></ul>
-                        <small
-                            >Top first. A non-printing layer lays out and shows here, and is left
-                            out of every export, tag and reference.</small
-                        >
                     </section>
                     <section
                         data-test="layers.sources-panel"
@@ -158,65 +207,59 @@
                     <div
                         data-test="layers.actions"
                         id="layers-actions"
+                        class="left-panel__icons"
                         role="toolbar"
                         aria-label="Layer actions"
                     >
                         <button
-                            data-test="object.reveal-source"
-                            id="layers-reveal"
-                            title="Show this object's source"
-                        >
-                            Reveal</button
-                        ><button
-                            data-test="arrange.forward"
-                            id="layers-forward"
-                            title="One step forward among its siblings"
-                        >
-                            Forward</button
-                        ><button
-                            data-test="arrange.backward"
-                            id="layers-backward"
-                            title="One step backward among its siblings"
-                        >
-                            Backward</button
-                        ><button
-                            data-test="arrange.front"
-                            id="layers-front"
-                            title="To the front of its siblings; never out of its group"
-                        >
-                            To front</button
-                        ><button
-                            data-test="arrange.back"
-                            id="layers-back"
-                            title="To the back of its siblings; never out of its group"
-                        >
-                            To back</button
-                        ><button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="object.group"
                             id="layers-group"
-                            title="Group contiguous siblings; leaf order is unchanged"
-                        >
-                            Group</button
-                        ><button
+                            data-icon="group"
+                            aria-label="Group"
+                            title="Group: contiguous siblings; leaf order is unchanged"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="object.ungroup"
                             id="layers-ungroup"
-                            title="Children replace the group, in order"
-                        >
-                            Ungroup</button
-                        ><button
-                            data-test="object.delete-selection"
-                            id="layers-delete"
-                            title="Delete the selected objects; story text stays"
-                        >
-                            Delete</button
-                        ><button
+                            data-icon="ungroup"
+                            aria-label="Ungroup"
+                            title="Ungroup: the children replace the group, in order"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.forward"
+                            id="layers-forward"
+                            data-icon="arrow-up"
+                            aria-label="Bring Forward"
+                            title="Bring forward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.backward"
+                            id="layers-backward"
+                            data-icon="arrow-down"
+                            aria-label="Send Backward"
+                            title="Send backward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only kit-button--toggle"
                             data-test="object.isolate"
                             id="layers-isolate"
+                            data-icon="focus"
+                            aria-label="Isolate"
+                            title="Isolate: show only the selection on this page, in this workspace"
                             aria-pressed="false"
-                            title="Show only the selection on this page, in this workspace"
-                        >
-                            Isolate
-                        </button>
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.delete-selection"
+                            id="layers-delete"
+                            data-icon="trash-2"
+                            aria-label="Delete"
+                            title="Delete the selected objects; story text stays"
+                        ></button>
                     </div>
                     <form data-test="layers.rename-form" id="layers-rename-form">
                         <label
@@ -246,21 +289,24 @@
                             Move
                         </button>
                     </form>
-                    <form data-test="layers.reparent-form" id="layers-reparent-form">
+                    <form
+                        data-test="layers.reparent-form"
+                        title="Lands at the front of the target; its paint order may change."
+                        id="layers-reparent-form"
+                    >
                         <label
                             >Into<select
                                 data-test="object.reparent-target"
                                 id="layers-target"
                             ></select></label
                         ><button data-test="object.reparent" id="layers-reparent" type="submit">
-                            Reparent, keep coordinates</button
-                        ><small
-                            >Lands at the front of the target; its paint order may change.</small
-                        >
+                            Reparent, keep coordinates
+                        </button>
                     </form>
                     <p data-test="layers.status" id="layers-status" role="status"></p>
                     <form
                         data-test="group.form"
+                        title="Each field is one source edit. Empty removes it. Scale below zero reflects."
                         id="layers-group-form"
                         hidden
                         aria-label="Composition"
@@ -494,13 +540,16 @@
                             type="button"
                             hidden
                         >
-                            Remove transform matrix</button
-                        ><small
-                            >Each field is one source edit. Empty removes it. Scale below zero
-                            reflects.</small
-                        >
+                            Remove transform matrix
+                        </button>
                     </form>
-                    <form data-test="wrap.form" id="layers-wrap-form" hidden aria-label="Text wrap">
+                    <form
+                        data-test="wrap.form"
+                        title="The text on this page goes around what it shows. Each field is one source edit."
+                        id="layers-wrap-form"
+                        hidden
+                        aria-label="Text wrap"
+                    >
                         <strong>Text wrap</strong>
                         <div class="publishing-lengths">
                             <label
@@ -529,10 +578,6 @@
                                 </select></label
                             >
                         </div>
-                        <small
-                            >The text on this page goes around what it shows. Each field is one
-                            source edit.</small
-                        >
                     </form>
                     <section
                         data-test="artwork-use.panel"
@@ -543,6 +588,7 @@
                         <p data-test="artwork-use.scope" id="layers-instance-scope"></p>
                         <form
                             data-test="artwork-use.size"
+                            title="One length scales the artwork in proportion, written as in Source (30mm, 2in); the other follows. Empty is its natural size."
                             id="layers-instance-size"
                             class="publishing-lengths"
                             aria-label="Size of this use"
@@ -560,62 +606,56 @@
                                     autocomplete="off"
                                     maxlength="64"
                             /></label>
-                            <small
-                                >One length scales the artwork in proportion, written as in Source
-                                (30mm, 2in); the other follows. Empty is its natural size.</small
-                            >
                         </form>
                         <form
                             data-test="artwork-use.inputs"
+                            title="Each input is one source edit for this use alone: a length, a colour or a paint written as in Source (2.5in, rust, (r: 160, g: 70, b: 40)). Empty takes the artwork's default."
                             id="layers-instance-inputs"
                             class="publishing-lengths"
                             aria-label="Inputs of this use"
                         ></form>
-                        <datalist id="layers-instance-names"></datalist
-                        ><small data-test="artwork-use.help" id="layers-instance-help" hidden
-                            >Each input is one source edit for this use alone: a length, a colour or
-                            a paint written as in Source (2.5in, rust, (r: 160, g: 70, b: 40)).
-                            Empty takes the artwork's default.</small
-                        >
+                        <datalist id="layers-instance-names"></datalist>
                     </section>
                 </section>
-                <button data-test="pages.add" id="pages-add">Add page</button>
-                <form data-test="pages.parent-form" id="pages-master-form">
-                    <label
-                        >Master page
-                        <select data-test="pages.parent" id="pages-master"></select></label
-                    ><button data-test="pages.parent-apply" type="submit" id="pages-master-apply">
-                        Apply to this page</button
-                    ><small
-                        >Copies the master's frames, objects and own decorations into the selected
-                        page once; nothing stays linked. A frame of a story continues that
-                        story.</small
-                    >
-                </form>
-                <button data-test="decoration.open" id="decorations-open">Decorations</button>
-                <details data-test="outline.panel" id="outline-panel" open>
-                    <summary>Outline</summary>
-                    <ol data-test="outline.list" id="outline-list"></ol>
+                <div data-test="outline.panel" id="outline-panel">
                     <p data-test="outline.note" id="outline-note"></p>
-                    <button
-                        data-test="insert.contents"
-                        data-run="insert.contents"
-                        title="Source: add generated read-only contents from the headings"
-                    >
-                        Insert contents</button
-                    ><button
-                        data-test="insert.table-contents"
-                        data-run="insert.table-contents"
-                        title="Source: on an empty line, add a generated read-only list of the tables, each with its page"
-                    >
-                        List of tables</button
-                    ><button
-                        data-test="insert.figure-contents"
-                        data-run="insert.figure-contents"
-                        title="Source: on an empty line, add a generated read-only list of the figures, each with its page"
-                    >
-                        List of figures
-                    </button>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Outline actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.promote"
+                            id="outline-promote"
+                            data-run="heading.promote"
+                            data-icon="list-indent-decrease"
+                            aria-label="Promote Heading"
+                            title="Promote Heading: one level up"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.demote"
+                            data-run="heading.demote"
+                            data-icon="list-indent-increase"
+                            aria-label="Demote Heading"
+                            title="Demote Heading: one level down"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="insert.contents"
+                            data-run="insert.contents"
+                            data-icon="list-tree"
+                            aria-label="Insert Contents"
+                            title="Insert Contents: generated, read-only, from the headings, at the source caret"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.cross-reference"
+                            data-run="insert.reference"
+                            data-icon="at-sign"
+                            aria-label="Cross-reference"
+                            title="Cross-reference: a reference to a heading, figure or table"
+                        ></button>
+                    </div>
                     <form data-test="list-numbering.form" id="list-numbering-form">
                         <label
                             >List numbering
@@ -670,7 +710,7 @@
                             role="alert"
                         ></p>
                     </form>
-                </details>
+                </div>
             </aside>
             <main data-test="workspace.main" id="workspace" data-source-pane="closed">
                 <div id="source-pane-slot"></div>

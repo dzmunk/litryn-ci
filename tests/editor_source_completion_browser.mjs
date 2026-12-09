@@ -380,9 +380,13 @@ try {
         await b.wait(async () => JSON.stringify(await bars()) === JSON.stringify(drawn));
         // A generated figure is \figure (LANGUAGE §9): doc.figure takes its options, so a
         // `kind` counts apart and the Outline lists each figure as a plate; Undo lists figures.
+        // Figures is a closed group under the headings: opened, it lists each figure. The left
+        // panel is a drawer in this window: Window › Outline shows it on its Outline tab.
+        await click(hook('outline.toggle'));
+        await click(`${hook('outline.entry')}[data-test-key="figures"] .kit-tree__disclosure`);
         const outlined = () =>
             b.evaluate(
-                `[...document.querySelectorAll(${jsHook('outline.list', ' button')})].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
+                `[...document.querySelectorAll(${jsHook('outline.entry')})].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
             );
         try {
             await b.wait(async () => (await outlined()).some((e) => e.includes('Figure 3')));

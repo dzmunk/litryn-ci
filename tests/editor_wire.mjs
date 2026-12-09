@@ -310,14 +310,12 @@ const graphFixture = () => {
 };
 // A graph ends with the document's identity and CMYK profile, five zero lengths for none, then its
 // layers: a zero count for none; then its baseline grid, increment and
-// start each a numerator and a denominator (zero over one: none); then the size a page writing
-// none takes, width and height the same (A4 by default).
+// start each a numerator and a denominator (zero over one: none).
 // Then the paper's colour: unset, 0, no name (80 bytes). Then the
 // counts of artworks' inputs and of the values uses give them, zero, and their records.
-const A4 = [1050n, 127n, 1485n, 127n];
-const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16), size = A4) => {
-    const tail = Buffer.alloc(32 + 32 + 80);
-    [...increment, ...start, ...size].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
+const gridTail = (increment = [0n, 1n], start = [0n, 1n], inputs = Buffer.alloc(16)) => {
+    const tail = Buffer.alloc(32 + 80);
+    [...increment, ...start].forEach((word, k) => tail.writeBigUInt64BE(word, k * 8));
     return Buffer.concat([tail, inputs]);
 };
 const graphResponse = (old, placed = false, grid = gridTail()) => {
@@ -399,8 +397,8 @@ const namedGraph = (graph) => {
         }
         if (graph.readBigUInt64BE(8) !== 0n) return true;
         // The identity's, the CMYK profile's and the hyphenation exceptions' six lengths and
-        // padded values, the document layers' count and each one's word and name, the baseline grid,
-        // the size a page writing none takes, the paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
+        // padded values, the document layers' count and each one's word and name, the baseline grid, the
+        // paper's colour (its name at 16), then the inputs' counts, each input (its owner, its
         // name at 8) and each value a use gives.
         if (at + 48 > graph.length) return false;
         let identity = 48;
@@ -412,8 +410,7 @@ const namedGraph = (graph) => {
         const layers = Number(graph.readBigUInt64BE(at));
         if (!take(8, [])) return false;
         for (let k = 0; k < layers; ++k) if (!take(72, [0])) return false;
-        if (!take(32, []) || !take(32, []) || !take(80, [16]) || at + 16 > graph.length)
-            return false;
+        if (!take(32, []) || !take(80, [16]) || at + 16 > graph.length) return false;
         const inputs = Number(graph.readBigUInt64BE(at)),
             uses = Number(graph.readBigUInt64BE(at + 8));
         if (!take(16, [])) return false;
@@ -468,11 +465,11 @@ assert.equal(graph.pages[0].id, 'page');
             { language: 'de', words: [] },
         ],
     });
-    const exceptions = 2008 + whole.length - 160 - identity.length + 64;
+    const exceptions = 2008 + whole.length - 128 - identity.length + 64;
     b.write('en\0a-b\0\0\0\0\0\0', exceptions); // An empty tag.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
     b.write('en\0a-b\0\0de\0\0', exceptions);
-    b.writeBigUInt64BE(1000n, 2008 + whole.length - 160 - identity.length); // A title longer than the graph.
+    b.writeBigUInt64BE(1000n, 2008 + whole.length - 128 - identity.length); // A title longer than the graph.
     assert.throws(() => graphDecode(b), /Invalid native publishing graph/);
 }
 {
@@ -524,32 +521,7 @@ assert.equal(graph.pages[0].id, 'page');
             start: { numerator: '1', denominator: '24' },
         },
     );
-    // The size a page writing none takes, exact: A4 here, `\document`'s A5 there; a zero width
-    // or height refuses.
-    assert.deepEqual(graph.pageSize, {
-        width: { numerator: '1050', denominator: '127' },
-        height: { numerator: '1485', denominator: '127' },
-    });
-    assert.deepEqual(
-        graphDecode(
-            graphResponse(
-                graphFixture(),
-                false,
-                gridTail(undefined, undefined, undefined, [740n, 127n, 1050n, 127n]),
-            ),
-        ).publishing.pageSize,
-        {
-            width: { numerator: '740', denominator: '127' },
-            height: { numerator: '1050', denominator: '127' },
-        },
-    );
-    for (const grid of [
-        gridTail([1n, 0n]),
-        gridTail([0n, 2n]),
-        gridTail(undefined, undefined, undefined, [0n, 1n, 1485n, 127n]),
-        gridTail(undefined, undefined, undefined, [1050n, 127n, 0n, 1n]),
-        Buffer.alloc(0),
-    ])
+    for (const grid of [gridTail([1n, 0n]), gridTail([0n, 2n]), Buffer.alloc(0)])
         assert.throws(
             () => graphDecode(graphResponse(graphFixture(), false, grid)),
             /Invalid native publishing graph/,

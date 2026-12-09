@@ -88,8 +88,8 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
-word positions, record sizes, limits, composition field order and format flags;
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version (177), operation
+IDs, word positions, record sizes, limits, composition field order and format flags;
 `tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
 the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
@@ -142,11 +142,8 @@ reads them.
 A response holds the source, its projection, paint, diagnostics (a call's message whole, within
 the 100,000 bytes the preview allows a Lua message) and the sections its operation returns. The
 language name is the document's tag, of any length, and line diagnostics at most 16; a problem
-record is a listed problem's code, UTF-16 range, where the page marks it with no text standing
-in, its page, frame and box, and its note's length; the notes follow the records, each padded to
-eight bytes (`problem_notes_length` in all). A note is what `litryn compile` says after the
-problem's text where the source before it decides it (`litryn_editor_session_problem_note`): for a
-value its option refuses, what the option takes, from its value matrix row. Other sections are bounded only by the frame's length, checked without
+record is a listed problem's code, UTF-16 range and, where the page marks it with no text standing
+in, its page, frame and box. Other sections are bounded only by the frame's length, checked without
 wrapping; the body equals the header plus their sizes, and operation and status agree with each
 section returned.
 
@@ -728,21 +725,8 @@ Hyphenation packs and word lists are held once fetched, unless File › Keep All
 holds all. The Language lists offer every language of the release by name and tag ([language
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
-all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
-Litryn…* while the new worker fetches its files, and starts again from the new release, never from
-the held one: one reload after a deploy is enough, whether or not the host kept the old release.
-With other pages open (a window another opened counts; frames do not) it starts the held release,
-which they keep. The old worker answers or ends every request it routes: a request whose page has
-gone (reloaded or closed) ends, and a page whose engine could not start answers 503, so no open
-request keeps the old worker busy and the new one waiting (Chrome activates a worker that skipped
-waiting only once the old one is idle). A page the worker does not
-control (a reload that bypassed it) asks to be, and is claimed before its pages show. A page starts
-only from its own release's manifest, served by its worker or fetched with it from the host, listing
-every hashed file the page names; a page and manifest of two releases (a first visit racing a
-deploy) load once more, then say so. A start that cannot complete says why; a page never mixes
-releases.
+all its files first and takes over when no page of the old one is open, or when the one starting
+page asks; a page never mixes releases.
 
 A host keeps each release reachable while a page may hold it: hashed files are immutable and
 additive, a deploy replaces only files named without a hash (`index.html` last), and
@@ -963,9 +947,17 @@ refusal under the field) and loading (`aria-busy`, inert), and its keyboard beha
 traps Tab and returns focus on Escape; menus open on Enter, Space or Down, a context menu also on
 Shift+F10 or the Menu key; segmented choices, lists and tabs are one Tab stop; a tree opens with
 Right; a toast leaves after five seconds unless hovered or focused. A number field keeps a length as
-Litryn writes it (`92mm + 3pt`) and steps its last term exactly; a scrub number drags (Shift ten
-steps, Alt a tenth, Escape restores) and commits on release. A provenance marker says where a value
-comes from, offering Reset only for one written here. Controls report through callbacks and never
+Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
+`/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
+term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
+the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
+leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
+the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
+restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and
+opens the document's swatches, None where the paint may be absent, and a hex field; an icon group
+is one Tab stop of buttons each pressed on its own; a section may carry an Enabled switch beside
+its header, its fields dimmed while off. A provenance marker says where a value comes from,
+offering Reset only for one written here. Controls report through callbacks and never
 write source. The gallery (the app's address with `#kit`; no session) shows every control in
 every state and theme.
 
@@ -985,9 +977,9 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. `index.html` and `style.css` paint before any
 module runs; on the browser-engine route the app loads while the engine starts. A part a first view
 does not show loads when first opened (the Examples and New lists, the gallery, Edit Style,
-Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes, with the name
-tables they read, fetched once a source first has a problem: until then its Problems row offers
-none; a value's note comes with its problem from the worker); its styles come with
+Dependencies, Properties' sections for an unseen scope, and a problem's quick fixes and notes, with
+the name tables and the value matrix's Expected texts they read, fetched once a source first has a
+problem: until then its Problems row and marks say the problem alone); its styles come with
 `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
@@ -1077,7 +1069,7 @@ configuration. Numbers name operations.
 | Shared values | `relationships`, `relationship-prompt`, `relationship-prompt-text`, `relationship-fix`, `relationship-keep`, `relationship-object-heading`, `relationship-fields`, `shared-values`, `relationship-error` | action | A definition changed or a field fixed (79, 80); a drag on a field reading a value asks first. |
 | Object style | `object-style`, `object-style-apply`, `object-style-edit` | setting | The object's own `style:`. |
 | Duplicate, Delete, front and back, Mask, Master page | `object-duplicate`, `object-delete`, `publishing-frame-delete`, `object-back`, `object-front`, `object-mask`, `object-mask-apply`, `pages-master`, `pages-master-apply` | action | Page tree actions (77); a duplicate has no id, a master page leaves nothing linked. |
-| Layers actions | `layers-reveal`, `layers-forward`, `layers-backward`, `layers-front`, `layers-back`, `layers-group`, `layers-ungroup`, `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy`, `layers-delete` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
+| Layers actions | `layers-forward`, `layers-backward`, `layers-group`, `layers-ungroup`, `layers-delete` (its icons); a row's menu (`layers.menu-reveal`, `layers.menu-front`, `layers.menu-back`); `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
 | Layers: group composition, text wrap | `layers-group-matrix`, `layers-group-x`, `layers-group-y`, `layers-group-rotation`, `layers-group-skew`, `layers-group-scale-x`, `layers-group-scale-y`, `layers-group-origin-x`, `layers-group-origin-y`, `layers-group-width`, `layers-group-height`, `layers-group-fit`, `layers-group-content-align`, `layers-group-arrange`, `layers-group-columns`, `layers-group-rows`, `layers-group-gap`, `layers-group-clip`, `layers-group-mask`, `layers-group-opacity`, `layers-group-blend`, `layers-group-shadow-*`, `layers-group-glow-*`, `layers-group-feather`; `layers-wrap`, `layers-wrap-gap`, `layers-wrap-side` | setting | One page tree `set` per field. |
 | Layers: a use of an artwork; Place on Page | `layers-instance-scope`, `layers-instance-inputs`; `layers.source-place`, `layers.source-input` | setting | Each input's value (92), its size (`layers-instance-size`) in proportion; a new use on the page chosen in Pages (114). |
 | Crop tool; Image fit | `tool-crop`; `publishing-image-fit`, `publishing-image-content-align`, `publishing-image-fit-apply`, `publishing-image-fit-once` | setting | 41's crop, fit and fit once; the file never changes; the group's clip is edited in Layers. |
@@ -1088,18 +1080,18 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |
-| Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `pages-close`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
-| Source pane toggle, switching pane; zoom | `view.source-pane` (``Ctrl+` ``), `view.switch-pane` (F6); `view.zoom`, `view.fit-width`, `view.zoom-in`, `view.zoom-out`, `view.fit-page` | workspace | Presentation and viewport scale (Ctrl+=, Ctrl+-, Ctrl+0). |
+| Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
+| Source pane toggle, switching pane; zoom | `view.source-pane` (``Ctrl+` ``), `view.switch-pane` (F6); `view.zoom`, `view.fit-width`, `view.zoom-in`, `view.zoom-out`, `view.fit-page`, `view.previous-page`, `view.next-page` | workspace | Presentation and viewport scale (Ctrl+=, Ctrl+-, Ctrl+0). |
 | Properties header | `properties.title`, `properties.summary`, `properties.find`, each section's head | workspace | Find filters by label; open sections kept per kind. |
 | Canvas tool; declaration format | `publishing-frame-tool`, `publishing-text-tool`; `view.declarations-readable`, `view.declarations-compact` | workspace | How a gesture is read; `source_format` per transaction. |
 | Baseline grid lines (View) | `view.baseline-grid` | overlay | Drawn down every frame; nothing stored. |
 | Show story, Show all pages | `publishing-story`, `publishing-select`, `publishing-canvas` | workspace | Reading focus (23); the complete publication stays the proof route. |
 | Trust this document | `session.trust` | workspace | Session execution consent, never saved or granted by a document. |
-| Local recovery; filename | `recovery.panel`, `recovery.enabled`, `recovery.refresh`; `file.name` | workspace | Browser-local copies; the download name. |
+| Local recovery; filename | `recovery.item`, `recovery.panel`, `recovery.enabled`, `recovery.refresh`; `file.name` | workspace | The status bar item (off, on, the last copy's time) opens the panel of browser-local copies; the download name. |
 | Open, Download | `file.open`, `open-file`, `file.save`, `file.save-project`, `file.download-source`, `project-extract-source` | workspace | Exact bytes in and out; where the browser saves in place, File → Save is Save As… beside Download Source. |
 | Export | `file.export`, `export-close`, `publishing-preflight`, `publishing-proof-pdf`, `publishing-proof-pdfx`, `publishing-proof-svg`, `publishing-proof-show-problems`, `publishing-proof-anyway`, `publishing-proof-page` | workspace | Reads the current publication (45 to 47, 93). |
 | Problems, diagnostics, Find, About; session recovery | `problems`, `problems.toggle`, `diagnostic-line`, `edit.find`, `publishing-refresh`, `help.about`, `about`, `about.close`; `session.render`, `session.reconnect`, `session.takeover` | workspace | Inspection; retry or reattach. |
