@@ -23,3 +23,8 @@ commands.nothing-to-redo Nothing to redo
 # File › Keep All Languages Offline.
 
 commands.languages-offline-failed The languages could not be fetched; try again online.
+
+# Help › Report a Problem.
+
+commands.problem-report-saved Saved {name}: your recent actions in this document and its source. Attach it to your report with what you expected to happen.
+commands.problem-report-empty Open a document first: a report holds its source.

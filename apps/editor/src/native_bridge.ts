@@ -10,7 +10,7 @@ export type NativePreview = {
     clearSelection?: () => void;
     selectionState: () => {
         story: string | null;
-        nativeSelection: { collapsed: boolean } | null;
+        nativeSelection: { collapsed: boolean; anchor: number; focus: number } | null;
         focusPage: number | null;
         pages: number;
     };
@@ -45,6 +45,12 @@ export type NativePreview = {
         refused: (frame: string | null) => void,
     ) => void;
     observe: () => any;
+    /** Caret stops by their logical place (the action log and replays). */
+    stops: {
+        count: () => number;
+        place: (id: number) => { target: number; offset: number; after: boolean } | null;
+        at: (target: number, offset: number, after: boolean) => number | null;
+    };
     /** Draws the problem marks (core/problem_marks.ts), with `boxes` the marks of problems no
      * text stands in for; how many it held at the caret. */
     problemMarks?: (

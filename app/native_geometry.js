@@ -742,6 +742,40 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             return found?.id ?? null;
         };
         const frameOfStop = (s) => frameByIndex(s.frame);
+        // A stop's caret line in this window's client coordinates, its top end first: its ends
+        // through its frame's transform and its page's. Replays click at a stop's line.
+        const stopLine = (id) => {
+            const s = stop(id),
+                frame = frameOfStop(s),
+                matrix = pages[s.page]?.svg.getScreenCTM();
+            if (!matrix) throw Error('Unplaced page');
+            const [a, b, c, d, e, f] =
+                frame && moved(frame)
+                    ? frame.matrix.map((v) => Number(v) / 4294967296)
+                    : [1, 0, 0, 1, 0, 0];
+            const at = (k) => {
+                const x = Number(s.ends[k]) / 4294967296,
+                    y = Number(s.ends[k + 1]) / 4294967296;
+                return new DOMPoint(a * x + c * y + e, b * x + d * y + f).matrixTransform(matrix);
+            };
+            const p = at(0),
+                q = at(2);
+            return p.y <= q.y ? [p.x, p.y, q.x, q.y] : [q.x, q.y, p.x, p.y];
+        };
+        // The stop at a logical place (its target, logical position and side), or null.
+        const stopAt = (target, logical, after) => {
+            if (!active) return null;
+            const t = BigInt(target),
+                l = BigInt(logical);
+            for (let id = 0; id < engine._litryn_edit_stop_count(); id++)
+                if (
+                    engine._litryn_edit_stop_field(id, 0) === t &&
+                    engine._litryn_edit_stop_field(id, 7) === l &&
+                    (engine._litryn_edit_stop_field(id, 8) !== 0n) === after
+                )
+                    return id;
+            return null;
+        };
         const value = (n) => {
             const x = Number(n) / 4294967296;
             if (!Number.isFinite(x) || Math.abs(x) > 1000000) throw Error('Edit overlay range');
@@ -1107,6 +1141,9 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             unitStep,
             wordMove,
             stop,
+            stopCount: () => (active ? engine._litryn_edit_stop_count() : 0),
+            stopLine,
+            stopAt,
             firstEditable,
             firstInPageOrder,
             frameOfStop,
