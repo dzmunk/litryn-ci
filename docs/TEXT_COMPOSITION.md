@@ -1,0 +1,993 @@
+# Text composition
+
+Text composition turns a story's resolved paragraphs into positioned glyphs: typography requests,
+itemization, shaping, break and hyphenation opportunities, lines, justification and microtypography,
+line and glyph geometry. Styles, local scopes and the editor share one native composition settings
+record, and editing and output compose with the document's selected policy (no Writing/Optimize
+split, quality upgrade, optimize-on-idle or typing-time downgrade). Line selection, its scoring and
+reuse are [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md); whitespace, forced breaks and empty
+paragraphs [EDITING](EDITING.md#whitespace-and-line-breaks); block flow, pagination and paper
+[PUBLISHING](PUBLISHING.md#placement-and-pagination); paint [OUTPUT](OUTPUT.md).
+
+## Pipeline and build options
+
+```text
+authored → typography → itemization → typesetting → linebreak → hyphenation
+  → paragraph selection → composition (lineflow, reconstruction, discretionaries)
+  → justification → font expansion → tracking → margin protrusion → line geometry
+  → block flow → pagination → glyph geometry → text display list
+```
+
+Each stage is a private C17 module whose result borrows the immutable chain below it
+(`composition ≤ linebreak ≤ typesetting ≤ itemization ≤ typography ≤ authored`) and owns only its
+dense vectors; source and syntax tree may go once itemization exists, a later source reader checking
+SourceId, revision and length. Options default OFF; an inconsistent combination fails
+configuration. No module depends upward or fetches or generates data at configure or build time; the
+generic stack needs no font file, HarfBuzz or C++.
+
+| Option | Requires | Module |
+| --- | --- | --- |
+| `LITRYN_BUILD_TYPESETTING` | — | Unicode analysis, font fallback, generic shaping |
+| `LITRYN_BUILD_HARFBUZZ_ADAPTER` | TYPESETTING | HarfBuzz 14.5.0 shaper ([TYPESETTING](TYPESETTING.md)) |
+| `LITRYN_BUILD_LINEBREAK` | TYPESETTING | UAX #14 and dictionary opportunities |
+| `LITRYN_BUILD_LINEFLOW` | LINEBREAK | measurement, greedy flow, per-line bidi |
+| `LITRYN_BUILD_LINE_RECONSTRUCT` | LINEFLOW | unsafe-boundary reshaping |
+| `LITRYN_BUILD_LINE_DISCRETIONARY` | LINEFLOW | display-only discretionary shaping |
+| `LITRYN_BUILD_LINE_COMPOSE` | LINE_RECONSTRUCT, LINE_DISCRETIONARY | complete line composition |
+| `LITRYN_BUILD_JUSTIFICATION` | LINE_COMPOSE | word-space justification |
+| `LITRYN_BUILD_FONT_EXPANSION` | JUSTIFICATION | glyph scaling |
+| `LITRYN_BUILD_TRACKING` | FONT_EXPANSION | residual letter spacing |
+| `LITRYN_BUILD_MARGIN_PROTRUSION` | TRACKING | optical edge allowances |
+| `LITRYN_BUILD_LINE_GEOMETRY` | MARGIN_PROTRUSION | paragraph-local baselines |
+| `LITRYN_BUILD_HYPHENATION` | LINEBREAK | provider-driven candidates |
+| `LITRYN_BUILD_HYPHENATION_LIANG` | HYPHENATION | pattern provider and packs |
+| `LITRYN_BUILD_PARAGRAPH_OPTIMIZER` | HYPHENATION, TRACKING | [paragraph selection](PARAGRAPH_OPTIMIZATION.md) |
+| `LITRYN_BUILD_GLYPH_GEOMETRY` | PAGINATION (BLOCK_LAYOUT, LINE_GEOMETRY) | page-local glyphs |
+
+Native validation builds the generic stack with HarfBuzz OFF, and `tools/validate.py` has a profile
+per module (`typesetting` … `glyph_geometry`, `harfbuzz`). In every module:
+
+- Storage uses the caller's allocator; SheenBidi and HarfBuzz keep their own for temporary objects
+  (Litryn never calls `SBAllocatorSetDefault`). No mutable global state; no cache outlives an
+  operation unless a section names it.
+- Callbacks (fonts, shaper, policies) are synchronous and deterministic, never mutate inputs,
+  reenter or retain an emitter, and their tokens never enter a result.
+- An operational error (allocation, callback, invariant, overflow as `LITRYN_ERROR_LIMIT`) leaves
+  the caller's report untouched and frees staging; a semantic refusal publishes a located
+  diagnostic and no partial result. Retry with the same input is supported.
+- Arithmetic is exact and checked: no floating point, saturation or clamping. Lengths are Q31.32
+  inches (`litryn_layout_unit`, `LITRYN_LAYOUT_ONE_INCH` = 2^32).
+- Work is proportional to the selected material, counters expose it, and locality witnesses require
+  equal work with 0, 100 and 1000 unrelated paragraphs.
+
+## Itemization and typography requests
+
+### Typography requests
+
+The `typography` module derives immutable requests from the authored snapshot and a complete caller
+baseline (the host's defaults, LANGUAGE "Root configuration and values"), consulting no OS locale or
+font availability; a family is a request, not a file. The properties are LANGUAGE "Named styles"'
+registry, one record per `litryn_typography_property` ([value matrix](VALUE_MATRIX.md)). Family names
+keep their decoded bytes; empty names, invalid UTF-8, C0 controls and DEL refuse. A language is an
+ASCII tag (a 1–8 letter subtag, then hyphenated 1–8 alphanumerics), lower-cased, with no registry,
+alias or inference.
+
+A property's winner has the highest rank: engine default (the baseline, 1), document default (3:
+`\document`'s properties and its `style:`), named style (6), local override (8); 2, 4 and 5 are
+reserved. Equal highest-ranked local contributions conflict even with equal values; source order
+never breaks a tie. Inheritance is a fallback, not a candidate: an inner scope overrides without
+conflict, and leaving an extent restores its parent. Strong is idempotent; Emphasis is
+`italic: toggle`. Defaults resolve on the root before any selected subtree; only winners are
+evaluated. A font size is a positive Length ([PUBLISHING](PUBLISHING.md#exact-values));
+`litryn_quantity_resolve_em` gives `absolute + em × parent size` against the resolved parent, never
+the root (`rem` is unsupported; LANGUAGE "Relative values").
+
+The store (`litryn_typography_store`) interns each context's values, provenance and paragraph block,
+equal records once (compared by bytes, padding zeroed), in blocks that never move (two, doubling to
+256). Every context and text paragraph (`litryn_text_paragraph`) holds each of its records exactly
+once, as the document oracle counts; `distinct_records` gives every context its own records, so an
+address is never an identity. Provenance tags each property authored, generated or baseline, with its
+route, rank and supplier; `litryn_typography_basis` finds an em size's basis. A requested subtree
+supplies an indexed ownership path; unrelated siblings are never visited.
+
+Outcomes (`litryn_typography_outcome`): RESOLVED; INVALID_PROPERTY_VALUE, PROPERTY_TYPE_ERROR,
+AMBIGUOUS_CONTRIBUTION, UNSUPPORTED_PROPERTY_VALUE, QUANTITY_CONTEXT_ERROR, OVERFLOW;
+INVALID_AUTHORED_STRUCTURE, UNKNOWN_STYLE; and the header's placement refusals. Native Content uses
+the same machinery ([SCRIPTING](SCRIPTING.md#explicit-realization)): generated suppliers carry
+occurrence and construction, forwarded content inherits its receiving context, and
+`litryn_typography_source` refuses a generated-only result. No resolved choice becomes an editing
+mark: a default weight never becomes a local Strong.
+
+### Itemization
+
+`litryn_text_itemize` turns resolved paragraphs into owned logical UTF-8, semantic items and
+many-to-one mappings, reading no editing profile, browser text, font or geometry. Coordinates are
+result-global UTF-8 offsets; paragraph boundaries are records, not bytes.
+
+| Item | Logical contribution |
+| --- | --- |
+| TEXT | Literal UTF-8 or an escape's scalar |
+| ORDINARY_SPACE | One U+0020 per interior ordinary whitespace sequence |
+| EXPLICIT_SPACE | One U+0020 per explicit-space command |
+| HARD_BREAK | One U+000A per newline command |
+| SUPPRESSED_ORDINARY | Zero bytes at a paragraph edge or hard break |
+| OBJECT | One U+FFFC per [inline object](#inline-objects) |
+
+Whitespace collapses as [EDITING](EDITING.md#what-composition-receives) states (`a   \newline   b`
+gives `a\nb`); comments contribute nothing. Literal spans pass the strict UTF-8 decoder (no
+replacement); nothing is normalized or segmented. Each item's mapping pieces name its Text owner and
+fragment, source origin, context, range and role; no origin is fabricated across formatting syntax.
+**Neither fragment nor context identity is a shaping boundary.** Outcomes: ITEMIZED, INVALID_UTF8,
+INVALID_STRUCTURE, UNSUPPORTED_GENERATED_TEXT (a C0 control but tab or a line ending, or DEL, in
+generated text), INLINE_ONLY (a paragraph boundary in Content realized inline), INCOMPLETE_PARAGRAPH
+(part of a paragraph selected). Realized and frozen contributions ([SCRIPTING](SCRIPTING.md#evaluation))
+use the same reducer with owner-domain and occurrence tags; `SOURCE_TRIVIA` marks proven exterior
+whitespace. `\blankline` is a PERSISTENT_EMPTY paragraph: no bytes or glyphs, one strut-only line,
+block spacing, no paint.
+
+Each paragraph record says whether it is `unindented`: the first of its text or of a footnote, or the
+first after an element whose `indent-after` resolves false (a heading's default), walking back over
+the paragraphs before it and passing figures, notes and anchored objects
+([LANGUAGE](LANGUAGE.md#indents)). Typography resolves `indent-after` once per element context, from
+its own option, its style chain and its `for:` styles; it is never inherited. A paragraph whose
+scope writes its own first indent is never unindented, and presentation drops only a positive first
+indent. The flag is part of the paragraph's first-line measure, so its plan key holds what precedes
+it: changing a heading's `indent-after` or deleting the heading composes the paragraph after it
+again and no other.
+
+## Settings and defaults
+
+A style, `\document` or `\block` writes composition properties flat among its options:
+`\style(body, align: justify, scoring: (auto-hyphen-penalty: 50))`. An unknown field or value is
+refused at its bytes; Open never rewrites files. Kinds and ranges are the
+[value matrix](VALUE_MATRIX.md)'s, meanings LANGUAGE §6's.
+
+| Field | Default |
+| --- | --- |
+| `align` | start |
+| `composer`: paragraph, line | paragraph |
+| `direction` | from the text ([Writing direction](#writing-direction)) |
+| `hyphenate` and LANGUAGE "Hyphenation rules" | true where the language has patterns |
+| `word-spacing`, `glyph-scaling`, `letter-spacing` | [Justification ranges](#justification-ranges) |
+| `protrusion` | false |
+| `scoring` (`line-penalty`, `auto-hyphen-penalty`) | 10; 100 justified, 5 otherwise ([Scoring](#scoring)) |
+
+There is no line-breaking field: the optimizer is the one line breaker. Glyph scaling and letter
+spacing admit only proved original Latin left-to-right clusters of a supplied face; other text is
+ineligible, which is not an error. No search allowance refuses composition; memory bounds a
+document.
+
+### Supplier order and the four states
+
+A value comes, field by field, from the nearest supplier LANGUAGE "Resolution" names: the
+paragraph's own option (`\block(hyphenate: false){…}`), its named or `for:` style and bases, each
+enclosing paragraph scope outward (its options, then its style), the document, the engine default.
+Placement fields follow the same chain; indents and `first-line-style` only the paragraph's own
+style chain and `for:` styles. The first indent gives the first line its own measure. The paragraph
+box has no story or document supplier; its side insets narrow the measure
+([PUBLISHING](PUBLISHING.md#the-paragraph-box)). `\format` refuses composition properties. A range
+or `scoring` record merges by part; planners write one part, reset removes only that entry (the last
+removing the record), and no planner copies an inherited value into a child. Parts are stored
+exactly, so a finer value refuses, never rounds.
+
+Source, the scope query and the inspector keep four states apart: **Inherited** (no local field; the
+query names the supplier), **Explicit, equal value**, **Disabled** (`off` here) and **Reset** (the
+field gone). The nonexecuting resolver returns each value, its record and scope (engine, document,
+enclosing, a text owner's `text-style:` among them, paragraph style, local); an enclosing scope's
+value is never the paragraph's own, so Reset stays off for it. Observations grant no edit authority.
+
+### Source scopes and checked edits
+
+**Paragraph style**, **Type → Edit Style…** and Properties for text each make one transaction
+touching only the declaration ([operations](EDITOR_APP.md#composition-and-paragraph-settings), with
+their refusals); cyclic styles and invalid combinations refuse. A caret expands only after the owner
+proves one full nonempty paragraph. A heading's, item's, caption's or cell's paragraph is its
+element's scope (`\item(align:center){…}`, a style as its `style:`); a bare cell's first field writes
+the `\cell` holding it (`\cell(align:center){Aa}`), Reset leaves `\cell{Aa}` and Undo restores the
+bytes. Generated output, several paragraphs in one scope and ambiguous forwarding refuse; forwarded
+text has no scope of its own.
+
+A paragraph's own fields change as one Undo step (`paragraph-fields`): one written or removed,
+**Clear Overrides**, **Update Style from Selection** (merged by part) or **New Style from
+Selection…** (a `\style(Lead, base: Body, …)` taking them). Only changed options' bytes change; a
+comment in them, a library's or missing style refuses. **Type → New Style from Preset…** declares
+Book body (11/14pt, word spacing 75%–150%) and Narrow column (10/13pt, 75%–175%), both justified,
+hyphenated at penalty 100 ([hyphen frequency](PARAGRAPH_OPTIMIZATION.md#hyphen-frequency)), glyph
+scaling 99%–101% and protruded, or Display heading (24/28pt, start, unhyphenated,
+keep-with-next). The style writes only the values that change what it would have
+without them, read from the document's style (`\document`'s options, then the style its `style:`
+names) over the engine's defaults: under `\document(hyphenate: false)` Book body writes
+`hyphenate: true`, and under none it leaves hyphenation, its language, weight, upright and every
+other restated default out. A value one field resolves by another is compared as the style would
+resolve it with the preset's other values: an unwritten hyphen penalty follows the style's own
+alignment ([Scoring](#scoring)), so Book body's and Narrow column's penalty is left out where it
+equals justified text's. Unwritten, leading is 1.2em and space after 6pt, so a preset's equal leading
+or 6pt after is left out; space before is a heading's 12pt, so it is written unless the document's
+style gives the same length. A length in em is compared at the style's own font size. Properties ›
+Composition with nothing selected edits the document's defaults; a starting set there replaces
+`\document`'s own composition options and writes only the fields that differ from what `\document`
+then inherits (the style its `style:` names, else the engine's defaults).
+
+### Scoring
+
+Selection minimizes positive overflow, then demerits, then automatic and all discretionaries, lines
+and predecessor order
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#overflow-first-selection)). `line-penalty` (10)
+is squared with badness; `auto-hyphen-penalty` (100 in justified text, 5 otherwise: where no supplier
+writes it, it follows the alignment the paragraph resolves, whichever supplier wrote that) is squared
+at a selected automatic or authored (`\-`) discretionary; each is a whole number from 0 to 1,000,000 in
+the plan key. A line ending in a hyphen (a discretionary, or a word's own `-`, U+2010 or en dash)
+right after another such line adds four times the hyphen penalty squared, and a hyphen ending the
+second-last line twice it, TeX's ratio of `\doublehyphendemerits` and `\finalhyphendemerits` to
+`\hyphenpenalty`. There is no unhyphenated first pass like TeX's `\pretolerance` one: at 100 one
+search sets the lines such a pass set at 50, with TeX's hyphens
+([tolerance passes](PARAGRAPH_OPTIMIZATION.md#tolerance-passes)). These derive from the two named
+coefficients and are not settings; fitness demerits, expansion and tracking cost are zero;
+`src/paragraph_optimizer.h` keeps them for the numerical tests. The measured choices are in
+[hyphen frequency](PARAGRAPH_OPTIMIZATION.md#hyphen-frequency). A break in inline maths costs its
+[penalty](#maths) squared, counting as no discretionary. Badness (saturating from 10,000 to 100,000) and the ragged cost are
+[integer scoring](PARAGRAPH_OPTIMIZATION.md#integer-scoring),
+[ragged lines](PARAGRAPH_OPTIMIZATION.md#ragged-lines) and
+[hyphen frequency](PARAGRAPH_OPTIMIZATION.md#hyphen-frequency); final and forced lines stay ragged
+at zero badness. Overflow of any product or sum refuses without output.
+
+### Layout explanations
+
+**Why here?** and `litryn compile --explain` report what composition recorded, never inferred from
+geometry: a keep group moved by `keep-with-next`, `orphans` or `widows` (with the failing paragraph
+and minimum; a widow mended by ending the column before it early moves no group and is not named);
+a `break-before`; no room in the preceding region; overset as `region-ran-out`,
+`line-taller-than-region` or `flow-limit`; each value's suppliers, nearest first, with source links.
+Answers observe the adopted publication and grant no edit.
+
+### Private app protocol
+
+`protocol/editor_app.json` names every response word; literal wire tests pin offsets, and native,
+host and assets must agree on its version. Range parts carry min, desired and max as whole percents,
+ppm and hundredths; the composer is 0 paragraph, 1 line; a field's scope is 0 engine, 1 document, 3
+paragraph style, 4 local, 5 enclosing (a text owner's `text-style:` included), 2 naming none.
+SET_COMPOSITION and STYLE_COMPOSITION IDs 16–17 are the scoring values, IDs 2, 6, 10 and 15
+records; SET_LANGUAGE carries a bounded tag. Operations bind document, lease, sequence, revision and
+configuration and commit as [EDITOR_APP](EDITOR_APP.md#ownership-and-commit-boundary) states,
+replacing only proved literal footprints. Controls defer during preedit; numbers commit on Apply or
+Enter.
+
+## Shaping and fonts
+
+`litryn_typesetting` turns itemized paragraphs into scalars, graphemes, levels, scripts, shape runs
+and validated glyphs with logical clusters through caller font and shaper callbacks; its Unicode
+dependencies and pins are [TYPESETTING](TYPESETTING.md)'s.
+
+### Paragraph analysis
+
+AUTO (UAX #9, left to right without a strong character), LTR and RTL are operation policies; levels
+are kept exactly. Only bidi scratch writes U+2028 for a hard break's U+000A; a hard break requests no
+font, has no glyph and ends shaping context. Other paragraph separators refuse. Scripts come from
+SheenBidi's UAX #24 locator as ISO 15924 bytes; utf8proc gives extended grapheme clusters (EGCs),
+which are neither shaping clusters nor caret stops. An EGC crossing shape keys is set in its first
+scalar's key (`e\emph{́b}` shapes the mark with its base); one crossing levels or scripts refuses
+`UNSUPPORTED_CLUSTER_BOUNDARY`. Scalars per paragraph are capped at
+`min(UINT32_MAX, (SIZE_MAX - 65536) / 256)`.
+
+### Shape keys and font selection
+
+A key (`litryn_typesetting_key`) holds family, exact size, language, weight (0 meaning 400), width
+(thousandths, 0 meaning 100%), style, OpenType bits, `features`' list (bytes on every route,
+`litryn_typesetting_key_features`, compared by `litryn_typesetting_same_features`), fixed tracking,
+a prose script's position and shift, and the character transforms
+(`litryn_typesetting_same_transform`). Provenance never enters it, so `f\format{i}` can ligate. The
+resolver runs once per non-hard-break EGC and returns FOUND with a face value and an operation-only
+token, or NO_FACE; equal values promise interchangeable tokens. Adjacent EGCs with equal paragraph,
+level, script, key and face coalesce.
+
+The OpenType provider's face value holds the font resource's one-based ID in its low 32 bits and a
+variable instance's coordinates above (weight bits 0–9, width bits 10–23), a pure function of face
+and coordinates; `litryn_font_face_id` indexes faces and `litryn_font_opentype_instance` draws an
+instance, embedded as its own static font. Selection follows LANGUAGE "Selection" over the family
+list (joined by `LITRYN_FONT_FAMILY_SEPARATOR`), then `dependencies/fonts/fallback.json`. Bit 56
+marks a face not first in its list (its extents stay out of the line height), bit 57 Han in the
+default region's face (warning 4067); `litryn_font_face_instance` masks both. The host loads
+fallback families before composition (`litryn_font_catalogue_fallback`).
+
+`font-weight` (1–1000) and `font-width` (1%–1000%) pick a declared face exactly, else the first
+variable face whose `wght` and `wdth` cover the request, shaped, measured and drawn at exactly its
+coordinates; Dependencies lists each font file with the instances drawn. Refused: colour and bitmap
+faces at their `\font` (3250), a weight or width off a variable axis (3251), a `\font`'s
+`font-weight:` outside 100–900 (3252).
+
+### Shaper contract
+
+A shaper receives bytes, run and context ranges, key, script, language, direction, face and token;
+beginning/end flags mark true text edges only, never style or font splits. It emits exactly once:
+run-relative UTF-8 cluster starts (monotone, the least zero, on scalar boundaries), 32-bit glyph IDs,
+signed design-unit advances and offsets, positive UPEM, flags and capabilities; all are checked, and
+an ignored emitter error still fails. Glyphs keep backend order per run; clusters are normalized to
+increasing logical ranges; a zero-glyph run has one full-range cluster.
+`LITRYN_TYPESETTING_UNSAFE_TO_BREAK` and UNSAFE_TO_CONCAT survive on glyphs and clusters; only the
+capability CONCAT_SAFETY_VALID makes an absent concat flag a splice certificate. Requests name the
+ITEMIZATION or DISPLAY byte domain; UTF-8 pre/post slices extend context. `litryn_shape_collect` is
+every shaper's and reshape's one collection route. Refusals (`litryn_typesetting_outcome`): cluster
+boundary, bidi paragraph boundary, font unavailable, shaper rejected, invalid output, and the maths
+and prose-script size refusals.
+
+### HarfBuzz adapter
+
+The token is a borrowed `hb_font_t *`, shaped through a sub-font scaled to UPEM, never mutated. The
+buffer carries itemization UTF-8 with five context scalars each side, direction, script, language,
+the key's features over the face's defaults and `HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS`. A tab
+shapes as a space. Of LANGUAGE "OpenType": `caps: all` (`LITRYN_TYPOGRAPHY_FEATURE_CAPITALS`) shapes
+`litryn_typesetting_capital`'s uppercase, clusters keeping their bytes; a synthesized small capital
+is `LITRYN_TYPESETTING_GLYPHS_SMCP`, which `rekey` restores for a kept paragraph.
+
+HarfBuzz marks unsafe to concatenate every glyph a lookup examined with a neighbour. Where kerning is
+local (`local_kerning`, defined and proved splice-exact in
+[PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#reshaped-patches)), the adapter shapes again with
+`kern` off and reports that shaping's marks plus each boundary within a contextual rule's reach
+(`contextual_hazards`), and in a right-to-left run every glyph unsafe to break; if the shapings
+differ HarfBuzz's marks stand. A `litryn_typesetting_harfbuzz_cache` keeps buffers and the last
+eight tokens' sub-fonts; results never depend on it.
+
+### Optical kerning
+
+`kerning: optical` (`LITRYN_TYPOGRAPHY_FEATURE_OPTICAL`, `kern` off) is computed after shaping by
+`optical_kerning.c`, in whole design units, from outlines read at one unit per design unit.
+
+- **Profile**: horizontal extent at 32 rows, row k at (2k + 1)/64 em; rows 0–15 measured, 16–31
+  guard. Curves are 16 chords on a 1/4096-unit grid; a row's left extent floors its leftmost
+  crossing, its right ceils its rightmost. Coordinates beyond ±65536 or an em outside 16–16384 give
+  none.
+- **Pair**: neighbours of different clusters, advancing and unoffset, in a left-to-right run, each
+  inked in at least eight band rows. Gap = floor((16 (advance − R + L) + both depths) / 16), R the
+  first's rightmost band extent, L the second's leftmost, a row's depth its distance back from that
+  extent capped at em/20. The move is floor(150 em / 1000) − gap, clamped to [−em/10, em/20], never
+  nearer than em/50 at a shared band row or 3/4 of the target above; a nearer pair is not closed. It
+  adds to the first glyph's advance and marks the second unsafe to break and concatenate.
+- **Cache**: profiles by instance and glyph (`litryn_optical_cache`) for one layout.
+
+### Character transforms
+
+The transforms (LANGUAGE "Character transforms") are exact values in the key. Only the horizontal
+scale enters widths: `litryn_shape_collect` multiplies x advances and offsets once (nearest unit,
+ties away from zero) before every width consumer, and glyph geometry multiplies it into the outline
+scale; tracking is not scaled. Vertical scale and slant are paint: the draw's `lean` holds
+(−tan(slant) × vertical scale, vertical scale) in Q31.32, the tangent exact
+(`litryn_affine_tangent`). The baseline shift adds to a prose script's raise (`litryn_layout_raise`).
+No transform changes ascent, descent, leading or caret stops. PDF keeps each contribution apart: a
+glyph's horizontal scale is its `Tz`, spacing and tracking the moves that place it, and the lean
+its text matrix ([OUTPUT](OUTPUT.md#pdf-fonts)).
+
+### Inline objects
+
+An inline object (a sized `\group` in its line, LANGUAGE §5) is one U+FFFC run: one object cluster
+whose space glyph advances nothing, its advance exactly `object_width`, kept whole at a line end and
+taking no spacing, tracking, justification or scaling; breaks at its edges are shape-safe. Its height
+is above the baseline with no depth. The search index certifies its lines
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#interactive-safe-edge-engine)); size and picture
+enter the plan key. Right-to-left objects refuse.
+
+### Underlines and overlines skip ink
+
+An underline or overline breaks round each glyph whose ink meets its band
+([OUTPUT](OUTPUT.md#strike-rules)) unless `skip: false` (**Through descenders**) keeps it whole. It
+is paint only, alike in PDF, SVG and preview.
+
+## Line breaking and hyphenation
+
+### Opportunities
+
+`litryn_linebreak_analyze` publishes Unicode 18 UAX #14 (revision 57) opportunities from stored
+scalars in neutral `"-strict"` mode (LB1 CJ → NS), through patched libunibreak
+([TYPESETTING](TYPESETTING.md)). Only OPTIONAL and MANDATORY records exist, each with paragraph,
+shape safety, `hard_break`, `terminal` and `uax_mandatory` flags and separator range (hard break,
+LS, VT, FF, NEL, CR, LF, CRLF). Every paragraph, even empty, ends in a mandatory terminal, which a
+trailing hard break shares. A break inside an EGC is suppressed (Litryn's restriction). An
+opportunity inside a shaping cluster, or at a cluster start flagged
+`LITRYN_TYPESETTING_UNSAFE_TO_BREAK`, is `REQUIRES_RESHAPE`, else `SHAPE_SAFE`; paragraph ends and
+hard breaks are safe. Unsafe opportunities are kept, never deleted.
+
+### Dictionary line breaking
+
+Thai, Lao, Khmer and Burmese write no space between words (UAX #14 class SA). Litryn resolves SA as
+AL, as libunibreak does, and a run also breaks between the words its script's list finds
+(`src/line_dictionary.h`, from `src/linebreak.c`); the ICU lists and pins are
+[TYPESETTING](TYPESETTING.md)'s.
+
+**Domain.** A run is a maximal stretch of one paragraph's SA scalars whose script has a list, with
+its joiners; formatting does not end it, and the script, not the language, chooses the list. SA
+scripts without one (Tai Tham, Tai Viet, Tai Le, New Tai Lue, Ahom) keep UAX #14.
+
+**Segmentation.** Positions are EGC boundaries; a piece is a word (scalar for scalar, unnormalized)
+or one unknown grapheme. The fewest unknown graphemes win, then the fewest pieces, then the furthest
+first differing boundary; adjacent unknowns merge. Dynamic programming takes O(n·L) trie steps.
+
+**Opportunities.** Each piece boundary is OPTIONAL unless the next piece begins with U+0E2F, U+0E46,
+U+0EAF or U+0EC6. Other boundaries keep libunibreak's answer; added ones are classified for shape
+safety like any other and never hyphenated; justification stretches spaces only.
+
+**Absent or unavailable.** A run without its list breaks by UAX #14 and is recorded undivided
+(`litryn_linebreak_view.undivided`): the paragraph is never kept from a previous analysis, the
+registry generation keys the layout, and the document warns once per script (4066).
+
+**Packs.** `tools/compile_line_dictionary.py` strictly decodes each list (one NFC word per row, of
+its script or a joiner, none twice) into `dependencies/hyphenation/packs/<stem>.words` (`thai`,
+`laoo`, `khmr`, `mymr`) in the [pack scheme](#pack-format): magic `LTRNWORD`, the stem for the tag,
+only alphabet and trie (every leaf, never the root, ending a word), then the digest; the reader
+checks the stem too. `--check` regenerates in memory; `--audit` checks pins and digests. They load
+as [packs on first use](#packs-on-first-use).
+
+### Automatic hyphenation
+
+`litryn_hyphenation_discover` calls a provider (`litryn_hyphenation_provider_fn`) once per language
+span: a maximal stretch of one paragraph with one normalized language (equal values coalesce across
+font, style, script, level and provenance; hard breaks are barriers; U+00AD is not). The provider
+owns words, patterns, case, minima and exceptions, emitting (word start, word length, candidate) in
+itemization coordinates or reporting unavailable. Words must be nonempty, inside the span, on EGC
+boundaries with `word_start < candidate < word_end`, in order, or the whole operation refuses
+INVALID_PROVIDER_OUTPUT. A candidate equal to a UAX #14 opportunity is suppressed. A candidate only
+authorizes a discretionary. Each paragraph's hyphenation rules join its discovery key.
+
+### Liang patterns
+
+`litryn::hyphenation_liang` serves that boundary from pattern packs the binary never holds. The
+release packs the 63 hyph-utf8 languages (CTAN-2026.02.21) its matcher can read and its licence
+policy admits ([the audited resources](../dependencies/hyphenation/README.md)); each keeps its
+`.tex` source (the licence and minima authority), plain files, LICENSE and NOTICE. A pack's licence
+is the first offered of MIT, BSD-3-Clause, its own text, the Unlicense, public domain, LPPL 1.3c,
+LGPL 2.1, LGPL 3 and GPL 2; Romanian offers none and is excluded.
+
+#### Language tags
+
+The `languages` table of `dependencies/hyphenation/manifest.json` has a row per language the
+Language lists offer: tag, name, pack or none, and `lines: dictionary` for Thai, Lao, Khmer and
+Burmese. A tag finds its pack by RFC 4647 §3.4 lookup, ignoring ASCII case: the whole tag's row,
+else the tag less its last subtag (a single-letter subtag going with it), and so on (`de-AT` →
+`de-1996`, `en-GB` → `en-gb`, `sr-Latn` → `sh-latn`, `la-x-classic` → `la`). A tag no row matches is
+set unhyphenated and warns (4041), never replaced by another language. Arabic, Persian, Hebrew,
+Vietnamese, Urdu, Romanian, Chinese, Japanese, Korean, the dictionary scripts and the
+multi-code-point languages below have no pack. The compiler checks the table (sorted, unique, each
+row finding exactly its pack, every pack offered) and writes `src/hyphenation_liang_languages.h`, so
+every host finds the same pack.
+
+#### Alphabets
+
+A pack's alphabet is every scalar its patterns and exceptions use; its case map (in the manifest,
+checked, never derived) takes each scalar whose lowercase is in the alphabet to it, and Turkish `I`
+to `ı`, `İ` to `i`. An EGC is a word character only as exactly one mapped scalar; anything else ends
+a word, except an EGC of one U+00AD, which is transparent: patterns see the same symbols with or
+without it, and a break maps to the next real symbol. Apostrophes (U+0027, U+2019; U+02BC, U+1FBD,
+U+1FBF in Greek) are letters only in the twelve languages whose patterns use them. Patterns over the
+hyphen-minus are left out and counted (an explicit hyphen already breaks). Letters of more than one
+code point (the resources' deferred languages: the Indic scripts, Sanskrit, Church Slavonic,
+classical and liturgical Latin, Coptic, Thai) are not implemented.
+
+#### Pack format
+
+`tools/compile_hyphenation.py` strictly decodes plain rows (one token per LF-ended row; edge-only
+`.`; single-digit weights), fails on conflicts, and writes `dependencies/hyphenation/packs/<tag>.hyph`;
+its `pack_bytes` is the layout. Numbers are canonical unsigned LEB128 of at most 32 bits. After the
+magic `LTRNHYPH` and version 1 come the tag (lower-case letters, digits, hyphens), licence, minima
+(each 1 to 64), alphabet (symbol 0 the word boundary), case map, breadth-first trie (the root not
+terminal, every leaf terminal) with weights 0 to 9, exceptions (ascending, unique, breaks strictly
+increasing) and the SHA-256 of all before it. The reader checks the digest first, then every rule,
+the tag and that nothing follows; any failure makes the pack unavailable, never partly read.
+`--check` regenerates packs and counts in memory.
+
+#### Packs on first use
+
+`litryn_hyphenation_liang_registry_create` takes the host's loader; core does no I/O. A span whose
+language finds a pack asks the registry, which asks the loader once by pack tag: LOADED (read at
+once; a failing pack is UNAVAILABLE), ABSENT or UNAVAILABLE. Answers are kept and composition waits,
+so output never depends on timing; a loader refusal fails that composition.
+`litryn_hyphenation_liang_registry_retry` forgets UNAVAILABLE answers and advances the generation (up
+to UINT32_MAX), which keys discovery, so only paragraphs that lacked a pack recompose. Word lists
+come the same way (`litryn_hyphenation_liang_words`): the loader is asked for `<tag>.hyph` or
+`<stem>.words`. The hosts' loader (`cli/native_policy.c`) accepts a lower-case name with one dot, at
+most 80 bytes, from the release directory (`litryn compile --hyphenation DIR`, the worker's argument,
+by default the build's packs); the browser (`apps/editor/browser/engine.mjs`) fetches the manifest's
+content-named file through the service worker, checks its SHA-256, and before composing fetches the
+packs of the languages the document declares (`litryn_editor_session_languages`: literal `language:`
+values in the tree, included files and library styles, never evaluated). Unhyphenated text warns at
+each run: 4041 where no pack is found, 4042 where one could not be had.
+
+#### Rules and exceptions
+
+Matching walks sorted trie edges from each start, overlaying weights by maximum; odd positions
+within the minima survive; an exact folded exception overrides patterns, still bounded by the
+minima. The context's `rules` (LANGUAGE "Hyphenation rules"; zero keeps the pack's) set the shortest
+word, the minima and whether a capitalized word (its first letter one the pack's case map folds)
+stays whole. A document's exceptions are one `litryn_hyphenation_liang_exceptions` per layout
+(`litryn_hyphenation_liang_exceptions_create`, from the graph's canonical bytes), looked up before
+the pack's and serving all text finding the same pack. Scratch is O(longest word); traversal
+O(W·D·log A). Weights never become penalties.
+
+### Generated marks and editing
+
+A selected automatic break shows a shaped U+2010, changing no spelling or source byte. An authored
+soft hyphen (`\-` or U+00AD) breaks with hyphenation on or off, shown as U+2010 only at a line end,
+in the style of the grapheme before it; a word holding one takes no automatic breaks. Capture keeps
+ORIGINAL, REPLACEMENT and INSERTION facts; reconstructed portions keep only proved endpoints; the
+mark has no source range. Selection across the break replaces the logical word once; unproved
+endpoints refuse locally. Width changes, settings, Undo and download never put the mark in source.
+
+## Lines
+
+### Flow
+
+`litryn_lineflow_build` builds lines at one positive measure with greedy selection, forced and empty
+lines and per-line UAX #9 L1/L2 order, without reshaping. `litryn_layout_from_length` converts an
+absolute Length to Q31.32 inches, ties to even; `litryn_layout_scale_advance` scales a fragment's
+summed signed design advances by size/UPEM once and takes the magnitude, a line summing its
+fragments; nothing rounds per glyph, and offsets and y advances do not count.
+
+Greedy selection takes a fitting mandatory endpoint, else the furthest fitting reusable (SHAPE_SAFE,
+untransformed) boundary. If none fits before a deferred opportunity it publishes
+`LITRYN_LINEFLOW_RESHAPE_REQUIRED` (`UNSAFE_SHAPING` or `SOFT_HYPHEN`); with none, the earliest
+reusable boundary makes an overfull line, never a character break. End reasons are SOFT_WRAP,
+HARD_BREAK, UNICODE_FORCED_BREAK and PARAGRAPH_END; a trailing forced separator adds an empty line,
+an empty paragraph has one, one `\newline` gives two. SheenBidi is built per paragraph from stored
+scalars and checked against the stored levels; a bidi run edge inside a shaping cluster refuses
+`UNSUPPORTED_VISUAL_CLUSTER_BOUNDARY`. `litryn_flow_measure_range` exposes indexed measurement.
+
+### Unsafe-boundary reconstruction
+
+`litryn_line_reconstruct_build` reshapes one unsafe boundary of the same logical text into LEFT and
+RIGHT patches (a soft hyphen returns `DISCRETIONARY_TEXT_REQUIRED`), after checking the chain, EGC
+boundaries, line start and that no mandatory separator is crossed. Without concat certification the
+affected run fragments are replaced whole; with it the search walks outward, the left suffix shaped
+with EOT certifying its splice to the prefix, the right prefix with BOT shaped through the next
+cluster so the certificate is read inside it; failed proofs double the extent. Each face must keep
+its value identity and UPEM (`FONT_UNAVAILABLE`, `FONT_IDENTITY_CHANGED`). `left_splice_floor` bounds
+left expansion without moving the line start; an unprovable interior floor is SPLICE_UNSUPPORTED.
+
+### Discretionaries
+
+`litryn_line_discretionary_build` makes one display patch pair for a soft hyphen or an
+optimizer-authorized automatic trigger. U+00AD is a trigger, not a prescription: a policy returns
+`[left_start, break) → LEFT bytes` and `[break, right_end) → RIGHT bytes`; LEFT consumes the whole
+soft hyphen, an automatic trigger may insert. Ranges stay EGC-aligned within the adjacent run and
+after `left_transform_floor` (else `UNSUPPORTED_TRANSFORM_RANGE`). The result owns display UTF-8 with
+ORIGINAL, REPLACEMENT and INSERTION mappings; an EGC holding an original scalar keeps its face.
+Splices are certified as in reconstruction; transform reuse (`bounded_floor_valid` among it) is
+[PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#certified-discretionary-preparation)'s.
+
+### Composition
+
+`litryn_line_compose_build` and `litryn_line_compose_build_plan` (a `line_plan.h` sequence) join flow,
+reconstruction and discretionaries into one result: display UTF-8, mappings, lines, runs, glyphs,
+clusters, bidi runs and visual references. Greedily a deferred opportunity is resolved exactly once
+at its transformed width; safe selection makes no callback. A RIGHT patch is the next line's prefix;
+a LEFT patch cannot overlap it and a direct join needs both certificates (PATCH_SPLICE_UNSUPPORTED).
+Insertions keep a zero-length anchor with BEFORE or AFTER affinity. Widths come from the selected
+fragments; a patch set beside its original run shares its `measurement_fragment`, so L1 subdivision
+never changes a width. Prepared boundaries (`litryn_compose_prepared_boundary`) and compact prefixes
+(`litryn_compose_prefix`) are search storage compared by normalized value; every uncertain case is
+evaluated exactly.
+
+### Line geometry
+
+`litryn_line_geometry_build` gives paragraph-local baselines (downward, each paragraph from zero)
+through two required callbacks: `font_metrics` (nonnegative design ascent and descent per key, face,
+script, direction and UPEM, one call per `measurement_fragment`) and `strut` (materialized above and
+below lengths with a positive sum, carrying the leading). `litryn_layout_scale_design` scales once.
+
+```text
+above = max(strut_above, content_ascent)    below = max(strut_below, content_descent)
+baseline = cursor + above                    cursor = baseline + below
+```
+
+The strut is the paragraph's `leading` (by default 1.2em of its own font size), 10/13 of it above
+the baseline and 3/13 below. A column's first line drops its own extra leading: its `above` is the
+smaller of the strut's and the larger of the body text's leading share and the line's content
+ascent (`litryn_paragraph_vertical.ascent`, kept apart from the strut), where the body text's
+leading is the story's `leading`, else 1.2em of the story's text size (LANGUAGE "Frame alignment",
+`first_floors` in the flow). A line on a path, an object's or a note's line, and a frame's other
+`first-baseline` kinds keep their own rules.
+
+Ascent and descent are independent maxima; empty lines take the strut; boxes are typographic, not
+ink. Negative metrics refuse `LITRYN_LINE_GEOMETRY_INVALID_METRICS`, a nonpositive strut
+`LITRYN_LINE_GEOMETRY_INVALID_STRUT`. `litryn_line_geometry_measure` gives one candidate's facts, so
+frame-aware selection uses native heights.
+
+## Justification, tracking, expansion and protrusion
+
+### Justification ranges
+
+Every line is first set at the desired values. A justified line then takes the width it lacks or has
+too much from three ranges, separate contributions: `word-spacing` (default 80%, 100%, 133% of the
+space's natural advance), `glyph-scaling` (100%, off) and `letter-spacing` (0%, off). Glyph scaling
+takes it first, up to its capacity, then word spacing, then letter spacing, and the line's fit and
+badness are measured against all three capacities together
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#expansion-aware-fit-and-replay)): a small
+adjustment keeps the spaces at their desired width, as TeX's font expansion does, and a line that
+glyph scaling helps fill is a better line. min and max are inert unless justified, and bounds, steps
+and bases are the [value matrix](VALUE_MATRIX.md)'s. min ≤ desired ≤ max is checked after each supplying record
+merges: a breaking record refuses at the part it wrote, all merged parts in the explanation; a part
+written twice conflicts.
+
+Desired spacing is exact. A word space (one U+0020; not a tab or a space suppressed at a soft line's
+end) takes round(natural × |desired − 100%|), signed, natural = round(design × size / upem).
+Logically adjacent clusters of a line take desired letter spacing once, after the first, when both
+are eligible (Latin, left to right, as written, not a space, tab or drop cap, positive advance) and
+share face, UPEM, size and amount: round(round(space × size / upem) × |desired|), signed. Composition
+adds both to natural width (`litryn_desired_line`), so breaking, tab stops and the prefix index
+measure them; capacities are round(natural × (max − desired)) and round(natural × (desired − min)).
+Width and flow retirement stay off where desired letter spacing is negative.
+
+Inline maths' medium and thick spaces add their own capacity ([Maths](#maths)), recorded as
+`math_stretch` and `math_shrink`; word and maths spaces take the adjustment at one ratio, maths'
+share kept as `math_glue_delta` (split by `litryn_math_glue_shift`). Under `full-justify` the last
+line and lines before a `\newline` take the ranges and, unfillable, stay at the start; elsewhere they
+keep the desired values.
+
+### Fixed tracking
+
+`tracking` (−0.1em to 1em) is round(size × em) per run, following each cluster LANGUAGE "Tracking"
+admits, a cluster ending inside a grapheme being `LITRYN_TYPESETTING_CLUSTER_JOINED`. Composition
+adds it to natural advance (`litryn_fixed_tracking_line`); glyph geometry keeps it as
+`fixed_tracking` inside the cluster's extent. Width retirement holds with any tracking
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#width-retirement)); flow retirement stays off
+where tracking is negative.
+
+### Word-space justification
+
+`litryn_justification_build` derives opportunities and deltas from composition, changing no line,
+byte, metric or order. Only a cluster of exactly one U+0020 byte is an opportunity (not NBSP, ZWSP
+or tab); mappings classify ordinary, explicit and generated spaces. A policy returns `adjustable`
+and nonnegative stretch and shrink (NULL means zero; contradiction is INVALID_POLICY). Only SOFT_WRAP
+lines suppress trailing ORIGINAL ordinary spaces, one LINE_END_SUPPRESSION per
+`measurement_fragment` whose delta is the scaled retained width less the full width (UPEM 6, size 1:
+20 units less a 10-unit suffix gives −1, not −2). Soft lines request `max_inline_advance −
+effective_natural`; others stay ragged. For magnitude A, capacity C and cumulative C_i:
+
+```text
+q_i = floor(A × C_i / C)      delta_i = q_i − q_(i−1)   (negated for shrink)
+```
+
+Capacities 1, 2, 5 and magnitude 3 give 0, 1, 2; `final_advance` is checked against natural plus
+deltas. A `fitting` callback widens the target ([Optical margin alignment](#optical-margin-alignment)).
+The intrinsic certificates `unsuppressed_valid` and `suppressed_valid` let search use cached
+capacities; uncertified states are evaluated exactly.
+
+### Glyph scaling
+
+`litryn_font_expansion_build` scales retained glyph geometry on SOFT_WRAP lines by what word spacing
+leaves (`litryn_justification_request.scaled_first` gives each line's share to it first: the paragraph
+composer passes the share it scored), one opportunity per `measurement_fragment`. The policy (`litryn_font_expansion_policy_fn`) returns
+ppm stretch and shrink (shrink below 1,000,000); capacity = floor(W × ppm / 1,000,000) through
+`litryn_integer_product_ratio`, distributed by cumulative floors. Each adjustment publishes the
+reduced ratio (W + delta)/W (102/100 becomes 51/50), applied to x positions, advances, offsets and
+outlines about the slice start; y, identity and mappings stay. It is not a variable-font axis.
+
+### Letter spacing
+
+`litryn_tracking_build` separates physical neighbours for residual after glyph scaling on nonempty
+SOFT_WRAP lines: each consecutive nonempty pair of `visual_clusters` is one opportunity, and a
+suppressed or empty cluster breaks the chain. The policy (`litryn_tracking_policy_fn`) sees both
+sides' bytes, origins, key, face, script, direction, advances and expansion ratio and returns stretch
+and shrink (`LITRYN_TRACKING_INVALID_POLICY`); NULL publishes no opportunities. The source policy
+admits ORIGINAL Latin left-to-right neighbours of equal font and size; each side's capacity is the
+share of the face's space, round(round(space × size / upem) × share); a face without one gives none.
+Word-space deltas, expansion, fixed tracking, desired spacing and these deltas stay separate; none
+is scaled by another.
+
+### Optical margin alignment
+
+`litryn_margin_protrusion_build` gives a nonnegative allowance at each physical edge of every line
+with a displayed cluster, final lines included, from the outermost nonempty unsuppressed cluster. The
+policy (`litryn_margin_protrusion_policy_fn`, `litryn_margin_protrusion_geometry`) returns at most
+the expanded cluster bound floor(natural × n/d), both sides within the line
+(`LITRYN_MARGIN_PROTRUSION_INVALID_POLICY`). `optical_advance` is a fitting descriptor, never an
+advance. With `protrusion: true` the document supplies microtype's default protrusion, the amounts
+LuaLaTeX and pdfLaTeX hang by: its `default` and `T1-default` lists, which a Unicode font takes, in
+thousandths of the edge cluster's unexpanded advance, rounded down:
+
+| Display scalar | Left | Right |
+| --- | --- | --- |
+| A, T, V, W, X, Y, v, w, x | 50 | 50 |
+| F, K, L, k, r, y | 0 | 50 |
+| J | 50 | 0 |
+| 1, 4, 7 | 50 | 50 |
+| U+2018, U+2019 (‘ ’) | 300 | 400 |
+| U+201C, U+201D (“ ”) | 300 | 300 |
+| U+201A, U+201E (‚ „) | 400 | 400 |
+| U+2039, U+203A (‹ ›) | 400, 300 | 300, 400 |
+| U+00AB, U+00BB (« ») | 200 | 200 |
+| `.` | 0 | 700 |
+| `,` `:` | 0 | 500 |
+| `;` | 0 | 300 |
+| `!` `?` | 0 | 100 |
+| `(` | 100 | 0 |
+| `)` | 0 | 200 |
+| `-`, U+00AD, U+2010 | 500 | 500 |
+| U+2013 (–) | 200 | 200 |
+| U+2014 (—) | 150 | 150 |
+| `/` | 100 | 200 |
+| `{` `}` | 400, 200 | 200, 400 |
+| `<` `>` | 200, 100 | 100, 200 |
+| `*` | 200 | 200 |
+| `+` | 250 | 250 |
+| `~` | 200 | 250 |
+| `@` `%` | 50 | 50 |
+| `_` | 100 | 100 |
+| `\` | 100 | 200 |
+| ¡ ¿ | 100 | 0 |
+| Æ | 50 | 0 |
+
+An accented letter takes its base letter's amounts, as microtype's character inheritance gives them
+(À to Å, Ă, Ą as A; Ý, Ÿ as Y; Ĺ, Ľ, Ł as L; Ţ, Ť as T; ý, ÿ as y; ŕ, ř as r); U+2010 and a hyphen
+added at a discretionary break hang as a written hyphen does. Other letters, straight quotes and
+brackets do not protrude. On the [showcase](PARAGRAPH_OPTIMIZATION.md#expansion-aware-fit-and-replay),
+of the 43 lines Litryn and LuaLaTeX 1.24 with microtype break alike, 25 agree at both edges within
+0.05pt (14 with punctuation alone); the rest differ only by TeX's point, 1/72.27in, in an indent or a
+ragged end, and in the bold heading, which that LuaLaTeX setting left at the margin. Microtype's
+default set covers every weight and size: a bold `\section*` or bold paragraph protrudes by the same
+amounts of the bold glyph's advance, and Litryn's bold lines match LuaLaTeX's with Tinos Bold within
+0.05pt at 10pt and 17.28pt (`T` 0.32pt against 0.33pt, `“` 1.50pt against 1.49pt at 10pt). A
+heading that should stand at the margin takes `\style(for: \heading, protrusion: false)`. A line
+that opens a paragraph with a nonzero first-line indent does not protrude at its start: the indent
+already sets that edge in, and its opening quote aligns at the indent as pdfTeX's does. A drop cap does not protrude, and the lines
+beside it after its first hang nothing toward it: they start at its edge, which a hanging letter
+would cross (`line_in_paragraph` in the fitting and protrusion requests; the index's fitting
+certificate is withheld there, so those lines are fitted one by one).
+
+Eligibility needs a cluster of one scalar the table holds, proved nonjoining Latin or Common, a
+supplied face, physical order after bidi and suppression, positive advance and no backtracking;
+glyph IDs never identify a character. A soft justified line of measure W fits to T = W + P_l + P_r for scoring
+and replay alike, with origin −P_l; a ragged line aligns only its start (LTR −P_l, RTL W − L + P_r).
+Not implemented: a line set to the end (`align: end`) hangs nothing at its aligned end, where
+microtype hangs its punctuation and letters there.
+On paper the body's edge is added to the origin once. With W = 100, P_l = 2 and P_r = 3
+(`optical_origins` in `test_glyph_geometry.c`):
+
+| Line | Fitted to | Origin | Result |
+| --- | --- | --- | --- |
+| Justified, filled | 105 | −2 | optical width 100 |
+| Justified, space stretch limited | 105 | −2 | final 103, residual 2, optical width 98 |
+| Overfull, W = 1 | W + P_l + P_r | −2 | residual −24 |
+| Ragged, left to right | 102 | −2 | start aligned only |
+| Ragged, right to left, L = 30 | 103 | 73 (W − L + P_r) | start aligned only |
+| No allowance (P_l = P_r = 0) | 100 | 0 | |
+
+## Glyph geometry
+
+`litryn::glyph_geometry` positions glyphs page-locally (+x right, +y down; only this layer inverts
+the shaper's y) from one pagination result or one checked frame flow, with no callback. A
+`measurement_fragment` is one rounding domain: with cumulative design sums D_i, U_i the oriented
+scale_design(D_i) and E_i = ties_even(U_i × n/d) for its expansion ratio
+(`litryn_layout_scale_ratio`), a cluster's `shape_advance` is E_i − E_(i−1), the endpoint equal to
+base plus delta. Suppression must be a retained prefix and suppressed suffix; suppressed clusters
+emit no glyph and the delta is not applied twice.
+
+Walking `visual_clusters` left to right, a cluster's `inline_end` is `inline_start` plus
+`shape_advance`, `word_space_delta`, `tracking_delta` (on its pair's LEFT cluster), `fixed_tracking`,
+`desired_word_space`, `desired_letter_spacing` and `math_glue_delta`, each its own field, none
+scaled. Pens may move backward; nothing is clipped. A glyph's y origin is
+`baseline − scale_design(Y + y_offset)`. Replay is exact:
+
+```text
+effective natural + word-space deltas = justification final
+justification final + expansion deltas = expansion final
+expansion final + tracking deltas = tracking final = final physical pen
+```
+
+`litryn_glyph_geometry_request.logical_start` sets right-to-left origins (`inline_origin`); an
+explicit fitting record sets optical ones. Positions are body-local; display capture adds the offset
+once. A frame flow emits placed lines in page, paint and column order, overset ones not at all.
+Invalid lower topology is INVALID_ARGUMENT.
+
+## Maths
+
+LANGUAGE "Maths" owns the notation. Its layout derives from TeX's and the OpenType MATH table's
+constants; this section, not those sources, defines it. A *constant* is the maths face's MATH
+constant of that name at the size read; *em* is the face's em at the current size; lengths are exact.
+
+**Styles and sizes.** Display (an `\equation`), text (inline), script and scriptscript, each plain
+or cramped (superscripts lower). Script is at `ScriptPercentScaleDown` of the maths' size (70% where
+the face gives none or more than 100%), scriptscript at `ScriptScriptPercentScaleDown` (50%). A
+script or a fraction's part takes the next style down (scripts: script from display or text, else
+scriptscript; parts: text from display, script from text, else scriptscript), cramped if its base or
+fraction is, and subscripts and denominators always; a radical body or accented base keeps its
+style, cramped; a radical degree is scriptscript; a matrix cell is text from display or text, else
+its level's script style.
+
+**Classes and spacing.** A binary operator is ordinary at its list's start or end, after a large
+operator, binary operator, relation, opening or punctuation, and before a relation, closing or
+punctuation; an alignment's later cell starts as if after an ordinary item. Spaces are in mu
+(eighteenths of the em): **T** thin (3 mu) in every style; **t** thin, **m** medium (4 mu) and **k**
+thick (5 mu) in display and text only.
+
+| Left \ right | Ord | Op | Bin | Rel | Open | Close | Punct | Inner |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ord | | T | m | k | | | | t |
+| Op | T | T | | k | | | | t |
+| Bin | m | m | | | m | | | m |
+| Rel | k | k | | | k | | | k |
+| Open | | | | | | | | |
+| Close | | T | m | k | | | | t |
+| Punct | t | t | | t | t | t | t | t |
+| Inner | t | T | m | k | t | | t | t |
+
+Written spaces: `\,` 3 mu, `\:` and `\>` 4 mu, `\;` 5 mu, `\!` −3 mu, `\quad` 18 mu, `\qquad`
+36 mu; `\ ` and `~` the face's space, else a quarter em. A written space adds to the classes' space
+and changes no class. Maths that sets nothing takes 3 mu.
+
+**Large operators.** In display style a large operator is its first vertical variant at least
+`DisplayOperatorMinHeight` tall, centred on `AxisHeight` in every style. With limits, operator and
+limits centre on the widest; the upper limit's baseline is `max(UpperLimitGapMin + its depth,
+UpperLimitBaselineRiseMin)` above the operator and half its italic correction right, the lower's
+`max(LowerLimitGapMin + its height, LowerLimitBaselineDropMin)` below and half left.
+
+**Scripts.** Shifts `u` up and `v` down start at zero for a one-glyph base (not a large or named
+operator), else at the base's height less `SuperscriptBaselineDropMax` and its depth plus
+`SubscriptBaselineDropMin`. `u` is at least `SuperscriptShiftUp` (`SuperscriptShiftUpCramped`
+cramped) and the superscript's depth plus `SuperscriptBottomMin`; `v` at least `SubscriptShiftDown`
+and the subscript's height less `SubscriptTopMax`. With both, a gap under `SubSuperscriptGapMin`
+lowers the subscript by the shortfall, then a superscript bottom under
+`SuperscriptBottomMaxWithSubscript` lifts both by the difference. The superscript stands at the
+base's width plus italic correction, the subscript at its width, each plus a one-glyph base's
+MathKernInfo cut-in (corner kerns summed at two heights, the lesser taken); `SpaceAfterScript`
+follows. Primes are a superscript of U+2032 to U+2057 set before what `^` adds.
+
+**Fractions.** The rule, `FractionRuleThickness` thick, centres on the axis, as wide as the wider
+part plus 0.12 em each side; each part centres over it. The numerator's baseline is at least
+`FractionNumeratorShiftUp` (display `FractionNumeratorDisplayStyleShiftUp`) up and its bottom
+`FractionNumeratorGapMin` (`FractionNumDisplayStyleGapMin`) above the rule; the denominator's at
+least `FractionDenominatorShiftDown` (`FractionDenominatorDisplayStyleShiftDown`) down and its top
+`FractionDenominatorGapMin` (`FractionDenomDisplayStyleGapMin`) below. A binomial has no rule or side
+space: parts start at `StackTopShiftUp` and `StackBottomShiftDown` (display variants), a gap under
+`StackGapMin` (`StackDisplayStyleGapMin`) split between them, the upper taking the smaller half, in
+parentheses as `\left( … \right)` sets them.
+
+**Radicals.** The gap above the body is `RadicalVerticalGap` (`RadicalDisplayStyleVerticalGap`),
+the rule `RadicalRuleThickness`. The sign (U+221A) grows to at least body, gap and rule, half any
+excess widening the gap; `RadicalExtraAscender` stands above. A degree stands
+`RadicalKernBeforeDegree` from the sign's left, raised `RadicalDegreeBottomRaisePercent` of the
+sign's height; the sign follows after `RadicalKernAfterDegree`, never left of the degree.
+
+**Accents.** The accent's attachment (its top accent attachment, else its ink's middle) sits over
+the base's (a single glyph's attachment, else half its width), raised by the base's height less
+`AccentBaseHeight` when positive. A hat or tilde over a wider multi-glyph base takes the widest
+horizontal variant no wider than the base.
+
+**Stretched glyphs.** A delimiter, radical sign or display operator takes its first vertical variant
+reaching the size, else its assembly (each extender repeated the fewest times, at most 64, parts
+overlapping by `MinConnectorOverlap`), else its largest variant. `\left`/`\right` around height h
+and depth d, with δ = max(h − AxisHeight, d + AxisHeight), is `max(2δ × 901/1000, 2δ − em/2)` tall,
+centred on the axis; `.` is a 0.12 em space.
+
+**Matrices.** Rows are at least 0.84 em above and 0.36 em below their baseline and touch; cells
+centre in columns one em apart; the whole centres on the axis in its delimiters.
+
+**Equation lines.** `&` divides a line into cells, odd-numbered ones ending at their column's right,
+even-numbered ones starting at its left, every second column followed by two ems. Each baseline is
+`max(1.2 em, previous depth + this height + 0.1 em) + 0.3 em` below the last; several lines centre on
+the axis. A trailing `\\` makes no line.
+
+**Breaks and stretch.** Inline maths breaks where LANGUAGE "Maths" allows, after a binary operator
+(penalty 700) or relation (500) of its outermost list, never inside a group, script, fraction,
+radical, fence or matrix; the space after the operator is discarded at the line's end. In a
+justified line each medium space of the outermost list (between items in text style, and `\:` or
+`\>`) stretches by up to 2 mu and shrinks by up to 4 mu, each thick space (and `\;`) stretches by up
+to 5 mu and never shrinks, each rounded once at the text's size; other spaces are rigid. At most 255
+of a piece's spaces, and of the gap after it, take part.
+
+## Writing direction
+
+A paragraph's base direction is its `direction` where written (inherited as `align` is), else UAX
+#9's from its first strong character; there is no third value. Shaping and line order follow the
+final levels. Properties for text's **Direction** writes `\block(direction: …)` round the paragraph
+and **Reset** removes it; a changed direction reshapes only its paragraph. Text against its
+paragraph's direction is embedded a level above
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#embedded-levels)).
+
+- `start` and `end` are logical; `center` is symmetric; `justify` fills either way; an empty
+  paragraph without `direction` is left to right.
+- Caret, selection and hit regions use native edit geometry; PDF text runs left to right
+  ([OUTPUT](OUTPUT.md#pdf-text-order)).
+- Split lanes, spanning paragraphs (`span: 2`), a length `box-width`, tabs (`at: end` is the left in
+  RTL) and leader grids measure from the column's start edge; a decimal stop puts the edge of its
+  first full stop facing the tab at the stop; within one tab's segment runs take UAX #9 L2 order, the
+  tab at the paragraph's level.
+- The baseline grid is the same either way.
+
+Not supported: vertical writing, right-side list markers in RTL items, mirrored insets. Optical
+protrusion's table is Latin; Arabic joining is the shaper's. `litryn.composition_output` witnesses
+Hebrew start, centre and end alignment and extraction order.
+
+## Reuse
+
+### Owned selected plans
+
+The editor keeps one generation of paragraph-relative selected plans and one staging generation,
+keyed and replayed as [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#owned-selected-plan-reuse)
+states, never the optimizer or its borrowed chain. No entry, line or key-byte bound applies (memory
+bounds the store); an explicitly bounded store withholds reuse once saturated. A new document or font
+owner releases it; effectful Lua always runs. `LITRYN_NATIVE_PLAN_REUSE=off` is the uncached
+control; Developer diagnostics → timing → frame → planReuse shows hits.
+
+### Owned presentation reuse
+
+The `owned-shell-v1` adapter keeps one iframe realm and its native paint, stages each publication
+off-document as a new reader generation (retiring one is terminal) and checks associations before
+adoption ([OUTPUT](OUTPUT.md#browser-and-live-lifecycle)); source commitment and stale-paint
+retirement stay in the parent's ordered pump. Paint identity covers every paper and glyph element,
+order, viewport, transform, metric, face, glyph, logical length, resource namespace and outline
+bytes, not the page-relative diagnostics; hashes, glyph IDs or text alone never certify reuse. Only
+listener-free paint survives: a kept page is not parsed again, its reader checks the section tag,
+and adoption writes only differing attributes (`bindRetained`). Each [glyph run](OUTPUT.md#glyph-runs)
+is a canvas layer; a run whose glyphs alone change keeps its equal ends and redraws the changed band
+(`litrynGlyphPlan`, `litrynGlyphApply`), every outline still checked (`tests/native_paint_reuse.mjs`).
+A layer draws at its shown scale, one canvas up to 8 Mi device pixels, else 512-pixel tiles near the
+view (`litrynGlyphFollow`). `reusedPages`, `retainedRoots` and `reusedDraws` count the work;
+`LITRYN_PUBLICATION_UPDATE=full` is the uncached comparison.
+
+### Current metadata and resource binding
+
+`nativePaintReuse: current-metadata-v1` and installer `visualMetadata: 1` identify the adapter. A
+draw's outline is `g<face * 2^32 + glyph>` in the checked namespace; a missing path refuses the
+publication. `litrynPreviewInstallation.diagnostic`, `outline` and `glyphs` return copied current
+records and grant no authority; one side table and one candidate are bounded by the artifact's draws
+(`diagnosticDraws`).
+
+### Bounded installation sections
+
+An update is a [`native-sections-v2`](PUBLISHING.md#update-transport) envelope whose headers bind
+document, revision, publication, length and SHA256, verified before decoding; the snapshot's head is
+admitted at staging, its story data when first asked. Installations are serialized; an obsolete
+transfer drains (`queue.draining`) unstaged, so at most two exist, each with a 15-second deadline. A
+failed import leaves earlier paint inert and source available for Retry. Cold/full HTML is the
+reference route.
+
+### Within-preparation reuse
+
+Within one preparation, certified facts replace exact evaluation only where proved
+([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#original-identity-patch-reuse)); ordinary final
+fitting and adjustment replay stay authoritative. Optical certificates need displayed bytes, physical
+order, suppression, stable metrics and base-level evidence, with nonbacktracking per glyph.
+`litryn_compose_prefix_original` proves a RIGHT prefix identical to one original fragment and keeps
+its real `logical_end` as the incoming floor. `fitting_glyph_visits`, `prefix_identity_queries` and
+`patch_space_visits` count the work.
+
+### Outgoing reconstruction equivalence
+
+`reconstructed_spacing_intrinsic` admits prepared unsafe destinations (NULL keeps the exact route);
+`litryn_line_reconstruct_can_reuse` reruns admission at the actual line start and incoming floor,
+both strictly before the retained LEFT start, so no probe or BOT/EOT flag changes. The admitted
+subset is base-level left to right, one-scalar clusters, nonnegative advances, one fragment per side
+and a trailing ordinary-space suffix inside LEFT. Selected verification rebuilds the
+`litryn_line_reconstruct_result` and compares every field (`paragraph_optimizer_outgoing`).
+
+### Source scheduling and reader storage
+
+An isolated acknowledgement requests rendering in the next task; further ones within 64 ms use a
+16 ms trailing window under a 64 ms non-extending maximum, and the pump still drains source commands
+first with one native request. History, visual commands and Retry schedule at once. Packets decode
+through `atob` after alphabet, padding and size checks; retirement frees the reader, and
+`litrynPreview.storage()` reports bounded counts only. SVG draw diagnostics use the version-3
+`data-draw` tuple of `text_svg.h`, page-relative so unchanged pages keep their bytes. The flow's
+cluster directory (about one bucket per four clusters, at least 256; `boundary_index_visits`) answers
+as the binary search does.
+
+## Oracles
+
+Each module keeps an independent full recomputation beside its incremental route:
+
+- typography and itemization: complete-body queries, profile comparison (`test_text_itemize.c`),
+  the document oracle's record counts;
+- typesetting: fake font and shaper callbacks; the adapter with and without its cache; optical
+  kerning against `tests/optical_kerning_oracle.h`;
+- line breaking: all 19,346 LineBreakTest vectors (80,131 positions) with a mutated control;
+  dictionary segmentation against the compiler's reference over `tests/line_dictionary_cases.json`;
+- hyphenation: a reference matcher over source patterns, 866 fixtures across every pack, damaged
+  and truncated packs (`cmake/HyphenationPacks.cmake`, `tests/hyphenation_packs.c`);
+- flow and composition: the standalone greedy flow for safe lines and an independent rescan of
+  signed prefixes;
+- justification, expansion, tracking, protrusion: exact distribution fixtures and native/Wasm value
+  fingerprints (never pointers or padding);
+- glyph geometry: a small-integer oracle checking every position without production helpers;
+- selection: the exact optimizer and exhaustive path oracle
+  ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)); cold preparation and cold/full presentation
+  stay required controls beside plan and paint reuse.
+
+Every module sweeps allocation failure and retry, detaches source, and checks locality; platform
+results are in [VALIDATION](VALIDATION.md).
