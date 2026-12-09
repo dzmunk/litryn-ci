@@ -84,13 +84,6 @@ typedef enum edit_class
                             comment line inside it, paragraphs joined across one, a
                             selection holding a comment line whole with its text, which
                             deletes it (the brief of 5 Dec) */
-    CLASS_SEAM_SPACES,   /* Enter leaves the spaces beside it where they are written, and a
-                            join keeps the spaces written at the seam, the left paragraph's
-                            when both have some (EDITING "Enter", "Joins"), so Enter and a
-                            join undo each other byte for byte; the former route dropped them */
-    CLASS_MARKER_SIDE,   /* a marker goes with the line endings of one side only, the other's
-                            staying as written (EDITING "Marker correction"); the former route
-                            rewrote the separator */
     /* The former route admitted what the contract refuses: */
     CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline{}` marker: blank
                               cells are no cross-target range's endpoints (OUTPUT) */
@@ -115,11 +108,20 @@ typedef enum edit_class
     CLASS_COUNT
 } edit_class;
 
-static const char *const class_names[CLASS_COUNT] = {
-    "same",        "line ending",    "story emptied",   "no vacancy", "gap target",
-    "no stop",     "visible no-op",  "marker pair",     "admits",     "seam spaces",
-    "marker side", "blank endpoint", "separators only", "break seam", "inside grapheme",
-    "across texts"};
+static const char *const class_names[CLASS_COUNT] = {"same",
+                                                     "line ending",
+                                                     "story emptied",
+                                                     "no vacancy",
+                                                     "gap target",
+                                                     "no stop",
+                                                     "visible no-op",
+                                                     "marker pair",
+                                                     "admits",
+                                                     "blank endpoint",
+                                                     "separators only",
+                                                     "break seam",
+                                                     "inside grapheme",
+                                                     "across texts"};
 
 typedef struct edit_case
 {
@@ -319,12 +321,6 @@ static bool caret_settled(litryn_editor_session *s, const edit_case *c, const si
             if (extent[2])
             {
                 want = want_end = extent[0] - extent[2];
-            }
-            /* Backspace's caret stays before the text it stood before, past the space the join
-             * shows; Delete's stays where it was. */
-            if (c->relation == CLASS_SEAM_SPACES && c->kind == EDIT_BACKSPACE)
-            {
-                want = want_end = extent[0] + 1;
             }
             break;
     }

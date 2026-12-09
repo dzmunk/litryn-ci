@@ -2907,10 +2907,26 @@ void litryn_edit_analyze_text_split(const litryn_edit_text_context *text,
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         return;
     }
-    /* Enter beside ordinary spaces/tabs leaves them where they are written, at the end of the
-     * paragraph before or the start of the one after, where they show nothing; a join gives one
-     * of them back (EDITING "Joins"). */
-    const size_t start = selection.start;
+    /* Enter beside ordinary spaces/tabs: the separator replaces the whole
+     * adjacent run, which would otherwise be invisible paragraph-edge whitespace.
+     * Explicit spaces, hard breaks and other source spellings stay refused. */
+    size_t start = selection.start;
+    while (start > text->start && (text->bytes[start - text->start - 1] == ' ' ||
+                                   text->bytes[start - text->start - 1] == '\t'))
+    {
+        --start;
+    }
+    while (selection_end < text->end && (text->bytes[selection_end - text->start] == ' ' ||
+                                         text->bytes[selection_end - text->start] == '\t'))
+    {
+        ++selection_end;
+    }
+    if (start != selection_end &&
+        !litryn_edit_selected_horizontal_source(text, start, selection_end))
+    {
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+        return;
+    }
     const bool left_text = text_range_has_nonhorizontal(text, text->start, start, &left_valid);
     const bool right_text =
         text_range_has_nonhorizontal(text, selection_end, text->end, &right_valid);
