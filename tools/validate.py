@@ -586,14 +586,6 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
 
 # Tests the sanitizer lane must hold: an inventory without one refuses the lane.
 SANITIZED_TESTS = ("litryn.image_fuzz", "litryn.raster_png")
-# The range planner's files, one planner part sharing authored_edit_range_internal.h.
-RANGE_PLANNER = (
-    "authored_edit_range.c",
-    "authored_edit_range_flow.c",
-    "authored_edit_range_break.c",
-    "authored_edit_range_join.c",
-    "authored_edit_range_text.c",
-)
 
 
 def sanitizer(build_root: Path, jobs: int) -> None:
@@ -877,6 +869,11 @@ def module_check() -> None:
         "src/source_projection.c",
         "src/source_history.c",
         "app/editor_session.c",
+        "app/editor_session_publishing.c",
+        "app/editor_session_objects.c",
+        "app/editor_session_styles.c",
+        "app/editor_session_queries.c",
+        "app/editor_session_library.c",
         "app/editor_response.c",
     ):
         body = (ROOT / name).read_text()
@@ -936,7 +933,7 @@ def module_check() -> None:
             "authored_edit_paragraph.c",
             "authored_edit_structure.c",
             "authored_edit_format.c",
-            *RANGE_PLANNER,
+            "authored_edit_range.c",
             "authored_plan.c",
         }:
             raise SystemExit(f"plan construction facts exposed outside planners: {path}")
@@ -2855,12 +2852,10 @@ def edit_module_check(dependencies, reachable) -> None:
         "context": set(),
     }
     private = ROOT / "src/authored_edit_private.h"
-    range_files = {ROOT / "src" / name for name in RANGE_PLANNER}
-    range_header = ROOT / "src/authored_edit_range_internal.h"
-    implementation = {ROOT / "src" / name for name in names.values()} | range_files
+    implementation = {ROOT / "src" / name for name in names.values()}
     headers = {
         ROOT / "src" / f"authored_edit_{part}.h"
-        for part in ("private", "context", "text", "structure", "format", "range_internal")
+        for part in ("private", "context", "text", "structure", "format")
     }
     for path in [
         *reachable,
@@ -2880,8 +2875,7 @@ def edit_module_check(dependencies, reachable) -> None:
             "authored_edit_structure.c",
             "authored_edit_paragraph.c",
             "authored_edit_format.c",
-            *RANGE_PLANNER,
-            "authored_edit_range_internal.h",
+            "authored_edit_range.c",
         }
         if construction in closure and path.name not in planners:
             raise SystemExit(f"plan construction layout leaked to {path}")
@@ -2891,7 +2885,7 @@ def edit_module_check(dependencies, reachable) -> None:
     format_users = {
         format_header,
         ROOT / "src/authored_edit_format.c",
-        *range_files,
+        ROOT / "src/authored_edit_range.c",
     }
     sources = [
         *reachable,
@@ -2909,9 +2903,7 @@ def edit_module_check(dependencies, reachable) -> None:
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
         if path not in format_users and re.search(r"\blitryn_edit_format_\w+\s*\(", text):
             raise SystemExit(f"fixed-scope mechanics called outside owning planners: {path}")
-        if range_header in closure and path not in range_files:
-            raise SystemExit(f"range implementation layout leaked to {path}")
-        if path not in range_files | {range_header} and (
+        if path.name != "authored_edit_range.c" and (
             re.search(
                 r"\b(?:struct|enum)\s+(?:litryn_authored_format_range|format_paragraph|"
                 r"document_splice_facts|splice_edge|range_text_intention)\s*\{",
@@ -2921,7 +2913,6 @@ def edit_module_check(dependencies, reachable) -> None:
         ):
             raise SystemExit(f"range implementation layout leaked to {path}")
     texts = {part: (ROOT / "src" / name).read_text() for part, name in names.items()}
-    texts["range"] = "".join((ROOT / "src" / name).read_text() for name in RANGE_PLANNER)
     texts = {
         part: re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S) for part, text in texts.items()
     }
