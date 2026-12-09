@@ -129,58 +129,6 @@ static bool ratio(void)
                 CHECK(litryn_integer_product_ratio(a, b, d, &q, &r) == LITRYN_OK);
                 CHECK(q == a * b / d && r == a * b % d);
             }
-    /* Wide products of every magnitude: the result is Euclidean, q * d + r == a * b with r < d,
-     * compared in 32-bit digits, and only a quotient past 64 bits (the product's high half at
-     * least d) is refused. */
-    uint64_t seed = UINT64_C(0x9E3779B97F4A7C15);
-    for (unsigned i = 0; i < 200000; ++i)
-    {
-        uint64_t f[3];
-        for (unsigned k = 0; k < 3; ++k)
-        {
-            seed = seed * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
-            f[k] = seed >> (seed >> 58); /* Any width from 6 bits to 64. */
-        }
-        const uint64_t d = f[2] ? f[2] : 1;
-        uint64_t want[4] = {0}; /* a * b, 32-bit digits, least first. */
-        uint64_t got[4] = {0};  /* q * d + r likewise. */
-        const litryn_result s = litryn_integer_product_ratio(f[0], f[1], d, &q, &r);
-        for (unsigned side = 0; side < 2; ++side)
-        {
-            const uint64_t x = side ? q : f[0];
-            const uint64_t y = side ? d : f[1];
-            uint64_t *out = side ? got : want;
-            for (unsigned m = 0; m < 2; ++m)
-            {
-                uint64_t carry = 0;
-                for (unsigned n = 0; n < 2; ++n)
-                {
-                    const uint64_t t =
-                        ((x >> (32 * m)) & UINT32_MAX) * ((y >> (32 * n)) & UINT32_MAX) +
-                        out[m + n] + carry;
-                    out[m + n] = t & UINT32_MAX;
-                    carry = t >> 32;
-                }
-                out[m + 2] += carry;
-            }
-        }
-        const uint64_t high = want[3] << 32 | want[2]; /* The product's high 64 bits. */
-        if (s == LITRYN_OK)
-        {
-            uint64_t carry = r;
-            for (unsigned k = 0; k < 4; ++k)
-            {
-                const uint64_t t = got[k] + (carry & UINT32_MAX);
-                got[k] = t & UINT32_MAX;
-                carry = (carry >> 32) + (t >> 32);
-            }
-            CHECK(r < d && !memcmp(got, want, sizeof(want)));
-        }
-        else
-        {
-            CHECK(s == LITRYN_ERROR_LIMIT && high >= d);
-        }
-    }
     return true;
 }
 

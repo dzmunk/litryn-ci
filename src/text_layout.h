@@ -245,8 +245,6 @@ typedef struct litryn_text_layout_stand_in
     size_t logical_start;
 } litryn_text_layout_stand_in;
 
-struct litryn_text_layout_report;
-
 typedef struct litryn_text_layout_request
 {
     const litryn_text_itemization *items;
@@ -321,12 +319,6 @@ typedef struct litryn_text_layout_request
     void *observe_user;
     void (*observe_optimizer)(void *, unsigned, size_t);
     void *observe_optimizer_user;
-    /* Optional, with frames: asked once the lines are placed in them (the report's overset,
-     * placed_lines, last_frame and grown set), before geometry. False stops the layout there with
-     * no display (the report's placement_stopped): a caller composing at page counts that hold
-     * only if the text takes them wants nothing more of a layout that shows they do not. */
-    bool (*placed)(void *, const struct litryn_text_layout_report *);
-    void *placed_user;
     /* Optimized policy only, no uniform page/extent or geometry-dependent
      * spacing callback. Exact plan reuse includes finite flow state and
      * resolved strut/spacing dependencies. */
@@ -385,8 +377,6 @@ typedef struct litryn_text_layout_report
     size_t reuse_hits, reuse_misses, reuse_key_bytes, reuse_compare_bytes, reuse_probes;
     size_t reuse_partner_hits; /* Of reuse_hits, those found in the store's partner. */
     size_t reuse_kept; /* Of reuse_hits, taken at their places unkeyed (equal signatures). */
-    /* Of reuse_hits, plans found elsewhere placed without their search (reuse_restacked). */
-    size_t reuse_restacked;
     /* Paragraphs whose first line's break was chosen this layout (LANGUAGE §4), each shaped
      * as a probe first and then again; an unchanged one keeps its break and takes none. */
     size_t first_line_probes;
@@ -404,7 +394,6 @@ typedef struct litryn_text_layout_report
     bool optimized;
     bool line_oriented; /* Explicit authored story policy, not a typing fallback. */
     bool configured, justified, unavailable_policy;
-    bool placement_stopped; /* The request's placed said stop (litryn_text_layout_request). */
     bool overset;
     /* With overset frames, the logical start of the paragraph holding the text's first unplaced
      * line; SIZE_MAX otherwise. */
