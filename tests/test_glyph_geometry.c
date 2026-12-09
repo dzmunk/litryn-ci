@@ -1,0 +1,1082 @@
+#include "block_geometry_fixture.h"
+#include "glyph_geometry.h"
+
+#include "glyph_geometry_checks.h"
+#ifdef LITRYN_TEST_TEXT_DISPLAY
+#include "text_display_checks.h"
+#endif
+static uint64_t suite = UINT64_C(14695981039346656037);
+/* Clusters seen with fixed letter spacing (LANGUAGE §6), and of those right-to-left. */
+static size_t fixed_seen, fixed_rtl_seen;
+
+static litryn_result flow_spacing(void *user, const litryn_block_layout_spacing_request *q,
+                                  litryn_block_layout_spacing *out)
+{
+    (void)user;
+    (void)q;
+    *out = (litryn_block_layout_spacing){.before = 71, .after = 83};
+    return LITRYN_OK;
+}
+
+static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
+{
+    litryn_block_layout_report br;
+    litryn_block_layout_request bq = {.geometry = c->g.result, .spacing = flow_spacing};
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK && br.result);
+    litryn_glyph_geometry_report previous = {0};
+    litryn_glyph_geometry_view previous_view = {0};
+    litryn_pagination_report previous_pages = {0};
+    const int64_t capacities[] = {15, 35, 1000};
+    for (size_t capacity = 0; capacity < 3; ++capacity)
+    {
+        litryn_pagination_report pr;
+        litryn_pagination_request pq = {.layout = br.result,
+                                        .page_block_extent = capacities[capacity]};
+        CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
+        litryn_glyph_geometry_request q = {.pagination = pr.result};
+        litryn_glyph_geometry_report r;
+        test_allocator_state a = {0};
+        uint64_t before = lower_snapshot(cv, c);
+        size_t metrics_before = c->metrics;
+        size_t struts_before = c->struts;
+        litryn_pagination_view pv;
+        litryn_block_layout_view bv;
+        CHECK(litryn_pagination_get(pr.result, &pv) == LITRYN_OK);
+        CHECK(litryn_block_layout_get(br.result, &bv) == LITRYN_OK);
+        uint64_t placed = bytes(0, pv.pages, pv.page_count * sizeof(*pv.pages));
+        placed = bytes(placed, pv.lines, pv.line_count * sizeof(*pv.lines));
+        placed = bytes(placed, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
+        placed = bytes(placed, bv.lines, bv.line_count * sizeof(*bv.lines));
+        CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r) == LITRYN_OK);
+        litryn_glyph_geometry_view v;
+        CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+        CHECK(geometry_oracle(&v, cv, &c->jv, &c->ev, &c->tv));
+        for (size_t k = 0; k < v.cluster_count; ++k)
+        {
+            if (v.clusters[k].fixed_tracking)
+            {
+                ++fixed_seen;
+                fixed_rtl_seen +=
+                    (cv->runs[cv->clusters[v.clusters[k].source_cluster].run].level & 1u) != 0;
+            }
+        }
+#ifdef LITRYN_TEST_TEXT_DISPLAY
+        CHECK(display_check(r.result, pr.result, &v, cv));
+#endif
+        /* Change only optical metadata consistently through its published chain. */
+        if (c->pv.line_count && c->pv.lines[0].left_protrusion + c->pv.lines[0].right_protrusion)
+        {
+            litryn_margin_protrusion_line *ml = (litryn_margin_protrusion_line *)c->pv.lines;
+            litryn_line_geometry_line *gl = (litryn_line_geometry_line *)c->gv.lines;
+            litryn_margin_protrusion_line saved_m = ml[0];
+            litryn_line_geometry_line saved_g = gl[0];
+            ml[0].left_protrusion = ml[0].right_protrusion = 0;
+            ml[0].optical_advance = ml[0].logical_final_advance;
+            gl[0].left_protrusion = gl[0].right_protrusion = 0;
+            gl[0].optical_inline_advance = gl[0].logical_inline_advance;
+            litryn_glyph_geometry_report alternative;
+            litryn_glyph_geometry_view av;
+            CHECK(litryn_glyph_geometry_build(litryn_allocator_system(), &q, &alternative) ==
+                  LITRYN_OK);
+            CHECK(litryn_glyph_geometry_get(alternative.result, &av) == LITRYN_OK);
+            CHECK(geometry_oracle(&av, cv, &c->jv, &c->ev, &c->tv));
+            for (size_t g = 0; g < v.glyph_count; ++g)
+                CHECK(v.glyphs[g].inline_origin == av.glyphs[g].inline_origin &&
+                      v.glyphs[g].block_origin == av.glyphs[g].block_origin);
+            litryn_glyph_geometry_destroy(alternative.result);
+            ml[0] = saved_m;
+            gl[0] = saved_g;
+        }
+        suite = hash(suite, geometry_fingerprint(&v, &r.work));
+        if (previous.result)
+        {
+            CHECK(v.cluster_count == previous_view.cluster_count &&
+                  v.glyph_count == previous_view.glyph_count);
+            for (size_t i = 0; i < v.cluster_count; ++i)
+            {
+                CHECK(v.clusters[i].inline_start == previous_view.clusters[i].inline_start &&
+                      v.clusters[i].inline_end == previous_view.clusters[i].inline_end);
+            }
+            for (size_t i = 0; i < v.glyph_count; ++i)
+            {
+                const litryn_glyph_geometry_glyph *g = &v.glyphs[i];
+                const litryn_glyph_geometry_glyph *old = &previous_view.glyphs[i];
+                CHECK(g->inline_origin == old->inline_origin &&
+                      g->inline_advance == old->inline_advance);
+                CHECK(g->block_origin - v.lines[g->line].baseline ==
+                      old->block_origin - previous_view.lines[old->line].baseline);
+            }
+            litryn_glyph_geometry_destroy(previous.result);
+            litryn_pagination_destroy(previous_pages.result);
+        }
+        size_t attempts = a.attempts;
+        litryn_glyph_geometry_destroy(r.result);
+        CHECK(!a.live_count && !a.metadata_error && before == lower_snapshot(cv, c));
+        CHECK(metrics_before == c->metrics && struts_before == c->struts);
+        uint64_t placed_after = bytes(0, pv.pages, pv.page_count * sizeof(*pv.pages));
+        placed_after = bytes(placed_after, pv.lines, pv.line_count * sizeof(*pv.lines));
+        placed_after =
+            bytes(placed_after, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
+        placed_after = bytes(placed_after, bv.lines, bv.line_count * sizeof(*bv.lines));
+        CHECK(placed == placed_after);
+        /* Keep an independently allocated value for capacity differentials. */
+        CHECK(litryn_glyph_geometry_build(litryn_allocator_system(), &q, &previous) == LITRYN_OK);
+        CHECK(litryn_glyph_geometry_get(previous.result, &previous_view) == LITRYN_OK);
+        previous_pages = pr;
+        if (!capacity)
+        {
+            for (size_t fail = 1; fail <= attempts; ++fail)
+            {
+                test_allocator_state failing = {.fail_on_attempt = fail};
+                litryn_glyph_geometry_report sentinel;
+                litryn_glyph_geometry_report saved;
+                memset(&sentinel, 0xa5, sizeof(sentinel));
+                saved = sentinel;
+                CHECK(litryn_glyph_geometry_build(test_allocator_make(&failing), &q, &sentinel) ==
+                      LITRYN_ERROR_OUT_OF_MEMORY);
+                CHECK(!memcmp(&sentinel, &saved, sizeof(saved)) && !failing.live_count &&
+                      !failing.metadata_error);
+                failing.fail_on_attempt = 0;
+                CHECK(litryn_glyph_geometry_build(test_allocator_make(&failing), &q, &sentinel) ==
+                      LITRYN_OK);
+                litryn_glyph_geometry_destroy(sentinel.result);
+                CHECK(!failing.live_count && !failing.metadata_error);
+            }
+        }
+    }
+    litryn_glyph_geometry_destroy(previous.result);
+    litryn_pagination_destroy(previous_pages.result);
+    litryn_block_layout_destroy(br.result);
+    return true;
+}
+
+static bool refused(const litryn_glyph_geometry_request *q, litryn_result expected)
+{
+    test_allocator_state a = {0};
+    litryn_glyph_geometry_report report;
+    litryn_glyph_geometry_report saved;
+    memset(&report, 0xa5, sizeof(report));
+    saved = report;
+    CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), q, &report) == expected);
+    CHECK(!memcmp(&report, &saved, sizeof(saved)) && !a.live_count && !a.metadata_error);
+    return true;
+}
+
+static bool malformed(chain *c, const litryn_line_compose_view *cv)
+{
+    litryn_block_layout_report br;
+    litryn_block_layout_request bq = {.geometry = c->g.result};
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
+    litryn_pagination_report pr;
+    litryn_pagination_request pq = {.layout = br.result, .page_block_extent = 35};
+    CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
+    litryn_glyph_geometry_request q = {.pagination = pr.result};
+    litryn_line_compose_cluster *cl = (litryn_line_compose_cluster *)cv->clusters;
+    litryn_line_compose_cluster saved_cluster = cl[0];
+    cl[0].first_glyph = (litryn_u32)cv->glyph_count;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    cl[0] = saved_cluster;
+    cl[0].run = (litryn_u32)cv->run_count;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    cl[0] = saved_cluster;
+    litryn_line_compose_visual_cluster *visual =
+        (litryn_line_compose_visual_cluster *)cv->visual_clusters;
+    litryn_u32 saved_visual = visual[0].cluster;
+    visual[0].cluster = visual[1].cluster;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    visual[0].cluster = saved_visual;
+    litryn_pagination_view pv;
+    CHECK(litryn_pagination_get(pr.result, &pv) == LITRYN_OK);
+    litryn_pagination_line *pl = (litryn_pagination_line *)pv.lines;
+    size_t saved_line = pl[0].input_line;
+    pl[0].input_line = pv.line_count;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    pl[0].input_line = saved_line;
+    CHECK(c->ev.adjustment_count && c->tv.adjustment_count && c->jv.adjustment_count);
+    litryn_font_expansion_adjustment *ea = (litryn_font_expansion_adjustment *)c->ev.adjustments;
+    litryn_font_expansion_adjustment saved_e = ea[0];
+    ea[0].scale_denominator = 0;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    ea[0] = saved_e;
+    ++ea[0].cluster_count;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    ea[0] = saved_e;
+    ++ea[0].advance_delta;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    ea[0] = saved_e;
+    ++ea[0].measurement_fragment;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    ea[0] = saved_e;
+    ea[0].scale_numerator = UINT64_MAX;
+    ea[0].scale_denominator = 1;
+    CHECK(refused(&q, LITRYN_ERROR_LIMIT));
+    ea[0] = saved_e;
+    if (c->ev.adjustment_count > 1)
+    {
+        litryn_font_expansion_adjustment second = ea[1];
+        ea[1] = ea[0];
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        ea[1] = second;
+    }
+    litryn_tracking_adjustment *ta = (litryn_tracking_adjustment *)c->tv.adjustments;
+    litryn_tracking_adjustment saved_t = ta[0];
+    ta[0].right_cluster = ta[0].left_cluster;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    ta[0] = saved_t;
+    if (c->tv.adjustment_count > 1)
+    {
+        litryn_tracking_adjustment other = ta[1];
+        ta[1] = ta[0];
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        ta[1] = other;
+    }
+    litryn_spacing_adjustment *sa = (litryn_spacing_adjustment *)c->jv.adjustments;
+    bool saw = false;
+    for (size_t i = 0; i < c->jv.adjustment_count; ++i)
+    {
+        if (sa[i].kind != LITRYN_SPACING_LINE_END_SUPPRESSION)
+            continue;
+        saw = true;
+        litryn_spacing_adjustment old = sa[i];
+        ++sa[i].advance_delta;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        sa[i] = old;
+        sa[i].cluster = 0;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        sa[i] = old;
+    }
+    CHECK(saw);
+    litryn_pagination_destroy(pr.result);
+    litryn_block_layout_destroy(br.result);
+    puts("glyph geometry malformed ranges/identities/ratios/adjacency and overflow atomic");
+    return true;
+}
+
+static bool signed_ratio(void)
+{
+    for (int64_t x = -40; x <= 40; ++x)
+        for (uint64_t n = 0; n < 11; ++n)
+            for (uint64_t d = 1; d < 11; ++d)
+            {
+                int64_t out = 0;
+                CHECK(litryn_layout_scale_ratio(x, n, d, &out) == LITRYN_OK);
+                CHECK(out == geometry_round(x, n, d));
+            }
+    int64_t out = 71;
+    CHECK(litryn_layout_scale_ratio(INT64_MIN, 1, 1, &out) == LITRYN_OK && out == INT64_MIN);
+    CHECK(litryn_layout_scale_ratio(INT64_MAX, 1, 1, &out) == LITRYN_OK && out == INT64_MAX);
+    CHECK(litryn_layout_scale_ratio(INT64_MIN, 2, 1, &out) == LITRYN_ERROR_LIMIT &&
+          out == INT64_MAX);
+    CHECK(litryn_layout_scale_ratio(INT64_MAX, UINT64_MAX, UINT64_MAX, &out) == LITRYN_OK &&
+          out == INT64_MAX);
+    CHECK(litryn_layout_scale_ratio(1, 1, 0, &out) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          out == INT64_MAX);
+    return true;
+}
+
+static bool signed_fixtures(void)
+{
+    for (unsigned mode = 0; mode < 10; ++mode)
+    {
+        setup s = {0};
+        backend b = {.upem = 4,
+                     .negative = mode == 0,
+                     .nonmonotonic = mode == 1,
+                     .multiple = mode == 2,
+                     .empty = mode == 3,
+                     .combined = mode == 4,
+                     .zero = mode == 5};
+        const char *text = mode == 6   ? "ab\\space{}cd"
+                           : mode == 7 ? "אבג דהו"
+                           : mode == 9 ? "a b c"
+                                       : "abcde f";
+        CHECK(
+            prepare(&s, text, 0, &b, mode >= 6 ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_report cr;
+        litryn_line_compose_view cv;
+        if (mode == 9)
+            CHECK(planned(&s, &b, 4, 1, &cr, &cv));
+        else if (mode == 6)
+            CHECK(planned(&s, &b, 3, 9, &cr, &cv));
+        else
+            CHECK(compose(&s, &b, mode == 8 ? 9 : 100, &cr, &cv));
+        /* Test shaper y/offset variation does not change the lower x measures. */
+        litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
+        for (size_t g = 0; g < cv.glyph_count; ++g)
+        {
+            glyphs[g].x_offset = g % 2 ? -3 : 7;
+            glyphs[g].y_offset = g % 2 ? 5 : -9;
+            glyphs[g].y_advance = g % 3 ? 2 : -3;
+        }
+        chain c = {0};
+        CHECK(derive(cr.result, true, &c));
+        if (mode == 9)
+            CHECK(c.jv.lines[0].applied_adjustment < 0 && c.ev.lines[0].applied_expansion < 0 &&
+                  c.tv.lines[0].applied_tracking < 0);
+        CHECK(inspect_geometry(&c, &cv));
+        if (mode == 6)
+        {
+            CHECK(c.g.work.final_runs_examined > c.g.work.measurement_fragments);
+            litryn_line_compose_run *runs = (litryn_line_compose_run *)cv.runs;
+            litryn_typesetting_face saved = runs[1].face;
+            runs[1].face.value++;
+            litryn_block_layout_report br;
+            litryn_block_layout_request bq = {.geometry = c.g.result};
+            CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
+            litryn_pagination_report pr;
+            litryn_pagination_request pq = {.layout = br.result, .page_block_extent = 100};
+            CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
+            litryn_glyph_geometry_request q = {.pagination = pr.result};
+            CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+            runs[1].face = saved;
+            litryn_pagination_destroy(pr.result);
+            litryn_block_layout_destroy(br.result);
+        }
+        release(&c);
+        litryn_line_compose_destroy(cr.result);
+        cleanup(&s);
+    }
+    return true;
+}
+
+typedef struct optical_case
+{
+    litryn_layout_unit left, right;
+    bool justify;
+} optical_case;
+
+static litryn_result fit_edges(void *user, const litryn_optical_fitting_request *q,
+                               litryn_optical_fitting_allowance *out)
+{
+    const optical_case *c = user;
+    const bool empty = !q->composition->lines[q->line].visual_cluster_count;
+    *out = (litryn_optical_fitting_allowance){
+        .left = empty ? 0 : c->left, .right = empty ? 0 : c->right, .justify = c->justify};
+    return LITRYN_OK;
+}
+
+static litryn_result final_edges(void *user, const litryn_margin_protrusion_policy_request *q,
+                                 litryn_margin_protrusion_limit *out)
+{
+    const optical_case *c = user;
+    *out = (litryn_margin_protrusion_limit){
+        .enabled = true,
+        .amount = q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT ? c->left : c->right};
+    return LITRYN_OK;
+}
+
+static bool optical_origins(void)
+{
+    for (unsigned row = 0; row < 7; ++row)
+    {
+        setup s = {0};
+        backend backend_state = {.concat = true};
+        const bool rtl = row == 3;
+        CHECK(prepare(&s, row == 6 ? "" : "a b c", 0, &backend_state,
+                      rtl ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_report composed;
+        litryn_line_compose_view cv;
+        if (row == 6)
+            CHECK(compose(&s, &backend_state, 100, &composed, &cv));
+        else
+            CHECK(planned(&s, &backend_state, 4, row == 4 ? 1 : 100, &composed, &cv));
+        optical_case optical_state = {row == 5 ? 0 : 2, row == 5 ? 0 : 3, row != 2 && row != 3};
+        int64_t cap = row == 1 ? 73 : row == 0 ? 75 : 0;
+        chain c = {0};
+        const litryn_justification_request jq = {.composition = composed.result,
+                                                 .policy = cap ? spaces : NULL,
+                                                 .policy_user = &cap,
+                                                 .fitting = fit_edges,
+                                                 .fitting_user = &optical_state};
+        CHECK(litryn_justification_build(litryn_allocator_system(), &jq, &c.j) == LITRYN_OK &&
+              c.j.result);
+        CHECK(litryn_justification_get(c.j.result, &c.jv) == LITRYN_OK);
+        CHECK(litryn_font_expansion_build(
+                  litryn_allocator_system(),
+                  &(litryn_font_expansion_request){.justification = c.j.result},
+                  &c.e) == LITRYN_OK);
+        CHECK(litryn_tracking_build(litryn_allocator_system(),
+                                    &(litryn_tracking_request){.expansion = c.e.result},
+                                    &c.t) == LITRYN_OK);
+        CHECK(litryn_margin_protrusion_build(
+                  litryn_allocator_system(),
+                  &(litryn_margin_protrusion_request){
+                      .tracking = c.t.result, .policy = final_edges, .policy_user = &optical_state},
+                  &c.p) == LITRYN_OK &&
+              c.p.result);
+        CHECK(litryn_line_geometry_build(litryn_allocator_system(),
+                                         &(litryn_line_geometry_request){.protrusion = c.p.result,
+                                                                         .font_metrics = metrics,
+                                                                         .font_metrics_user = &c,
+                                                                         .strut = strut,
+                                                                         .strut_user = &c},
+                                         &c.g) == LITRYN_OK &&
+              c.g.result);
+        litryn_block_layout_report blocks;
+        CHECK(litryn_block_layout_build(litryn_allocator_system(),
+                                        &(litryn_block_layout_request){.geometry = c.g.result},
+                                        &blocks) == LITRYN_OK);
+        litryn_pagination_report pages;
+        CHECK(litryn_pagination_build(
+                  litryn_allocator_system(),
+                  &(litryn_pagination_request){.layout = blocks.result, .page_block_extent = 1000},
+                  &pages) == LITRYN_OK);
+        litryn_glyph_geometry_report glyphs;
+        CHECK(litryn_glyph_geometry_build(
+                  litryn_allocator_system(),
+                  &(litryn_glyph_geometry_request){.pagination = pages.result},
+                  &glyphs) == LITRYN_OK);
+        litryn_glyph_geometry_view v;
+        CHECK(litryn_glyph_geometry_get(glyphs.result, &v) == LITRYN_OK);
+        if (row < 2)
+        {
+            CHECK(c.jv.lines[0].target_advance == 105 &&
+                  c.jv.lines[0].final_advance == (row ? 103 : 105));
+            CHECK(c.jv.lines[0].residual == (row ? 2 : 0));
+            CHECK(v.lines[0].inline_origin == -2 &&
+                  v.lines[0].optical_inline_advance == (row ? 98 : 100));
+            CHECK(v.lines[1].inline_origin == -2 && v.lines[1].logical_inline_advance == 10);
+        }
+        if (row == 2)
+            CHECK(v.lines[0].inline_origin == -2 && c.jv.lines[0].target_advance == 102);
+        if (row == 3)
+        {
+            CHECK(v.lines[0].inline_origin == 73 && c.jv.lines[0].target_advance == 103);
+            CHECK(v.lines[1].inline_origin == 93 &&
+                  v.lines[1].inline_origin + v.lines[1].logical_inline_advance - 3 == 100);
+        }
+        if (row == 4)
+            CHECK(v.lines[0].inline_origin == -2 && c.jv.lines[0].overfull &&
+                  c.jv.lines[0].residual == -24);
+        if (row == 5)
+            CHECK(v.lines[0].inline_origin == 0 && c.jv.lines[0].target_advance == 100);
+        for (size_t i = 0; i < v.line_count; ++i)
+        {
+            if (v.lines[i].cluster_count)
+                CHECK(v.clusters[v.lines[i].first_cluster].inline_start ==
+                      v.lines[i].inline_origin);
+            else
+                CHECK(v.lines[i].inline_origin == 0);
+        }
+        litryn_glyph_geometry_destroy(glyphs.result);
+        litryn_pagination_destroy(pages.result);
+        litryn_block_layout_destroy(blocks.result);
+        release(&c);
+        litryn_line_compose_destroy(composed.result);
+        cleanup(&s);
+    }
+    return true;
+}
+
+static bool logical_start(void)
+{
+    const char *text[] = {"abc", "אבג", "a", ""};
+    for (size_t direction = 0; direction < 2; ++direction)
+    {
+        for (size_t sample = 0; sample < 4; ++sample)
+        {
+            setup s = {0};
+            backend backend_state = {.concat = true};
+            CHECK(prepare(&s, text[sample], 0, &backend_state,
+                          direction ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR));
+            litryn_line_compose_report composed;
+            litryn_line_compose_view cv;
+            CHECK(compose(&s, &backend_state, 100, &composed, &cv));
+            chain c = {0};
+            CHECK(derive(composed.result, false, &c));
+            litryn_block_layout_report blocks;
+            CHECK(litryn_block_layout_build(litryn_allocator_system(),
+                                            &(litryn_block_layout_request){.geometry = c.g.result},
+                                            &blocks) == LITRYN_OK);
+            litryn_pagination_report pages;
+            CHECK(litryn_pagination_build(litryn_allocator_system(),
+                                          &(litryn_pagination_request){.layout = blocks.result,
+                                                                       .page_block_extent = 1000},
+                                          &pages) == LITRYN_OK);
+            litryn_glyph_geometry_report old;
+            litryn_glyph_geometry_report aligned;
+            CHECK(litryn_glyph_geometry_build(
+                      litryn_allocator_system(),
+                      &(litryn_glyph_geometry_request){.pagination = pages.result},
+                      &old) == LITRYN_OK);
+            CHECK(
+                litryn_glyph_geometry_build(litryn_allocator_system(),
+                                            &(litryn_glyph_geometry_request){
+                                                .pagination = pages.result, .logical_start = true},
+                                            &aligned) == LITRYN_OK);
+            litryn_glyph_geometry_view a;
+            litryn_glyph_geometry_view b;
+            CHECK(litryn_glyph_geometry_get(old.result, &a) == LITRYN_OK);
+            CHECK(litryn_glyph_geometry_get(aligned.result, &b) == LITRYN_OK);
+            CHECK(a.line_count == b.line_count && a.glyph_count == b.glyph_count);
+            for (size_t line = 0; line < a.line_count; ++line)
+            {
+                const litryn_layout_unit offset =
+                    direction ? 100 - a.lines[line].logical_inline_advance : 0;
+                CHECK(a.lines[line].inline_origin == 0 && b.lines[line].inline_origin == offset);
+                CHECK(a.lines[line].logical_inline_advance == b.lines[line].logical_inline_advance);
+                CHECK(a.lines[line].optical_inline_advance == b.lines[line].optical_inline_advance);
+                for (size_t j = a.lines[line].first_cluster;
+                     j < a.lines[line].first_cluster + a.lines[line].cluster_count; ++j)
+                {
+                    CHECK(b.clusters[j].inline_start == a.clusters[j].inline_start + offset);
+                    CHECK(b.clusters[j].inline_end == a.clusters[j].inline_end + offset);
+                    CHECK(b.clusters[j].shape_advance == a.clusters[j].shape_advance);
+                }
+                for (size_t j = a.lines[line].first_glyph;
+                     j < a.lines[line].first_glyph + a.lines[line].glyph_count; ++j)
+                {
+                    CHECK(b.glyphs[j].inline_origin == a.glyphs[j].inline_origin + offset);
+                    CHECK(b.glyphs[j].inline_advance == a.glyphs[j].inline_advance);
+                    CHECK(b.glyphs[j].block_origin == a.glyphs[j].block_origin);
+                }
+            }
+            litryn_glyph_geometry_destroy(aligned.result);
+            litryn_glyph_geometry_destroy(old.result);
+            litryn_pagination_destroy(pages.result);
+            litryn_block_layout_destroy(blocks.result);
+            release(&c);
+            litryn_line_compose_destroy(composed.result);
+            cleanup(&s);
+        }
+    }
+    return true;
+}
+
+static bool fixtures(void)
+{
+    const char *texts[] = {"", "abc", "a b c", "אבג דהו", "abc אבג", "\\newline{}\\newline{}",
+                           "ab­", "a \\format(font-family: \"Other\", font-size: 2em){b}",
+                           /* Fixed letter spacing (LANGUAGE §6) of a size of one unit: mixed
+                            * runs, a word space, a right-to-left run, a negative amount, a run
+                            * ending its line, a soft hyphen. */
+                           "ab \\format(tracking: 1em){cd ef} g",
+                           "\\format(tracking: 1em){אבג דהו}",
+                           "\\format(font-size: 10em, tracking: -0.1em){abc def}",
+                           ("\\format(font-size: 3em, tracking: 1em / 3){abc} "
+                            "\\format(font-size: 8em, tracking: 0.125em){ab­}")};
+    const litryn_layout_unit tracked_widths[] = {60, 60, 350, 70};
+    for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
+    {
+        setup s = {0};
+        backend b = {.concat = true, .patch_advance = 2, .alternate_faces = true};
+        if (i == 6)
+        {
+            b.policy_kind = 1;
+            b.mark_advance = 50;
+        }
+        CHECK(prepare(&s, texts[i], 0, &b, LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_report cr;
+        litryn_line_compose_view cv;
+        if (i == 2)
+            CHECK(planned(&s, &b, 4, 100, &cr, &cv));
+        else
+            CHECK(compose(&s, &b, i == 6 ? 10 : i >= 8 ? tracked_widths[i - 8] : 100, &cr, &cv));
+        litryn_syntax_tree_destroy(s.f.syntax);
+        s.f.syntax = NULL;
+        litryn_token_stream_destroy(s.f.tokens);
+        s.f.tokens = NULL;
+        litryn_source_destroy(s.f.source);
+        s.f.source = NULL;
+        for (unsigned adjusted = 0; adjusted < 2; ++adjusted)
+        {
+            chain c = {0};
+            CHECK(derive(cr.result, adjusted != 0, &c));
+            printf("geometry fixture %zu adjusted %u\n", i, adjusted);
+            CHECK(inspect_geometry(&c, &cv));
+            if (i == 2 && adjusted)
+                CHECK(malformed(&c, &cv));
+            release(&c);
+        }
+        litryn_line_compose_destroy(cr.result);
+        cleanup(&s);
+    }
+    CHECK(fixed_seen && fixed_rtl_seen);
+    printf("glyph geometry fixed letter spacing clusters=%zu rtl=%zu\n", fixed_seen,
+           fixed_rtl_seen);
+    return true;
+}
+
+static litryn_result generated_font(void *user, const litryn_typesetting_font_request *q,
+                                    litryn_typesetting_font *out)
+{
+    litryn_result status = font(user, q, out);
+    if (status == LITRYN_OK && q->display_scalars && q->scalar_count &&
+        q->display_scalars[0].value == 0x2010)
+        out->face.value = 2;
+    return status;
+}
+
+static bool generated_geometry(void)
+{
+    for (unsigned kind = 0; kind < 3; ++kind)
+    {
+        setup s = {0};
+        backend b = {.concat = true, .patch_advance = 2, .policy_kind = kind == 1 ? 4 : 0};
+        CHECK(prepare(&s, "ab­cd", 0, &b, LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_request cq = request(&s, &b, 15);
+        if (kind == 2)
+            cq.resolve_font = generated_font;
+        litryn_line_compose_report cr;
+        litryn_line_compose_view cv;
+        CHECK(litryn_line_compose_build(litryn_allocator_system(), &cq, &cr) == LITRYN_OK &&
+              cr.result);
+        CHECK(litryn_line_compose_get(cr.result, &cv) == LITRYN_OK);
+        bool replacement = false, fallback = false;
+        for (size_t i = 0; i < cv.mapping_count; ++i)
+            replacement |= cv.mappings[i].origin == LITRYN_LINE_DISCRETIONARY_REPLACEMENT;
+        for (size_t i = 0; i < cv.run_count; ++i)
+            fallback |= cv.runs[i].face.value == 2;
+        if (kind == 1)
+            CHECK(replacement);
+        if (kind == 2)
+            CHECK(fallback);
+        chain c = {0};
+        CHECK(derive(cr.result, true, &c));
+        CHECK(inspect_geometry(&c, &cv));
+        release(&c);
+        litryn_line_compose_destroy(cr.result);
+        cleanup(&s);
+    }
+    return true;
+}
+
+static bool fragment_adjustments(void)
+{
+    setup s = {0};
+    backend b = {0};
+    CHECK(prepare(&s, "a \\format(font-size: 2em){b} c d", 0, &b, LITRYN_TYPESETTING_LTR));
+    litryn_line_compose_report cr;
+    litryn_line_compose_view cv;
+    CHECK(planned(&s, &b, 6, 100, &cr, &cv));
+    chain c = {0};
+    CHECK(derive(cr.result, true, &c));
+    CHECK(c.ev.adjustment_count > 1);
+    CHECK(malformed(&c, &cv));
+    CHECK(inspect_geometry(&c, &cv));
+    release(&c);
+    litryn_line_compose_destroy(cr.result);
+    cleanup(&s);
+    return true;
+}
+
+static bool coordinate_overflow(void)
+{
+    setup s = {0};
+    backend b = {0};
+    CHECK(create(&s.f, "ab", 0));
+    litryn_typography_request tq = request_for(&s.f);
+    tq.baseline.font_size.absolute = (litryn_quantity_rational){.numerator = 1, .denominator = 1};
+    litryn_typography_resolution tr;
+    CHECK(litryn_typography_resolve(litryn_allocator_system(), &tq, &tr) == LITRYN_OK && tr.result);
+    s.typography = tr.result;
+    CHECK(finish(&s, &b, LITRYN_TYPESETTING_LTR));
+    litryn_line_compose_report cr;
+    litryn_line_compose_view cv;
+    CHECK(compose(&s, &b, INT64_MAX, &cr, &cv));
+    chain c = {0};
+    CHECK(derive(cr.result, false, &c));
+    litryn_block_layout_report br;
+    litryn_block_layout_request bq = {.geometry = c.g.result};
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
+    litryn_pagination_report pr;
+    litryn_pagination_request pq = {.layout = br.result, .page_block_extent = INT64_MAX};
+    CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
+    litryn_glyph_geometry_request q = {.pagination = pr.result};
+    litryn_typesetting_glyph *g = (litryn_typesetting_glyph *)cv.glyphs;
+    litryn_typesetting_glyph saved = g[1];
+    g[1].x_offset = INT32_MAX;
+    CHECK(refused(&q, LITRYN_ERROR_LIMIT));
+    g[1] = saved;
+    g[1].y_offset = INT32_MIN;
+    CHECK(refused(&q, LITRYN_ERROR_LIMIT));
+    g[1] = saved;
+    litryn_pagination_destroy(pr.result);
+    litryn_block_layout_destroy(br.result);
+    release(&c);
+    litryn_line_compose_destroy(cr.result);
+    cleanup(&s);
+    return true;
+}
+
+static bool long_and_locality(void)
+{
+    const size_t counts[] = {0, 100, 1000, 4096};
+    uint64_t same = 0;
+    size_t attempts = 0;
+    for (size_t mode = 0; mode < 4; ++mode)
+    {
+        char text[40000];
+        size_t at = 0;
+        size_t n = counts[mode];
+        for (size_t i = 0; i < n; ++i)
+        {
+            const char *part = mode == 3 ? "abc\n\n" : "other\n\n";
+            size_t len = strlen(part);
+            memcpy(text + at, part, len);
+            at += len;
+        }
+        if (mode == 3)
+            at -= 2;
+        else
+        {
+            memcpy(text + at, "target", 6);
+            at += 6;
+        }
+        text[at] = 0;
+        setup s = {0};
+        backend b = {.multiple = true};
+        CHECK(create(&s.f, text, 0));
+        litryn_typography_request tq = request_for(&s.f);
+        litryn_typography_edge path = {.index = n};
+        if (mode != 3)
+        {
+            tq.path = &path;
+            tq.path_length = 1;
+        }
+        litryn_typography_resolution tr;
+        CHECK(litryn_typography_resolve(litryn_allocator_system(), &tq, &tr) == LITRYN_OK &&
+              tr.result);
+        s.typography = tr.result;
+        CHECK(finish(&s, &b, LITRYN_TYPESETTING_LTR));
+        litryn_line_compose_report cr;
+        litryn_line_compose_view cv;
+        CHECK(compose(&s, &b, 100, &cr, &cv));
+        chain c = {0};
+        CHECK(derive(cr.result, false, &c));
+        litryn_block_layout_report br;
+        litryn_block_layout_request bq = {.geometry = c.g.result};
+        CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
+        litryn_pagination_report pr;
+        litryn_pagination_request pq = {.layout = br.result, .page_block_extent = 100};
+        CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
+        litryn_glyph_geometry_request q = {.pagination = pr.result};
+        litryn_glyph_geometry_report r;
+        test_allocator_state a = {0};
+        CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r) == LITRYN_OK);
+        litryn_glyph_geometry_view v;
+        CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+        uint64_t h = geometry_fingerprint(&v, &r.work);
+        if (!mode)
+        {
+            same = h;
+            attempts = a.attempts;
+        }
+        if (mode < 3)
+            CHECK(h == same && a.attempts == attempts);
+        else
+        {
+            CHECK(r.work.lines == 4096 && r.work.visual_clusters == 12288 &&
+                  r.work.glyphs == 24576 && r.work.measurement_fragments == 4096);
+            CHECK(r.work.peak_clusters_per_line == 3 && r.work.peak_glyphs_per_line == 6);
+        }
+        printf("glyph geometry locality/long=%zu pages=%zu lines=%zu clusters=%zu glyphs=%zu "
+               "fragments=%zu allocations=%zu fingerprint=%016llx\n",
+               n, r.work.pages, r.work.lines, r.work.visual_clusters, r.work.glyphs,
+               r.work.measurement_fragments, a.attempts, (unsigned long long)h);
+        suite = hash(suite, h);
+        litryn_glyph_geometry_destroy(r.result);
+        CHECK(!a.live_count && !a.metadata_error);
+        litryn_pagination_destroy(pr.result);
+        litryn_block_layout_destroy(br.result);
+        release(&c);
+        litryn_line_compose_destroy(cr.result);
+        cleanup(&s);
+    }
+    return true;
+}
+
+#ifdef LITRYN_TEST_HARFBUZZ
+#include "harfbuzz_trace.h"
+#include "typesetting_harfbuzz.h"
+
+static litryn_result hb_resolve(void *user, const litryn_typesetting_font_request *q,
+                                litryn_typesetting_font *out)
+{
+    (void)q;
+    *out = (litryn_typesetting_font){.found = true, .face = {.value = 1}, .token = user};
+    return LITRYN_OK;
+}
+
+static hb_bool_t hb_nominal(hb_font_t *f, void *data, hb_codepoint_t cp, hb_codepoint_t *glyph,
+                            void *user)
+{
+    (void)f;
+    (void)data;
+    (void)user;
+    *glyph = cp;
+    return true;
+}
+
+static hb_position_t hb_advance(hb_font_t *f, void *data, hb_codepoint_t glyph, void *user)
+{
+    (void)data;
+    (void)glyph;
+    (void)user;
+    int x;
+    int y;
+    hb_font_get_scale(f, &x, &y);
+    return x * 10;
+}
+
+static bool harfbuzz_geometry(void)
+{
+    CHECK(!strcmp(hb_version_string(), "14.5.0"));
+    hb_face_t *face = hb_face_create(hb_blob_get_empty(), 0);
+    hb_face_set_upem(face, 1);
+    hb_font_t *font_object = hb_font_create(face);
+    hb_font_set_scale(font_object, 123, 456);
+    hb_font_funcs_t *funcs = hb_font_funcs_create();
+    hb_font_funcs_set_nominal_glyph_func(funcs, hb_nominal, NULL, NULL);
+    hb_font_funcs_set_glyph_h_advance_func(funcs, hb_advance, NULL, NULL);
+    hb_font_set_funcs(font_object, funcs, NULL, NULL);
+    for (unsigned direction = 0; direction < 2; ++direction)
+    {
+        setup s = {0};
+        backend b = {0};
+        CHECK(prepare(&s, direction ? "אבג דהו זחט" : "abc def ghi", 0, &b,
+                      direction ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR));
+        litryn_linebreak_destroy(s.breaks.result);
+        litryn_typesetting_destroy(s.shaped.result);
+        litryn_typesetting_harfbuzz_context ctx = {.allocator = litryn_allocator_system()};
+        litryn_typesetting_request q = {.itemization = s.input.result,
+                                        .resolve_font = hb_resolve,
+                                        .font_user = font_object,
+                                        .shape = litryn_typesetting_harfbuzz_shape,
+                                        .shape_user = &ctx,
+                                        .direction = direction ? LITRYN_TYPESETTING_RTL
+                                                               : LITRYN_TYPESETTING_LTR};
+        litryn_test_hb_trace = (litryn_test_harfbuzz_trace){0};
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s.shaped) == LITRYN_OK &&
+              s.shaped.result);
+        CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL,
+                                       &s.breaks) == LITRYN_OK);
+        CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK);
+        litryn_line_compose_request cq = {.linebreak = s.breaks.result,
+                                          .max_inline_advance = 85,
+                                          .resolve_font = hb_resolve,
+                                          .font_user = font_object,
+                                          .shape = litryn_typesetting_harfbuzz_shape,
+                                          .shape_user = &ctx};
+        litryn_line_compose_report cr;
+        litryn_line_compose_view cv;
+        CHECK(litryn_line_compose_build(litryn_allocator_system(), &cq, &cr) == LITRYN_OK &&
+              cr.result);
+        CHECK(litryn_line_compose_get(cr.result, &cv) == LITRYN_OK);
+        unsigned calls = litryn_test_hb_trace.calls;
+        CHECK(calls > 0);
+        chain c = {0};
+        CHECK(derive(cr.result, true, &c));
+        CHECK(inspect_geometry(&c, &cv));
+        CHECK(litryn_test_hb_trace.calls == calls);
+        int x;
+        int y;
+        hb_font_get_scale(font_object, &x, &y);
+        CHECK(x == 123 && y == 456);
+        printf("glyph geometry HarfBuzz 14.5.0 direction=%u shape_calls=%u added=0 "
+               "parent_scale=123/456\n",
+               direction, calls);
+        release(&c);
+        litryn_line_compose_destroy(cr.result);
+        cleanup(&s);
+    }
+    hb_font_funcs_destroy(funcs);
+    hb_font_destroy(font_object);
+    hb_face_destroy(face);
+    return true;
+}
+#endif
+#include "persistent_empty_layout.h"
+
+static bool frame_paint(void)
+{
+    static const char document[] =
+        "\\page(p1,width:1in,height:1in,bleed:0in){\n"
+        "  "
+        "\\frame(f3,x:210in/4294967296,y:220in/4294967296,width:100in/4294967296,height:40in/"
+        "4294967296,inset:0in,gutter:0in,columns:1)\n"
+        "  "
+        "\\frame(f2,x:110in/4294967296,y:120in/4294967296,width:100in/4294967296,height:40in/"
+        "4294967296,inset:0in,gutter:0in,columns:1)\n"
+        "}\n"
+        "\\page(p2,width:1in,height:2in,bleed:0in){\n"
+        "  "
+        "\\frame(f1,x:10in/4294967296,y:20in/4294967296,width:100in/4294967296,height:40in/"
+        "4294967296,inset:0in,gutter:0in,columns:1)\n"
+        "}\n"
+        "\\page(blank,width:2in,height:3in,bleed:0in)\n"
+        "\\story(s,through:[f1,f2,f3]){}\n"
+        "\\story(unplaced,through:[]){}\n"
+        "\n"
+        "\n"
+        "\n";
+    fixture f;
+    CHECK(create(&f, document, 0));
+    litryn_publishing_report model;
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
+          model.result);
+    destroy(&f);
+    setup s = {0};
+    backend backend_value = {0};
+    CHECK(prepare(&s, "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g",
+                  0, &backend_value, LITRYN_TYPESETTING_LTR));
+    litryn_line_compose_report cr;
+    litryn_line_compose_view cv;
+    CHECK(compose(&s, &backend_value, 100, &cr, &cv) && cv.line_count == 7);
+    chain c = {0};
+    CHECK(derive(cr.result, false, &c));
+    litryn_block_layout_request bq = {.geometry = c.g.result};
+    litryn_block_layout_report br;
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
+    litryn_publishing_flow_request fq = {
+        .publishing = model.result, .story = 0, .layout = br.result};
+    litryn_publishing_flow_result *flow;
+    CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &fq, &flow) == LITRYN_OK);
+    litryn_publishing_flow_view fv;
+    CHECK(litryn_publishing_flow_get(flow, &fv) == LITRYN_OK && fv.placed_lines == 6 && fv.overset);
+    litryn_glyph_geometry_request q = {.flow = flow};
+    litryn_glyph_geometry_report report;
+    test_allocator_state memory = {0};
+    const uint64_t snapshot_before = lower_snapshot(&cv, &c);
+    const size_t shape_before = backend_value.shapes;
+    const size_t metrics_before = c.metrics;
+    CHECK(litryn_glyph_geometry_build(test_allocator_make(&memory), &q, &report) == LITRYN_OK);
+    const size_t attempts = memory.attempts;
+    litryn_glyph_geometry_view v;
+    CHECK(litryn_glyph_geometry_get(report.result, &v) == LITRYN_OK);
+    CHECK(v.flow == flow && !v.pagination && v.layout == br.result && v.page_count == 3 &&
+          v.line_count == 6 && v.cluster_count == 6 && v.glyph_count == 6);
+    static const size_t source_lines[] = {4, 5, 2, 3, 0, 1};
+    static const int64_t left[] = {210, 210, 110, 110, 10, 10};
+    static const int64_t top[] = {220, 240, 120, 140, 20, 40};
+    for (size_t i = 0; i < 6; ++i)
+    {
+        const litryn_glyph_geometry_line *line = &v.lines[i];
+        CHECK(line->input_line == source_lines[i] && line->composition_line == source_lines[i] &&
+              line->page == (i < 4 ? 0 : 1) && line->inline_origin == left[i] &&
+              line->block_start == top[i] && line->baseline == top[i] + 12 &&
+              line->block_end == top[i] + 20 && line->cluster_count == 1 && line->glyph_count == 1);
+        const litryn_glyph_geometry_cluster *cluster = &v.clusters[line->first_cluster];
+        const litryn_glyph_geometry_glyph *glyph = &v.glyphs[line->first_glyph];
+        CHECK(cluster->source_cluster == source_lines[i] && cluster->line == i &&
+              cluster->page == line->page && cluster->inline_start == left[i]);
+        CHECK(glyph->source_cluster == source_lines[i] && glyph->source_glyph == source_lines[i] &&
+              glyph->line == i && glyph->page == line->page && glyph->inline_origin == left[i] &&
+              glyph->block_origin == top[i] + 12 &&
+              glyph->glyph == (litryn_u32)('a' + source_lines[i]));
+    }
+    CHECK(v.pages[0].line_count == 4 && v.pages[0].first_line == 0 && v.pages[1].line_count == 2 &&
+          v.pages[1].first_line == 4 && v.pages[2].line_count == 0 && v.pages[2].first_line == 6 &&
+          v.pages[2].blank && v.pages[0].block_extent == INT64_C(4294967296) &&
+          v.pages[1].block_extent == INT64_C(8589934592) &&
+          v.pages[2].block_extent == INT64_C(12884901888));
+    CHECK(lower_snapshot(&cv, &c) == snapshot_before && backend_value.shapes == shape_before &&
+          c.metrics == metrics_before);
+#ifdef LITRYN_TEST_TEXT_DISPLAY
+    litryn_text_display *detached;
+    CHECK(frame_display_check(report.result, &v, &cv, &detached));
+#endif
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        test_allocator_state failed = {.fail_on_attempt = fail};
+        litryn_glyph_geometry_report out = report;
+        CHECK(litryn_glyph_geometry_build(test_allocator_make(&failed), &q, &out) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              !memcmp(&out, &report, sizeof(out)) && !failed.live_count && !failed.metadata_error);
+    }
+    /* Corrupt checked placement facts: never emit ambiguous or stale coordinates. */
+    litryn_publishing_flow_line *fl = (litryn_publishing_flow_line *)fv.lines;
+    litryn_publishing_flow_line saved = fl[0];
+    fl[0].baseline++;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    fl[0] = saved;
+    fl[0].required_measure++;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    fl[0] = saved;
+    fl[0].column = 2;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    fl[0] = saved;
+    litryn_glyph_geometry_destroy(report.result);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    /* A nonpublishable assessment is refused before staging any glyph storage. */
+    litryn_line_compose_line *composed_lines = (litryn_line_compose_line *)cv.lines;
+    const litryn_layout_unit original_measure = composed_lines[0].max_inline_advance;
+    composed_lines[0].max_inline_advance--;
+    litryn_publishing_flow_result *mismatched;
+    CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &fq, &mismatched) == LITRYN_OK);
+    q.flow = mismatched;
+    test_allocator_state refused_memory = {0};
+    litryn_glyph_geometry_report refused_report = {0};
+    CHECK(litryn_glyph_geometry_build(test_allocator_make(&refused_memory), &q, &refused_report) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused_memory.attempts);
+    litryn_publishing_flow_destroy(mismatched);
+    composed_lines[0].max_inline_advance = original_measure;
+    q.flow = flow;
+    q.pagination = (const litryn_pagination_result *)flow;
+    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+    q.pagination = NULL;
+    litryn_publishing_flow_destroy(flow);
+    fq.story = 1;
+    CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &fq, &flow) == LITRYN_OK);
+    q.flow = flow;
+    CHECK(litryn_glyph_geometry_build(test_allocator_make(&memory), &q, &report) == LITRYN_OK &&
+          litryn_glyph_geometry_get(report.result, &v) == LITRYN_OK && v.page_count == 3 &&
+          !v.line_count && !v.cluster_count && !v.glyph_count);
+    litryn_glyph_geometry_destroy(report.result);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    litryn_publishing_flow_destroy(flow);
+    litryn_block_layout_destroy(br.result);
+    release(&c);
+    litryn_line_compose_destroy(cr.result);
+    cleanup(&s);
+    litryn_publishing_report_destroy(&model);
+#ifdef LITRYN_TEST_TEXT_DISPLAY
+    litryn_text_display_view detached_view;
+    CHECK(litryn_text_display_get(detached, &detached_view) == LITRYN_OK && detached_view.framed &&
+          detached_view.overset && detached_view.source_lines[0] == 4 &&
+          litryn_text_display_draw_at(&detached_view, 0).geometry.inline_origin == 210 &&
+          litryn_text_display_draw_at(&detached_view, 0).geometry.glyph == 'e' &&
+          detached_view.mappings[0].line == 4);
+    litryn_font_resource retained;
+    CHECK(litryn_font_resources_get(detached_view.resources, 77, 1, &retained) == LITRYN_OK &&
+          *retained.bytes == 7);
+    litryn_text_display_destroy(detached);
+#endif
+    puts("frame glyphs: exact page/z ordering, source identity, translation, overset and "
+         "allocation atomicity");
+    return true;
+}
+
+int main(void)
+{
+    if (!frame_paint() || !optical_origins() || !logical_start())
+    {
+        return 1;
+    }
+    if (!persistent_empty_layout() || !signed_ratio() || !fixtures() || !signed_fixtures() ||
+        !long_and_locality() || !generated_geometry() || !fragment_adjustments() ||
+        !coordinate_overflow())
+        return 1;
+#ifdef LITRYN_TEST_HARFBUZZ
+    if (!harfbuzz_geometry())
+        return 1;
+#endif
+#ifdef LITRYN_TEST_TEXT_DISPLAY
+    if (!detached_display())
+        return 1;
+    printf("text display fingerprint=%016llx\n", (unsigned long long)display_suite);
+    if (display_suite != UINT64_C(0x28755f9993ff552d))
+    {
+        return 1;
+    }
+#endif
+    printf("glyph geometry fingerprint=%016llx\n", (unsigned long long)suite);
+#ifdef LITRYN_TEST_HARFBUZZ
+    return suite == UINT64_C(0x12eca50a056dfc86) ? 0 : 1;
+#else
+    return suite == UINT64_C(0xbead3b13fbd1b566) ? 0 : 1;
+#endif
+}

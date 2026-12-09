@@ -1,0 +1,36 @@
+-- PNG images in every form PNG gives: grey, a palette, 16 bits per sample, interlaced and with
+-- its gamma stated, each placed by its file and SHA-256 at its natural size (the file's pHYs, here
+-- 160 pixels per inch).
+\document(title: "PNG forms", description: "Grey, palette, 16-bit, interlaced and linear PNGs")
+
+\style(note, font-size: 10pt, leading: 13pt, space-after: 4pt)
+
+\page(sheet, width: 6in, height: 8in){
+ \image("resources/river-grey.png", x: 0.75in, y: 0.75in,
+   sha256: "ab26a6ca7ee84bc1697ae1c8bb92b4a6383b408b6918c10483c5924f4595e115")
+ \image("resources/river-palette.png", x: 3.25in, y: 0.75in,
+   sha256: "448f304ebff596ae49b8d83ade29a7a8927c2791a217275a27dd243e2ef244c7")
+ \image("resources/river-16bit.png", x: 0.75in, y: 2.25in,
+   sha256: "93a6034a5224e105ed3c8ec89a57debc053fc2c8318362db40a0feee3634df47")
+ \image("resources/river-interlaced.png", x: 3.25in, y: 2.25in,
+   sha256: "222fd6f1dd0bc7a18f06c594c8de83e0e1aef16d1e003633abc90b678e085565")
+ \rectangle(x: 2.5in, y: 3.75in, width: 1in, height: 1in, fill: (r: 45, g: 106, b: 143))
+ \image("resources/star-palette.png", x: 2.5in, y: 3.75in,
+   sha256: "d0244961a1130ab2b1e3ea7fe1ad64e32682d3ee6a3e2cb0f6d506f7b05128dd")
+ \image("resources/river-linear.png", x: 3.75in, y: 3.75in, width: 1.6in,
+   sha256: "7db91a391f5850ace71a11a8c036feb96600acff1e76be2026e0b47f63d677be")
+ \frame(text, x: 1in, y: 5.1in, width: 4in, height: 2.75in, text-style: note){
+The same river four ways, each 320 by 200 pixels at 160 per inch, 2in by 1.25in: grey (8 bits),
+a 216-colour palette, 16 bits per sample, and interlaced (Adam7). Below them, a star stored as a
+16-entry palette whose tRNS gives the entries outside and at the edge their transparency.
+
+Beside the star, the river once more with its samples in linear light, as a renderer writes
+them, stated by a gAMA of 1.0: the screen and the PDF both decode it by that gamma, so it looks
+like the others, not darker.
+
+Each paints as its pixels decode to 8-bit RGBA, with 16 bits rounded to 8. Text, time and other
+chunks that do not change how a picture looks are read for nothing. An embedded colour profile is
+carried with the pixels, and an EXIF orientation turns the picture as it asks; an animated PNG, or
+a profile that cannot be used, is refused where the image names it.
+}
+}

@@ -1,0 +1,54 @@
+.kit-dialog {
+    width: min(var(--kit-dialog-width), calc(100vw - var(--kit-viewport-gutter)));
+    max-width: calc(100vw - var(--kit-viewport-gutter));
+    padding: 0;
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-3);
+    background: var(--c-panel);
+    color: var(--c-fg);
+    box-shadow: var(--shadow-dialog);
+    font-size: var(--fs-sm);
+}
+.kit-dialog--wide {
+    width: min(var(--kit-dialog-wide), 92vw);
+}
+.kit-dialog::backdrop {
+    background: var(--c-overlay);
+}
+.kit-dialog__head {
+    display: flex;
+    align-items: center;
+    padding: var(--s-3) var(--s-3) var(--s-3) var(--s-6);
+    border-bottom: var(--line-width) solid var(--c-line);
+}
+.kit-dialog__title {
+    flex: 1;
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: var(--w-strong);
+}
+.kit-dialog__body {
+    display: grid;
+    gap: var(--s-4);
+    padding: var(--s-5) var(--s-6);
+}
+.kit-dialog__error,
+.kit-dialog__status {
+    margin: 0;
+    padding: 0 var(--s-6) var(--s-4);
+}
+.kit-dialog__error {
+    color: var(--c-danger);
+    font-size: var(--fs-xs);
+}
+.kit-dialog__status {
+    color: var(--c-fg-2);
+}
+.kit-dialog__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--s-4);
+    padding: var(--s-4) var(--s-6);
+    border-top: var(--line-width) solid var(--c-line);
+    background: var(--c-bar);
+}

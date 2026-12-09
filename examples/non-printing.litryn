@@ -1,0 +1,19 @@
+-- Non-printing layers: notes for the people making a document, not for its readers. The notes layer
+-- is listed in non-printing: its frame takes its text and lays out, and it shows in the editor, but
+-- no export paints it, tags it or may refer into it.
+\document(layers: [art, text, notes], default-layer: text, non-printing: [notes])
+
+\page(sheet, width: 6in, height: 9in){
+  \group(layer: art){
+    \rectangle(area: margins, fill: (r: 236, g: 242, b: 247))
+  }
+  \frame(body, x: 1in, y: 1in, width: 4in, height: 4in){The lower reach in one sheet. This text
+  is on the text layer and prints. The note below, on its yellow guide, is on the notes layer: it
+  shows while editing and is left out of every export.}
+  \group(layer: notes){
+    \rectangle(x: 0.9in, y: 5.4in, width: 4.2in, height: 2.2in, fill: (r: 250, g: 226, b: 120))
+    \frame(review-note, x: 1in, y: 5.5in, width: 4in, height: 2in){\heading(check-figures, level: 2){Before printing}
+
+Check the river figures against the survey sheets, and ask the harbour office about the tide table.}
+  }
+}

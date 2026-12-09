@@ -1,0 +1,68 @@
+-- Page references: \ref(id, show: page) is the number of the page its target was set on. The
+-- number is part of the text, so it can move what it points at: layout repeats until every page
+-- reference reads where its target landed, at most four times, and the same source always gives
+-- the same pages, however it was edited. \page-number and \page-count in the text, and the
+-- contents' page numbers, settle the same way; the contents' style puts a dotted leader before
+-- them. A page, a frame, a story or a paginate is a target too, and \ref to one shows its page:
+-- the map's page, the key's frame and the guide's own first page. A \link to one leads there in
+-- the PDF: "the map" below goes to the map's page.
+\document(size: a6, margin: (top: 14mm, bottom: 16mm, left: 12mm, right: 12mm))
+\style(for: \heading(level: 1), numbering: "{n}", break-before: page)
+\style(for: \figure, numbering: "Figure {n}")
+\style(for: \contents, tab-stops: [(at: end, align: end, leader: ". ")])
+\artwork(mark){\rectangle(width: 1in, height: 0.5in, fill: (r: 120, g: 150, b: 170))}
+
+\paginate(guide){
+\heading(contents){Along the river}
+
+This guide walks the river from the weir to the sea. The weir is described on page
+\ref(weir, show: page), the ford on page \ref(ford, show: page) and the estuary on page
+\ref(estuary, show: page). The survey post is drawn in \ref(post) on page \ref(post, show: page).
+The guide has \page-count pages, from page \ref(guide) to \link(map){the map} on page \ref(map), whose
+key is on page \ref(key-text).
+
+\contents(depth: 1, page-numbers: true)
+
+\heading(weir){The weir}
+
+Below the weir the river widens and slows. The banks are soft, the water brown with the silt of
+the fields above, and the path keeps to the higher ground on the left bank for most of a mile.
+
+The weir itself is older than the mill it once fed. Its stones were laid without mortar, and in a
+dry summer the gaps between them show as dark lines across the falling water.
+
+Above it the river is held back into a long, still pool, where the reflection of the far bank is
+broken only by the wakes of moorhens and, once a year, by the boats of the regatta.
+
+\heading(ford){The ford}
+
+Where the path drops to the water there is a ford, used by cattle and by nobody else. On the far
+side the alders begin, and the river runs between them in long reaches with little to break the
+surface but the rise of a fish.
+
+The ford is marked by a survey post on the near bank, \ref(post) on page \ref(post, show: page).
+
+\figure(post){
+\group(width: 1in, height: 0.5in, alt: "A grey-blue block standing for the survey post"){\mark}
+\caption{The survey post at the ford.}
+}
+
+The reaches below the ford are named on the old maps after the farms that worked them: Mill
+Reach, Long Reach, Hollow Reach. Each is a little wider than the one above it, and each bends the
+other way. The weir upstream is on page \ref(weir, show: page).
+
+\heading(estuary){The estuary}
+
+At the last bend the banks fall away and the river meets the tide. Twice a day the water turns
+and runs back up as far as the ford, carrying the smell of the sea with it.
+
+The path ends at a gate by the sea wall. From there the way back is the way you came, by the
+ford on page \ref(ford, show: page) and the weir on page \ref(weir, show: page). This sentence is
+on page \page-number.
+}
+
+\page(map){
+\frame(key, x: 12mm, y: 14mm, width: 81mm, height: 40mm)
+}
+\story(key-text, through: [key]){Key to the map: the weir is on page \ref(weir, show: page), the
+ford on page \ref(ford, show: page). This key's frame is on page \ref(key).}
