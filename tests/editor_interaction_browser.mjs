@@ -298,8 +298,21 @@ try {
         const dragFrom = await point(1, 6);
         await queriesQuiet(b);
         await b.drag(dragFrom, await point(3, 7));
-        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5).
-        await b.wait(async () => /\\rectangle\(\n    x: /.test(await source()));
+        // A drawn rectangle has no id, and is filled (LANGUAGE §3, §5). One never drawn says what
+        // the editor said instead.
+        await b
+            .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                );
+                throw Error(
+                    `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,
+                    {
+                        cause: error,
+                    },
+                );
+            });
         await ready();
         await click(`${hook('properties.advanced')}>summary`);
         await pageClick(2, 6.5);
