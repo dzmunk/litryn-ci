@@ -2950,11 +2950,12 @@ typedef struct join_plan_case
     bytes before, after, inserted;
     size_t left_index, right_index;
     size_t edit_start, edit_length, caret;
+    size_t kept; /* The spaces the join keeps, after Delete's caret and before Backspace's. */
     tree_expect after_tree;
 } join_plan_case;
 
 /* Backspace at the right paragraph's start and Delete at the left's end: the same edit, the
- * caret after the left text. */
+ * caret at the text it stood beside (`caret` Backspace's). */
 static bool run_join_plan_case(const join_plan_case *test)
 {
     for (size_t variant = 0; variant < 4; ++variant)
@@ -2979,10 +2980,10 @@ static bool run_join_plan_case(const join_plan_case *test)
         CHECK(join_request(&f, left, right, forward, &request));
         CHECK(join_plan_create(litryn_allocator_system(), &request, forward, &plan, &disposition,
                                &capability, &measurement) == LITRYN_OK);
-        CHECK(expect_structural_plan(plan, disposition, capability, measurement,
-                                     request.expected_revision, base + test->edit_start,
-                                     test->edit_length, test->inserted, base + test->caret,
-                                     LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS));
+        CHECK(expect_structural_plan(
+            plan, disposition, capability, measurement, request.expected_revision,
+            base + test->edit_start, test->edit_length, test->inserted,
+            base + test->caret - (forward ? test->kept : 0), LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS));
         litryn_authored_update_reason reason = LITRYN_AUTHORED_UPDATE_INITIAL;
         CHECK(apply_owned_plan(&f, plan, after, after_length, &reason));
         CHECK(reason == LITRYN_AUTHORED_UPDATE_LOCAL);
@@ -3156,28 +3157,48 @@ static bool enter_inside_paragraph_plans(void)
     return true;
 }
 
-/* The space hidden at either paragraph's edge goes with the separator, and two halves of one
- * wrapper become one (EDITING "Joins"). */
+/* The spaces written at the left paragraph's end stay, else those at the right one's start, and
+ * two halves of one wrapper become one (EDITING "Joins"). */
 static bool paragraph_join_plans(void)
 {
     printf("Backspace and Delete joining two paragraphs\n");
     const join_plan_case cases[] = {
         {.before = B("a \n\n b\n"),
-         .after = B("ab\n"),
+         .after = B("a b\n"),
          .inserted = B(""),
          .right_index = 1,
-         .edit_start = 1,
-         .edit_length = 4,
-         .caret = 1,
-         .after_tree = TREE(1, P(1), T(0, 2))},
+         .edit_start = 2,
+         .edit_length = 3,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
         {.before = B("a  \n\n  b\n"),
-         .after = B("ab\n"),
+         .after = B("a  b\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 3,
+         .edit_length = 4,
+         .caret = 3,
+         .kept = 2,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), HW(1, 2), L(3, 1)))},
+        {.before = B("a\n\n b\n"),
+         .after = B("a b\n"),
          .inserted = B(""),
          .right_index = 1,
          .edit_start = 1,
-         .edit_length = 6,
-         .caret = 1,
-         .after_tree = TREE(1, P(1), T(0, 2))},
+         .edit_length = 2,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
+        {.before = B("\\strong{a }\n\n\\strong{b}\n"),
+         .after = B("\\strong{a b}\n"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 10,
+         .edit_length = 11,
+         .caret = 10,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), S(0, 12, 1), T(8, 3))},
         {.before = B("One\n\ntwo\n"),
          .after = B("Onetwo\n"),
          .inserted = B(""),
@@ -4713,92 +4734,85 @@ static bool run_paragraph_break_case(const paragraph_break_case *test)
     return true;
 }
 
-/* Enter beside ordinary spaces/tabs: the paragraph separator replaces the
- * whole adjacent run, which would otherwise be invisible paragraph-edge
- * whitespace, from either side of the run and in formatted scopes. */
+/* Enter beside ordinary spaces/tabs leaves the run where it is written, ending the paragraph
+ * before or starting the one after (EDITING "Enter"), the caret at the next text, from either
+ * side of the run and in formatted scopes. */
 static bool whitespace_paragraph_breaks(void)
 {
     printf("Whitespace ParagraphBreak\n");
     const paragraph_break_case cases[] = {
         {.before = B("Hello world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello\n\n world"),
          .inserted = B("\n\n"),
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 5,
-         .edit_removed = 1,
-         .result_caret = 7,
+         .result_caret = 8,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello \n\nworld"),
          .inserted = B("\n\n"),
          .caret = 6,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 5,
-         .edit_removed = 1,
-         .result_caret = 7,
+         .edit_start = 6,
+         .result_caret = 8,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello  world"),
-         .after = B("Hello\n\nworld"),
+         .after = B("Hello  \n\nworld"),
          .inserted = B("\n\n"),
          .caret = 7,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 5,
-         .edit_removed = 2,
-         .result_caret = 7,
+         .edit_start = 7,
+         .result_caret = 9,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello \t world"),
-         .after = B("Hello\r\n\r\nworld"),
+         .after = B("Hello\r\n\r\n \t world"),
          .inserted = B("\r\n\r\n"),
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_CRLF,
          .edit_start = 5,
-         .edit_removed = 3,
-         .result_caret = 9,
+         .result_caret = 12,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("a $b"),
-         .after = B("a\n\n$b"),
+         .after = B("a \n\n$b"),
          .inserted = B("\n\n"),
          .caret = 2,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .edit_start = 1,
-         .edit_removed = 1,
-         .result_caret = 3,
+         .edit_start = 2,
+         .result_caret = 4,
          .block_count = 2,
          .route = BREAK_MIDDLE},
         /* A wrapper's body is inline text (LANGUAGE §12): it closes before the blank line
          * and opens again after it. */
         {.before = B("\\strong{a b}"),
-         .after = B("\\strong{a}\n\n\\strong{b}"),
+         .after = B("\\strong{a}\n\n\\strong{ b}"),
          .inserted = B("}\n\n\\strong{"),
          .text_position = 8,
          .caret = 9,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 9,
-         .edit_removed = 1,
-         .result_caret = 20,
+         .result_caret = 21,
          .block_count = 2,
          .route = BREAK_MIDDLE,
          .formatted = true},
         {.before = B("a \\strong{b} c"),
-         .after = B("a\n\n\\strong{b} c"),
+         .after = B("a\n\n \\strong{b} c"),
          .inserted = B("\n\n"),
          .caret = 1,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 1,
-         .edit_removed = 1,
-         .result_caret = 3,
+         .result_caret = 4,
          .block_count = 2,
          .route = BREAK_MIDDLE,
          .formatted = true},
@@ -4812,16 +4826,15 @@ static bool whitespace_paragraph_breaks(void)
     for (size_t i = 0; i < COUNT(exposed); ++i)
     {
         char after[32];
-        CHECK(snprintf(after, sizeof(after), "One\n\n%s", exposed[i] + 4) > 0);
+        CHECK(snprintf(after, sizeof(after), "One \n\n%s", exposed[i] + 4) > 0);
         const paragraph_break_case exposure = {.before = {exposed[i], strlen(exposed[i])},
                                                .after = {after, strlen(after)},
                                                .inserted = B("\n\n"),
                                                .caret = 4,
                                                .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                                                .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-                                               .edit_start = 3,
-                                               .edit_removed = 1,
-                                               .result_caret = 5,
+                                               .edit_start = 4,
+                                               .result_caret = 6,
                                                .block_count = 2,
                                                .route = BREAK_MIDDLE};
         CHECK(run_paragraph_break_case(&exposure));

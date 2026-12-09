@@ -6063,16 +6063,17 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     {
         --at;
     }
-    if (!at || all[at - 1] != '[')
-    {
-        return LITRYN_OK;
-    }
-    --at;
-    while (at && all[at - 1] == '=')
+    /* A group's `[=*[` back to its first `[`; a braced body's `{` is its whole opener. */
+    if (at && all[at - 1] == '[')
     {
         --at;
+        while (at && all[at - 1] == '=')
+        {
+            --at;
+        }
     }
-    if (!at || all[at - 1] != '[' || at - 1 < 9 || memcmp(all + at - 10, "\\verbatim", 9) != 0)
+    if (!at || (all[at - 1] != '[' && all[at - 1] != '{') || at - 1 < 9 ||
+        memcmp(all + at - 10, "\\verbatim", 9) != 0)
     {
         return LITRYN_OK;
     }
@@ -6184,9 +6185,13 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     return LITRYN_OK;
 }
 
-/* Typing in a literal group's payload: the bytes are the text, with no escapes and no structure, so
- * the plan is one replacement. If the new payload would hold the group's closer, its delimiters
- * grow to a level it does not hold, in the same transaction. Unrelated bytes stay exact. */
+/* Typing in a literal payload, a literal group's or a brace-literal body's (FRONTEND "Literal
+ * groups"): the bytes are the text, with no escapes and no structure, so the plan is one
+ * replacement. If the new payload would hold a group's closer, its delimiters grow to a level it
+ * does not hold; if a braced body's braces would no longer balance, its braces become the literal
+ * group of the lowest level the payload does not close, in the same transaction. A key at a
+ * payload's edge that reaches past it is the ordinary planners' to decide. Unrelated bytes stay
+ * exact. */
 static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_target id,
                                   litryn_live_edit_action action, const native_selection *proved,
                                   const char *bytes, size_t length, bool *handled,
@@ -6249,33 +6254,28 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     {
         /* verbatim_edit wrote the range and the text. */
     }
+    else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_BACKWARD && from == body)
+    {
+        *handled = false;
+    }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_BACKWARD)
     {
-        if (from == body)
+        do
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            do
-            {
-                --from;
-            } while (from > body && (all[from] & 0xC0) == 0x80);
-        }
+            --from;
+        } while (from > body && (all[from] & 0xC0) == 0x80);
+    }
+    else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_FORWARD &&
+             to == body + body_length)
+    {
+        *handled = false;
     }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_FORWARD)
     {
-        if (to == body + body_length)
+        do
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            do
-            {
-                ++to;
-            } while (to < body + body_length && (all[to] & 0xC0) == 0x80);
-        }
+            ++to;
+        } while (to < body + body_length && (all[to] & 0xC0) == 0x80);
     }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK)
     {
@@ -6313,7 +6313,15 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         }
     }
     size_t level = 0;
-    if (r == LITRYN_OK)
+    const bool braced = r == LITRYN_OK && *handled && open && all[open - 1] == '{';
+    if (r == LITRYN_OK && *handled && braced)
+    {
+        if (close >= total || all[close] != '}')
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    else if (r == LITRYN_OK && *handled)
     {
         if (!open || all[open - 1] != '[')
         {
@@ -6335,11 +6343,11 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     }
     const size_t new_length = body_length - (to - from) + length;
     unsigned char *payload = NULL;
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && *handled)
     {
         r = litryn_allocate(s->allocator, new_length + 1, 1, (void **)&payload);
     }
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && *handled)
     {
         memcpy(payload, all + body, from - body);
         if (length) /* A removal may name no bytes. */
@@ -6351,11 +6359,22 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         const bool first_line = new_length && (payload[0] == '\n' || payload[0] == '\r');
         const bool last_line =
             new_length && (payload[new_length - 1] == '\n' || payload[new_length - 1] == '\r');
-        size_t next = level;
-        while (literal_closes(payload, new_length, next))
+        /* A braced body stays braced while its braces balance: none closes before its start. */
+        size_t depth = 0;
+        bool balanced = braced;
+        for (size_t i = 0; balanced && i < new_length; ++i)
+        {
+            depth += payload[i] == '{';
+            balanced = payload[i] != '}' || depth-- != 0;
+        }
+        balanced = balanced && depth == 0;
+        const size_t delimiter = braced ? 1 : level + 2; /* The opener's (and closer's) bytes. */
+        size_t next = braced ? 0 : level;
+        while (!balanced && literal_closes(payload, new_length, next))
         {
             ++next;
         }
+        const bool regrouped = braced ? !balanced : next != level;
         char opener[72];
         char closer[72];
         if (next >= 64)
@@ -6365,48 +6384,94 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         else
         {
             size_t opened = 0;
-            opener[opened++] = '[';
-            memset(opener + opened, '=', next);
-            opened += next;
-            opener[opened++] = '[';
-            if (first_line && !open_line)
+            if (braced && balanced)
+            {
+                opener[opened++] = '{';
+            }
+            else
+            {
+                opener[opened++] = '[';
+                memset(opener + opened, '=', next);
+                opened += next;
+                opener[opened++] = '[';
+            }
+            /* A line ending after the opener makes the one before the closer a delimiter too. */
+            const bool open_added = first_line && !open_line;
+            const bool close_added = (open_line || open_added) && last_line && !close_line;
+            if (open_added)
             {
                 opener[opened++] = '\n';
             }
             size_t closed = 0;
-            if (last_line && !close_line)
+            if (close_added)
             {
                 closer[closed++] = '\n';
             }
-            closer[closed++] = ']';
-            memset(closer + closed, '=', next);
-            closed += next;
-            closer[closed++] = ']';
+            if (braced && balanced)
+            {
+                closer[closed++] = '}';
+            }
+            else
+            {
+                closer[closed++] = ']';
+                memset(closer + closed, '=', next);
+                closed += next;
+                closer[closed++] = ']';
+            }
             litryn_source_edit edits[3];
             size_t count = 0;
-            /* `[=*[` ends at `open`, with `level` equals signs before that bracket. */
-            if (next != level || (first_line && !open_line))
+            /* The opener ends at `open`: `{`, or `[=*[` with `level` equals signs. */
+            if (regrouped || open_added)
             {
-                edits[count++] = (litryn_source_edit){.start = open - level - 2,
-                                                      .delete_length = level + 2,
+                edits[count++] = (litryn_source_edit){.start = open - delimiter,
+                                                      .delete_length = delimiter,
                                                       .insert = opener,
                                                       .insert_length = opened};
             }
-            edits[count++] = (litryn_source_edit){.start = from,
-                                                  .delete_length = to - from,
-                                                  .insert = (const char *)text,
-                                                  .insert_length = length};
-            if (next != level || (last_line && !close_line))
+            /* Text typed at the closer goes in the closer's own edit: edits start in order. */
+            const bool at_closer = (regrouped || close_added) && from == close;
+            char *joined_closer = NULL;
+            if (at_closer && length + closed > sizeof closer)
             {
-                edits[count++] = (litryn_source_edit){.start = close,
-                                                      .delete_length = level + 2,
-                                                      .insert = closer,
-                                                      .insert_length = closed};
+                r = litryn_allocate(s->allocator, length + closed, 1, (void **)&joined_closer);
             }
-            r = litryn_live_apply(s, id.epoch, id.revision, edits, count, out);
+            if (r == LITRYN_OK && !at_closer)
+            {
+                edits[count++] = (litryn_source_edit){.start = from,
+                                                      .delete_length = to - from,
+                                                      .insert = (const char *)text,
+                                                      .insert_length = length};
+            }
+            if (r == LITRYN_OK && (regrouped || close_added))
+            {
+                const char *end = closer;
+                if (at_closer)
+                {
+                    char *both = joined_closer ? joined_closer : closer;
+                    memmove(both + length, closer, closed);
+                    if (length)
+                    {
+                        memcpy(both, text, length);
+                    }
+                    end = both;
+                }
+                edits[count++] =
+                    (litryn_source_edit){.start = close,
+                                         .delete_length = delimiter,
+                                         .insert = end,
+                                         .insert_length = closed + (at_closer ? length : 0)};
+            }
+            if (r == LITRYN_OK)
+            {
+                r = litryn_live_apply(s, id.epoch, id.revision, edits, count, out);
+            }
+            if (joined_closer)
+            {
+                litryn_deallocate(s->allocator, joined_closer, length + closed, 1);
+            }
             if (r == LITRYN_OK && out->committed)
             {
-                const size_t moved = (next - level) + (first_line && !open_line ? 1u : 0u);
+                const size_t moved = opened - delimiter;
                 s->post = (litryn_authored_edit_post_selection){
                     .source_id = {11103},
                     .revision = out->revision,
