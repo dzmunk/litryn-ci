@@ -1556,12 +1556,10 @@ on a pending page stays where it was taken. Output and Find, which read every pa
 page first and wait until the page shows them with the session idle (`completePages`, the commands'
 `whole` wait), on the session's transitions and the installation's end, never by looking again;
 Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
-for the completion they asked for; a publication on its way to the page, or a read, never disables
-them. No read takes a page control or tool away while its graph is the current source's, and a
-control's change asked while the graph of its source is read waits for that read, never refused for
-it. Show on Page waits for the publication its place was found in to reach the page. Show on Page
-and going to a place on the page wait only for the revision; when the place is on a page still
-pending, they complete every page and ask again. Saving reads no page and does not wait.
+for the completion they asked for; a publication on its way to the page never disables them. Show on
+Page waits for the publication its place was found in to reach the page. Show on Page and going to a
+place on the page wait only for the revision; when the place is on a page still pending, they
+complete every page and ask again. Saving reads no page and does not wait.
 
 The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
 which the worker gives every sections publication as `exact_pages`), the page of the edit's end and

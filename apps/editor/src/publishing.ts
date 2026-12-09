@@ -435,10 +435,7 @@ export function createPublishing(
             text('publishing-proof-result', '');
             $('publishing-preflight-stories').replaceChildren();
         }
-        // The controls follow the graph of the current source: a read of it (a publication's, the
-        // selection's typography once typing rests) leaves them as they are, so a click then is
-        // not lost. What they ask waits the read out (workspaceChange, the source barrier).
-        const available = key === sourceKey() && graph?.outcome === 0;
+        const available = idle() && key === sourceKey() && graph?.outcome === 0;
         const hasStory = available && !!graph?.stories.length;
         // Steady while a key lands and the graph is read again (an action meanwhile is refused).
         if (idle() && key === sourceKey()) storyShown = hasStory;
@@ -511,14 +508,10 @@ export function createPublishing(
             text('publishing-proof-result', say('publishing.preflight-stale'));
             $('publishing-preflight-stories').replaceChildren();
         }
-        // Not disabled while a publication is on its way to the page or the session reads: the
-        // proof waits for both. A graph this source refused takes them away.
+        // Not disabled while a publication is on its way to the page: the proof waits for it.
         writeDisabled(
             $<HTMLFieldSetElement>('publishing-proof-controls'),
-            (key === sourceKey() && !!graph && graph.outcome !== 0) ||
-                !full ||
-                !ports.current?.authorized ||
-                proofBusy,
+            !available || !full || !ports.current?.authorized || proofBusy,
         );
         // The question an export of a document with problems asks lasts while they do.
         if (!problemCount()) asked = null;
@@ -528,7 +521,7 @@ export function createPublishing(
         for (const name of ['frame', 'image', 'rectangle', 'ellipse', 'line', 'crop'])
             writeDisabled(
                 $<HTMLButtonElement>('tool-' + name),
-                !available || !full || pendingInput(),
+                !available || !full || !ports.upToDate() || pendingInput(),
             );
         for (const [id, on] of [
             ['publishing-frame-tool', frameMode && tool === 'select'],
@@ -3072,34 +3065,21 @@ export function createPublishing(
             }
         }
     }
-    /** Waits, on the session's own transitions, until the graph is this source's: a change asked
-     * while that read is on its way is not refused for it. A source change meanwhile refuses. */
-    async function graphOf(captured: string) {
-        for (let turns = 0; key !== captured || readingGraph; ) {
-            if (++turns > 64) throw busy();
-            if (readingGraph) await readingGraph;
-            else if (!idle()) await ports.settled();
-            else await read();
-            if (sourceKey() !== captured) throw changed();
-        }
-    }
     async function workspaceChange(change: PublishingChange, context?: CanvasContext) {
         const current = ports.current,
             captured = sourceKey();
         try {
-            // changePublishing waits out a background query behind its source barrier; a
-            // control's change waits for the graph of the source it was asked on.
+            // changePublishing waits out a background query behind its source barrier.
             if (
                 !current ||
                 ports.disconnected ||
                 ports.sourceComposition ||
                 ports.pending.length ||
                 pendingInput() ||
+                key !== captured ||
+                graph?.outcome !== 0 ||
                 (context && canvasKey() !== context.key)
             )
-                throw busy();
-            if (!context) await graphOf(captured);
-            if (key !== captured || graph?.outcome !== 0 || ports.pending.length || pendingInput())
                 throw busy();
             text('publishing-action-error', '');
             text('publishing-canvas-error', '');
