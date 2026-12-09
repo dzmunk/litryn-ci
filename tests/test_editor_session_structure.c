@@ -414,8 +414,8 @@ static bool enter_over_selection_in_block(void)
 }
 
 /* Backspace at a block paragraph's start and Delete at its end join it to its neighbour across
- * their blank line, as in root text, or take away an empty paragraph's marker there; Delete before
- * a list joins its first item, and Backspace after a heading joins the paragraph to it.
+ * their blank line, as in root text, or take away an empty paragraph's marker there; beside a
+ * list they refuse with the bytes kept, and Backspace after a heading joins the paragraph to it.
  * Each commit equals a cold compile. */
 static bool paragraph_join_in_block(void)
 {
@@ -438,9 +438,7 @@ static bool paragraph_join_in_block(void)
         /* Backspace after a heading joins the paragraph to the heading (as after Enter's split). */
         {PJ "\\block(b){\\heading{Head}\n\nab cd\n\nef gh}}\n", 4, false, 0, false,
          PJ "\\block(b){\\heading{Headab cd}\n\nef gh}}\n"},
-        /* Delete before a list takes its first item's text, as Word joins the next paragraph. */
-        {PJ "\\block(b){ab cd\n\n\\list{\\item{one}}\n\nef gh}}\n", 5, true, 0, true,
-         PJ "\\block(b){ab cdone\n\nef gh}}\n"},
+        {PJ "\\block(b){ab cd\n\n\\list{\\item{one}}\n\nef gh}}\n", 5, true, 0, true, NULL},
         /* An empty paragraph between: Backspace from the next one, Delete from the one before,
          * Backspace and Delete on the empty one itself. */
         {PJ "\\block(b){ab cd\n\n\\blankline{}\n\nef gh}}\n", 5, false, 1, false,
@@ -495,8 +493,8 @@ static bool paragraph_join_in_block(void)
 
 /* Text in a heading, a list item, a caption and a table's cells takes Backspace, Delete and a
  * selection's Delete in place, in a block or in root text, each equal to a cold compile (random
- * edits too, with their braces kept). Deleting a heading's or caption's last text refuses (the
- * language has no empty heading); an item's leaves `\item{}`, as Word keeps an emptied bullet; a
+ * edits too, with their braces kept). Deleting
+ * their last text refuses (an empty item, heading or caption keeps no caret), except in a cell: a
  * written \cell(…){…} is emptied to `{}`, a bare cell's text written `\cell{}` (an empty bare
  * cell is a generated, read-only no-break space); a range across a `|` or out of an item still
  * refuses. */
@@ -524,7 +522,7 @@ static bool deletion_in_structure_text(void)
         {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 4, 5, DT "\\list{\\item{a cd}\\item{ef}}}\n"},
         {DT "\\block(b){x\n\n\\list{\\item{ab cd}\\item{ef}}}}\n", 5, 6,
          DT "\\block(b){x\n\n\\list{\\item{a cd}\\item{ef}}}}\n"},
-        {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 11, 13, DT "\\list{\\item{ab cd}\\item{}}}\n"},
+        {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 11, 13, NULL},
         {DT "\\list{\\item{ab\n\ncd}}}\n", 4, 5, DT "\\list{\\item{a\n\ncd}}}\n"},
         {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 6, 12, NULL},
         /* Table cells: "ab" 0-1, "cd" 2-3, the written cell's "e" 4, "f" 5. */
@@ -1955,54 +1953,33 @@ static bool join_after_split(void)
     } rows[] = {
         {EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3, false, false, EJ "\\heading{Hello}\n\nab}\n", 3},
         {EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3, true, true, EJ "\\heading{Hello}\n\nab}\n", 3},
-        /* Backspace at an item's start makes it a paragraph, as Word takes its bullet away; on an
-         * empty item it ends the list there, as Enter on it does. The list opens again with its
-         * header after it, where items follow. */
         {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 7, false, false,
-         EJ "\\list{\\item{A}}\n\nbcd\n\nef}\n", 4},
+         EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 4, true, true,
          EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
         {EJ "\\blankline{}\n\n\\heading{Hello}\n\nab}\n", 0, false, false,
          EJ "\\heading{Hello}\n\nab}\n", 0},
         {EJ "\\list{\\item{Ab}\n\\item{}}\n\nef}\n", 8, false, false,
-         EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\nef}\n", 5},
+         EJ "\\list{\\item{Ab}}\n\nef}\n", 5},
         {EJ "\\list{\\item{Ab}\n\\item{}\n\\item{Cd}}\n\nef}\n", 8, false, false,
-         EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 5},
+         EJ "\\list{\\item{Ab}\n\\item{Cd}}\n\nef}\n", 5},
+        /* The list's first item ends the list there, as Enter on it does. */
         {EJ "\\list{\\item{}\n\\item{Ab}}\n\nef}\n", 3, false, false,
          EJ "\\blankline{}\n\n\\list{\\item{Ab}}\n\nef}\n", 0},
         {EJ "\\list{\\item{}}\n\nef}\n", 3, false, false, EJ "\\blankline{}\n\nef}\n", 0},
+        /* After an empty item: its caret line takes the caret. */
         {EJ "\\list{\\item{}\n\\item{}\n\\item{Cd}}\n\nef}\n", 6, false, false,
-         EJ "\\list{\\item{}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 3},
-        /* Backspace on that empty paragraph takes it back: the lists become one again, or the list
-         * ends where it did, the caret at the end of the earlier list's last item's text. */
-        {EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 5, false, false,
-         EJ "\\list{\\item{Ab}\n\\item{Cd}}\n\nef}\n", 5},
-        {EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\nef}\n", 5, false, false,
-         EJ "\\list{\\item{Ab}}\n\nef}\n", 5},
+         EJ "\\list{\\item{}\n\\item{Cd}}\n\nef}\n", 3},
         {EJ "\\list{\\item{}\n\\item{Cd}}\n\nef}\n", 6, false, false,
-         EJ "\\list{\\item{}}\n\nCd\n\nef}\n", 3},
-        /* Delete on an empty item takes it, the next item in its place. */
-        {EJ "\\list{\\item{Ab}\n\\item{}\n\\item{Cd}}\n\nef}\n", 8, false, true,
-         EJ "\\list{\\item{Ab}\n\\item{Cd}}\n\nef}\n", 8},
-        /* Scopes stay; an item's own header goes with it; a nested list's item joins the item
-         * before within its own list. */
+         EJ "\\list{\\item{Cd}}\n\nef}\n", 3},
+        /* Scopes at the seam stay; an item's own header goes with it; an item's later paragraph
+         * and a nested list's item join within their own. */
         {EJ "\\list{\\item{\\emph{A}}\n\\item{\\strong{b}cd}}\n\nef}\n", 7, false, false,
-         EJ "\\list{\\item{\\emph{A}}}\n\n\\strong{b}cd\n\nef}\n", 4},
+         EJ "\\list{\\item{\\emph{A}\\strong{b}cd}}\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n  \\item(marker: \"-\"){bcd}}\n\nef}\n", 5, false, false,
-         EJ "\\list{\\item{A}}\n\nbcd\n\nef}\n", 4},
+         EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n\\item{\\list{\\item{x}\n\\item{y}}}}\n\nef}\n", 14, false, false,
          EJ "\\list{\\item{A}\n\\item{\\list{\\item{xy}}}}\n\nef}\n", 11},
-        /* The paragraph after a list joins its last item, Backspace at its start or Delete at the
-         * item's end, and a list of the same header after it joins the list, the inverse of making
-         * an item a paragraph; Delete before a heading or a list takes the heading's or first
-         * item's text into the paragraph. */
-        {EJ "\\list{\\item{A}}\n\nbcd\n\n\\list{\\item{C}}}\n", 4, false, false,
-         EJ "\\list{\\item{Abcd}\n\\item{C}}}\n", 4},
-        {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 10, true, true,
-         EJ "\\list{\\item{A}\n\\item{bcdef}}}\n", 10},
-        {EJ "ab\n\n\\heading{Hello}\n\nef}\n", 2, true, true, EJ "abHello\n\nef}\n", 2},
-        {EJ "ab\n\n\\list{\\item{C}\n\\item{D}}\n\nef}\n", 2, true, true,
-         EJ "abC\n\n\\list{\\item{D}}\n\nef}\n", 2},
         /* Text on the line before the heading: the heading still ends that paragraph. */
         {EJ "Zero.\n\\heading{Title}\n\nOne.}\n", 10, false, false,
          EJ "Zero.\n\\heading{TitleOne.}}\n", 10},
@@ -2030,27 +2007,8 @@ static bool join_after_split(void)
         {EJ "\\heading{Hel}\n\n\\heading(level: 3){lo}\n\nab}\n", 3, false, false,
          EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3},
         {EJ "Zero.\n\\heading{Title}\nOne.}\n", 5, false, false, EJ "Zero.\n\nTitle\n\nOne.}\n", 5},
-        /* Across a \\quote's or \\block's edge, the earlier paragraph's style kept: its first
-         * paragraph joins the text before (its header written again before the rest, or its
-         * closing gone, a blank line keeping the text after apart), the text after joins its last.
-         * "The ribbon:" 0-10, "Do not." 11-17, "Nobody." 18-24; "Prev." 0-4, "A." 5-6, "B." 7-8. */
-        {EJ "The ribbon:\n\\quote{Do not.}\nNobody.}\n", 11, false, false,
-         EJ "The ribbon:Do not.\n\nNobody.}\n", 11},
-        {EJ "The ribbon:\n\\quote{Do not.}\nNobody.}\n", 11, true, true,
-         EJ "The ribbon:Do not.\n\nNobody.}\n", 11},
-        {EJ "The ribbon:\n\\quote{Do not.}\nNobody.}\n", 18, false, false,
-         EJ "The ribbon:\n\\quote{Do not.Nobody.}}\n", 18},
-        {EJ "The ribbon:\n\\quote{Do not.}\nNobody.}\n", 18, true, true,
-         EJ "The ribbon:\n\\quote{Do not.Nobody.}}\n", 18},
-        {EJ "The ribbon: \\quote{Do.\n\nNot.}\nNobody.}\n", 11, false, false,
-         EJ "The ribbon: Do.\n\n\\quote{Not.}\nNobody.}\n", 12},
-        {EJ "Prev.\n\n\\quote{A.\n\nB.}\n\nNext.}\n", 5, false, false,
-         EJ "Prev.A.\n\n\\quote{B.}\n\nNext.}\n", 5},
-        {EJ "Prev.\n\n\\quote{A.\n\nB.}\n\nNext.}\n", 9, false, false,
-         EJ "Prev.\n\n\\quote{A.\n\nB.Next.}}\n", 9},
-        {EJ "Prev.\n\n\\block{A.}\n\nNext.}\n", 7, true, true, EJ "Prev.\n\n\\block{A.Next.}}\n",
-         7},
-        /* Nothing to join: a list after a heading. */
+        /* Nothing to join: the last item's end, the first item's start, a list after a heading. */
+        {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 10, true, true, NULL, 0},
         {EJ "\\heading{Hel}\n\n\\list{\\item{lo}}\n\nab}\n", 3, true, true, NULL, 0},
     };
 
@@ -2429,15 +2387,6 @@ static bool enter_in_container(void)
          EC "\\heading{Hel}\n\n\\heading{ lo}\n\nab}\n", 3},
         {EC "\\block{\n  \\heading(level: 2){Hello}\n\n  ab}}\n", 2, 2, false,
          EC "\\block{\n  \\heading(level: 2){He}\n\n  \\heading(level: 2){llo}\n\n  ab}}\n", 2},
-        /* A caption holds one paragraph: at its text's end an empty paragraph follows the figure
-         * and takes the caret; inside it Enter refuses. "Cap." 10-13, "ab" 14-15. */
-        {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 14, 14,
-         true,
-         EC "\\figure{\\rectangle(width: 1in, height: "
-            "1in)\n\\caption{Cap.}}\n\n\\blankline{}\n\nab}\n",
-         14},
-        {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 12, 12,
-         false, NULL, 0},
         /* A selection from the heading's text into a span: refused. */
         {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 1, 3, false, NULL, 0},
         /* The item's marker and "Abcd" 0-?, probed. */
@@ -2728,341 +2677,6 @@ static bool enter_beside_heading_lines(void)
     return true;
 }
 
-/* Whether the session's bytes are `expected`, reporting nothing. */
-static bool holds_bytes(litryn_editor_session *session, const char *expected)
-{
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    return length == strlen(expected) && !memcmp(bytes, expected, length);
-}
-
-/* A key at the caret the last edit left (its relocation), Backspace and Delete with the range to
- * the adjacent stop as the editor sends them; whether it committed. */
-static bool key_at_caret(litryn_editor_session *session, litryn_u64 *sequence,
-                         litryn_live_edit_action action, bool *committed)
-{
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    litryn_live_edit_target caret;
-    if (!relocated_caret(session, &caret))
-    {
-        size_t n = 0;
-        const unsigned char *now = litryn_editor_session_bytes(session, &n);
-        fprintf(stderr, "no relocated caret: [%.*s]\n", (int)n, (const char *)now);
-        return false;
-    }
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_hit hit;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    if (action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
-        litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor,
-                                    action == LITRYN_LIVE_EDIT_DELETE_FORWARD, &hit) == LITRYN_OK &&
-        hit.outcome == LITRYN_NATIVE_EDIT_CARET)
-    {
-        caret.focus = hit.stop.id;
-    }
-    litryn_editor_command c = {.sequence = (*sequence)++,
-                               .revision = litryn_editor_session_state(session).revision,
-                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .target = caret,
-                               .action = action};
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-    *committed = receipt.status == LITRYN_OK && receipt.update.committed;
-    return true;
-}
-
-/* Enter in a block's text, as Word does (EDITING "Enter"): at every stop of a paragraph in a named
- * or unnamed \block, a \quote and a list item, Enter splits it within its block, which keeps its
- * style; a second Enter at the caret the first left adds an empty paragraph there, never at the
- * block's start; Backspace after one Enter, and twice after two, gives back the exact bytes, and so
- * does Undo of each; between paragraphs too, a line ending written for a space or past the blank
- * line kept, and the spaces at a seam beside a script or a scope. As the session's default and as
- * the worker runs it. */
-static bool enter_in_blocks_at_every_stop(void)
-{
-    static const char *const sources[] = {
-        ("\\style(opening, first-indent: 0pt)\n\\paginate(text){\\block(opening){At nine, in the\n"
-         "corner. Yet the papers.}\n\nNext.}\n"),
-        "\\paginate(text){\\block{One two. Three four.}}\n",
-        "\\paginate(text){The ribbon:\n\\quote{Do not throw. They prove.}\nNobody.}\n",
-        "\\paginate(text){\\list{\\item{One two.}\n\\item{Three.}}\n\nAfter.}\n",
-        /* The list's closing on a line of its own, which its last item's text takes back. */
-        "\\paginate(text){\\list{\\item{One two.}\n\\item{Three.}\n}\n\nAfter.}\n",
-        /* A space written as a line ending, and two blank lines between paragraphs. */
-        "\\paginate(text){ab for\neach day.\n\n\nNext.}\n",
-        /* A seam beside a script and a scope, whose spaces stay where Enter leaves them. */
-        "\\paginate(text){\\block{Rate m^{3} of water, m\\strong{3} and more.}}\n",
-    };
-    size_t checked = 0;
-    for (int mode = 0; mode < 2; ++mode)
-    {
-        for (size_t k = 0; k < sizeof(sources) / sizeof(*sources); ++k)
-        {
-            case_line = (int)k;
-            litryn_live_native_policy worker = worker_policy(false);
-            litryn_live_policy policy = session_policy();
-            policy.editable = true;
-            if (mode)
-            {
-                policy.native = &worker;
-            }
-            const size_t length = strlen(sources[k]);
-            litryn_editor_session *session;
-            CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2102, &policy,
-                                                          sources[k], length, NULL, 0, NULL,
-                                                          &session) == LITRYN_OK);
-            litryn_live_report report;
-            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                  report.phase == LITRYN_LIVE_READY);
-            litryn_live_snapshot snap;
-            litryn_native_edit_view geometry;
-            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-            const size_t stops = geometry.count * 2;
-            litryn_u64 sequence = 1;
-            for (size_t i = 0; i < stops; ++i)
-            {
-                for (int presses = 1; presses <= 2; ++presses)
-                {
-                    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                          report.phase == LITRYN_LIVE_READY);
-                    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-                          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-                    litryn_native_edit_stop stop;
-                    if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i,
-                                                    &stop) != LITRYN_OK)
-                    {
-                        continue;
-                    }
-                    litryn_live_edit_target at;
-                    CHECK(stop_target(session, stop.logical, stop.after, &at));
-                    if (at.anchor != i)
-                    {
-                        continue;
-                    }
-                    litryn_editor_command c = {.sequence = sequence++,
-                                               .revision =
-                                                   litryn_editor_session_state(session).revision,
-                                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                               .target = at,
-                                               .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
-                    litryn_editor_receipt receipt;
-                    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-                    if (receipt.status != LITRYN_OK || !receipt.update.committed)
-                    {
-                        if (!receipt.edit_refusal || !holds_bytes(session, sources[k]))
-                        {
-                            fprintf(stderr,
-                                    "enter refused: source %zu stop %zu presses %d status %d "
-                                    "committed %d refusal %u\n",
-                                    k, i, presses, (int)receipt.status,
-                                    (int)receipt.update.committed, receipt.edit_refusal);
-                        }
-                        CHECK(receipt.edit_refusal && bytes_are(session, sources[k]));
-                        continue;
-                    }
-                    size_t first_length = 0;
-                    const unsigned char *first =
-                        litryn_editor_session_bytes(session, &first_length);
-                    size_t p1 = 0;
-                    while (p1 < length && p1 < first_length && first[p1] == sources[k][p1])
-                    {
-                        ++p1;
-                    }
-                    char *copy = malloc(first_length + 1);
-                    CHECK(copy);
-                    memcpy(copy, first, first_length);
-                    bool committed = false;
-                    if (presses == 2)
-                    {
-                        CHECK(key_at_caret(session, &sequence, LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
-                                           &committed));
-                        size_t second_length = 0;
-                        const unsigned char *second =
-                            litryn_editor_session_bytes(session, &second_length);
-                        size_t p2 = 0;
-                        while (p2 < first_length && p2 < second_length && second[p2] == copy[p2])
-                        {
-                            ++p2;
-                        }
-                        if (!committed || p2 + 16 < p1)
-                        {
-                            fprintf(stderr, "enter twice: source %zu stop %zu %s (%zu, %zu)\n", k,
-                                    i, committed ? "moved" : "refused", p1, p2);
-                        }
-                        CHECK(committed && p2 + 16 >= p1);
-                    }
-                    free(copy);
-                    /* In a list, Backspace at an item's start first makes it a paragraph, as
-                     * Word takes its bullet away, and the next joins it to the item before; a
-                     * second Enter on the empty item left the list, which one Backspace takes
-                     * back. */
-                    const bool listed = k == 3 || k == 4;
-                    int backs = 0;
-                    for (int back = 0; back < (listed ? 2 * presses : presses); ++back)
-                    {
-                        if ((listed ? back >= 1 : back >= presses) &&
-                            holds_bytes(session, sources[k]))
-                        {
-                            break;
-                        }
-                        ++backs;
-                        CHECK(key_at_caret(session, &sequence, LITRYN_LIVE_EDIT_DELETE_BACKWARD,
-                                           &committed));
-                        if (!committed)
-                        {
-                            size_t n = 0;
-                            const unsigned char *now = litryn_editor_session_bytes(session, &n);
-                            fprintf(stderr,
-                                    "backspace refused: source %zu stop %zu press %d [%.*s]\n", k,
-                                    i, back, (int)n, (const char *)now);
-                        }
-                        CHECK(committed);
-                    }
-                    if (!holds_bytes(session, sources[k]))
-                    {
-                        fprintf(stderr, "enter then backspace: source %zu stop %zu presses %d\n", k,
-                                i, presses);
-                    }
-                    CHECK(bytes_are(session, sources[k]));
-                    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-                    for (int undo = 0; undo < presses + backs; ++undo)
-                    {
-                        CHECK(undo_step(session, (size_t)sequence++, false, &report));
-                    }
-                    if (!holds_bytes(session, sources[k]))
-                    {
-                        fprintf(stderr, "undo inexact: source %zu stop %zu presses %d\n", k, i,
-                                presses);
-                    }
-                    CHECK(bytes_are(session, sources[k]));
-                    ++checked;
-                }
-            }
-            litryn_editor_session_destroy(session);
-        }
-    }
-    printf("PASS Enter, Enter twice, Backspace after each and Undo at %zu stops of a named and an "
-           "unnamed \\block, a \\quote, a list item, paragraphs parted by line endings and a "
-           "script's and a scope's seams: the split "
-           "stays in its block, the second Enter at the caret, the bytes given back exactly\n",
-           checked);
-    return true;
-}
-
-/* Every refusal of Enter, Backspace or Delete at a stop of the current publication reaches the
- * receipt named, with the source bytes it would have changed (EDITING "Planners and admission"):
- * none is the bare "cannot be made here". Enter in a caption, which holds one paragraph, is
- * `profile`; Enter where the rest would start at a note's mark is `structure`. The bytes stay. */
-static bool refusals_named(void)
-{
-    static const char *const sources[] = {
-        ("\\paginate(text){\\figure{\\rectangle(width: 1in, height: 1in)\n"
-         "\\caption{A small caption.}}\n\nAfter.}\n"),
-        "\\paginate(text){\\list{\\item{One\\footnote{N} two}}\n\nef}\n",
-        "\\paginate(text){Lead \\color(red){red} text.\n-- a comment\nMore \\nobreak{ } here.}\n",
-    };
-    static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
-                                                      LITRYN_LIVE_EDIT_DELETE_BACKWARD,
-                                                      LITRYN_LIVE_EDIT_DELETE_FORWARD};
-    size_t refused = 0, profile = 0, structure = 0;
-    for (size_t k = 0; k < sizeof(sources) / sizeof(*sources); ++k)
-    {
-        case_line = (int)k;
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        litryn_editor_session *session;
-        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2101, &policy,
-                                                      sources[k], strlen(sources[k]), NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        litryn_live_report report;
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY);
-        litryn_live_snapshot snap;
-        litryn_native_edit_view geometry;
-        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
-              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-        const size_t stops = geometry.count * 2;
-        litryn_u64 sequence = 1;
-        for (size_t i = 0; i < stops; ++i)
-        {
-            for (size_t a = 0; a < sizeof(actions) / sizeof(*actions); ++a)
-            {
-                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                      report.phase == LITRYN_LIVE_READY);
-                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-                litryn_native_edit_stop stop;
-                if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
-                    LITRYN_OK)
-                {
-                    continue;
-                }
-                litryn_live_edit_target at;
-                CHECK(stop_target(session, stop.logical, stop.after, &at));
-                if (at.anchor != i)
-                {
-                    continue;
-                }
-                litryn_editor_command c = {.sequence = sequence++,
-                                           .revision =
-                                               litryn_editor_session_state(session).revision,
-                                           .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                           .target = at,
-                                           .action = actions[a]};
-                litryn_native_edit_hit hit;
-                if (actions[a] != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
-                    litryn_native_edit_adjacent(snap.interaction, geometry.identity, i,
-                                                actions[a] == LITRYN_LIVE_EDIT_DELETE_FORWARD,
-                                                &hit) == LITRYN_OK &&
-                    hit.outcome == LITRYN_NATIVE_EDIT_CARET)
-                {
-                    c.target.focus = hit.stop.id;
-                }
-                litryn_editor_receipt receipt;
-                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-                if (receipt.status == LITRYN_OK)
-                {
-                    if (receipt.update.committed)
-                    {
-                        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                              report.phase == LITRYN_LIVE_READY);
-                        CHECK(undo_step(session, (size_t)sequence++, false, &report) &&
-                              bytes_are(session, sources[k]));
-                    }
-                    continue;
-                }
-                if (!receipt.edit_refusal || !receipt.has_selection)
-                {
-                    fprintf(stderr, "refusals named: source %zu stop %zu action %zu unnamed\n", k,
-                            i, a);
-                }
-                CHECK(receipt.edit_refusal && receipt.has_selection &&
-                      receipt.selection_from <= receipt.selection_to &&
-                      bytes_are(session, sources[k]));
-                ++refused;
-                profile +=
-                    k == 0 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
-                structure +=
-                    k == 1 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE;
-            }
-        }
-        litryn_editor_session_destroy(session);
-    }
-    CHECK(refused && profile && structure);
-    printf(
-        "PASS each of %zu refusals of Enter, Backspace and Delete at every stop beside a caption, "
-        "a note's mark, a colour scope, a comment line and a non-breaking space is named and "
-        "located, the bytes kept\n",
-        refused);
-    return true;
-}
-
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -3082,8 +2696,6 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(paragraph_join_in_block());
     SESSION_CASE(deletion_in_structure_text());
     SESSION_CASE(deletion_beside_structure());
-    SESSION_CASE(refusals_named());
-    SESSION_CASE(enter_in_blocks_at_every_stop());
     return passed;
 }
 

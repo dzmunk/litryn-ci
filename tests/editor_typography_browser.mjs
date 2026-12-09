@@ -26,7 +26,6 @@ import {
     applyStyle,
     styleRow,
     dockStyleLabels,
-    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
@@ -51,7 +50,7 @@ try {
         await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
             );
         await b.wait(ready);
         // Native settings values belong to one revision; edit only after the panel
@@ -342,21 +341,27 @@ try {
         );
         await click(hook('properties.toggle'));
         const exact = app.snapshot().source;
-        const before = new Set(await fs.readdir(b.downloadDir));
         await click(
             (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
         await b.wait(() => app.snapshot().exported);
-        const whole = downloadCheck(
+        let names = [];
+        await b.wait(async () => {
+            names = await fs.readdir(b.downloadDir);
+            const file = names.find((n) => n.endsWith('.litryn'));
+            return (
+                !!file &&
+                !names.some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, file))).size ===
+                    Buffer.from(exact, 'base64').length
+            );
+        });
+        const downloaded = path.join(
             b.downloadDir,
-            before,
-            '.litryn',
-            Buffer.from(exact, 'base64').length,
+            names.find((n) => n.endsWith('.litryn')),
         );
-        let downloaded;
-        await b.wait(async () => !!(downloaded = await whole()));
         check(
             (await fs.readFile(downloaded)).toString('base64') === exact,
             'Downloaded source is exact',
@@ -405,7 +410,7 @@ try {
             await b.wait(
                 () => app.snapshot().source !== before && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b);
+            await awaitPublication(b, app);
             await b.wait(ready);
         };
         await choose('0');
@@ -480,14 +485,19 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
-        const optimizedWhole = downloadCheck(
-            b.downloadDir,
-            previousDownloads,
-            '.litryn',
-            Buffer.from(optimizedSource, 'base64').length,
-        );
         let optimizedFile;
-        await b.wait(async () => !!(optimizedFile = await optimizedWhole()));
+        await b.wait(async () => {
+            optimizedFile = (await fs.readdir(b.downloadDir)).find(
+                (n) => n.endsWith('.litryn') && !previousDownloads.has(n),
+            );
+            return (
+                !!optimizedFile &&
+                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
+                (await fs.stat(path.join(b.downloadDir, optimizedFile))).size ===
+                    Buffer.from(optimizedSource, 'base64').length
+            );
+        });
+        optimizedFile = path.join(b.downloadDir, optimizedFile);
         check(
             (await fs.readFile(optimizedFile)).toString('base64') === optimizedSource,
             'Optimized download has exact source',
@@ -539,7 +549,7 @@ try {
         if (!app.snapshot().authorized) await click(hook('scripts.trust'));
         await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.optimized &&
                 JSON.stringify(await lineStarts()) === JSON.stringify(optimizedLines),
@@ -561,7 +571,7 @@ try {
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().usage.automaticBreaks > 0 &&
                 app.snapshot().usage.optical > 0 &&

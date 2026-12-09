@@ -1,4 +1,4 @@
-import { openSourcePane, awaitPublication } from './editor_browser_driver.mjs';
+import { openSourcePane } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 // Actual OS IME, production two-pane app. Evidence is bounded fixture-only data.
 import assert from 'node:assert/strict';
@@ -70,7 +70,11 @@ try {
         };
         const ready = async () => {
             await wait(() => app.snapshot().preview === 'current');
-            await awaitPublication(b);
+            await wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+                ),
+            );
         };
         await b.navigate(app.url);
         await openSourcePane(b);

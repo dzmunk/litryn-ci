@@ -1080,17 +1080,8 @@ for (const change of [
         retained,
     );
 }
-// A figure's scope names its figure, and a free shape's its story and logical byte (the editor's
-// handle over it).
-assert.equal(
-    mixed('<g data-scope="1" data-figure="text 0" data-free="text 42">' + use + '</g>').draws
-        .length,
-    mixed('<g data-scope="1">' + use + '</g>').draws.length,
-);
 for (const bad of [
     '<g>' + use + '</g>',
-    '<g data-scope="1" data-free="text x">' + use + '</g>',
-    '<g data-scope="1" data-free="text 4" data-figure="text 0">' + use + '</g>',
     '<g data-scope="1">' + use,
     use + '</g>',
     '<g data-scope="2">' + use + '</g>',

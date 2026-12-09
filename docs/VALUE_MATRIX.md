@@ -271,7 +271,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | document | `binding` | Symbol, none | none, left or right: the edge pages are bound at, which gives pages sides; none when omitted | no | `none` | — | graph | no |
 | document | `first-page` | Symbol | right or left: the side of a bound document's first page; right when omitted | no | `right` | — | graph | no |
 | spread | `arrange` | Symbol | row, column or free: its pages side by side, one above another, or each at its own x and y; row when omitted | no | `row` | — | graph | yes |
-| image | `anchor` | Symbol | inline, above, top, bottom, outside, inside or free: where an object written in text stands (LANGUAGE "Anchored objects"); a group, a drawn shape and an artwork's use the same; inline when omitted | no | `inline` | — | evaluation | yes |
+| image | `anchor` | Symbol | inline, above, top, bottom, outside or inside: where an object written in text stands (LANGUAGE "Anchored objects"); a group, a drawn shape and an artwork's use the same; inline when omitted | no | `inline` | — | evaluation | yes |
 | ref | `show` | Symbol | label, number, title, label-title or page: what a reference shows of its target; label when omitted | no | `label` | — | evaluation | yes |
 | list | `kind` | Symbol | bulleted or numbered, identifying; bulleted when omitted | no | `bulleted` | — | evaluation | yes |
 | space | `kind` | Symbol | thin, hair, em, en or figure, the subject: one explicit space of that width | no | a word space, U+0020 | — | evaluation | yes |

@@ -37,11 +37,15 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await openSourcePane(b);
+        const ready = () =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
+            );
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
         };
-        await awaitPublication(b);
+        await b.wait(ready);
         await b.evaluate('window.confirm=()=>true');
         const load = async (name) => {
             const doc = app.snapshot().document;
@@ -50,8 +54,8 @@ try {
             await b.wait(
                 () => app.snapshot().document !== doc && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b);
-            await awaitPublication(b);
+            await b.wait(ready);
+            await awaitPublication(b, app);
         };
         const shown = (selector) =>
             b.evaluate(
@@ -99,16 +103,16 @@ try {
                 console.error(JSON.stringify({ field, feedback: await settingFeedback(b) }));
                 throw error;
             }
-            await awaitPublication(b);
-            await awaitPublication(b);
+            await b.wait(ready);
+            await awaitPublication(b, app);
         };
         const undo = async (source) => {
             await click(hook('edit.undo'));
             await b.wait(
                 () => app.snapshot().source === source && app.snapshot().preview === 'current',
             );
-            await awaitPublication(b);
-            await awaitPublication(b);
+            await b.wait(ready);
+            await awaitPublication(b, app);
         };
         const editFirst = async () => {
             await close();
@@ -180,8 +184,8 @@ try {
             if (!app.snapshot().authorized) await click(hook('scripts.trust'));
             await b.wait(() => app.snapshot().authorized);
             await b.wait(() => app.snapshot().preview === 'current');
-            await awaitPublication(b);
-            await awaitPublication(b);
+            await b.wait(ready);
+            await awaitPublication(b, app);
             check(
                 JSON.stringify(facts()) === expected,
                 'Reopened profile reproduces exact native fitting geometry and effects',
@@ -265,16 +269,6 @@ try {
         );
         await undo(original);
         await panel();
-        // Undo gave Source the keyboard. The window losing it and coming back (another window
-        // took it) is no caret the person placed: Properties keeps the document's composition.
-        await b.evaluate(
-            `(()=>{window.dispatchEvent(new FocusEvent('blur'));document.querySelector('.cm-content').dispatchEvent(new FocusEvent('focusin',{bubbles:true}));return true})()`,
-        );
-        await b.evaluate('new Promise((done)=>setTimeout(()=>done(true),100))');
-        check(
-            await shown(hook('composition.form')),
-            "a window's return gives Source the keyboard, not the subject",
-        );
         await b.screenshot(`/tmp/litryn-profiles-${b.firefox ? 'firefox' : 'chrome'}-optical.png`);
         const revision = app.snapshot().revision;
         await click(hook('composition.starting-sets'));
@@ -294,7 +288,7 @@ try {
         await b.wait(
             () => app.snapshot().source !== original && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b);
+        await awaitPublication(b, app);
         check(
             app.snapshot().steps === history + 1 &&
                 app.snapshot().cursor === history + 1 &&

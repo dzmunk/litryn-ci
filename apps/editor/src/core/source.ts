@@ -50,18 +50,6 @@ function replace(view: EditorView, text: string) {
     });
 }
 
-/** Whether `element`'s window lost the keyboard (to another window, a dialog of the system) and
- * has not had the person's press or key since: a focus its return gives back is no caret the
- * person placed. */
-function windowAway(element: HTMLElement) {
-    const win = element.ownerDocument.defaultView;
-    let away = false;
-    win?.addEventListener('blur', () => (away = true));
-    for (const type of ['pointerdown', 'keydown'])
-        win?.addEventListener(type, () => (away = false), true);
-    return () => away;
-}
-
 /** What the session drives: the worker's changes, never the person's. The problem marks of a
  * source acknowledged while the person types are drawn once typing rests, so none flickers by the
  * caret meanwhile. */
@@ -82,11 +70,9 @@ function sessionSide(p: Projection, view: () => EditorView) {
             // Focus in the editor gives Source the keyboard even when the window itself has no
             // focus (CodeMirror then reports no focus change), and its caret is where commands
             // act; the person's focusing it makes its caret the subject.
-            const content = p.view.contentDOM,
-                away = windowAway(content);
-            content.addEventListener('focusin', () => {
+            p.view.contentDOM.addEventListener('focusin', () => {
                 p.deps.focused();
-                if (!focusing && !away()) queueMicrotask(() => p.deps.caretMoved());
+                if (!focusing) queueMicrotask(() => p.deps.caretMoved());
             });
             installComposition(p);
         },

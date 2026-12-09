@@ -353,9 +353,6 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
-    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
-    // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
-    | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
     | { kind: 'font-add'; paths: string[] }
     | { kind: 'value-fix'; starts: number[] }
     /** The cells of the UTF-16 source range's first and last characters, and every cell between
@@ -931,17 +928,6 @@ export type BoxField =
     | 'column-rule';
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
-// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set([
-    'cell-boundary',
-    'structure',
-    'spacing',
-    'empty',
-    'selection',
-    'profile',
-    'source',
-]);
-
 const BLEND_MODES = [
     'multiply',
     'screen',
@@ -1031,9 +1017,7 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
-    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
-    // 'source'.
+    // A refused visual edit's named reason: 'cell-boundary', across a table cell's edge.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1274,7 +1258,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
+        item.editRefusal !== 'cell-boundary'
     )
         throw Error('Invalid edit refusal');
     if (

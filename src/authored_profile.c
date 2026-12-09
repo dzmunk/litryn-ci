@@ -960,58 +960,6 @@ static litryn_result figure_picture(litryn_authored_profile_projection *projecti
     return status;
 }
 
-/* Whether child `index` of `owner` is an empty paragraph's marker, a complete `\\blankline` with a
- * paragraph separator or the body's edge on each side: a paragraph of its own holding no text,
- * never projected as text of the paragraphs beside it. */
-static litryn_result lone_marker(litryn_authored_profile_projection *projection,
-                                 litryn_authored_handle owner, size_t index, size_t count,
-                                 litryn_authored_handle child, bool *out)
-{
-    *out = false;
-    litryn_authored_node_info info;
-    litryn_result status = node_info(projection, child, &info);
-    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
-        node_has_profile_issue(&info))
-    {
-        return status;
-    }
-    litryn_authored_construct_info construct;
-    status = litryn_authored_result_construct(projection->result, child, &construct);
-    ++projection->measurement.authored_records_inspected;
-    if (status != LITRYN_OK || !construct.complete ||
-        construct.core_form != LITRYN_AUTHORED_CORE_BLANKLINE)
-    {
-        return status;
-    }
-    /* In a body of paragraphs only: an inline scope's marker is that scope's text. */
-    litryn_authored_node_info body;
-    status = node_info(projection, owner, &body);
-    if (status != LITRYN_OK || body.kind != LITRYN_AUTHORED_CONTENT)
-    {
-        return status;
-    }
-    bool lone = true;
-    for (int side = 0; status == LITRYN_OK && lone && side < 2; ++side)
-    {
-        if (side ? index + 1 == count : index == 0)
-        {
-            continue;
-        }
-        litryn_authored_handle beside;
-        litryn_authored_node_info held;
-        status = litryn_authored_result_child(projection->result, owner,
-                                              side ? index + 1 : index - 1, &beside);
-        ++projection->measurement.authored_records_inspected;
-        if (status == LITRYN_OK)
-        {
-            status = node_info(projection, beside, &held);
-        }
-        lone = status == LITRYN_OK && held.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
-    }
-    *out = status == LITRYN_OK && lone;
-    return status;
-}
-
 /* A windowed projection's kept children of `owner`: those from the last separator ending at or
  * before the window to the first starting at or after it. Without one, all of them. */
 static litryn_result window_children(litryn_authored_profile_projection *projection,
@@ -1097,10 +1045,6 @@ static litryn_result push_owned_children(litryn_authored_profile_projection *pro
         else if (projection->windowed)
         {
             status = figure_picture(projection, child, &opaque);
-        }
-        if (status == LITRYN_OK && !opaque)
-        {
-            status = lone_marker(projection, owner, i - 1, info.child_count, child, &opaque);
         }
         if (status != LITRYN_OK)
         {
@@ -1223,9 +1167,10 @@ static litryn_result begin_wrapper(litryn_authored_profile_projection *projectio
     return push_owned_children(projection, tasks, children, context, depth + 1);
 }
 
-/* Whether an anchored visual stands on its own lines (`anchor: above`, `top`, `bottom`, `outside`,
- * `inside` or `free`), as lowering reads it; with no anchor, `inline` or another word it is set in
- * its line (LANGUAGE §5). */
+/* Whether an anchored visual stands on its own lines (`anchor: above`, `top`, `bottom`, `outside`
+ * or `inside`), as
+ * lowering reads it; with no anchor, `inline` or another word it is set in its line
+ * (LANGUAGE §5). */
 static litryn_result anchored_block(litryn_authored_profile_projection *projection,
                                     const litryn_authored_profile_request *request,
                                     litryn_authored_handle node, bool *out)
@@ -1275,7 +1220,6 @@ static litryn_result anchored_block(litryn_authored_profile_projection *projecti
             projection->measurement.source_bytes_inspected += spelled.length;
             *out = status == LITRYN_OK && ((spelled.length == 5 && !memcmp(word, "above", 5)) ||
                                            (spelled.length == 3 && !memcmp(word, "top", 3)) ||
-                                           (spelled.length == 4 && !memcmp(word, "free", 4)) ||
                                            (spelled.length == 6 && (!memcmp(word, "bottom", 6) ||
                                                                     !memcmp(word, "inside", 6))) ||
                                            (spelled.length == 7 && !memcmp(word, "outside", 7)));
@@ -1468,11 +1412,9 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
         }
         /* A note's mark, a \ref, a \page-number or a \page-count beside the window: its
          * generated label or number is one atom of the paragraph's flow, its bytes untouched (a
-         * note's body is planned on its own); a \verb's literal text likewise, typed into in
-         * place. */
+         * note's body is planned on its own). */
         if (projection->windowed && construct.complete &&
             (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
-             construct.core_form == LITRYN_AUTHORED_CORE_CODE ||
              construct.core_form == LITRYN_AUTHORED_CORE_REF ||
              construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
              construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT))
