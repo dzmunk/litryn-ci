@@ -1,7 +1,10 @@
 /* Determinism: IEEE double addition, subtraction, multiplication and division are correctly
  * rounded on every target this builds for, and no libm function is called (the square root is
- * iterated here). Contracting a * b + c into a fused multiply-add would round differently, so the
- * build turns it off for every compiler (-ffp-contract=off). */
+ * iterated here). Contracting a * b + c into a fused multiply-add would round differently, so it
+ * is off: ISO C mode (C17, no extensions) already turns it off in GCC, and Clang follows this. */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
 
 #include "svg.h"
 
