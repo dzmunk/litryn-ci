@@ -1930,19 +1930,26 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                        .figure_story = story,
                                        .figure = index == SIZE_MAX ? 0 : index + 1};
         figure_story_named(&scope, model->stories[story].id);
-        /* A free rectangle, ellipse or line, drawn alone: named for the editor to move. */
+        /* An object in text, named for the editor to select. A free one Select moves, and sizes
+         * where its own options size it: a rectangle, ellipse or line drawn directly; not a
+         * \\group, which draws its artwork as it is, a use or a call, which their artwork sizes,
+         * or a path, which its points do. */
         const litryn_publishing_owner *drawn = &model->owners[owner];
-        const litryn_publishing_node *shape =
-            drawn->end == drawn->first + 1 && drawn->first < model->node_count
+        const litryn_publishing_node *first =
+            drawn->first < drawn->end && drawn->first < model->node_count
                 ? &model->nodes[drawn->first]
                 : NULL;
-        if (figure->free && own != SIZE_MAX && drawn->drawn[0] && shape &&
-            shape->kind == LITRYN_PUBLISHING_NODE_GRAPHIC && shape->object < model->graphic_count &&
-            model->graphics[shape->object].kind != LITRYN_PUBLISHING_PATH &&
-            model->graphics[shape->object].shape == SIZE_MAX)
-        {
-            scope.free = own + 1;
-        }
+        const litryn_publishing_graphic *graphic =
+            first && drawn->end == drawn->first + 1 &&
+                    first->kind == LITRYN_PUBLISHING_NODE_GRAPHIC &&
+                    first->object < model->graphic_count
+                ? &model->graphics[first->object]
+                : NULL;
+        const bool sized = figure->drawn && graphic && graphic->kind != LITRYN_PUBLISHING_PATH;
+        scope.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+        scope.free = !scope.object || !figure->free ? LITRYN_TEXT_SVG_FREE_NONE
+                     : sized                        ? LITRYN_TEXT_SVG_FREE_SIZE
+                                                    : LITRYN_TEXT_SVG_FREE_MOVE;
         scope.matrix.e = x;
         scope.matrix.f = y;
         const litryn_affine placed = scope.matrix;
@@ -1991,6 +1998,10 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                     .opacity = LITRYN_AFFINE_ONE,
                                     .figure_story = story,
                                     .figure = index == SIZE_MAX ? 0 : index + 1};
+    /* A bare \\image in text, named for the editor; a free one Select moves and sizes. */
+    tagged.object = figure->anchored && own != SIZE_MAX ? own + 1 : 0;
+    tagged.free =
+        tagged.object && figure->free ? LITRYN_TEXT_SVG_FREE_SIZE : LITRYN_TEXT_SVG_FREE_NONE;
     figure_story_named(&tagged, model->stories[story].id);
     TRY(stream_op(t, LITRYN_TEXT_SVG_OPEN, &tagged));
     litryn_text_svg_graphic paint = {.source = t->next_source++,

@@ -132,7 +132,9 @@ typedef struct litryn_text_paragraph
      * the path. */
     const char *object_resource;
     unsigned char object_digest[32];
-    bool object_artwork;                    /* object_resource names an \\artwork. */
+    bool object_artwork; /* object_resource names an \\artwork. */
+    /* A shape drawn directly (LANGUAGE §5), sized by its own options; not a \\group holding one. */
+    bool object_drawn;
     unsigned char object_fit, object_align; /* An image picture's group fit and content-align. */
     bool object_clip;                       /* Its `clip: bounds`. */
     /* Its `align` in its column (0 start, 1 center, 2 end), with LITRYN_TEXT_OBJECT_ANCHORED when
@@ -167,6 +169,7 @@ typedef struct litryn_text_object
     const char *resource;     /* As litryn_text_paragraph.object_resource. */
     unsigned char digest[32]; /* As litryn_text_paragraph.object_digest. */
     bool artwork;
+    bool drawn; /* As litryn_text_paragraph.object_drawn. */
     unsigned char fit, align;
     /* Its `x` and `y` nudge, as litryn_text_paragraph.object_nudge: painted from its cluster's
      * place by them, its cell and line as without them. */

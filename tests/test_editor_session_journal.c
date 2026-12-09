@@ -2638,7 +2638,7 @@ static bool free_graphic_journal(unsigned operation)
     return true;
 }
 
-/* A free shape moved or resized with Select (EDITOR_APP "Drawing on a paginate's page"): found by
+/* A free shape moved or resized with Select (EDITOR_APP "Objects in text"): found by
  * its story and its index among the story's figures, its x and y, or its width and height,
  * displaced exactly, one Undo step; of two spelled alike, in lines of text or written one after
  * another with no text between, the one asked for. Another figure, a stale revision or a size that
@@ -2759,6 +2759,315 @@ static bool free_move_journal(unsigned operation)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     printf("free move journal %u: %zu allocation sites, exact source/history\n", operation, sites);
+    return true;
+}
+
+/* A free group, artwork use and bare image moved or resized with Select (EDITOR_APP "Objects in
+ * text"): its `x` and `y` displaced (an unwritten one from zero), the width and height of a group
+ * holding an image (and `fit: stretch` where it fits nothing, its image taking the box) or an
+ * image's one written length (its width when it writes none), exactly, one Undo step. A group
+ * holding an artwork draws it as it is, and a use takes its artwork's size: resizing either
+ * refuses, writing nothing, as does a size that would vanish. Each
+ * allocation failure leaves the source and history as they were. */
+static bool free_object_move_journal(unsigned operation)
+{
+#define FREE_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
+#define FREE_GROUP(options) \
+    "\\group(anchor: free, " options "){\\rectangle(width: 1in, height: 1in, fill: red)}"
+#define FREE_ART "\\artwork(mark){\\rectangle(width: 1in, height: 1in, fill: red)}\n"
+#define FREE_IMAGE(options) "\\image(\"images/27f45f710ae1d156.png\", anchor: free, " options ")"
+#define FREE_FRAMED(options) \
+    "\\group(anchor: free, " options "){\\image(\"images/27f45f710ae1d156.png\")}"
+    static const char *const documents[] = {
+        FREE_PAGE FREE_GROUP("x: 1in, y: 0in, width: 1in, height: 1in") "Words.}\n",
+        FREE_PAGE FREE_GROUP("x: 1in, y: 0in, width: 1in, height: 1in") "Words.}\n",
+        FREE_ART FREE_PAGE "\\mark(anchor: free)Words.}\n",
+        FREE_ART FREE_PAGE "\\mark(anchor: free)Words.}\n",
+        FREE_PAGE FREE_IMAGE("width: 1in") "Words.}\n",
+        FREE_PAGE FREE_FRAMED("width: 1in, height: 1in") "Words.}\n",
+        FREE_PAGE FREE_FRAMED("width: 1in, height: 1in, fit: contain") "Words.}\n"};
+    static const char *const expected[] = {
+        FREE_PAGE FREE_GROUP("x: 90pt, y: -9pt, width: 1in, height: 1in") "Words.}\n",
+        NULL,
+        FREE_ART FREE_PAGE "\\mark(anchor: free, x: 18pt, y: -9pt)Words.}\n",
+        NULL,
+        FREE_PAGE FREE_IMAGE("width: 90pt") "Words.}\n",
+        FREE_PAGE FREE_FRAMED("width: 90pt, height: 63pt, fit: stretch") "Words.}\n",
+        FREE_PAGE FREE_FRAMED("width: 90pt, height: 63pt, fit: contain") "Words.}\n"};
+#undef FREE_FRAMED
+#undef FREE_IMAGE
+#undef FREE_ART
+#undef FREE_GROUP
+#undef FREE_PAGE
+#if !LITRYN_NATIVE_RASTER
+    if (operation >= 4)
+    {
+        return true;
+    }
+#endif
+    const unsigned resize = operation == 1 || operation >= 3;
+    const char *const document = documents[operation];
+    unsigned char text[16 + 4];
+    const int64_t delta[2] = {16, -8};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        for (size_t i = 0; i < 8; ++i)
+        {
+            text[8 * k + i] = (unsigned char)((uint64_t)delta[k] >> (56 - 8 * i));
+        }
+    }
+    memcpy(text + 16, "text", 4);
+    size_t sites = 0;
+    for (size_t failure = 0; failure <= sites; ++failure)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *session = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 91, &policy,
+                                                      document, strlen(document), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+#if LITRYN_NATIVE_RASTER
+        if (operation >= 4)
+        {
+            CHECK(litryn_editor_session_library_supply(session, "images/27f45f710ae1d156.png",
+                                                       test_png_bytes,
+                                                       sizeof(test_png_bytes)) == LITRYN_OK);
+        }
+#endif
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_FREE_MOVE,
+                                   .from = 0,
+                                   .to = resize,
+                                   .text = text,
+                                   .length = sizeof(text)};
+        litryn_editor_receipt r = {0};
+        const size_t initial = memory.attempts;
+        if (failure)
+            memory.fail_on_attempt = initial + failure;
+        const litryn_result status = litryn_editor_session_execute(session, &c, &r);
+        if (!failure)
+        {
+            sites = memory.attempts - initial;
+            CHECK(status == LITRYN_OK &&
+                  (expected[operation] ? r.status == LITRYN_OK && r.update.committed
+                                       : r.status != LITRYN_OK && !r.update.committed));
+        }
+        memory.fail_on_attempt = 0;
+        if (!expected[operation])
+        {
+            CHECK(bytes_are(session, document) &&
+                  litryn_editor_session_history(session).steps == 0);
+        }
+        else
+        {
+            if (litryn_editor_session_state(session).revision == 1)
+            {
+                CHECK(bytes_are(session, document) &&
+                      litryn_editor_session_history(session).steps == 0);
+                c.sequence = 2;
+                CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                      r.status == LITRYN_OK && r.update.committed);
+            }
+            CHECK(bytes_are(session, expected[operation]) &&
+                  litryn_editor_session_history(session).steps == 1);
+            c = (litryn_editor_command){.sequence = 6, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && bytes_are(session, document));
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    printf("free object move journal %u: %zu allocation sites, exact source/history\n", operation,
+           sites);
+    return true;
+}
+
+/* Properties' options of an object in text (EDITOR_APP "Objects in text"): each written as
+ * spelled, an anchor's change converting what the new anchor reads otherwise (to free: no align or
+ * span; from free: no x or y; inline: no anchor and no wrap; above, top or bottom: a blank line
+ * parting it from what stands before and after it, text or another object), one Undo step; a
+ * value the language
+ * refuses writes nothing and names its problem. Each allocation failure leaves the source and
+ * history as they were. */
+static bool text_object_set_journal(unsigned operation)
+{
+#define SET_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
+#define SET_RED "fill: (r: 200, g: 0, b: 0)"
+    static const char *const documents[] = {
+        SET_PAGE "\\rectangle(anchor: free, x: 1in, y: 0in, width: 1in, height: 1in, " SET_RED
+                 ")Words.}\n",
+        SET_PAGE "\\rectangle(anchor: free, x: 1in, y: 0in, width: 1in, height: 1in, " SET_RED
+                 ")Words.}\n",
+        SET_PAGE "\\rectangle(anchor: above, align: end, width: 1in, height: 1in, " SET_RED
+                 ")\n\nWords.}\n",
+        SET_PAGE "Words \\rectangle(anchor: free, x: 1in, y: 2pt, wrap: bounds, width: 10pt, "
+                 "height: 10pt, " SET_RED ") more.}\n",
+        SET_PAGE "\\rectangle(anchor: free, x: 1in, y: 0in, width: 1in, height: 1in, " SET_RED
+                 ")Words.}\n",
+        SET_PAGE "Words \\rectangle(width: 10pt, height: 10pt, " SET_RED ") more.}\n",
+        SET_PAGE "\\ellipse(anchor: free, x: 0in, y: 0in, width: 5pt, height: 5pt)"
+                 "\\rectangle(anchor: free, x: 1in, y: 0in, width: 1in, height: 1in, " SET_RED
+                 ")Words.}\n",
+        SET_PAGE "Words\n\\rectangle(width: 10pt, height: 10pt, " SET_RED ")more.}\n"};
+    /* Which figure of the story each operation names. */
+    static const unsigned figures[] = {0, 0, 0, 0, 0, 0, 1, 0};
+    /* The story's id, then each option's name and spelling, NUL after each. */
+#define SET_PAYLOAD(bytes) \
+    { \
+        bytes, sizeof(bytes) \
+    }
+
+    static const struct
+    {
+        const char *bytes;
+        size_t length;
+    } payloads[] = {SET_PAYLOAD("text\0x\0"
+                                "2in\0fill\0(r: 0, g: 0, b: 200)"),
+                    SET_PAYLOAD("text\0anchor\0above"),
+                    SET_PAYLOAD("text\0anchor\0free\0x\0"
+                                "0.5in"),
+                    SET_PAYLOAD("text\0anchor\0inline"),
+                    SET_PAYLOAD("text\0width\0"
+                                "0in"),
+                    SET_PAYLOAD("text\0anchor\0above"),
+                    SET_PAYLOAD("text\0anchor\0above"),
+                    SET_PAYLOAD("text\0anchor\0top")};
+
+#undef SET_PAYLOAD
+    static const char *const expected[] = {
+        SET_PAGE "\\rectangle(anchor: free, x: 2in, y: 0in, width: 1in, height: 1in, fill: (r: 0, "
+                 "g: 0, b: 200))Words.}\n",
+        SET_PAGE "\\rectangle(anchor: above, width: 1in, height: 1in, " SET_RED ")\n\nWords.}\n",
+        SET_PAGE "\\rectangle(anchor: free, width: 1in, height: 1in, " SET_RED
+                 ", x: 0.5in)\n\nWords.}\n",
+        SET_PAGE "Words \\rectangle(width: 10pt, height: 10pt, " SET_RED ") more.}\n",
+        NULL,
+        SET_PAGE "Words\n\n\\rectangle(width: 10pt, height: 10pt, " SET_RED
+                 ", anchor: above)\n\nmore.}\n",
+        SET_PAGE "\\ellipse(anchor: free, x: 0in, y: 0in, width: 5pt, height: 5pt)\n\n"
+                 "\\rectangle(anchor: above, width: 1in, height: 1in, " SET_RED ")\n\nWords.}\n",
+        SET_PAGE "Words\n\n\\rectangle(width: 10pt, height: 10pt, " SET_RED
+                 ", anchor: top)\n\nmore.}\n"};
+#undef SET_RED
+#undef SET_PAGE
+    const char *const document = documents[operation];
+    size_t sites = 0;
+    for (size_t failure = 0; failure <= sites; ++failure)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *session = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 91, &policy,
+                                                      document, strlen(document), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_TEXT_OBJECT_SET,
+                                   .from = figures[operation],
+                                   .text = (const unsigned char *)payloads[operation].bytes,
+                                   .length = payloads[operation].length};
+        litryn_editor_receipt r = {0};
+        const size_t initial = memory.attempts;
+        if (failure)
+            memory.fail_on_attempt = initial + failure;
+        const litryn_result status = litryn_editor_session_execute(session, &c, &r);
+        if (!failure)
+        {
+            sites = memory.attempts - initial;
+            CHECK(status == LITRYN_OK &&
+                  (expected[operation]
+                       ? r.status == LITRYN_OK && r.update.committed
+                       : r.status != LITRYN_OK && !r.update.committed && r.refusal_problem));
+        }
+        memory.fail_on_attempt = 0;
+        if (!expected[operation])
+        {
+            CHECK(bytes_are(session, document) &&
+                  litryn_editor_session_history(session).steps == 0);
+        }
+        else
+        {
+            if (litryn_editor_session_state(session).revision == 1)
+            {
+                CHECK(bytes_are(session, document) &&
+                      litryn_editor_session_history(session).steps == 0);
+                c.sequence = 2;
+                CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                      r.status == LITRYN_OK && r.update.committed);
+            }
+            CHECK(bytes_are(session, expected[operation]) &&
+                  litryn_editor_session_history(session).steps == 1);
+            c = (litryn_editor_command){.sequence = 6, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && bytes_are(session, document));
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    printf("text object set journal %u: %zu allocation sites, exact source/history\n", operation,
+           sites);
+    return true;
+}
+
+/* The objects written in text as Layers and Properties read them (EDITOR_APP "Objects in text"):
+ * each object with its story, figure index, page, command name, anchor kind, whether its own
+ * options size it, whole source and the options Properties writes, as written; a \figure is none of
+ * them. Each allocation failure refuses whole, leaking nothing. */
+static bool text_objects_listed(void)
+{
+    static const char document[] =
+        "\\artwork(mark){\\rectangle(width: 1in, height: 1in, fill: (r: 0, g: 0, b: 200))}\n"
+        "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 1in, "
+        "width: 1in, height: 1in, fill: (r: 200, g: 0, b: 0))\\mark(anchor: free, y: 2pt)Words "
+        "\\group(width: 10pt, height: 10pt, alt: \"Can\"){\\mark} more.\n\n"
+        "\\figure{\\mark}\n}\n";
+    static const char expected[] =
+        "{\"objects\":[{\"story\":\"text\",\"figure\":0,\"page\":0,\"command\":\"rectangle\",\"fr"
+        "ee\":true,\"inLine\":false,\"sized\":true,\"source\":[128,213],\"options\":[[\"anchor\","
+        "\"free\",147],[\"x\",\"1in\",156],[\"width\",\"1in\",168],[\"height\",\"1in\",181],[\"fi"
+        "ll\",\"(r: 200, g: 0, b: 0)\",192]]},{\"story\":\"text\",\"figure\":1,\"page\":0,\"comma"
+        "nd\":\"mark\",\"free\":true,\"inLine\":false,\"sized\":false,\"source\":[213,240],\"opti"
+        "ons\":[[\"anchor\",\"free\",227],[\"y\",\"2pt\",236]]},{\"story\":\"text\",\"figure\":2,"
+        "\"page\":0,\"command\":\"group\",\"free\":false,\"inLine\":true,\"sized\":false,\"source"
+        "\":[246,298],\"options\":[[\"width\",\"10pt\",260],[\"height\",\"10pt\",274],[\"alt\",\""
+        "\\\"Can\\\"\",285]]}]}";
+    size_t sites = 0;
+    for (size_t failure = 0; failure <= sites; ++failure)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *session = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 91, &policy,
+                                                      document, strlen(document), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_vector json = {0};
+        const size_t initial = memory.attempts;
+        if (failure)
+            memory.fail_on_attempt = initial + failure;
+        const litryn_result r = litryn_editor_session_text_objects(session, 1, 1u << 20, &json);
+        memory.fail_on_attempt = 0;
+        if (!failure)
+        {
+            sites = memory.attempts - initial;
+            CHECK(r == LITRYN_OK && json.length == strlen(expected) &&
+                  !memcmp(json.data, expected, json.length));
+        }
+        CHECK(r == LITRYN_OK || !json.data);
+        litryn_vector_destroy(&json);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    printf("text objects: %zu allocation sites, exact JSON\n", sites);
     return true;
 }
 
@@ -3649,6 +3958,22 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(free_move_journal(0));
     SESSION_CASE(free_move_journal(1));
     SESSION_CASE(free_move_journal(2));
+    SESSION_CASE(free_object_move_journal(0));
+    SESSION_CASE(free_object_move_journal(1));
+    SESSION_CASE(free_object_move_journal(2));
+    SESSION_CASE(free_object_move_journal(3));
+    SESSION_CASE(free_object_move_journal(4));
+    SESSION_CASE(free_object_move_journal(5));
+    SESSION_CASE(free_object_move_journal(6));
+    SESSION_CASE(text_object_set_journal(0));
+    SESSION_CASE(text_object_set_journal(1));
+    SESSION_CASE(text_object_set_journal(2));
+    SESSION_CASE(text_object_set_journal(3));
+    SESSION_CASE(text_object_set_journal(4));
+    SESSION_CASE(text_object_set_journal(5));
+    SESSION_CASE(text_object_set_journal(6));
+    SESSION_CASE(text_object_set_journal(7));
+    SESSION_CASE(text_objects_listed());
     SESSION_CASE(decorations_journal(0));
     SESSION_CASE(decorations_journal(1));
     SESSION_CASE(decorations_journal(2));

@@ -575,7 +575,7 @@ window.litrynScopeMarkup = (paint, page) => {
         throw Error('Unknown native definition');
     // Brackets balance, a mask holds no text, and every reference names a definition of this page.
     const token = new RegExp(
-        '<g data-scope="1"(?: data-figure="[^" ]+ \\d+")?(?: data-free="[^" ]+ \\d+")?(?: transform="matrix\\((' +
+        '<g data-scope="1"(?: data-figure="[^" ]+ \\d+")?(?: data-object="[^" ]+ \\d+"(?: data-free="(?:move|size)")?)?(?: transform="matrix\\((' +
             number +
             '(?: ' +
             number +
