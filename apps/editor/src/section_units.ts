@@ -38,9 +38,10 @@ const BODY = 0,
     PAGES = 3;
 // The page table's unit kind (PUBLISHING "Update transport").
 const PAGE_TABLE = 4;
-// A body unit as its key (its digest) and text: a page's paint is one unit, so the page reader
-// takes an unchanged page by its key without reading or joining its text.
-type BodyUnit = { key: string; text: string };
+// A body unit as its key (its digest), text and kind: a page's paint is its units (a lead, each
+// line and the rest after it), so the page reader takes an unchanged page by its units' keys
+// without reading or joining its text.
+type BodyUnit = { key: string; text: string; kind: number };
 type SnapshotPart = { text: string; unit: boolean };
 type PacketUnit = { key: string; bytes: Uint8Array };
 // A publication's units in directory order: each unit's start and kind, its SHA-256 (32 bytes a
@@ -324,7 +325,10 @@ function decodeUnits(
             b = byKey.get(keys[k]) ?? -1;
         }
         const was =
-            b >= 0 && base!.regions?.[b] === region && (region !== PACKET || views)
+            b >= 0 &&
+            base!.regions?.[b] === region &&
+            base!.kinds[b] === kinds[k] &&
+            (region !== PACKET || views)
                 ? base!.decoded![b]
                 : undefined;
         const unit = (decoded[k] =
@@ -346,7 +350,7 @@ function decodedUnit(
     if (region === PACKET) return { key, bytes: sectionSlice(bytes, at, at + length) };
     if (region === SNAPSHOT && !length) return undefined;
     const text = decoder.decode(sectionSlice(bytes, at, at + length));
-    return region === BODY ? { key, text } : { text, unit: kind === 3 };
+    return region === BODY ? { key, text, kind } : { text, unit: kind === 3 };
 }
 // Each key's first unit.
 function keyIndex(units: SectionUnits) {

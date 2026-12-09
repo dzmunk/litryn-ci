@@ -3,7 +3,6 @@
 #include "litryn/result.h"
 #include "native_timing.h"
 #include <stdbool.h>
-#include <time.h>
 
 /* Private, request-local host observation. NULL disables even the clock reads.
  * Each interval is entered at most once. Masks distinguish skipped/unavailable

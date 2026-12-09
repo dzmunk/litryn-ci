@@ -3,19 +3,28 @@
 #include "litryn/vector.h"
 #include "text_layout.h"
 #include <stdint.h>
+#include <sys/stat.h>
 struct litryn_hyphenation_liang_registry;
+litryn_result litryn_native_read_file(litryn_allocator, const char *, size_t, litryn_vector *,
+                                      struct stat *);
 /* The language's flow body (sequence_defaults in src/publishing.c): an A4 page, 210mm by 297mm,
  * less its 0.75in margins, 171.9mm by 258.9mm: the measure and extent a publication with no page
  * composes against. */
 bool litryn_native_default_body(litryn_layout_unit *measure, litryn_layout_unit *extent);
 /* The bytes a host's allocator may hold (DEVELOPMENT "No artificial limits": no fixed ceiling, the
- * platform's own). The memory the system says is available, read when called
- * (litryn_platform_memory_available: on Linux the least of MemAvailable and the room of the
- * process's cgroups, on Windows the available physical memory), less a headroom of an eighth (at
- * least 64 MiB, never more than half) for what the allocator does not count: code, stacks, the C
- * library's bookkeeping and other processes' growth. A WebAssembly module's maximum memory.
- * SIZE_MAX where the platform says neither, whose allocations fail as they would. */
+ * platform's own). On Linux, the least of /proc/meminfo's MemAvailable and, for the process's
+ * cgroup v2 and each of its ancestors, memory.max less memory.current, read when called, less a
+ * headroom of an eighth (at least 64 MiB, never more than half) for what the allocator does not
+ * count: code, stacks, the C library's bookkeeping and other processes' growth. A WebAssembly
+ * module's maximum memory. SIZE_MAX where the platform says neither, whose allocations fail as they
+ * would. */
 size_t litryn_native_memory_quota(void);
+/* Its parts, apart for tests. MemAvailable from /proc/meminfo's text, in bytes; false when absent
+ * or malformed. */
+bool litryn_native_meminfo_available(const char *, size_t, uint64_t *);
+/* A cgroup's room from its memory.max and memory.current texts: false when unlimited ("max") or
+ * malformed; zero when current is past max. */
+bool litryn_native_cgroup_room(const char *, size_t, const char *, size_t, uint64_t *);
 /* The quota from the bytes available: less the headroom above. */
 size_t litryn_native_memory_headroom(uint64_t available);
 /* A size as `--memory` and LITRYN_MEMORY write it: a positive whole number of bytes, or with K, M,
