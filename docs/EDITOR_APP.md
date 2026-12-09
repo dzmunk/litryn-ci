@@ -88,10 +88,17 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
-word positions, record sizes, limits, composition field order and format flags;
-`tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
-the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the operation IDs, word positions,
+record sizes, limits, composition field order and format flags, and through them the wire version:
+the first 32 bits of the SHA-256 of the file's canonical JSON (sorted keys, no spaces), which
+`tools/editor_protocol.py` writes into the generated C and Node constants and its `--check`
+verifies. Nobody numbers a version by hand, so branches changing the wire in parallel each get
+their own and a merge of both gets a third. A change to a payload's layout that the file does not
+otherwise show runs `tools/editor_protocol.py --new-payload-layouts`, which gives the file's
+`payloadLayouts` token a fresh random value; a merge conflict on that token or on the generated
+constants is resolved by running it again. Every request and response carries the version in its
+first word, and the worker, the host's reader and the asset manifest each refuse any other. Payload layouts are
+the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
@@ -224,7 +231,7 @@ or Lua change; the session then composes the whole book with its own bytes in pl
 whenever an included file is supplied, and edits as below
 ([books](LANGUAGE.md#books-included-files)). Locations in another file stand at its `\include` (with
 `sourceFile`); mappings of included text carry no range. A command runs only when `book_admits`
-(`cli/editor_session.c`) lists its kind (every source-changing kind but paragraph fields, table join
+(`app/editor_session.c`) lists its kind (every source-changing kind but paragraph fields, table join
 and use place, each audited to plan only this file's bytes) and its target is this file's; anything
 else is tree refusal 24 (`included`). A rename reaching other files is one commit and Undo step
 (`litryn_live_apply_book`), whose Undo or Redo refuses once one of those files was supplied anew.
@@ -460,7 +467,7 @@ cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`).
 
 ### Touch selection
 
-A finger follows Android's text fields (`cli/native_touch.js`): lifted within 10 px before 500 ms it
+A finger follows Android's text fields (`app/native_touch.js`): lifted within 10 px before 500 ms it
 places the caret; held still 500 ms it selects the word; moving first it scrolls, two pinch. The
 selection is the page's own (`user-select: none`, no callout); a range has a handle at each end,
 dragged to the nearest stop and scrolling within 32 px of the window's edge (`touch-action: none`).
@@ -469,7 +476,7 @@ The page's own menu offers Cut and Copy; paste is the keyboard's
 
 ### The caret
 
-The page's caret is its own layer (`cli/native_caret.js`) on the engine's caret line, snapped to
+The page's caret is its own layer (`app/native_caret.js`) on the engine's caret line, snapped to
 device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
 ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
 Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
