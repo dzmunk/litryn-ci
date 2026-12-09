@@ -1020,6 +1020,82 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-macos-${{ matrix.part }}-${{ github.run_id }}
 
+  windows:
+    name: windows ${{ matrix.part }} (report only)
+    needs: [plan]
+    if: github.repository == 'dzmunk/litryn-ci' && contains(fromJSON(needs.plan.outputs.lanes), 'windows')
+    runs-on: windows-2025
+    timeout-minutes: 150
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [x86-64]
+    env:
+      CMAKE_GENERATOR: Ninja
+      # llvm-mingw: MinGW-w64 Clang and LLD on the Universal CRT, pinned by its archive's digest.
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-x86_64
+      LLVM_MINGW_SHA256: 89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158
+    steps:
+      - id: start
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+          echo "B=$RUNNER_TEMP/b" >> "$GITHUB_ENV"
+          echo "LITRYN_FONT_BUNDLE=$RUNNER_TEMP/font-bundle" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs"
+          curl -sSfL -o "$RUNNER_TEMP/llvm-mingw.zip" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.zip"
+          echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+          echo "$(cygpath -w "$RUNNER_TEMP/$LLVM_MINGW/bin")" >> "$GITHUB_PATH"
+          command -v ninja > /dev/null || choco install -y --no-progress ninja > /dev/null
+      - id: run
+        run: |
+          status=0
+          phase() { local name=$1; shift
+            if "$@" > "$LOGS/$name.log" 2>&1; then echo "$name: pass" | tee -a "$LOGS/phases.txt"
+            else status=1; echo "$name: FAIL" | tee -a "$LOGS/phases.txt"
+              grep -E 'error|Error|\*\*\*|tests passed|refuse' "$LOGS/$name.log" | head -25; fi; }
+          uname -sm; cmake --version | head -1; clang --version | head -1; ninja --version; python --version; node --version
+          export CC=clang CXX=clang++
+          phase native-configure cmake -S . -B "$B/native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=native
+          phase native-build cmake --build "$B/native" -j4 -- -k 0
+          phase native-ctest ctest --test-dir "$B/native" -j4 --timeout 900 --output-on-failure
+          # LuaJIT is admitted on Linux x86-64 only (cmake/LuaJIT.cmake): here its configure must
+          # refuse, with that message.
+          refused() { if "$@" > "$LOGS/refusal.out" 2>&1; then cat "$LOGS/refusal.out"; return 1; fi
+            cat "$LOGS/refusal.out"; grep -q 'supports native Linux x86-64' "$LOGS/refusal.out"; }
+          phase editor-luajit-refused refused cmake -S . -B "$B/editor-luajit" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=luajit -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
+          phase fonts python -B tools/font_catalogue.py fetch
+          phase editor-lua51-configure cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
+          phase editor-lua51-build cmake --build "$B/editor" -j4 -- -k 0
+          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure
+          # The programs alone with ThinLTO typeset every example as the tests' tree does.
+          phase programs-configure cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release \
+            -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DLITRYN_BUILD_TESTS=OFF \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
+          phase programs-thinlto grep 'LITRYN_NATIVE_LTO: ThinLTO,' "$LOGS/programs-configure.log"
+          phase programs-build cmake --build "$B/programs" -j4 --target litryn litryn_editor_worker
+          phase programs-examples python -B tools/example_pdfs_match.py "$B/editor/litryn.exe" "$B/programs/litryn.exe"
+          cat "$LOGS/phases.txt"
+          exit $status
+      - if: always()
+        run: >-
+          python -B tools/ci_lanes.py result --lane "windows"
+          --outcome "${{ steps.run.outcome }}" --started "${{ steps.start.outputs.t }}" --logs "$LOGS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-windows-${{ matrix.part }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+
   journeys:
     name: journeys ${{ matrix.shard }}/6
     needs: [plan, assets]
@@ -1137,7 +1213,7 @@ jobs:
           if-no-files-found: error
 
   summary:
-    needs: [plan, checks, dead, native, portability, arm64, macos, sanitizer, editor-gcc, editor-clang, product, editor-makefiles, editor-sanitizer, providers, assets, wasm, smoke, journeys, browser-journeys]
+    needs: [plan, checks, dead, native, portability, arm64, macos, windows, sanitizer, editor-gcc, editor-clang, product, editor-makefiles, editor-sanitizer, providers, assets, wasm, smoke, journeys, browser-journeys]
     if: always() && github.repository == 'dzmunk/litryn-ci'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -1173,7 +1249,7 @@ jobs:
           TITLE: ${{ github.event.head_commit.message || github.ref_name }}
         run: |
           status=0
-          python3 -B tools/ci_lanes.py summary --results "$RUNNER_TEMP/results" --needs "$NEEDS" --title "$TITLE" \
+          python3 -B tools/ci_lanes.py summary --results "$RUNNER_TEMP/results" --needs "$NEEDS" --title "$TITLE" --report-only windows \
             --out "$RUNNER_TEMP/summary.md" || status=$?
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit $status

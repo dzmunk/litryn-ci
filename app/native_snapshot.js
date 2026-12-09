@@ -2,11 +2,10 @@
 // Inspection transcript only. Native packet IDs, logical positions and source
 // capabilities stay untouched. Scoped story metadata is rebased solely for the
 // existing flat read-only component inspector; it never supplies edit authority.
-// Snapshot 6 travels as position-relative units with bindings per unit, so a keystroke does
+// Snapshot 5 travels as position-relative units with bindings per unit, so a keystroke does
 // not resend global offsets: each story's bindings and the edit targets are lists of units
-// (arrays of entries) ending with null, each entry written less the one before it, and its
-// contexts are units of contexts ending with null, a supplier's basis in its own unit written as
-// -(1 + its place in that unit). This rebinds it to the version 3 form the reader admits below.
+// (arrays of entries) ending with null, each entry written less the one before it. This rebinds
+// it to the version 3 form the reader admits below.
 {
     const snapshotFail = () => {
         throw Error('Invalid publication snapshot');
@@ -40,7 +39,7 @@
         });
     };
     window.litrynExpandSnapshot = (data) => {
-        if (!data || data.version !== 6) return data;
+        if (!data || data.version !== 5) return data;
         const fail = snapshotFail;
         // Each list ends with null; the input is not changed (a staged snapshot outlives one read).
         if (!Array.isArray(data.sourceChunks) || data.sourceChunks.at(-1) !== null) fail();
@@ -102,29 +101,8 @@
                 text.push(chunk.t);
                 logical += chunk.t.length / 2;
             });
-            const contexts = [];
-            for (const unit of story.contexts?.at?.(-1) === null
-                ? story.contexts.slice(0, -1)
-                : fail()) {
-                if (!Array.isArray(unit) || !unit.length) fail();
-                const first = contexts.length;
-                for (const context of unit) {
-                    if (!Array.isArray(context?.suppliers)) fail();
-                    contexts.push({
-                        ...context,
-                        suppliers: context.suppliers.map((s) => {
-                            if (!Array.isArray(s) || s.length !== 4) fail();
-                            const b = s[3];
-                            if (b === null || (Number.isSafeInteger(b) && b >= 0)) return s;
-                            if (!Number.isSafeInteger(b) || first - b - 1 >= contexts.length)
-                                fail();
-                            return [s[0], s[1], s[2], first - b - 1];
-                        }),
-                    });
-                }
-            }
             const { bindings: _bindings, chunks: _chunks, ...kept } = story;
-            return { ...kept, text: text.join(''), paragraphs, items, mappings, contexts };
+            return { ...kept, text: text.join(''), paragraphs, items, mappings };
         });
         const { sourceChunks, ...kept } = data;
         return {
@@ -331,7 +309,7 @@ window.litrynSnapshot = (input) => {
     }
     return { ...data, ...flat, text: texts.join(''), stories };
 };
-// What staging reads of a complete publication's snapshot (version 3 or 6), without its stories'
+// What staging reads of a complete publication's snapshot (version 3 or 5), without its stories'
 // text, items, mappings, contexts or source: the story headers with their edit-target ranges, and
 // the components and calls flattened as litrynSnapshot flattens them. Those are admitted here;
 // the rest is admitted by litrynSnapshot when first asked (the component inspector, source
@@ -339,7 +317,7 @@ window.litrynSnapshot = (input) => {
 window.litrynSnapshotHead = (raw) => {
     if (!raw || raw.version === 2) return null;
     const input =
-        raw.version === 6
+        raw.version === 5
             ? {
                   ...raw,
                   native: { ...raw.native, edits: window.litrynSnapshotEdits(raw.native?.edits) },
@@ -349,7 +327,7 @@ window.litrynSnapshotHead = (raw) => {
         throw Error('Invalid publication snapshot');
     };
     if (
-        ![3, 6].includes(input.version) ||
+        ![3, 5].includes(input.version) ||
         !Array.isArray(input.stories) ||
         !Array.isArray(input.native?.edits)
     )
@@ -460,7 +438,7 @@ window.litrynSnapshotParts = (parts) => {
     }
     if (!units.length) return { data, complete: () => data };
     if (
-        data?.version !== 6 ||
+        data?.version !== 5 ||
         !Array.isArray(data.stories) ||
         !Array.isArray(data.sourceChunks) ||
         !Array.isArray(data.native?.edits)
@@ -487,8 +465,7 @@ window.litrynSnapshotParts = (parts) => {
             if (!Array.isArray(story.bindings)) fail();
             story.bindings = story.bindings.map((x) => (x === null ? null : value(x)));
             story.chunks = story.chunks.map((x) => (x === null ? null : value(x)));
-            if (!Array.isArray(story.contexts)) fail();
-            story.contexts = story.contexts.map((x) => (x === null ? null : value(x)));
+            story.contexts = value(story.contexts);
         }
         data.sourceChunks = data.sourceChunks.map((x) => (x === null ? null : value(x)));
         if (used.size !== units.length) fail();
