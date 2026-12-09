@@ -13,7 +13,7 @@ const incompatible = new EditorWorker(executable, [
         (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
     ),
 ]);
-// Deliberately send the previous wire version; the native worker must refuse it.
+// Deliberately send a version other than the wire's; the native worker must refuse it.
 incompatible.protocol = 5;
 try {
     await assert.rejects(
