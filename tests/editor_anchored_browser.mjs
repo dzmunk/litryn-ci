@@ -22,7 +22,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clickExample, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    clickExample,
+    pdfCheck,
+    queriesQuiet,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -53,7 +58,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.inputReady?.(p.publication)!==false&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&p.inputReady?.(p.publication)!==false&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         // A page past the viewport keeps its last paint until the session is quiet (PUBLISHING
@@ -749,12 +754,28 @@ try {
         assert(example.includes(alt));
         await caretAtOffset(b, example.indexOf(alt) + alt.length);
         await b.type(', style: plate');
-        await b.wait(async () => (await source()) === example.replace(alt, alt + ', style: plate'));
-        await b.wait(() =>
-            b.evaluate(
-                `/^Problems \\(1\\)/.test(document.querySelector(${jsHook('problems.toggle')}).textContent)&&document.querySelector(${jsHook('problems.list')}).textContent.includes('No style has this name')`,
-            ),
-        );
+        await until(example.replace(alt, alt + ', style: plate'));
+        const problems = `[document.querySelector(${jsHook('problems.toggle')}).textContent,document.querySelector(${jsHook('problems.list')}).textContent]`;
+        await b
+            .wait(async () => {
+                const [toggle, list] = await b.evaluate(problems);
+                return /^Problems \(1\)/.test(toggle) && list.includes('No style has this name');
+            })
+            .catch(async (error) => {
+                const host = await state();
+                const facts = {
+                    shows: await b.evaluate(problems),
+                    host: {
+                        revision: host.revision,
+                        preview: host.preview,
+                        problems: host.problems,
+                    },
+                    app: await b.evaluate(
+                        `document.querySelector(${jsHook('problems.diagnostics')})?.textContent`,
+                    ),
+                };
+                throw Error(`${error.message}: Problems shows ${JSON.stringify(facts)}`);
+            });
         await undoTo(example);
         console.log(`PASS ${stage}`);
 
@@ -797,22 +818,12 @@ try {
                 ),
             );
             await click(hook('export.pdf-proof'));
+            const whole = pdfCheck(b.downloadDir);
             let pdf = null;
-            await b.wait(async () => {
-                for (const name of await fs.readdir(b.downloadDir)) {
-                    if (!name.endsWith('.pdf')) continue;
-                    const bytes = await fs.readFile(path.join(b.downloadDir, name));
-                    if (bytes.subarray(-6).toString().includes('%%EOF')) {
-                        pdf = name;
-                        return true;
-                    }
-                }
-                return false;
-            });
+            await b.wait(async () => !!(pdf = await whole()));
             await click(hook('export.close'));
-            const bytes = (await fs.readFile(path.join(b.downloadDir, pdf))).toString('latin1');
-            await fs.rm(path.join(b.downloadDir, pdf));
-            return bytes;
+            await fs.rm(pdf.at);
+            return pdf.bytes.toString('latin1');
         };
         // "Red can", "Green cone", "Star", "Beacon" in their lines and "The small mark" in a
         // margin beside its line, each its own Figure with its /Alt in UTF-16BE.

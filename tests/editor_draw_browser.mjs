@@ -1,14 +1,20 @@
 // The drawing tools on the documents a person starts from. On the Blank starter's paginate, whose
-// generated page holds only its text, a drag with Rectangle, Ellipse or Line writes nothing and
-// says why, naming the page and Page › Add Page; on a designed page, the one Add Page writes and
-// the Fixed page starter's, each tool draws its shape, one Undo step each.
+// page its text lays out, a drag with Rectangle, Ellipse or Line writes the shape into that text,
+// free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and a
+// Frame there says why it draws nothing, naming Page › Add Page. On a designed page, the one Add
+// Page writes and the Fixed page starter's, each tool draws its shape, one Undo step each.
 //
 //   node tests/editor_draw_browser.mjs <worker> <browser>
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { awaitEditorLoaded, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    awaitEditorLoaded,
+    queriesQuiet,
+    withEditorBrowser,
+    awaitPublication,
+} from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -36,12 +42,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -114,23 +115,63 @@ try {
             'no trust notice shows for a new document',
         );
         await click(hook('view.workspace-design'));
-        // The paginate's page holds only its text: a drag there writes nothing and says why.
-        for (const [name, tool] of SHAPES) {
+        // On the paginate's page each shape goes into its text, free, one step each.
+        for (const [k, [name, tool, pattern]] of SHAPES.entries()) {
             stage = `${name} on the paginate's page`;
             await choose(tool);
-            assert(
-                await b.evaluate(`!!${frame}.querySelector('[data-publishing-draw-refused]')`),
-                'the generated page takes the tool, to say why it draws nothing',
-            );
-            await drag(0, 1, 1);
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('canvas.error')}).textContent.startsWith("Page 1 is laid out from its paginate's text")`,
-                ),
-            );
-            assert.equal(await source(), blank, 'nothing written');
-            assert.equal((await state()).steps, 0, 'no Undo step');
+            const before = await source();
+            await drag(0, 1 + 2 * k, 1);
+            await b.wait(async () => count(await source(), pattern) > count(before, pattern));
+            await ready();
+            assert.match(await source(), /\\paginate\(text\)\{\\[a-z]+\(anchor: free, /);
+            assert.equal((await state()).steps, k + 1, 'one Undo step each');
         }
+        const drawn = await source();
+        // Select moves the rectangle by its x and y alone, one more step.
+        stage = 'move a free shape';
+        await click(hook('tool.select'));
+        await b.wait(() => b.evaluate(`!!${frame}.querySelector('[data-publishing-free]')`));
+        const rectangle =
+            /\\rectangle\(anchor: free, x: ([^,]+), y: ([^,]+), (width: [^)]+\))/.exec(drawn);
+        assert(rectangle, 'the rectangle is written free');
+        const handles = await b.evaluate(
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free] rect:first-child')].map((e)=>{const b=e.getBoundingClientRect();return {x:r.x+b.x+b.width/2,y:r.y+b.y+b.height/2,w:b.width};});})()`,
+        );
+        assert.equal(handles.length, 3, 'each free shape takes a handle');
+        // The rectangle, drawn first, stands at the left; the ellipse and line to its right.
+        const left = handles.reduce((a, h) => (h.x < a.x ? h : a));
+        await queriesQuiet(b);
+        const inch = (await point(0, 1, 0)).x - (await point(0, 0, 0)).x;
+        await b.drag({ x: left.x, y: left.y }, { x: left.x + inch / 2, y: left.y });
+        await b.wait(async () => (await source()) !== drawn);
+        await ready();
+        const moved = /\\rectangle\(anchor: free, x: ([^,]+), y: ([^,]+), (width: [^)]+\))/.exec(
+            await source(),
+        );
+        assert(moved && moved[1] !== rectangle[1], 'x moves');
+        assert.equal(moved[2], rectangle[2], 'y stays');
+        assert.equal(moved[3], rectangle[3], 'size stays');
+        assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
+        // A frame takes a page of its own: the paginate's page says so.
+        stage = "a frame on the paginate's page";
+        await choose(hook('tool.frame'));
+        assert(
+            await b.evaluate(`!!${frame}.querySelector('[data-publishing-draw-refused]')`),
+            'the generated page takes the frame tool, to say why it draws nothing',
+        );
+        await drag(0, 1, 5);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('canvas.error')}).textContent.startsWith("Page 1 is laid out from its paginate's text")`,
+            ),
+        );
+        // Undo takes each step back: the move, then each shape.
+        stage = 'undo on the paginate';
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === drawn);
+        for (let k = 0; k < SHAPES.length; k++) await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === blank);
+        await ready();
 
         stage = 'add page';
         await click(hook('pages.add'));
@@ -144,7 +185,10 @@ try {
         await openStarter('fixed-page', fixed);
         await click(hook('view.workspace-design'));
         await drawEach(0, 9);
-        console.log('PASS drawing on a paginate refuses with its reason; shapes draw on pages');
+        console.log(
+            "PASS shapes drawn on a paginate's page stand free in its text and move with Select; " +
+                'a frame there refuses with its reason; shapes draw on pages',
+        );
     });
 } catch (error) {
     error.message = `${stage}: ${error.message}`;

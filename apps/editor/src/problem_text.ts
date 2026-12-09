@@ -229,7 +229,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3300: "This option is given twice: keep one",
     3301: "This does not belong here: move it, or remove it",
     3302: "This paragraph's first line would start before its start edge: make first-indent no more negative than start-indent",
-    3303: "This anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline), and a table above",
+    3303: "This anchor does not place this object: a figure or group stands on its own lines (anchor: above), at its column's top or bottom (anchor: top, bottom) or in a page margin (anchor: outside, inside), a group also in its line (anchor: inline) or free beside it (anchor: free), and a table above",
     3304: "Area and layer place a page's objects, and a figure places its picture: leave this out here",
     3305: "An object at its column's top or bottom is placed from no footnote, whose text stands at its column's foot: anchor it above, or write it after the note",
     3306: "A figure in a page margin has no caption: remove the caption, or anchor the figure above",
