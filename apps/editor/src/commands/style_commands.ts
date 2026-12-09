@@ -10,6 +10,7 @@ import type { Outcome } from '../state/slices';
 import { settled } from './composition_commands';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
+import { loadPart } from '../state/code_parts';
 
 /** A field of the dialog as it commits, with the style and document it was shown for. */
 type StyleSetting = { style: string; field: string; value: string; document: string };
@@ -42,7 +43,7 @@ async function send(
 }
 
 /** The checks of a style's fields load with Edit Style, which commits them. */
-const checks = () => import('../edits/style_change');
+const checks = () => loadPart(() => import('../edits/style_change'));
 
 async function setStyle(context: CommandContext, arg: unknown): Promise<Outcome> {
     const { style, field, value, document } = arg as StyleSetting;
