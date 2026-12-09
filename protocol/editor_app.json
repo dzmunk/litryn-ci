@@ -1,5 +1,5 @@
 {
-  "version": 183,
+  "payloadLayouts": "98be25265354152b",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -354,7 +354,9 @@
     "value_given": 112,
     "table_join": 113,
     "use_place": 114,
-    "free_move": 115
+    "free_move": 115,
+    "text_object_set": 116,
+    "text_objects": 117
   },
   "limits": {
     "problems": 4294967295,

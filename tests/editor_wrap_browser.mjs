@@ -515,6 +515,8 @@ try {
         const beside = await besideLighthouse();
         assert(Math.abs(beside.y - 135) < 3, `a line beside the lighthouse at ${beside.y}mm`);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
         // Front first: the lighthouse is the page's frontmost group.
         await b.wait(() =>

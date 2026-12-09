@@ -40,6 +40,27 @@ tests; the `product` CI lane builds the ThinLTO programs and requires every bund
 typeset to be byte-identical to the GCC test tree's. Emscripten Release builds use full link-time
 optimization (`LITRYN_WASM_LTO`).
 
+Linux, macOS and Windows build the native and editor profiles. Windows builds with MinGW-w64 Clang
+on the Universal CRT ([llvm-mingw](https://github.com/mstorsjo/llvm-mingw), the `windows` CI lane's
+pinned release, with its `bin` on PATH and `CC=clang CXX=clang++`): the same strict warnings, the
+same offline configure, programs that need no DLL beyond Windows' own, and ThinLTO for the programs
+alone. LuaJIT is admitted on Linux x86-64 only, so macOS, Windows and aarch64 select
+`LITRYN_LUA_PROVIDER=lua51`; configure refuses LuaJIT there. MSVC's own compiler is not a supported
+build.
+
+### Platform layer
+
+The engine makes no operating-system call. The programs (`litryn`, the editor's worker and their
+application layer in `app/`) make theirs through one private layer, `app/platform.h`: file status
+with the system's whole modification-time precision and a file's identity, reading a file whole,
+replacing one through a flushed temporary beside it, directories, waiting for a change, standard
+streams and arguments, the worker's input wait, the tests' shell, the thread CPU clock and the
+memory available. `app/platform_posix.c` serves Linux, macOS and Emscripten,
+`app/platform_windows.c` Windows (wide paths converted from and to UTF-8 there and nowhere else;
+times in 100 ns; change notifications for `--watch`), and `app/platform.c` what both share. CMake
+compiles the one side for the target. A path the language names is relative, `/`-separated and
+admits neither `\` nor `:`, so it reaches the same file on every system.
+
 Every compiler builds every target, upstream libraries, LuaJIT and the Wasm inspection bridge
 included, with `-ffp-contract=off`: a multiply and an add are rounded each on its own, never fused.
 Output is then the same bytes whatever the compiler or target. Clang fuses within an expression by
@@ -75,13 +96,14 @@ and source review, not restoration of a blanket compatibility switch.
 | `src/command*`, `lua*`, `content*`, `document*` | Explicit evaluation, registration, generated Content, realization; [SCRIPTING](SCRIPTING.md) |
 | typography, typesetting, line/paragraph modules | Native quantities, shaping, selection/reconstruction and bounded layout; [TEXT_COMPOSITION](TEXT_COMPOSITION.md), [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) |
 | page/display/inspection/native-edit modules | Page coordinates, paint and publication-bound native queries; [OUTPUT](OUTPUT.md) |
-| `cli/editor_session.*`, `live_session.*` | One journal, staging/commit cleanup, replay, plan stores and derived-state ownership; [EDITOR_APP](EDITOR_APP.md) |
-| `cli/native_presentation.*`, `native_publication.*`, `native_scene.*`, `evaluated_html.*` | Native capture, bounded whole-publication production, combined queries/paint and publication serialization |
-| `cli/editor_worker.c`, `editor_response.c` | Process framing and response encoding; `protocol/editor_app.json` owns named fields |
-| `protocol/problems.txt`, `src/problem_text.*`, `apps/editor/messages/` | The one catalogue of every text a person reads, in two sections: problems (each problem, hint and warning, by wire code) and the editor's messages (by key). `tools/catalogue.py` writes `src/problem_text.c`, `apps/editor/src/problem_text.ts`, `apps/editor/src/messages/catalogue.ts` and the name tables close-name suggestions read (`cli/command_options.h`, `apps/editor/src/edits/scope_names.ts`, `apps/editor/src/edits/math_names.ts`); its `--check` (run by `tools/validate.py modules`) refuses a stale table, a code an enum declares without a text or a text no enum declares, a repeated key or text, an internal term, an unused message key and a message written outside the catalogue |
-| `cli/publication_compile.*` | The one complete-publication route: graph, flow sizing, resolution, production, preflight and proof; optional caller plan stores; called by the session and the command |
-| `cli/main.c`, `compile_command.c` | The `litryn` executable. `litryn compile` is the standalone publisher, with no session, journal, lease or browser; a core build keeps `--version` and refuses compile |
-| `cli/inspection_wasm.c` | Complete native inspection reader; no source mutation |
+| `app/editor_session.*`, `live_session.*`, `frame_fit.*` | One journal, staging/commit cleanup, replay, plan stores and derived-state ownership; [EDITOR_APP](EDITOR_APP.md) |
+| `app/native_presentation.*`, `native_publication.*`, `native_scene*`, `evaluated_html.*`, `evaluated_preview.*`, `native_*.js` | Native capture, bounded whole-publication production, combined queries/paint and publication serialization; the preview page's scripts and style |
+| `app/editor_worker.c`, `editor_response.c` | Process framing and response encoding; `protocol/editor_app.json` owns named fields, and its content hash is the wire version ([EDITOR_APP](EDITOR_APP.md#protocol)) |
+| `protocol/problems.txt`, `src/problem_text.*`, `apps/editor/messages/` | The one catalogue of every text a person reads, in two sections: problems (each problem, hint and warning, by wire code) and the editor's messages (by key). `tools/catalogue.py` writes `src/problem_text.c`, `apps/editor/src/problem_text.ts`, `apps/editor/src/messages/catalogue.ts` and the name tables close-name suggestions read (`app/command_options.h`, `apps/editor/src/edits/scope_names.ts`, `apps/editor/src/edits/math_names.ts`); its `--check` (run by `tools/validate.py modules`) refuses a stale table, a code an enum declares without a text or a text no enum declares, a repeated key or text, an internal term, an unused message key and a message written outside the catalogue |
+| `app/publication_compile.*`, `preview_policy.*`, `native_policy.*`, `font_catalogue*`, `document_literals.*`, `scope_names.*` | The one complete-publication route: graph, flow sizing, resolution, production, preflight and proof; optional caller plan stores; called by the session and the command, with the evaluation and native policies, font catalogue, document literals and problem notes both share |
+| `cli/main.c`, `compile_command.c`, `new_command.c`, `watch.c`, `project_reader.*`, `host_publication.*`, `compatibility.*`, `source_excerpt.*`, `starter_catalogue.h`; `lex_dump.c`, `parse_dump.c` | The `litryn` executable and the syntax dumps, and nothing else in `cli/`: a file goes there only when the command alone uses it. `litryn compile` is the standalone publisher, with no session, journal, lease or browser, calling the application layer in `app/` for the shared route; a core build keeps `--version` and refuses compile |
+| `app/platform.h`, `platform.c`, `platform_posix.c`, `platform_windows.c` | The programs' one view of the operating system ([Platform layer](#platform-layer)); nothing else in `app/` or `cli/` calls the system |
+| `app/inspection_wasm.c`, `inspection_abi.h` | Complete native inspection reader; no source mutation |
 | `apps/editor/host`, `tools/editor.mjs` | Native command transport, artifact serving, writer lease |
 
 Public headers are under `include/litryn`; other headers are private even when
@@ -89,6 +111,19 @@ functions are link-visible. A private function only its own file calls is `stati
 call is an oracle or a test hook, its declaration's comment opening with `Oracle:` or `Test hook:`
 ([VALIDATION](VALIDATION.md#commands), `validate.py dead`). Core needs no optional runtime or shaper. Native input
 geometry must come from native owners, not browser approximation.
+
+## File sizes
+
+A file is split along its responsibilities before it outgrows reading: no C, JavaScript or
+TypeScript file may pass 6,000 lines, or 10,000 for a test file under `tests/`. Generated tables
+are exempt. A split moves code only: no behaviour changes, the example PDFs stay byte-identical,
+private interfaces stay private, a hot `static` function stays in its caller's file, and the new
+files' exact include lists are `validate.py modules`'s. A file already past its ceiling is listed in
+[`tools/file-size-baseline.json`](../tools/file-size-baseline.json) with the lines it may reach
+until its split, about 1,000 above its length when listed. An entry only falls: `validate.py
+modules` refuses a file past its ceiling with no entry or past its entry, an entry more than 2,000
+lines above its file, and an entry for a file back under its ceiling, so a split file never grows
+back. The editor's own modules keep their stricter rules ([EDITOR_APP](EDITOR_APP.md#enforcement)).
 
 ## Browser owners
 
@@ -104,7 +139,7 @@ host elements), then the core services with their typed dependencies on one anot
 | `core/source.ts` (with `source_projection.ts`, `source_state.ts`, `source_composition.ts`, `source_problems.ts`, `source_syntax.ts`) | The source projection service: the CodeMirror view, selection and source composition |
 | `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts` (with `section_units.ts`, `section_head.ts` and `sha256.ts`), `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |
 | `core/visual_input.ts` (with `visual_input_state.ts`, `visual_continue.ts`, `visual_pending.ts`, `visual_frame.ts`, `visual_formats.ts`), `core/visual_continuation.ts` | The visual input service: current native input authority, bounded accepted continuations, the input the page hands over while an edit lands, the page's bridge back to the editor and the selection's format states |
-| `core/recovery.ts` (with `recovery_records.ts`, `recovery_store.ts`), `ui/dialogs/recovery_panel.ts` | The local recovery service: opt-in acknowledged-byte checkpoints, atomic storage ownership and explicit untrusted Restore; its panel lists the kept copies |
+| `core/recovery.ts` (with `recovery_records.ts`, `recovery_store.ts`), `ui/shell/recovery_item.ts`, `ui/dialogs/recovery_panel.ts` | The local recovery service: opt-in acknowledged-byte checkpoints, atomic storage ownership and explicit untrusted Restore; its status bar item opens its panel, which lists the kept copies and loads when first opened |
 | `edits/heading_source.ts`, `edits/vocabulary_source.ts`, `edits/picture_source.ts`, `edits/code_source.ts` | Bounded source changes for native headings, structure, pictures in the text and code; the native journal remains authoritative |
 | `core/files.ts` (with `files_document.ts`, `files_save.ts`, `files_open.ts`) | The files service: Open/New, export snapshots, completed-save acknowledgement, renaming and the recovery bundle |
 | `ui.ts` | Controls and feedback; query status cannot erase action refusals |
