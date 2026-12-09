@@ -514,7 +514,7 @@ Open **Styles**. Every element takes its properties from its own options, then i
 4. On page 2, choose **Select objects** and click the note frame: **Object style** shows
    **boxed**, the style giving it fill, stroke and corner. Choose **None** and press **Apply
    style**: the frame turns plain. Undo.
-5. Set the frame's **Stroke width (pt)** to `2`: Source writes boxed's stroke on the frame with
+5. Set the frame's **Stroke width** to `2`: Source writes boxed's stroke on the frame with
    that width, and the style and the rectangle that also uses it stay as they were. Undo.
 6. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
    text goes round it. Choose **None** under **Object style** and **Apply style**: the text runs
@@ -979,20 +979,25 @@ Open: **File → New…**, **Fixed page**: one page with a title frame, a notice
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
    notice: Source gains `\frame(frame1, …)` and `\story(story1, through: [frame1]){}`, one Undo
    step, and the caret is in the new frame. Type a sentence.
-2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖), click the new frame, press
-   **Draw next frame →** in Properties and drag on page 2: the story's list reads
-   `through: [frame1, frame2]`, and its text runs on from one frame into the other. Properties
-   lists the thread's frames, with ↑ and ↓ to reorder them.
-3. Drag the first frame a little: only its `x` and `y` change in Source. Drag its lower-right
+2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖),
+   click the new frame, press the small square at its right edge (**Draw next threaded frame**)
+   and drag on page 2: the story's list reads `through: [frame1, frame2]`, and its text runs on
+   from one frame into the other. Properties' **Story** section lists the thread's frames, with
+   ↑ and ↓ to reorder them.
+3. With the frame selected, Properties shows **Position and size**, **Columns**, **Text inset and
+   alignment**, **Story**, **Fill and stroke** and **Shape and text on a path**. Type `2` in
+   **Columns** and press Enter: Source writes `columns: 2`, one Undo step, with no Apply button.
+   A refused value says why under its field. Undo.
+4. Drag the first frame a little: only its `x` and `y` change in Source. Drag its lower-right
    square: its size changes. Undo both.
-4. Choose **Place PNG image** (▧), pick `examples/resources/gradient.png` and drag its width (a
+5. Choose **Place PNG image** (▧), pick `examples/resources/gradient.png` and drag its width (a
    click places it at its natural size): Source writes `\image("images/….png", x: …, y: …,
    width: …)`, and the height follows the picture. With it selected, choose **Cover** in **Fit**
    and press **Apply fit**: a `\group(…, fit: cover){…}` holds the image, its box the rectangle the
    picture filled, so nothing moves.
-5. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
+6. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
    first, and the story keeps its order. Undo.
-6. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
+7. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
    returns with its picture. **File → Export…**, **Download PDF proof** writes the pages.
 
 Rules: [\frame](LANGUAGE.md#frame), [\story](LANGUAGE.md#story), [\group](LANGUAGE.md#group),
@@ -1206,9 +1211,9 @@ chapter on a right-hand page, and keeps automatic hyphens from carrying a word o
 Open **Fixed capacity**: the story's frame is too short, so the status bar reports it overset and
 export is blocked.
 
-1. Choose **Select objects**, click the frame and press **Fit frame to text** in Properties: its
-   `height` changes in Source and the overset clears. Undo.
-2. Press **Extend to fit**: new `\page` and `\frame` declarations follow the first page, the
+1. Choose **Select objects**, click the frame and press **Fit frame to text** in Properties'
+   **Story** section: its `height` changes in Source and the overset clears. Undo.
+2. Press **Add frames for its text**: new `\page` and `\frame` declarations follow the first page, the
    story's `through:` names the new frames, and each copies the first frame's fill and corner. The
    empty page and the rule are untouched. Undo removes it all in one step.
 3. Save the source (**File → Save**) and compile it with `litryn compile`: it needs no editor
@@ -1284,11 +1289,10 @@ width, a caption and a note its Lua writes.
    **Show story**: the canvas shows that story alone. **Show all pages** shows every page again.
 2. Click in the article: **Story composer** reads Paragraph-wide. Choose **Line-oriented**: the
    article breaks line by line, one Undo step. Undo.
-3. With **Select objects** click the `lead` frame. Type `3.5` in **Width (in)** and press **Apply
-   geometry**: the frame widens and the article breaks again. Undo.
-4. Under **Advanced object records** type `extra` in **New frame ID**, choose a page and press
-   **Create from these properties**: a frame like it joins the thread. **Delete frame, keep
-   story** takes it away again, and the text runs on through the others.
+3. With **Select objects** click the `lead` frame. Type `3.5in` in **Width** and press Enter: the
+   frame widens and the article breaks again. Undo.
+4. With it selected, press **Duplicate**: a frame like it joins the thread after it. **Delete**
+   takes it away again, and the text runs on through the others.
 5. The note's text comes from trusted Lua: it takes no caret.
 
 Open **Blank publication (development)** to type into a frame whose story holds only
@@ -1323,7 +1327,7 @@ top inset.
 3. Select the guide and choose **Justify**: each column's lines spread down to the frame's foot.
    Undo.
 4. With the guide selected, **First baseline** reads Cap height. Choose **Fixed** and type `24` in
-   **First baseline (pt)**: Source writes `first-baseline: 24pt` and each first line stands 24
+   **Fixed at**: Source writes `first-baseline: 24pt` and each first line stands 24
    points below the inset. Undo.
 5. The sand frame at the page's foot writes no height and `grow: up`: type a sentence into it and
    it grows up, its foot staying where it is. Undo.
@@ -1461,7 +1465,7 @@ names, and a box's `stroke:` may be a record of its edges.
 1. Select the sand box: Properties shows its **Corner (pt)**. Type `10`: Source writes
    `corner: 10pt`. Choose **Corners** Top right and type `0`: Source writes the record of the
    other three corners. Undo both.
-2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width (pt)** `2`.
+2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width** `2`.
    Each is one edit of the `\frame`, and its text keeps its lines. Undo.
 3. The two-tone card is clipped by `card`, a rounded rectangle named with `\let`: in Source change
    its `corner: 6mm` to `corner: (top-left: 6mm)` and the clip follows. Undo.
@@ -2397,8 +2401,8 @@ running head and folio.
 
 1. On page 2, click in the article and type: the text runs on through page 3's left column and
    page 4's two columns. Undo restores the bytes. The running head and the folio take no caret.
-2. With **Select objects**, click the article's frame on page 2, type `2.5` in **Height (in)** and
-   press **Apply geometry**: the article composes again through its three frames. Undo.
+2. With **Select objects**, click the article's frame on page 2, type `2.5in` in **Height** and
+   press Enter: the article composes again through its three frames. Undo.
 3. Choose **File → Export…** and press **Preflight**: no story blocks export. **Download PDF
    proof** writes the four pages.
 4. **File → Download Project** keeps the source with its fonts and its river image. Open it

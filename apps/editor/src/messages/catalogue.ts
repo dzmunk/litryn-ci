@@ -293,7 +293,6 @@ export const MESSAGES = Object.freeze({
     "publishing.choose-object": "Select an object first.",
     "publishing.choose-page": "Choose a page.",
     "publishing.choose-shape": "Choose a rectangle, an ellipse or a line.",
-    "publishing.choose-story": "Choose a story first.",
     "publishing.cmyk-refused": "A shape drawn from an artwork takes its colour there, and a stroke named by \\let is changed at its \\let.",
     "publishing.cmyk-values": "Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.",
     "publishing.colour-refused": "A shape drawn from an artwork takes its colour there, and a paint written as a value is changed under Shared values.",
@@ -336,7 +335,6 @@ export const MESSAGES = Object.freeze({
     "publishing.image-one-size": "An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit.",
     "publishing.licence-assertion": "You are saying that you hold a licence that allows {path} to be embedded in PDF and SVG output, although the font says its licence does not. Litryn remembers this on this computer for this exact file (SHA-256 {sha256}…), never in the document or a project; File › Dependencies can withdraw it.",
     "publishing.negative-line": "Only a line's width and height may be negative.",
-    "publishing.new-frame": "Give the new frame an id that starts with a letter, a page, and 1 or more columns.",
     "publishing.number": "Write a number zero or more, such as 1.5 or 3/2.",
     "publishing.number-too-large": "That number is too large.",
     "publishing.overprint-refused": "A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.",
@@ -373,7 +371,6 @@ export const MESSAGES = Object.freeze({
     "publishing.story-unplaced": "{story}: not placed; its text is kept.",
     "publishing.stroke-refused": "Write a width in points, up to four decimals, or choose a part this shape draws. A stroke named by \\let is changed at its \\let.",
     "publishing.stroke-width-refused": "Give the frame a stroke first, then a width in points, up to four decimals.",
-    "publishing.thread-order": "Write the frames' ids in order, separated by commas.",
     "publishing.unplaced-many": "{count} stories have no place on a page: their text is kept. Add a paginate or a frame to export them.",
     "publishing.unplaced-one": "A story has no place on a page: its text is kept. Add a paginate or a frame to export it.",
     "publishing.vertical-align-refused": "A frame on a path has no box to align in. A value reading a shared value is changed under Shared values, and one holding a comment in Source.",
@@ -793,7 +790,6 @@ export interface MessageValues {
     "publishing.choose-object": {};
     "publishing.choose-page": {};
     "publishing.choose-shape": {};
-    "publishing.choose-story": {};
     "publishing.cmyk-refused": {};
     "publishing.cmyk-values": {};
     "publishing.colour-refused": {};
@@ -836,7 +832,6 @@ export interface MessageValues {
     "publishing.image-one-size": {};
     "publishing.licence-assertion": { "path": string | number; "sha256": string | number };
     "publishing.negative-line": {};
-    "publishing.new-frame": {};
     "publishing.number": {};
     "publishing.number-too-large": {};
     "publishing.overprint-refused": {};
@@ -873,7 +868,6 @@ export interface MessageValues {
     "publishing.story-unplaced": { "story": string | number };
     "publishing.stroke-refused": {};
     "publishing.stroke-width-refused": {};
-    "publishing.thread-order": {};
     "publishing.unplaced-many": { "count": string | number };
     "publishing.unplaced-one": {};
     "publishing.vertical-align-refused": {};

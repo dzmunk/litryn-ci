@@ -13,8 +13,9 @@ import {
     openEditStyle,
     setStyleField,
     withEditorBrowser,
+    selectObject,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -388,10 +389,9 @@ try {
         await click(hook('properties.toggle'));
         if (!(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`)))
             await click(`${hook('properties.advanced')}>summary`);
-        await choose(hook('story.choice'), '@legend');
-        await choose(hook('frame.choice'), 'legend');
-        await choose(hook('frame.edge'), 'top');
-        const edgePaint = hook('frame.edge-paint');
+        await selectObject(b, 'legend');
+        await choose(fieldControl('frame.edge'), 'top');
+        const edgePaint = fieldControl('frame.edge-paint');
         await b.wait(() =>
             b.evaluate(
                 `(()=>{const e=document.querySelector('${edgePaint}');return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='dusk')})()`,

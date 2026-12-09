@@ -16,8 +16,9 @@ import {
     resetStyleField,
     setStyleField,
     applyStyle,
+    selectObject,
 } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -431,7 +432,7 @@ try {
                 const revision = (await state()).revision;
                 await b.wait(() =>
                     b.evaluate(
-                        `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(revision)})&&!document.querySelector(${jsHook('frame.controls')}).disabled`,
+                        `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(revision)})`,
                     ),
                 );
                 await b.evaluate('releaseFrameUpdate()');
@@ -446,11 +447,11 @@ try {
                 if (canvas) await releaseCanvasUpdate();
                 await ready();
             };
+            // A frame's field is written as it is committed: one edit, no Apply.
             stage = 'frame-resize';
             await openProperties();
-            await choose(hook('frame.choice'), 0, 'lead');
-            await fill(hook('frame.width'), '3.5');
-            await click(hook('frame.apply'));
+            await selectObject(b, 'lead');
+            await fill(fieldControl('frame.width'), '3.5in');
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -460,12 +461,16 @@ try {
             await ready();
             assert.equal((await state()).selectedStory, 'article');
             await undoExact(original.source);
+            // Duplicate threads a copy after the frame, which takes the next free name.
             stage = 'frame-duplicate';
             await openProperties();
-            await choose(hook('frame.choice'), 0, 'lead');
-            await fill(hook('frame.new-id'), 'extra');
-            await click(hook('frame.create'));
-            await b.wait(async () => /\\frame\(\s*extra,/.test((await state()).projection));
+            await selectObject(b, 'lead');
+            const frameIds = (text) =>
+                [...text.matchAll(/\\frame\(\s*([A-Za-z][\w-]*),/g)].map((m) => m[1]);
+            const before = frameIds((await state()).projection);
+            await click(hook('object.duplicate'));
+            await b.wait(async () => frameIds((await state()).projection).length > before.length);
+            const extra = frameIds((await state()).projection).find((id) => !before.includes(id));
             await closeSurface();
             await ready();
             const created = await state();
@@ -474,13 +479,12 @@ try {
                 source.match(/Across the quiet workshop/g).length,
                 'frame duplication never duplicates story text',
             );
+            // Its Story section moves a frame of the thread earlier: lead, copy, continued
+            // becomes copy, lead, continued, one edit.
             stage = 'frame-thread';
             await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('frame.controls')}).disabled`),
-            );
-            await fill(hook('frame.order'), 'extra, lead, continued');
-            await click(hook('frame.thread'));
+            await selectObject(b, extra);
+            await click(`${hook('thread.list')} button[aria-label="Move thread frame 2 earlier"]`);
             await b.wait(async () => (await state()).revision !== created.revision);
             await closeSurface();
             await ready();
@@ -488,10 +492,9 @@ try {
             await undoExact(created.source);
             stage = 'frame-delete';
             await openProperties();
-            await choose(hook('frame.choice'), 1, 'extra');
-            await fill(hook('frame.columns'), '0'); // Invalid Create-only field must not block Delete.
-            await click(hook('frame.delete'));
-            await b.wait(async () => !/\\frame\(\s*extra,/.test((await state()).projection));
+            await selectObject(b, extra);
+            await click(hook('object.delete'));
+            await b.wait(async () => !frameIds((await state()).projection).includes(extra));
             await closeSurface();
             await ready();
             await undoExact(created.source);
@@ -594,7 +597,7 @@ try {
             stage = 'current-story-capacity';
             await openProperties();
             await choose(hook('story.choice'), 0, 'article');
-            await choose(hook('frame.choice'), 1, 'continued');
+            await selectObject(b, 'continued');
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${jsHook('story.capacity')}).textContent.includes("0 overset")&&document.querySelector(${jsHook('story.capacity')}).textContent.includes("still composing")===false`,
@@ -603,8 +606,7 @@ try {
             await b.evaluate(
                 `window.previousCapacityReader=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
             );
-            await fill(hook('frame.height'), '0.125');
-            await click(hook('frame.apply'));
+            await fill(fieldControl('frame.height'), '0.125in');
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -662,8 +664,8 @@ try {
             stage = 'unplaced-story-preservation';
             await openProperties();
             await choose(hook('story.choice'), 1, 'caption');
-            await choose(hook('frame.choice'), 0, 'caption-box');
-            await click(hook('frame.delete'));
+            await selectObject(b, 'caption-box');
+            await click(hook('object.delete'));
             await b.wait(async () => !(await state()).projection.includes('\\frame(caption-box'));
             await ready();
             await b.wait(() =>
@@ -758,7 +760,7 @@ try {
             // cannot suppress the separate source-selection query being investigated.
             await b.wait(() =>
                 b.evaluate(
-                    `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(undoRevision)})&&!document.querySelector(${jsHook('frame.controls')}).disabled`,
+                    `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(undoRevision)})`,
                 ),
             );
             await b.evaluate('releaseFrameUpdate()');
@@ -2450,9 +2452,8 @@ try {
             stage = 'editorial-frame-reflow';
             await openProperties();
             await choose(hook('story.choice'), 4, 'article');
-            await choose(hook('frame.choice'), 0, 'article-open');
-            await fill(hook('frame.height'), '1/8');
-            await click(hook('frame.apply'));
+            await selectObject(b, 'article-open');
+            await fill(fieldControl('frame.height'), '0.125in');
             await b.wait(
                 async () =>
                     (await state()).revision !== editorialBefore.revision &&

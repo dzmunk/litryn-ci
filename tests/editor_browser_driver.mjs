@@ -1219,6 +1219,19 @@ export async function clickExample(browser, name) {
     await browser.click(point.x, point.y);
 }
 
+/** Selects a placed object as a person does: the Select tool, then a click at its centre on the
+ * canvas (scrolled into view), until its Properties show it. */
+export async function selectObject(browser, id) {
+    const at = `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector(${JSON.stringify(`[data-publishing-object=${JSON.stringify(id)}] rect`)});if(!g)return null;const centre=()=>{const r=g.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};};let c=centre();const h=f.clientHeight,w=f.clientWidth;if(c.y<40||c.y>h-40||c.x<20||c.x>w-20){f.contentWindow.scrollBy(c.x<20||c.x>w-20?c.x-w/2:0,c.y-h/2);c=centre();}const fr=f.getBoundingClientRect();return{x:fr.x+c.x,y:fr.y+c.y};})()`;
+    const shown = `(()=>{const e=document.querySelector(${JSON.stringify(hookKey('properties.object', id))});return !!e&&!e.hidden})()`;
+    await browser.clickElement(hook('tool.select'));
+    await browser.wait(async () => {
+        const point = await browser.evaluate(at);
+        if (point) await browser.click(point.x, point.y);
+        return point !== null && (await browser.evaluate(shown));
+    });
+}
+
 // Properties › Composition: File › Document Settings selects nothing, so Properties shows the
 // document's sections.
 export async function openComposition(browser) {
