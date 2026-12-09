@@ -1,0 +1,21 @@
+-- Tracking: fixed letter spacing, an em length of the text's own size (LANGUAGE §6). It follows
+-- each letter but a word space and its line's last, so a centred line stays centred; spacing,
+-- glyph scaling and letter spacing never scale it, and it changes where lines break.
+\document(font-size: 11pt, leading: 14pt)
+\style(headline, font-size: 18pt, tracking: 0.1em, align: center)
+\style(kicker, font-size: 8pt, tracking: 0.15em)
+\style(tight, tracking: -0.02em)
+\style(open, tracking: 0.03em)
+
+\paginate(notes, size: a6, margin: 14mm){
+\block(headline){HARBOUR NOTES}
+
+\format(kicker){THE LOWER REACH} — The channel below the weir shoals every winter, and the pilots
+read it from the colour of the water before the tide turns.
+
+\block(open){The same paragraph with open tracking: every letter stands a little further from the
+next, so the lines hold fewer words and break in other places.}
+
+\block(tight){And with tight tracking: the letters close up, and the lines take more words than
+they did before.}
+}

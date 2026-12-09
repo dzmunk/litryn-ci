@@ -1,0 +1,81 @@
+-- Balanced columns: column-balance: true on a paginate sets the columns of its last page to an
+-- even height, the least that holds the lines there; the pages before it stay full. On a frame it
+-- does the same when that frame holds the end of its text. Balancing keeps the lines as they were
+-- broken and only moves where each column ends, keeping orphans, widows and keep-with-next.
+-- column-rule: draws a line down each gutter: a paint, a \let line or a line record.
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt, orphans: 2,
+  widows: 2, size: a5, margin: 18mm)
+\let(hairline: (paint: (r: 150, g: 150, b: 150), width: 0.5pt))
+
+\paginate(notes, columns: 2, gutter: 6mm, column-balance: true, column-rule: hairline){
+\heading{Notes from the harbour}
+
+The harbour wakes before the town does. By five the first trawlers are nosing out past the
+breakwater, their lights still on, and the gulls that slept on the warehouse roofs lift off in
+ones and twos to follow them. On the quay the ice plant hums, and a forklift backs and turns
+between the stacks of empty fish boxes with its warning bell going.
+
+The harbour master keeps a log of every boat that leaves and returns, written by hand in a ledger
+whose cover has gone soft with salt. He writes the time, the name, the skipper and the berth, and
+after the name a word for the weather as he sees it from the window of the tower: fair, fresh,
+dirty, thick. The words have not changed in the forty years the ledgers go back.
+
+At high water the inner basin is full to the top of the steps, and the boats that stay in ride
+level with the quay. At low water they sit on the mud, leaning on their legs or on each other, and
+the steps go down green and slippery to a channel no wider than a lane. Children walk out along the
+channel's edge to look for crabs under the weed, and are called back before the tide turns.
+
+\heading(level: 2){The fish market}
+
+The market opens at seven. The catch comes up from the boats in boxes, is weighed, labelled and
+set out in rows on the wet concrete, and the buyers walk the rows with their notebooks, lifting a
+fish here and there to look at its eye and its gills. The auction itself takes less than an hour.
+By nine the floor is hosed down and the lorries have gone.
+
+What does not sell goes to the smokehouse at the end of the quay, where it is split, salted and
+hung over oak chips for a night and a day. The smell carries the length of the harbour when the
+wind is in the west, and visitors follow it to the door.
+
+\heading(level: 2){The lifeboat}
+
+The lifeboat station stands on the north arm, a long shed with a slipway running down into the
+outer harbour. The crew are volunteers who live within a few minutes of it: the baker, two of the
+fishermen, a teacher from the school on the hill and the man who runs the chandlery. When the
+maroons go up they leave whatever they are doing and run.
+
+On a calm day the launch is a matter of minutes. The doors open, the winch lets the boat go, and
+it runs down the slip and into the water with a sound like a door slamming. In a gale the same
+launch takes longer, and the people who come out to watch stand well back from the end of the
+quay, where the spray comes over in sheets.
+
+Every Thursday evening the crew exercise in the bay, whatever the weather, and on summer evenings a
+small crowd gathers to watch them practise towing and taking a casualty off a moving boat.
+
+\heading(level: 2){Winter}
+
+In winter the harbour is quieter. Some of the boats are hauled out onto the hard and stand there
+on blocks, their hulls scraped and painted while the weather allows, and the cafés on the front
+close one by one until only the one by the bus stop is left open.
+
+The storms come in from the south-west. On the worst nights the sea comes over the outer wall and
+runs down the quay in sheets, and in the morning there is weed and shingle on the road and the
+council lorry comes to clear it.
+
+\heading(level: 2){Evening}
+
+In the evening the boats come back in the order they left, and the harbour master writes them in.
+The lights along the quay come on one by one, the ice plant stops, and the gulls settle again on
+the roofs to wait for the morning.
+}
+
+\page(summary){
+  \frame(brief, x: 18mm, y: 18mm, width: 112mm, height: 80mm, inset: 3mm, columns: 3, gutter: 5mm,
+    column-balance: true, stroke: (paint: black, width: 0.5pt),
+    column-rule: (width: 0.5pt, dash: [2pt, 2pt])){
+  \heading(level: 2){In brief}
+
+  The harbour opens at five and the market at seven. The auction takes an hour; what does not
+  sell is smoked at the end of the quay. The boats come back in the evening in the order they
+  left, and every one is written in the ledger.
+  }
+}

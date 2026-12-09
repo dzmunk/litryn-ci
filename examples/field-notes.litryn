@@ -1,0 +1,92 @@
+-- Field Notes: an original four-page source-native editorial publication.
+-- Open the bundled gallery entry for its exact river.png image, then save
+-- a .litryn-project for portable source, fonts, image and layout profile.
+-- The long article explicitly uses the line composer within the bounded search
+-- allowance; headings and the pull quote use paragraph-wide composition.
+\command(edition){ return doc.text("FIELD NOTES / 01") }
+\document(font-size: 11pt)
+
+\style(body, font-size: 11pt, leading: 14pt, space-after: 6pt, composer: paragraph)
+\style(deck, base: body, font-size: 17pt, leading: 22pt, composer: line)
+\style(caption, for: \caption, base: body, font-size: 10pt, italic: true, leading: 13pt, composer: line)
+\style(pullquote, base: body, font-size: 24pt, italic: true, leading: 30pt, composer: line)
+\style(furniture, base: body, font-size: 9pt, leading: 12pt, composer: line)
+
+\artwork(journal){
+ \frame(folio, x: 6.6in, y: 9.4in, width: 0.7in, height: 0.35in, text-style: furniture){\page-number}
+ \frame(running, x: 0.65in, y: 0.35in, width: 5in, height: 0.35in, text-style: furniture){\edition}
+}
+
+\page(cover, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
+  \line(x: 0.65in, y: 0.9in, to: (x: 6.7in, y: 0in), stroke: (r: 24, g: 88, b: 111))
+  \group(x: 0.65in, y: 4.1in, width: 6.7in, height: 4in, fit: cover, clip: bounds){
+    \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
+  }
+  \frame(deck, x: 0.65in, y: 2.7in, width: 5.9in, height: 1.1in, text-style: deck){A small journal about following a line, noticing its edges, and leaving room for the next reader.}
+  \frame(image-caption, x: 0.65in, y: 8.3in, width: 6.5in, height: 0.7in, text-style: caption){A drawn river and three stopping places. Original illustration; the image is part of this project, not a network reference.}
+  \frame(title, x: 0.65in, y: 1.15in, width: 6.7in, height: 1.4in){\block(body, composer: paragraph){\heading{A river, in four pages}}}
+}
+\page(walk, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
+  \rectangle(x: 0.65in, y: 5.9in, width: 6.7in, height: 2.8in, fill: (r: 237, g: 231, b: 212))
+  \frame(article-open, x: 0.65in, y: 1.9in, width: 6.7in, height: 3.6in, gutter: 0.4in, columns: 2)
+  \frame(quote, x: 1in, y: 6.2in, width: 5.6in, height: 2in){\block(pullquote, composer: paragraph){The thread belongs to the story. A frame gives it a place.}}
+  \frame(walk-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Follow the water}}}
+}
+\page(measure, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
+  \rectangle(x: 4.05in, y: 1.9in, width: 3.3in, height: 6.6in, fill: (r: 226, g: 236, b: 236))
+  \frame(article-middle, x: 0.65in, y: 1.9in, width: 3.1in, height: 6.7in)
+  \frame(measure-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Keep the evidence}}}
+  \frame(sidebar, x: 4.3in, y: 2.15in, width: 2.7in, height: 5.8in, text-style: deck){Three stopping places
+
+\strong{Observe.} Keep the exact source, not a reconstruction from its appearance.
+
+\strong{Change.} Give each action a current revision and one place in history.
+
+\strong{Check.} A proof is ready only when the current native publication fits.}
+}
+\page(workshop, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
+  \line(x: 0.65in, y: 4.7in, to: (x: 6.7in, y: 0in), stroke: (r: 204, g: 104, b: 67))
+  \frame(article-end, x: 0.65in, y: 1.9in, width: 6.7in, height: 2.5in, gutter: 0.4in, columns: 2)
+  \frame(colophon, x: 0.65in, y: 5.1in, width: 6.7in, height: 3.7in, gutter: 0.4in, columns: 2){\block(body, composer: line){\strong{Make this issue your own.}
+
+Edit a sentence on the page. Compare Source, then Undo. In Publication, narrow the opening article frame; follow its text into the next page. If it becomes overset, restore the width or add room in its thread.
+
+Download the project, reopen it in the independent publishing host and explicitly trust evaluation. Preflight the current result. Export a PDF proof and an SVG page from the same native layout.
+
+\emph{About this proof.} It uses the bundled Tinos fonts. The river is an original raster illustration. PDF contains native outlines and RGB images; it is not searchable, tagged or certified for commercial printing.}}
+  \frame(workshop-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Back at the desk}}}
+}
+
+\story(article, through: [article-open, article-middle, article-end]){\block(body, composer: line){The river begins here as a narrow mark between two fields. From the bridge it looks still, though a leaf crossing the shadow tells another story.
+
+We walk downstream with a notebook and no timetable. At each bend the banks exchange their roles. One side gathers silt; the other shows a fresh cut.
+
+The map cannot tell us which path is muddy this morning. It offers a useful shape, while the ground supplies the detail that makes the shape matter.
+
+Near the first crossing, reeds lean over the water. Their reflections join into a darker band. A breeze breaks the band into separate strokes, then lets it settle.
+
+A page has edges too. A short line asks for a different rhythm than a long one. The words stay the same, but their places change as space changes.
+
+That is why this article runs through linked frames. The thread belongs to the story. Moving a frame changes its setting without creating another copy of the text.
+
+At the second crossing, someone has repaired a fence with a new piece of timber. The pale strip makes the repair visible. There is no need to pretend nothing changed.
+
+An honest editor can show its repairs in the same way. The source records an exact alteration. Undo brings back the earlier bytes, including the small details nobody intended to touch.
+
+We stop where the bank widens into a patch of dry grass. A dog investigates our sandwiches. Its owner points out a low path that is absent from the map.
+
+The notebook now contains more than a route. It has times, fragments of speech, a rough drawing and a question about the old mill. None of these explains the whole place.
+
+In the workshop, those fragments become separate stories. A caption can move without entering the article. A quotation keeps its own measure. Repeated furniture belongs to a shared parent.
+
+The page is not a picture of the source. It is one reproducible arrangement of it, made with declared fonts, dimensions and composition rules. Those requirements travel with the project.
+
+At the final crossing, the river disappears behind a wall. We hear it before seeing it again. The missing stretch is small, but we do not fill it with an invented observation.
+
+The same restraint belongs in publication. Overset text stays in the story and blocks a proof. A missing image remains a named requirement. Neither should vanish to make a page look finished.
+
+On the way home we take the higher path. It changes the view of every bend without moving the river. The notebook remains useful precisely because its marks are still available to question.
+
+This journal is an invitation to make a change and inspect it. Type into the article, resize a frame, compare the source, and Undo. The useful promise is a visible, reversible result.}}
+
+
