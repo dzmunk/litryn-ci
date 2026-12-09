@@ -6,6 +6,7 @@ import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import { installCrop } from './crop_tool';
 import { installDrawTool } from './draw_tool';
+import { installFreeHandles } from './free_handles';
 import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
@@ -64,7 +65,13 @@ class CanvasOverlay {
     /** A press waiting on its object, or a drag or crop under way: a session read now would end
      * it. */
     gesturing() {
-        return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
+        return this.moving() || !!this.gestures.waiting;
+    }
+
+    /** A drag or crop under way, which a new publication would end. A waiting press is not: it
+     * waits for that publication. */
+    moving() {
+        return !!this.gestures.drag || !!this.gestures.crop;
     }
 
     /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
@@ -140,6 +147,9 @@ class CanvasOverlay {
             kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
+        this.ports.readInText?.(
+            context.root.querySelectorAll('svg.page g[data-object]').length > 0,
+        );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
@@ -157,6 +167,7 @@ class CanvasOverlay {
             inst.report(say('editor.still-updating'));
             return;
         }
+        installFreeHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;
@@ -212,5 +223,9 @@ class CanvasOverlay {
 /** The canvas overlay of the page frame; `sync` follows the session's publication and tool. */
 export function createCanvasOverlay(ports: CanvasPorts) {
     const overlay = new CanvasOverlay(ports);
-    return { sync: overlay.sync.bind(overlay), gesturing: overlay.gesturing.bind(overlay) };
+    return {
+        sync: overlay.sync.bind(overlay),
+        gesturing: overlay.gesturing.bind(overlay),
+        moving: overlay.moving.bind(overlay),
+    };
 }

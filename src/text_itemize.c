@@ -2202,8 +2202,8 @@ litryn_result litryn_text_flow_object(builder *b, litryn_flow_owner identity,
                                       litryn_authored_handle owner, size_t context,
                                       litryn_authored_origin origin, litryn_quantity_length width,
                                       litryn_quantity_length height, const char *resource,
-                                      const unsigned char *digest, bool artwork, unsigned fit,
-                                      unsigned align, bool clip, unsigned place,
+                                      const unsigned char *digest, bool artwork, bool sized,
+                                      unsigned fit, unsigned align, bool clip, unsigned place,
                                       const litryn_quantity_length *nudge,
                                       const litryn_publishing_wrap *wrap)
 {
@@ -2216,6 +2216,7 @@ litryn_result litryn_text_flow_object(builder *b, litryn_flow_owner identity,
     TRY(litryn_held_names_copy(&b->result->names, artwork ? resource : NULL, &p->object_resource));
     memcpy(p->object_digest, digest, sizeof(p->object_digest));
     p->object_artwork = artwork;
+    p->object_sized = sized;
     p->object_fit = (unsigned char)fit;
     p->object_align = (unsigned char)align;
     p->object_clip = clip;
@@ -2487,8 +2488,9 @@ bool litryn_text_itemization_equal(const litryn_text_itemization *a,
         if (o->logical_start != q->logical_start || !same_length(o->width, q->width) ||
             !same_length(o->height, q->height) || strcmp(o->resource, q->resource) ||
             memcmp(o->digest, q->digest, sizeof(o->digest)) || o->artwork != q->artwork ||
-            o->fit != q->fit || o->align != q->align || o->clip != q->clip || o->math != q->math ||
-            o->margin != q->margin || o->nudged != q->nudged || !same_wrap(&o->wrap, &q->wrap) ||
+            o->sized != q->sized || o->fit != q->fit || o->align != q->align ||
+            o->clip != q->clip || o->math != q->math || o->margin != q->margin ||
+            o->nudged != q->nudged || !same_wrap(&o->wrap, &q->wrap) ||
             (o->nudged &&
              (!same_length(o->nudge[0], q->nudge[0]) || !same_length(o->nudge[1], q->nudge[1]))) ||
             o->display != q->display || o->math_length != q->math_length ||
@@ -2510,7 +2512,7 @@ bool litryn_text_itemization_equal(const litryn_text_itemization *a,
             p->kind != q->kind || p->context != q->context || p->object_place != q->object_place ||
             p->edge != q->edge || p->object_span != q->object_span ||
             p->unindented != q->unindented || p->object_nudged != q->object_nudged ||
-            !same_wrap(&p->object_wrap, &q->object_wrap) ||
+            p->object_sized != q->object_sized || !same_wrap(&p->object_wrap, &q->object_wrap) ||
             (p->object_nudged && (!same_length(p->object_nudge[0], q->object_nudge[0]) ||
                                   !same_length(p->object_nudge[1], q->object_nudge[1]))))
         {

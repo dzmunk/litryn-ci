@@ -102,12 +102,12 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c
-        cli/native_scene_drawing.c cli/native_scene_tree.c cli/native_scene_effects.c
-        cli/native_scene_build.c cli/native_scene_output.c cli/native_scene_facts.c cli/native_policy.c
-        cli/document_literals.c cli/font_catalogue.c)
+    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_scene.c
+        app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
+        app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
+        app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_live_session PRIVATE cli/native_publication.c cli/publication_compile.c)
+        target_sources(litryn_live_session PRIVATE app/native_publication.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)
@@ -129,7 +129,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     if(LITRYN_BUILD_EDITOR)
         target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_EDITOR)
         target_link_libraries(litryn_native_paint_tests PRIVATE litryn_live_session)
-        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
     endif()
     if(LITRYN_BUILD_RASTER_PNG)
         # PNG fixtures as seeds and the TIFF fixtures (Tests.cmake), whose PDF samples are read
@@ -163,6 +163,8 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         endif()
         add_test(NAME litryn.automatic_hyphenation_pipeline COMMAND litryn_native_paint_tests --hyphenation)
         set_tests_properties(litryn.automatic_hyphenation_pipeline PROPERTIES LABELS "text_display;editor;hyphenation;integration" TIMEOUT 180)
+        add_test(NAME litryn.protrusion_font_margins COMMAND litryn_native_paint_tests --font-margins)
+        set_tests_properties(litryn.protrusion_font_margins PROPERTIES LABELS "text_display;paragraph_optimizer;harfbuzz;integration" TIMEOUT 180)
     endif()
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         if(LITRYN_BUILD_EDITOR)
@@ -234,9 +236,59 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.native_word_capture_wasm PROPERTIES
             LABELS "text_display;editor;integration" TIMEOUT 60)
     endif()
+    # The PDF writer under structured inputs (tests/test_pdf_writer_fuzz.c): every bundled example
+    # replayed as a seed under every header, here and in every tree; with Clang's libFuzzer in a
+    # sanitizer tree, the same harness is the fuzz target litryn_pdf_writer_fuzzer.
+    if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND LITRYN_BUILD_RASTER_PNG
+       AND NOT EMSCRIPTEN)
+        file(GLOB litryn_pdf_writer_seeds CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
+        list(SORT litryn_pdf_writer_seeds)
+        add_executable(litryn_pdf_writer_fuzz_tests tests/test_pdf_writer_fuzz.c tests/test_allocator.c)
+        target_compile_definitions(litryn_pdf_writer_fuzz_tests PRIVATE
+            LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" _POSIX_C_SOURCE=200809L)
+        target_include_directories(litryn_pdf_writer_fuzz_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        target_link_libraries(litryn_pdf_writer_fuzz_tests PRIVATE litryn_live_session litryn::luajit)
+        litryn_configure_target(litryn_pdf_writer_fuzz_tests)
+        add_test(NAME litryn.pdf_writer_fuzz COMMAND litryn_pdf_writer_fuzz_tests ${litryn_pdf_writer_seeds})
+        set_tests_properties(litryn.pdf_writer_fuzz PROPERTIES
+            LABELS "fuzz;text_display;publishing;integration" TIMEOUT 900)
+        # The target links through the C++ driver (HarfBuzz is C++), which must be Clang's too.
+        if(LITRYN_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "Clang"
+           AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            include(CheckCSourceCompiles)
+            set(CMAKE_REQUIRED_FLAGS -fsanitize=fuzzer)
+            set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=fuzzer)
+            check_c_source_compiles(
+                "#include <stddef.h>
+                #include <stdint.h>
+                int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n);
+                int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { return d && n ? 0 : 0; }"
+                LITRYN_HAVE_LIBFUZZER)
+            unset(CMAKE_REQUIRED_FLAGS)
+            unset(CMAKE_REQUIRED_LINK_OPTIONS)
+            if(LITRYN_HAVE_LIBFUZZER)
+                add_executable(litryn_pdf_writer_fuzzer tests/test_pdf_writer_fuzz.c tests/test_allocator.c)
+                target_compile_definitions(litryn_pdf_writer_fuzzer PRIVATE LITRYN_PDF_WRITER_LIBFUZZER
+                    LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" _POSIX_C_SOURCE=200809L)
+                target_include_directories(litryn_pdf_writer_fuzzer PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+                target_link_libraries(litryn_pdf_writer_fuzzer PRIVATE litryn_live_session litryn::luajit)
+                litryn_configure_target(litryn_pdf_writer_fuzzer)
+                target_compile_options(litryn_pdf_writer_fuzzer PRIVATE -fsanitize=fuzzer)
+                target_link_options(litryn_pdf_writer_fuzzer PRIVATE -fsanitize=fuzzer)
+                # The writer's own code guides the fuzzer: its coverage, without libFuzzer's main
+                # (the sanitizer runtime every program of this tree links answers its hooks).
+                target_compile_options(litryn_text_svg PRIVATE -fsanitize=fuzzer-no-link)
+            endif()
+        endif()
+    endif()
     # Bundled examples compose and export through the public command.
     if(LITRYN_BUILD_EDITOR AND TARGET litryn)
-        foreach(example generated-report native-text-preview headings literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue multilingual thai-line-breaking)
+        foreach(example generated-report native-text-preview headings bell-street literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue font-margins multilingual thai-line-breaking)
             set(evaluate "")
             if(example MATCHES "^(native-text-preview|exact-decimals|declared-commands|extension-authority|generated-report)$")
                 set(evaluate --evaluate)
@@ -260,7 +312,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             target_compile_definitions(litryn_composition_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_composition_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
             # sqrt: a call, not a folded constant, where nothing optimizes (Clang Debug).
-            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core m)
+            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core litryn_platform m)
             litryn_configure_target(litryn_composition_output_tests)
             # In shards, each its own process and folder: the three slowest cases one a shard, the
             # rest round-robin over the others (test_composition_output.c's case table).
@@ -278,7 +330,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             add_executable(litryn_pdfx_output_tests tests/test_pdfx_output.c)
             target_compile_definitions(litryn_pdfx_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_pdfx_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-            target_link_libraries(litryn_pdfx_output_tests PRIVATE litryn::core)
+            target_link_libraries(litryn_pdfx_output_tests PRIVATE litryn::core litryn_platform)
             litryn_configure_target(litryn_pdfx_output_tests)
             add_test(NAME litryn.pdfx_output COMMAND litryn_pdfx_output_tests
                 "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pdfx-output")
@@ -287,6 +339,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             # A table built in Lua is the same table written in source, PDF and facts alike.
             add_executable(litryn_generated_tables_tests tests/test_generated_tables.c)
             target_compile_definitions(litryn_generated_tables_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            target_link_libraries(litryn_generated_tables_tests PRIVATE litryn_platform)
             litryn_configure_target(litryn_generated_tables_tests)
             add_test(NAME litryn.generated_tables COMMAND litryn_generated_tables_tests
                 "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

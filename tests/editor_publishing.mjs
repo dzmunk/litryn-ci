@@ -18,6 +18,11 @@ const load = async (file) => {
 };
 globalThis.window = { addEventListener() {}, setTimeout };
 globalThis.location = { href: 'http://localhost/editor/' };
+// No part shows here, so the parts loaded on first show (Layers, the Outline's tree) never load.
+globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+};
 const deferred = () => {
     let resolve, reject;
     const promise = new Promise((r, j) => {
@@ -441,6 +446,8 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
+    // The Outline's tree stands before its note.
+    before() {}
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
@@ -1234,6 +1241,9 @@ await control('a crop pressed while its publication is on its way waits for it',
     layer.event('pointerup', { pointerId: 3, target: edge, clientY: 3.5 });
     assert.deepEqual(reports.filter(Boolean), [], 'a crop pressed then is not refused');
     assert.equal(layer.attrs['aria-busy'], 'true', 'the crop shows it waits');
+    // The press holds a completion's start, never its installation: that is what it waits for.
+    assert.equal(owner.gesturing(), true);
+    assert.equal(owner.moving(), false, 'a waiting press holds no publication off the page');
     live = at('2');
     owner.sync(live);
     await settled();
@@ -1251,6 +1261,7 @@ await control('a crop pressed while its publication is on its way waits for it',
     await settled();
     [layer, edge] = bottom();
     assert.equal(layer.captured, 4, 'the new crop takes the pointer still down');
+    assert.equal(owner.moving(), true, 'a crop under way holds the next publication');
     layer.event('pointermove', { pointerId: 4, target: edge, clientY: 4.5 });
     layer.event('pointerup', { pointerId: 4, target: edge, clientY: 4.5 });
     assert.equal(changes.length, 2);

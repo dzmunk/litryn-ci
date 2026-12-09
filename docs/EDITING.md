@@ -137,7 +137,12 @@ UNSUPPORTED_TARGET, UNSUPPORTED_BODY, UNSUPPORTED_SELECTION, UNSUPPORTED_REPLACE
 UNSUPPORTED_MALFORMED_TEXT, UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_EMPTY_BLOCK,
 UNSUPPORTED_PARAGRAPH, UNSUPPORTED_EMPTY_SIDE, UNSUPPORTED_BOUNDARY_TRIVIA,
 UNSUPPORTED_WORD_SELECTION, UNSUPPORTED_PROFILE, UNSUPPORTED_CREATION_BOUNDARY); invalid or stale
-associations and operational failures are errors.
+associations and operational failures are errors. The session names every refusal of an edit on
+a current target to the person, located at the bytes it would have changed: `structure`
+(STRUCTURED_BOUNDARY, CREATION_BOUNDARY, PARAGRAPH, TARGET, BODY), `spacing` (BOUNDARY_TRIVIA),
+`empty` (EMPTY_BLOCK, EMPTY_SIDE), `selection` (SELECTION, WORD_SELECTION, and Enter over a
+selection holding no text), `profile` (PROFILE), `source` (MALFORMED_TEXT, REPLACEMENT), and
+`cell-boundary` for a range across a table cell's edge.
 
 ### Selection and mapping
 
@@ -249,26 +254,40 @@ Enter, and Backspace or Delete at a paragraph's edge, are planned by
 supplied scope: the split stage (`paragraph_break_plan`) or the join stage
 (`scoped_paragraph_join_stage`, [joins](#joins)). New separators use the session's line ending (LF
 by default, immutable; the session requests the document's first line ending); existing bytes are
-untouched and sufficient separation is reused. Text written beside a `\quote` or `\block` with no
-blank line between is one source paragraph with it; Enter at that text's edge beside the block
-writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
+untouched and sufficient separation is reused. Text written beside a `\quote`, `\block` or heading
+with no blank line between is one source paragraph with it; Enter at that text's edge beside the
+block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
 next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
 place has no stop, stands at the first stop after it.
 
 | Target | Source effect | Caret |
 | --- | --- | --- |
 | MIDDLE `Hel\|lo` | `Hel⏎⏎lo` | right Text start, BEFORE_NEXT |
-| beside spaces `Hello\| world` | `Hello⏎⏎world`: the separator absorbs the adjacent space/tab run | right Text start |
-| END `Hello\|` | `Hello⏎⏎\blankline{}` | the new marker |
+| beside spaces `Hello\| world` | `Hello⏎⏎ world`: a space/tab run stays where it is written, ending the paragraph before or starting the one after, where it shows nothing | right Text start |
+| END `Hello\|` | `Hello⏎⏎\blankline{}`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline{}⏎⏎each`) | the new marker |
 | START `\|Hello` | `\blankline{}⏎⏎Hello` | the text's start |
-| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline{}⏎⏎\quote{…}` | the new marker |
-| START `\quote{…}⏎\|Hello` | `\quote{…}⏎⏎\blankline{}⏎⏎Hello` | the text's start |
+| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline{}⏎\quote{…}`: the line ending written before the block stays the marker's | the new marker |
+| START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline{}⏎⏎Hello` | the text's start |
+| END of a heading or a caption | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item)) | the new marker |
+| END of a list item | a new empty item; on an empty item the list ends there | the new item |
+| END in a `\block` (a named block style) or a `\quote` | an empty paragraph in the block, its style continued | the new marker |
 | a marker | one following marker | the new marker |
 | an empty supplied Content's GAP | `\blankline{}` | the new marker |
 
+In a `\block`'s or `\quote`'s body Enter splits the paragraph within it, and both halves keep its
+style, as Word continues a paragraph's style. A body's paragraphs, parted by blank lines, share one
+source paragraph with the block, so START and END find the caret paragraph's own line start or end
+there: Enter at a paragraph's end in a block writes its empty paragraph after that paragraph, never
+at the block's start or end. A second Enter at the new marker writes another after it, before the
+line endings that followed the first (they set it apart from what follows, so they set the second
+apart too); Backspace on each marker then takes back exactly what each Enter wrote
+([marker correction](#marker-correction)), and Backspace or Delete on a marker in a block's body
+is planned in that body when the story's Content cannot (another marker or the body's edge beside
+it).
+
 START and END write inside the innermost `\block` holding that edge, outside suppressed edge
-whitespace and comment lines. Explicit `\space`, hard breaks and a run touching its scope's
-delimiters at the caret are UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
+whitespace and comment lines. Explicit `\space` and hard breaks at the caret are
+UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
 unsupported neighbours are barriers. Shift+Enter and modified Enter refuse; there is no newline
 fallback.
 
@@ -288,18 +307,32 @@ Enter at a caret, or over a selection in one Text, of a heading's or item's own 
 (`litryn_authored_container_break_plan`, tried first in `litryn_forward_target_plan`); a selection
 goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
 
-- A heading closes at the caret and the rest becomes the next ordinary paragraph after a blank line
-  (document line ending, heading indent). At its text's end an empty paragraph follows and takes
-  the caret; at its start one precedes. A heading not standing as its own paragraph refuses
-  (UNSUPPORTED_STRUCTURED_BOUNDARY).
+- A heading splits in two, as Word keeps both halves' style: it closes at the caret and the rest
+  becomes the next heading after a blank line (document line ending, heading indent), written
+  with the same `level` and `style` and no id, as ids are unique (`\heading(intro, level: 2){Ti|tle}`
+  → `\heading(intro, level: 2){Ti}⏎⏎\heading(level: 2){tle}`); the first keeps its id and
+  options, the closing stays where it is written. At its text's end an empty plain paragraph in
+  the body style follows and takes the caret; at its start one precedes and the caret stays in the
+  heading. A heading ends the paragraph before it and starts the one after it wherever it is
+  written (LANGUAGE "Blocks inside a paragraph"), so text may stand on the lines beside it with no
+  blank line between: an empty paragraph Enter writes beside the heading gets the line endings
+  that set it apart from that text. Text beside such a heading is a paragraph of its own: Enter
+  at its edge beside the heading writes an empty paragraph between, as beside a `\block`.
+- A `\caption` holds one paragraph and a figure one caption: Enter at the caption's text's end
+  writes an empty plain paragraph after the figure, in the body style, which takes the caret
+  (`\figure{…\caption{Cap.|}}⏎⏎ab` → `\figure{…\caption{Cap.}}⏎⏎\blankline{}⏎⏎ab`); elsewhere in
+  a caption Enter refuses (UNSUPPORTED_PROFILE). Backspace or Delete on that empty paragraph takes
+  it back: a paragraph holding only calls (a figure, a table, an equation) takes no caret, so the
+  caret goes to the text on the other side.
 - An item's rest becomes the next item, with the item's header (`\item(…){`) and leading spaces. At
   its end an empty `\item{}` follows and takes the caret; at its start one precedes. An item of
   several paragraphs splits alike. Enter on an empty item's caret line ends the list there: the
   item becomes an empty paragraph after it and later items a list with the header copied.
-- Scopes at the cut close and reopen with their bytes; at a scope's edge the cut goes outside it. A
-  space starting the rest is written `\space{}`, the caret before it; else the caret is at the
-  rest's first text. A rest starting at a call holding no text (a mark, an object, a reference, a
-  field), or a selection ending at a scope's edge, refuses (UNSUPPORTED_STRUCTURED_BOUNDARY).
+- Scopes at the cut close and reopen with their bytes; at a scope's edge the cut goes outside it.
+  Spaces starting the rest stay as written, showing nothing there, so a join gives the bytes back;
+  the caret is at the rest's first text. A rest starting at a call holding no text (a mark, an
+  object, a reference, a field), or a selection ending at a scope's edge, refuses
+  (UNSUPPORTED_STRUCTURED_BOUNDARY).
 
 Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
 paragraph of a story's or block's flow, deletes it as written and breaks there
@@ -307,13 +340,27 @@ paragraph of a story's or block's flow, deletes it as written and breaks there
 heading's or item's text the proved range goes to the container rule. A selection ending inside a
 mark, across scopes, or inside a fixed scope of an ordinary paragraph refuses.
 
-Backspace and Delete at a caret take the split back (`litryn_authored_container_join_plan`, tried
-first): Backspace at an item's text's start joins it to the previous item (Delete at its end the
-next); Backspace at the start of an ordinary paragraph after a standalone heading, or Delete at the
-heading's end, moves the heading's closing to the paragraph's end (inline content only); Backspace
-on an empty item's caret line removes it (on the first item it ends the list). Scopes stay as
+Backspace and Delete at a caret follow Word (`litryn_authored_container_join_plan`, tried first).
+Backspace at an item's text's start makes it a plain paragraph, as Word takes its bullet away: the
+list closes before it and opens again after it with its header copied where items follow
+(`\list{\item{A}⏎\item{|B}⏎\item{C}}` → `\list{\item{A}}⏎⏎B⏎⏎\list{\item{C}}`); in a nested
+list the item joins the item before. Backspace on an empty item ends the list there, as Enter on it
+does. A second Backspace joins the paragraph to the list's last item, a list with the same header
+right after it joining this one, so Enter then Backspace twice gives the bytes back. Delete at an
+item's end joins the next item, or the paragraph after the list; Delete on an empty item takes it,
+and at a list's end an empty paragraph after the list goes. Deleting all of an item's text leaves
+`\item{}`. Backspace at the start of an ordinary paragraph after a heading, or Delete at the
+heading's end, moves the heading's closing to the paragraph's end (inline content only); Delete at
+the end of an ordinary paragraph before a heading or a list takes the heading's or first item's
+text into it, the list opening again before its other items; Delete at a heading's end before
+another heading, or Backspace at a heading's start after one of the same `level` and `style`,
+joins the two, the first's options kept (the inverse of Enter's split); Backspace at a heading's
+start after an empty paragraph takes that paragraph, the inverse of Enter at the heading's start;
+Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
+it apart from text written beside it. Deleting all of a heading's or caption's text refuses
+(UNSUPPORTED_EMPTY_BLOCK): the language has no empty heading (3301). Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
-(`two_paragraphs` in `cli/live_session.c`) applies only to an insertion.
+(`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
 
 ### Fixed-format leaves
 
@@ -339,7 +386,8 @@ transparent to the edge scan, so a line break typed there is `\newline{}`.
 
 In a cell, Enter with both ends in it is a typed line break; one into another cell refuses.
 Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking the caret; a deletion
-leaving an item, heading or caption with no text refuses (`litryn_authored_container_delete_plan`).
+leaving an item with no text leaves `\item{}`, and one leaving a heading or caption with none
+refuses (`litryn_authored_container_delete_plan`).
 A cell turned by `rotation` (LANGUAGE §8) edits as upright; its source-break cell has no stops; the
 empty line a final break opens is bent as the nearest earlier line (`turned_cell_breaks`). An empty
 line's hard-line stop starts a deletion as a cluster's does (`litryn_native_edit_adjacent`), so
@@ -391,8 +439,8 @@ captions and cells (and their list, figure, table and row) contain their text: o
 holding the window projects, and a flow separator reads as its paragraph's edge, so an emptied side
 takes `\blankline{}`. Formatting and other caret projections are not windowed.
 
-An inline object (a sized `\group` in its line, LANGUAGE §5), inline maths, a note's mark, a `\ref`
-and a field beside a window are each one ATOM event: owned by its construct, visible, never text,
+An inline object (a sized `\group` in its line, LANGUAGE §5), inline maths, a note's mark, a `\ref`,
+a field and a `\verb` beside a window are each one ATOM event: owned by its construct, visible, never text,
 no paragraph edge. A range holding a whole one is the anchored planner's
 (`litryn_authored_anchored_delete_plan`): everything between the ends deleted as written, a space
 after (or before, at the end) going where two spaces or an edge space would remain, a whole
@@ -400,7 +448,7 @@ paragraph leaving `\blankline{}` (never the story's only text). Typing over such
 range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
 windowed and committed only where the window holds an ATOM (`atoms` in
 `litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
-planned windowed at its start (`format_selection` in `cli/live_session.c`,
+planned windowed at its start (`format_selection` in `app/live_session.c`,
 `litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
 another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
 scope closes before the whitespace ending its last line. A window in a note's body plans there.
@@ -446,11 +494,11 @@ BODY interior from current delimiter origins, never its braces, header, other ar
 prose. Collected endnote text keeps the story's authority but plans in the note's body
 (`litryn_forward_target.scope`); a range across notes, or a note and text, refuses. The page sends
 typed text as strict UTF-8 of at most 65,536 bytes without CR, LF or NUL (`payload` in
-`cli/native_input.js`).
+`app/native_input.js`).
 
 The coordinator stages a plan's edits within the session policy's edit and storage limits and calls
 `litryn_live_apply` once. Planning charges 100,000 records and a byte allowance of 1 MB or four
-times the source length, whichever is larger (`forward_limits` in `cli/live_session.c`). A session
+times the source length, whichever is larger (`forward_limits` in `app/live_session.c`). A session
 accepts 1,000,000 edit operations, no-ops included. Capture of targets, GAPs and stops has no fixed
 ceiling (`litryn_native_capture_default_limits`,
 [DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): counts are bounded by the memory they take,
@@ -509,7 +557,8 @@ absent. Where the end has no stop, the caret takes, in order: the stop past the 
 before the next paragraph's text (Undo of a join); the last stop inside the restored text (a
 `\nobreak{…}` whose closing brace has none, or a restored `\blankline{}`); the stop before the
 whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`). Across
-stories an earlier of these places wins. Restored text with none of them, as a setting, a page box
+stories an earlier of these places wins. A step restoring two places, as a join across a block's
+edge (the seam, and the block's closing or header), ends at the later one. Restored text with none of them, as a setting, a page box
 or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on
 what they show, and only the source pane selects the restored range.
 
@@ -803,12 +852,21 @@ one body: CST separator ownership and indexed adjacency are proved, both sides n
 content, and unsupported or declaration owners are never skipped (comment lines are kept,
 [above](#comment-lines-in-text)). A scope of either paragraph closing before the left one's end or
 opening after the right one's start, as a `\quote` written in the same source paragraph with no
-blank line between, is not at the seam: the join leaves it as it is. The separator and suppressed
-edge whitespace go; delimiters, explicit spaces and breaks stay; no separator or mark is added (`a
-⏎⏎ b` → `ab`). Wrappers of one kind (prose scripts too) closing the earlier and opening the later
-paragraph join outermost first (`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`), spans while their headers
-are the same bytes; other kinds, headers and links stay apart. `1⏎⏎. item` joins to `1. item`. The
-caret is the left content's end, AFTER_PREVIOUS.
+blank line between, is not at the seam: the join leaves it as it is (a join at the quote's own
+edge is below). The separator and suppressed
+edge whitespace go, but the spaces and tabs written at the seam stay as they are written: the
+left paragraph's run when it ends with one, else the right paragraph's (`a ⏎⏎ b` → `a b`,
+`a  ⏎⏎b` → `a  b`, `a⏎⏎ b` → `a b`); with none, nothing is added (`Hel⏎⏎lo` → `Hello`). A
+line ending past the blank line, with only line endings, spaces and tabs between, is a space
+written as one and the last stays (`for⏎⏎⏎each` → `for⏎each`). Enter leaves a run where it is
+written, a line ending too (`for⏎each` → `for⏎⏎⏎each`), so a join just after Enter gives back the
+bytes before it exactly (`corner. ⏎⏎Yet` → `corner. Yet`). A scope holding only spaces (`\nobreak{ }`),
+delimiters, explicit spaces and breaks stay; no separator or mark is added. Wrappers of one kind
+(prose scripts too) closing the earlier and opening the later paragraph join outermost first
+(`\strong{A}⏎⏎\strong{B}` → `\strong{AB}`, `\strong{a }⏎⏎\strong{b}` → `\strong{a b}`), spans while
+their headers are the same bytes; other kinds, headers and links stay apart. `1⏎⏎. item` joins to
+`1. item`. The caret stays at the text it stood beside, AFTER_PREVIOUS: Backspace's after the kept
+spaces (`corner. |Yet`), Delete's before them (`corner.| Yet`), as Word keeps it.
 
 A [`\break`](LANGUAGE.md#space-newline-tab-nobreak-blankline-break) between the two is a marker,
 as an empty paragraph's `\blankline{}` is (`litryn_edit_position_child`): Backspace at the next
@@ -819,12 +877,29 @@ removes a page break. One event removes one break, one Undo step.
 A `\block`'s paragraphs are flow, served through nested scopes by
 `litryn_authored_flow_delete_plan` (`flow_remove_nested`: ranges between paragraphs, deleted or
 typed over, and whole paragraphs), `litryn_authored_flow_join_plan` (joins and empty markers) and
-`litryn_authored_flow_blank_plan` (a marker with its blank line). A `\block`'s braces are paragraph
+`litryn_authored_flow_blank_plan` (a marker with its blank line: one, two line endings, towards the
+paragraph beside, as Enter writes it, past ones staying as written, so
+`\block{⏎a}` → Enter → `\block{\blankline{}⏎⏎⏎a}` → Backspace gives the bytes back; the
+paragraph beside may start or end with a scope or a script). A `\block`'s braces are paragraph
 edges; inline scopes are read past (`\block{a⏎⏎\strong{b}}` → `\block{a\strong{b}}`;
 `\strong{a}⏎⏎\emph{b}` → `\strong{a}\emph{b}`), and a range ending in a scope keeps it with its
 remaining text. Everything between must be clean Text, separators or such scopes; the result is the
-written bytes, refusing where two ordinary spaces meet, an ordinary space is left at an edge (for a
-join, a hidden edge space would show), `-` meets `-`, or a scope keeps only spaces.
+written bytes, a join's seam keeping its spaces as above (the left paragraph's when both have
+some), refusing where two ordinary spaces meet otherwise, an ordinary space is left at an edge,
+`-` meets `-`, or a scope keeps only spaces.
+
+Across a `\block`'s or `\quote`'s own edge, whether it shares a source paragraph with the text
+beside it or stands after a blank line, the paragraphs join as Word joins paragraphs of two styles,
+the earlier one's kept (`litryn_authored_block_join_plan`, tried where the planners above refuse).
+Backspace at the block's first text, or Delete at the end of the text before it, joins that first
+paragraph to the text: the seam and the block's header go, and the header opens the block again
+before the paragraphs it keeps, else its closing goes, with the line endings that keep text
+written after it a paragraph of its own (`a⏎\quote{b⏎⏎c}` → `ab⏎⏎\quote{c}`,
+`a⏎\quote{b}⏎c` → `ab⏎⏎c`). Backspace at the start of the text after the block, or Delete at its
+last text's end, joins that text into its last paragraph: the seam goes and the closing moves to
+the end of the text's run (`\quote{a}⏎b` → `\quote{ab}`). One space or tab written at the seam
+stays, as above. An empty paragraph at that edge of the block (its marker) goes instead with the
+blank line beside it, as the inverse of Enter; at the story's edge the key is a no-op.
 
 At a proved outer Content edge (the first or last child, only whitespace to the boundary) the key
 is an owned zero-edit no-op; configuration and unsupported owners are boundaries, never skipped,
@@ -844,11 +919,18 @@ grapheme.
 | a Text's first stop, marker before | remove it; the Text's start, BEFORE_NEXT | — |
 | a Text's last stop, marker after | — | remove it; the Text's end, AFTER_PREVIOUS |
 
-In `A\blankline{}B` Backspace on the marker gives `A⏎⏎B` at 1, Delete at 3; `A⏎⏎\blankline{}⏎⏎B`
-replaces `[1,17)` with two LFs. One marker per event, never with a grapheme or a join. Removal
-normalizes only the comment-free boundary it touches (the envelope, adjoining ASCII space/tab and
-line-ending trivia, a neighbour's terminating line ending its CST proves): two populated Paragraphs
-keep two line endings, markers need none, CRLF is never split. Both survivors must be markers or
+In `A\blankline{}B` Backspace on the marker gives `A⏎⏎B` at 1, Delete at 3. A marker standing
+apart from both neighbours goes with the line endings on one side only, the other side's staying
+as written when they set the neighbours apart (two line endings, one beside a `\block`, `\quote`
+or heading, none at the body's edge): the side with fewer, else the shorter; between two
+paragraphs the side with more, a line ending past the blank line being a space written as one. So
+it takes back exactly the empty paragraph Enter wrote: `A⏎⏎\blankline{}⏎⏎B` → `A⏎⏎B`,
+`for⏎⏎⏎\blankline{}⏎⏎each` → `for⏎⏎⏎each`,
+`A⏎⏎\blankline{}⏎\quote{…}` → `A⏎\quote{…}`, `A.⏎⏎\blankline{}⏎}` → `A.⏎}`. One marker per
+event, never with a grapheme or a join. Otherwise removal normalizes only the comment-free boundary
+it touches (the envelope, adjoining ASCII space/tab and line-ending trivia, a neighbour's
+terminating line ending its CST proves): two populated Paragraphs keep two line endings, markers
+need none, CRLF is never split. Both survivors must be markers or
 supported Paragraphs. A comment line beside the marker keeps its side's trivia whole
 (`A⏎⏎-- c⏎\blankline{}⏎⏎B` → `A⏎⏎-- c⏎B`) and, being no blank line, counts as separation on either
 side; a comment in the marker's own spelling refuses.

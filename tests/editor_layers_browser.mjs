@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { withEditorBrowser } from './editor_browser_driver.mjs';
+import { withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -53,10 +53,13 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
+        // A control is revealed once it exists: a page row, say, comes with the document's pages,
+        // and its tab opens only then.
         const click = async (selector) => {
+            await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
             await b.reveal(selector);
             await b.wait(() =>
                 b.evaluate(
@@ -89,6 +92,14 @@ try {
         };
         const row = (key) => `${hook('layers.list')} [data-layer=${JSON.stringify(key)}]`;
         const pick = async (name) => click(`${row(await key(name))} ${hook('layers.select')}`);
+        // A verb of a row's context menu, opened by Shift+F10 on the row.
+        const rowMenu = async (layer, item) => {
+            const at = `${row(layer)} ${hook('layers.select')}`;
+            await b.reveal(at);
+            await b.evaluate(`document.querySelector(${JSON.stringify(at)}).focus()`);
+            await b.key('F10', ['Shift']);
+            await click(item);
+        };
         // Rows read front first, as the panel shows them.
         const rows = async () => {
             const names = await labels();
@@ -163,13 +174,11 @@ try {
         await b.evaluate('window.confirm=()=>true');
         // The first document installs before state is read: the browser-owned route's own
         // service worker answers `state` only once its engine is up.
-        await b.wait(() =>
-            b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
-            ),
-        );
+        await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
 
         stage = 'rows are the tree, front first';
@@ -268,7 +277,7 @@ try {
 
         stage = 'reveal selects the declaration in source';
         await pick('b');
-        await click(hook('object.reveal-source'));
+        await rowMenu(await key('b'), hook('layers.menu-reveal'));
         await b.wait(() =>
             b.evaluate(
                 `document.querySelector('.cm-content')?.ownerDocument.getSelection()?.toString().includes('-- [b]')`,
@@ -520,7 +529,7 @@ try {
 
         stage = 'the hide follows its frame through a restack';
         await pick('o');
-        await click(hook('arrange.back'));
+        await rowMenu('o', hook('layers.menu-back'));
         await hasRows('u', 'o');
         await ready();
         await b.wait(async () => (await ink()).length === underAlone.length);
@@ -539,7 +548,7 @@ try {
         await open(shapeFirst);
         await click(`${hook('pages.list')} button`);
         await pick('blank');
-        await click(hook('arrange.front'));
+        await click(hook('object-menu.front'));
         await hasRows('blank', 'o', 'u');
         await ready();
         await click(`${row('o')} ${hook('layers.visibility')}`);

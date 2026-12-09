@@ -43,6 +43,8 @@ export interface Ui {
     showSource(open: boolean, focus?: boolean | 'source'): void;
     applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
     setZoom(value: ZoomChoice): void;
+    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
+    stepPage(by: -1 | 1): void;
     showLineFacts(): void;
     shortcut(event: KeyboardEvent): boolean;
     switchPane(): void;
@@ -57,6 +59,7 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
+        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -91,6 +94,9 @@ export function createUi(
         | 'stageTiming'
     >,
 ): Ui {
+    // No form submits the page (its policy is `form-action 'none'`): each form's own handler acts,
+    // and a form whose part has not loaded yet does nothing.
+    document.addEventListener('submit', (event) => event.preventDefault(), true);
     let activePane = 'source';
     let zoom = 1;
     let fitWidth = false;
@@ -153,7 +159,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports);
+    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {
@@ -180,7 +186,7 @@ export function createUi(
                     ? unplaced === 1
                         ? say('editor.unplaced-story')
                         : say('editor.unplaced-stories', { count: unplaced })
-                    : ports.current?.compositionView || 'Publication',
+                    : '',
         );
         if (!ports.current) return;
         if (
@@ -582,6 +588,20 @@ export function createUi(
         if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
         applyZoom(ports.frame, true);
     }
+    // The page shown is the first whose foot is in the window: Previous goes to its top when it
+    // is scrolled into, else to the page before; Next to the page after.
+    function stepPage(by: -1 | 1) {
+        const pages = [...(ports.frame.contentDocument?.querySelectorAll('svg.page') ?? [])];
+        const boxes = pages.map((page) => page.getBoundingClientRect());
+        const shown = Math.max(
+            0,
+            boxes.findIndex((box) => box.bottom > 1),
+        );
+        const into = by < 0 && (boxes[shown]?.top ?? 0) < -1;
+        pages[Math.max(0, Math.min(pages.length - 1, into ? shown : shown + by))]?.scrollIntoView({
+            block: 'start',
+        });
+    }
     // The page takes the keyboard; in a narrow window the open pane closes to show it.
     function showPage() {
         if (narrow()) showSource(false, false);
@@ -660,6 +680,7 @@ export function createUi(
         showSource,
         applyZoom,
         setZoom,
+        stepPage,
         showLineFacts,
         shortcut,
         switchPane,

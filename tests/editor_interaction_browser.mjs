@@ -10,6 +10,7 @@ import {
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -33,12 +34,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             if (!selector.endsWith('>summary')) await b.reveal(selector);
             await b.wait(() =>
@@ -184,7 +180,7 @@ try {
             .wait(async () => /\n\\page(?=\n|$)/.test(await source()))
             .catch(async (error) => {
                 const said = await b.evaluate(
-                    `document.getElementById('publishing-canvas-error')?.textContent`,
+                    `document.querySelector(${jsHook('canvas.error')})?.textContent`,
                 );
                 throw Error(`no page added: ${JSON.stringify(said)}`, { cause: error });
             });
@@ -312,7 +308,7 @@ try {
             .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
             .catch(async (error) => {
                 const said = await b.evaluate(
-                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
                 );
                 throw Error(
                     `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,

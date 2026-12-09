@@ -535,6 +535,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, complete.cursor + 1);
+            // Not a wait for the current page: the old page has no authority.
             assert.equal(
                 await b.evaluate('window.beforePageMove.isActive()'),
                 false,
@@ -876,6 +877,7 @@ try {
             await closeSurface();
             await ready();
             const blank = await state();
+            // Not a wait for the current page: its caret, after ready().
             await b.wait(() =>
                 b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview,c=f.contentDocument.querySelector('[data-native-edit="caret"]');return p.isActive()&&p.selectionState().nativeSelection&&p.commandSelection(p.publication)&&c?.getBoundingClientRect().height>0;})()`,
@@ -1309,6 +1311,7 @@ try {
                 return s.projection === missingFont && s.renderStatus !== 0;
             });
             assert.equal((await state()).cursor, paragraphOriginal.cursor + 1);
+            // Not a wait for the current page: the retired page.
             assert.equal(
                 await b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentWindow?.litrynPreview?.isActive()??false`,
@@ -1590,6 +1593,7 @@ try {
             await closeSurface();
             await ready();
             assert.equal((await state()).cursor, parentOriginal.cursor + 1);
+            // Not a wait for the current page: the old reader is retired.
             assert(!(await b.evaluate('parentOldReader.isActive()')));
             facts = await parentFacts();
             // The band has no text: the same repeated texts, all read-only.
@@ -2266,7 +2270,7 @@ try {
             if (route === 'wasm') {
                 stage = 'resource-recovery-checkpoint';
                 const beforeRecoveryEnable = await state();
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await click(hook('recovery.enabled'));
                 await b.wait(() =>
                     b.evaluate(
@@ -2285,7 +2289,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${recoveryId}"]')`),
                 );
@@ -2298,7 +2302,7 @@ try {
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
                 assert(!recovered.saved);
                 assert(!recovered.exported);
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2515,7 +2519,10 @@ try {
             await closeSurface();
             if (route === 'wasm') {
                 stage = 'editorial-recovery';
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
+                await b.wait(() =>
+                    b.evaluate(`!!document.querySelector(${jsHook('recovery.enabled')})`),
+                );
                 assert.equal(
                     await b.evaluate(
                         `document.querySelector(${jsHook('recovery.enabled')}).checked`,
@@ -2537,7 +2544,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${id}"]')`),
                 );
@@ -2547,7 +2554,7 @@ try {
                 assert(!recovered.trusted);
                 assert.equal(recovered.steps, 0);
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
-                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.item'));
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();

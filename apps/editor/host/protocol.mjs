@@ -5,7 +5,16 @@ import { Buffer } from 'buffer';
 import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
 // litryn_live_edit_refusal, in value order.
-const EDIT_REFUSALS = [null, 'cell-boundary'];
+const EDIT_REFUSALS = [
+    null,
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+];
 // litryn_publishing_tree_refusal, in value order.
 const TREE_REFUSALS = [
     null,
@@ -79,7 +88,8 @@ const jsonQuery = (op) =>
     op === OP.explain ||
     op === OP.library_state ||
     op === OP.paragraph_settings ||
-    op === OP.value_given;
+    op === OP.value_given ||
+    op === OP.text_objects;
 // `base`: the source pieces of the last reply (its `SOURCE_PIECES`), which a reply after a
 // source_replacements request replaces a range of (EDITOR_APP "Source replacements").
 export function decodeResponse(b, { protocol, op, sections = false, base = null }) {
@@ -400,7 +410,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         const v = fields[i];
         if (
             (!scoped && v !== 0n) ||
-            (i >= FIELD.scope_reserved_2 && v !== 0n) ||
+            (i >= FIELD.scope_reserved_3 && v !== 0n) ||
             // A field's supplier: 0 engine, 1 document, 3 paragraph style, 4 local, 5 enclosing.
             (i >= FIELD.scope_field_0 && (v > 5n || v === 2n)) ||
             (i === FIELD.scope_style && v > 128n) ||
@@ -418,7 +428,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         (fields[FIELD.edit_refusal] && fields[FIELD.status] === 0n)
     )
         throw Error('Invalid edit refusal');
-    for (let i = FIELD.composition_reserved_6; i < FIELD.tree_refusal; i++)
+    for (let i = FIELD.composition_reserved_8; i < FIELD.tree_refusal; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition origin');
     // Only a refused change names its problem: an image tool's file, a
     // supply or Open with files, a fill naming no paint (a box edit, a paragraph's own fields), a
@@ -505,12 +515,15 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
               scoring: Array.from({ length: 2 }, (_, i) =>
                   Number(fields[FIELD.composition_score_0 + i]),
               ),
-              // Origins 16 and later follow the first sixteen's words elsewhere in the header.
+              // Origins 16 to 19 follow the first sixteen's words elsewhere in the header, and 20
+              // past the composer's.
               origins: Array.from({ length: COMPOSITION_FIELDS }, (_, i) => {
                   const from =
                       i < 16
                           ? FIELD.composition_origin_0_from + 2 * i
-                          : FIELD.composition_origin_16_from + 2 * (i - 16);
+                          : i < 20
+                            ? FIELD.composition_origin_16_from + 2 * (i - 16)
+                            : FIELD.composition_origin_20_from + 2 * (i - 20);
                   return { from: Number(fields[from]), to: Number(fields[from + 1]) };
               }),
           }
