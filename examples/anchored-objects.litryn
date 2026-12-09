@@ -1,0 +1,149 @@
+-- Anchored objects: a figure, a table, a \group or an \image written in a story's text is
+-- anchored where it is written and moves with the text. A group with no width and height is its
+-- picture's natural size (an artwork's from what it draws, an image's from its file), and an
+-- image in text its file's, or scaled in proportion by the one of width or height it writes. anchor: above (the default for figures and
+-- tables) sets it on its own lines, between the paragraphs around it, centred in the column unless
+-- align: start or end says otherwise. anchor: top or bottom sets a figure or group at the top or
+-- foot of the column where the line written after it, its anchor, falls; one that does not fit there goes
+-- on with that line to the next column, which is no float: the column it leaves stays short.
+-- anchor: outside or inside sets it in the page margin away from the binding or towards it (here,
+-- with no binding, the right margin or the left), one gutter from the text, its top at the line
+-- written after it, or, written after text of its paragraph, at the line holding it (the amber
+-- flag beside "a smaller mark", its artwork's use written directly, \flag(anchor: outside), which
+-- takes every anchor a group does); it moves no text. A \group with no anchor (or anchor: inline),
+-- or an artwork's use written directly, \cone(alt: "..."), stands in its line like a large letter:
+-- its width is its advance, its bottom on the baseline, and a tall one makes its line taller. span: all (or a number of columns) sets an object on its own lines across
+-- its frame's columns, a figure's caption with it, and align places it within their width. Add a
+-- paragraph before an object and it moves down with its text; one above never breaks: one that
+-- does not fit at the foot of a page goes over to the next with its caption. A figure's picture may
+-- be an artwork's use written directly, \buoy(alt: "..."), at its natural size, or a bare \image;
+-- its caption is read where it is written, before the picture or after it. An object in text with
+-- alt is a figure for readers of the PDF; one without is decoration. A shape written in text,
+-- \rectangle(...), stands there as an artwork holding it alone would, at its natural size. An
+-- object stands in any text's line: a heading's, a note's, and a table's header row, painted
+-- again with that row wherever the table breaks. x and y nudge an object from where its text
+-- places it, the perch sunk 1mm: its line and every glyph stay where they were. A use in text
+-- gives its artwork's inputs as a use on a page does, \cone(tone: …): it is drawn, and sized,
+-- as they make it. An artwork holding a text frame shows that text where its use stands: the
+-- pilot's tag reads the page its line lands on. An object at a column's top or bottom, or in a
+-- margin, may stand in a list item, a note or a box as anywhere: the pier light is a margin note
+-- opening the pilot's first step, whose number stays on its text. An object off its line takes
+-- wrap: as a page object does, and then takes no room in its text: the quay's mooring buoy,
+-- anchored at the top of its column with wrap: bounds, stands at the column's end, and the quay's
+-- first lines keep to its left, its 2mm gap from it; composition settles where it stands. anchor:
+-- free stands an object at its line's column edge and top, taking no room, x and y moving it from
+-- there: the rust ring round "The tide table" moves with that line, in front of its text, as a shape
+-- drawn on a paginate's page in the editor is written.
+\let(ink: (r: 32, g: 40, b: 52), sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40),
+     weed: (r: 40, g: 120, b: 70), amber: (r: 220, g: 160, b: 30), sea: (r: 30, g: 90, b: 160))
+\style(for: \figure, numbering: "Figure {n}")
+\document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5,
+  margin: 18mm)
+\artwork(buoy){
+  \rectangle(width: 1.6in, height: 0.7in, fill: sand)
+  \ellipse(x: 0.55in, y: 0.1in, width: 0.5in, height: 0.5in, fill: rust)
+}
+\artwork(can){\rectangle(width: 3mm, height: 3mm, fill: rust)}
+\artwork(cone, inputs: (tone: weed)){\ellipse(width: 3mm, height: 3mm, fill: tone)}
+\artwork(beacon){\rectangle(width: 4mm, height: 9mm, fill: ink)}
+\artwork(post){\ellipse(width: 10mm, height: 10mm, fill: weed)}
+\artwork(flag){\rectangle(width: 3mm, height: 5mm, fill: amber)}
+\artwork(tag){
+  \rectangle(width: 13mm, height: 4mm, fill: sand)
+  \frame(x: 1mm, y: 0mm, width: 12mm, height: 4mm){\block(font-size: 7pt, leading: 8pt, space-after: 0pt){Page \page-number}}
+}
+\artwork(light){\rectangle(width: 3mm, height: 6mm, fill: sea)}
+\artwork(mooring){\ellipse(width: 18mm, height: 18mm, fill: weed)}
+
+\paginate(story){
+\heading{Marks in the channel}
+
+The channel is marked by buoys on both sides. A red can marks the port side going in, and the
+pilot keeps it close on the ebb, when the bar shoals and the deeper water runs along the wall.
+
+The buoys keep the channel's colours: a red can \group(alt: "Red can"){\can} to port and a green
+cone \cone(alt: "Green cone") to starboard, each set in its line like a large letter at its
+artwork's own size, the cone written as a use of its artwork with no group. The star on the chart \image("resources/star.png", height: 9pt, alt: "Star")
+marks the leading light, its picture scaled to a line's height. The beacon on the pier head
+\group(width: 4mm, height: 9mm, alt: "Beacon", anchor: inline){\beacon} is taller than the text, so
+its line grows to hold it.
+
+\figure(can){
+\buoy(alt: "A red can buoy on a sand-coloured ground")
+\caption{The red can at the outer wall, centred in the column.}
+}
+
+Further in, a smaller mark\flag(anchor: outside, alt: "The small mark") stands by the
+slipway. It has no number of its own, so it is set as a plain anchored group, at the foot of
+the column and at its end.
+
+\group(width: 1.6in, height: 0.7in, alt: "The slipway mark", anchor: bottom, align: end){\buoy}
+
+\ellipse(anchor: free, x: -2mm, y: -1mm, width: 26mm, height: 6mm, stroke: rust)The tide table for the slipway is kept on the harbour office door, and it is anchored here too.
+
+\table(anchor: above, width: 70mm, column-widths: [1fr, 1fr]){
+  \row{High water | 06:12}
+  \row{Low water | 12:30}
+}
+
+\figure(post, anchor: outside){\post(alt: "The green post")}
+
+The green post at the slipway's end stands in the margin beside this line, outside the text.
+Every one of them moves with its paragraph: write a line before the heading and they all go
+down with the text. A perch \rectangle(width: 1.5mm, height: 5mm, y: 1mm, fill: ink) marks the
+old wreck, a shape drawn in its line.
+
+\figure(light){\caption{The leading light's star, as the chart shows it.}
+\image("resources/star.png", height: 18pt, alt: "A five-pointed star")}
+}
+
+\paginate(harbour, columns: 2, gutter: 6mm){
+\heading(level: 2){The outer harbour \cone}
+
+The outer harbour is set in two columns, its turn marked amber \cone(tone: amber, alt:
+"Amber cone"), the cone's input given in its line. The breakwater runs north from the lighthouse, and
+the fairway between its head and the shoal is buoyed on both sides for the whole of its length.
+
+\table(header-rows: 1, column-widths: [1fr, 1fr]){
+  \row{Mark \can | Side}
+  \row{Red can | Port}
+  \row{Green cone | Starboard}
+}
+
+\group(width: 1.6in, height: 0.7in, alt: "The fairway buoy", anchor: above, span: all){\buoy}
+
+A group that spans both columns stands across them, centred in their width; the text before it
+is set in the columns above it, the text after it in the columns below.
+
+\figure(chart){\group(width: 1.6in, height: 0.7in, alt: "The breakwater buoy"){\buoy}
+\caption{The buoy off the breakwater head, in its column.}}
+
+Give the figure span: all and it stands across both columns with its caption, centred in their
+width, as the fairway buoy does. Pilots board outside the breakwater in all but the worst
+weather, and the launch waits in the lee of the head until the ship has slowed. The pilot's
+tag \tag is set in its line, its words reading the page they stand on.\footnote{The
+launch shows a green cone \cone(alt: "Green cone") to starboard and a red can \can(alt: "Red can")
+to port.}
+
+\list(kind: numbered){
+\item{\figure(pier, anchor: outside){\light(alt: "The pier light")}
+
+Keep the pier light fine on the bow until the wall opens.}
+\item{Then steer for the green post and the slipway, past the faded can
+\group(opacity: 40%, alt: "Faded can"){\can} of the old mooring.}
+}
+}
+
+\paginate(quay, columns: 2, gutter: 6mm){
+\heading(level: 2){The quay}
+
+\mooring(anchor: top, align: end, wrap: bounds, wrap-gap: 2mm, alt: "The mooring buoy")
+
+The quay runs north from the harbour office to the old crane, and the fishing boats lie along it
+two and three deep in winter. The mooring buoy off its head is written in this text, anchored at
+the top of the column, and it takes no room of its own: these lines keep to its left, and the
+text goes on across the whole column once it has passed below the buoy.
+
+The bollards along the edge are cast iron, painted black each spring, and the ladders between
+them are numbered from the office end, so a pilot can say where a boat should lie by its ladder.
+}

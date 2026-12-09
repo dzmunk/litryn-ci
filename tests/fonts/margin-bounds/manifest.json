@@ -1,0 +1,10 @@
+{
+  "generator": "make_font.py",
+  "source": "dependencies/fonts/tinos/Tinos-Regular.ttf",
+  "fonttools": "4.69.1",
+  "sha256": {
+    "MarginBounds-Regular.ttf": "2edbcb92470e0b75e9123413cc7e2d9c06d4231f6599524324a988b6be3f3738",
+    "make_font.py": "283a61deab18d2fc2f8b0f657ad10e5ef7a444f6f658b0e5fe1581d27b5e8dcb",
+    "OFL.txt": "cb3382d4643e8b02c12e322c220a3c76a5020d667e4fd4e7c75e744cca6caa6b"
+  }
+}

@@ -1,0 +1,42 @@
+-- Baseline grid: \document(baseline-grid: 12pt) lays grid lines 12 points apart down every frame,
+-- from its columns' top. The document style sets baseline-grid-align: true, so every paragraph
+-- stands on it: each line's baseline moves down to the next grid line, and the lines of the two
+-- columns stay level across the gutter although the headings are larger, the quote is set in
+-- another size and the spaces round them are no multiple of the grid. Balanced, the columns end
+-- on the grid.
+\style(body, font-size: 9.5pt, leading: 12pt, space-before: 0pt,
+  space-after: 0pt, baseline-grid-align: true)
+\style(for: \heading, font-size: 15pt, leading: 18pt, space-before: 7pt, space-after: 5pt)
+\style(quote, base: body, font-size: 10pt, leading: 12pt, italic: true, space-before: 5pt,
+  space-after: 5pt)
+\document(style: body, size: a5, margin: 15mm, baseline-grid: 12pt)
+
+\paginate(article, columns: 2, gutter: 6mm, column-balance: true){
+\heading{Tide tables}
+
+The tide tables for the harbour are printed each winter for the year ahead, a column of times for
+each day: high water and low water, morning and evening, with the height of each tide in metres
+above the datum. Fishermen keep them in the wheelhouse and the harbour master pins a copy beside
+the door of the tower.
+
+The times move on by about fifty minutes a day, so that a tide which comes in at breakfast on a
+Monday comes in at lunch by the Thursday and in the late afternoon by the weekend. Spring tides,
+the highest and the lowest, follow the full and the new moon by a day or two.
+
+\block(quote){A spring tide at the equinox will put the quay under water for an hour if the wind
+is in the west.}
+
+When that happens the boats ride level with the street, the bollards stand in the water like
+posts in a flooded field, and children come down to paddle where the lorries usually park. The
+water goes as quietly as it came, leaving a line of weed along the foot of the warehouse wall.
+
+\heading{The datum}
+
+Heights are given from chart datum, a level close to the lowest tide that can be predicted, so
+that the depths on the chart are the least a boat can expect. A tide of five metres means five
+metres of water above that level, not above the mud at the foot of the steps.
+
+Neap tides, between the springs, rise and fall the least. They are the easiest for the boats that
+stay in the inner basin, which then never quite dries, and the hardest for the fish market, whose
+lorries need the quay clear at the same hour each morning.
+}
