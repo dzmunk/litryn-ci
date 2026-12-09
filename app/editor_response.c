@@ -1512,7 +1512,7 @@ static void section_parts(const sections_view *v, size_t *content, const unsigne
     *entries = directory_bytes / 16;
 }
 
-#define SECTION_KINDS 5u
+#define SECTION_KINDS 6u
 
 /* Each unit's index and length, in directory order, for the units of one kind. */
 static size_t directory_units(const unsigned char *directory, size_t entries, unsigned kind,

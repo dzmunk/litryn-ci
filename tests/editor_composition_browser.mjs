@@ -15,6 +15,7 @@ import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const fontFiles = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
@@ -227,19 +228,14 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key))});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*${where}}})()`,
             );
-        // A drag starts in Layers: its tab opens first if another shows.
-        const gripPoint = async (key) => {
-            await b.reveal(row(key));
-            return b.evaluate(
+        const gripPoint = (key) =>
+            b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ` ${hook('layers.grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        };
-        const chipPoint = async (id) => {
-            await b.reveal(hook('layers.sources'));
-            return b.evaluate(
+        const chipPoint = (id) =>
+            b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(`${hook('layers.source')}[data-source=${id}] ${hook('layers.source-grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        };
 
         // The row is reached once pressed: scrolling to it would leave a grip point computed earlier
         // stale on a shorter viewport.
@@ -1611,7 +1607,7 @@ try {
                 ),
                 'the page as a form of its box',
             );
-            assert(form.includes(Buffer.from('/FontBBox [0 0 700 700]')), 'with its own font');
+            assert(pdfText(form).includes('/FontBBox [0 0 700 700]'), 'with its own font');
             await mutate({ kind: 'undo' }, witness.plain, 'undo the PDF page');
 
             // Output is the document's: an export is the same bytes each time, and non-printing

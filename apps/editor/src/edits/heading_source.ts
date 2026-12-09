@@ -118,25 +118,6 @@ export function headingChanges(source: string, from: number, to: number, level: 
 }
 
 /**
- * Promotes (`step` -1) or demotes (+1) the heading whose header line or text holds the caret: its
- * `level:` (1, the default, unwritten) one up or down, within 1 to 6, as Ctrl+Alt+1 to 6 set it.
- */
-export function headingStepChanges(source: string, from: number, to: number, step: -1 | 1) {
-    if (from < 0 || to < from || to > source.length)
-        throw Error('Invalid source heading selection.');
-    const line = lineBounds(source, from, to);
-    const existing = headingHeader(source, line.start, source.slice(line.start, line.end), from);
-    if (!existing) throw refusal('edits.heading-caret');
-    const written = /(?:^|,)\s*level\s*:\s*([^,]*)/.exec(existing.options ?? '');
-    const level = written ? Number(written[1]!.trim()) : 1;
-    // A level written as other than a whole number is changed in source.
-    if (!Number.isInteger(level) || level < 1 || level > 6) throw refusal('edits.heading-level');
-    if (level + step < 1 || level + step > 6)
-        throw refusal(step < 0 ? 'edits.heading-top' : 'edits.heading-bottom');
-    return headingChanges(source, from, to, level + step);
-}
-
-/**
  * Sets or clears (`style` empty) the `style:` option of the heading, list, item or figure whose
  * header holds the caret: `\heading(level: 2){…}` becomes `\heading(level: 2, style: appendix){…}`,
  * `\list(kind: numbered){` becomes `\list(kind: numbered, style: steps){`. The header is the

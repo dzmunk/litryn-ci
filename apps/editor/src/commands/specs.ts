@@ -4,8 +4,8 @@
 // workspace slice.
 import { keepLanguages } from '../edits/languages';
 import { say } from '../messages/say';
-import { TOGGLED_KEPT } from '../state/preferences';
-import type { EditorState, LeftTab, ThemeChoice, WorkspaceName } from '../state/slices';
+import { COLLAPSED_KEPT } from '../state/preferences';
+import type { EditorState, ThemeChoice, WorkspaceName } from '../state/slices';
 import {
     documentCommand as command,
     find,
@@ -13,8 +13,7 @@ import {
     reconnect,
     render,
 } from './document_commands';
-import type { Availability, CommandContext, CommandSpec } from './registry';
-import { canvasViewSpecs } from './canvas_view_specs';
+import type { Availability, CommandContext, CommandSpec, ZoomChoice } from './registry';
 import { compositionSpecs } from './composition_commands';
 import { pagePropertySpecs } from './page_commands';
 import { layerSpecs } from './layer_commands';
@@ -59,13 +58,8 @@ async function history(context: CommandContext, kind: 'undo' | 'redo') {
 }
 
 function showWorkspace(context: CommandContext, name: WorkspaceName) {
-    // Write opens Outline on the left; the other workspaces keep the tab.
     context.workspace.set(
-        name === 'review'
-            ? { workspace: name }
-            : name === 'write'
-              ? { workspace: name, lastWorkspace: name, leftTab: 'outline' }
-              : { workspace: name, lastWorkspace: name },
+        name === 'review' ? { workspace: name } : { workspace: name, lastWorkspace: name },
     );
 }
 const workspace = (name: WorkspaceName, label: string, digit: number): CommandSpec => ({
@@ -76,6 +70,23 @@ const workspace = (name: WorkspaceName, label: string, digit: number): CommandSp
     checked: (state) => state.workspace.workspace === name,
     run: (context) => showWorkspace(context, name),
 });
+/** The canvas scales the zoom menu offers, which Zoom In and Zoom Out step through; the first
+ * and last bound every zoom (10% to 800%), a pinch's and a fit's too (zoomBounded). */
+export const ZOOM_SCALES = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8] as const;
+const zoomStep = (id: string, label: string, key: string, direction: 1 | -1): CommandSpec => ({
+    id,
+    label,
+    scope: application,
+    keys: [key],
+    run: (context) => {
+        const now = context.state().workspace.zoom;
+        const next =
+            direction > 0
+                ? ZOOM_SCALES.find((scale) => scale > now + 1e-6)
+                : [...ZOOM_SCALES].reverse().find((scale) => scale < now - 1e-6);
+        if (next !== undefined) context.zoom(next);
+    },
+});
 const theme = (name: ThemeChoice, label: string): CommandSpec => ({
     id: `view.theme-${name}`,
     label,
@@ -85,7 +96,7 @@ const theme = (name: ThemeChoice, label: string): CommandSpec => ({
 });
 const toggle = (
     id: string,
-    name: 'pages' | 'layers' | 'outline' | 'properties',
+    name: 'pages' | 'properties',
     label: string,
     options: Pick<CommandSpec, 'menuTest'>,
 ): CommandSpec => ({
@@ -140,13 +151,6 @@ const fileSpecs: readonly CommandSpec[] = [
         scope: application,
         menuTest: 'file.document-settings',
         run: ({ events }) => void events.emit('show-document'),
-    },
-    {
-        id: 'file.document-info',
-        label: 'Document Info…',
-        scope: application,
-        menuTest: 'file.document-info',
-        run: ({ events }) => void events.emit('open-dialog', 'document-info'),
     },
     command('file.project-files', 'Dependencies…', ({ services }) => services.openDependencies(), {
         menuTest: 'file.dependencies',
@@ -208,6 +212,33 @@ const viewSpecs: readonly CommandSpec[] = [
         checked: (state) => state.workspace.sourcePane,
         run: (context) => context.sourcePane(!context.state().workspace.sourcePane),
     },
+    {
+        id: 'view.zoom',
+        label: 'Zoom',
+        scope: application,
+        run: (context, value) => context.zoom(value as ZoomChoice),
+    },
+    // The browsers' zoom keys act on the canvas, never on the interface.
+    zoomStep('view.zoom-in', 'Zoom In', 'Ctrl+=', 1),
+    zoomStep('view.zoom-out', 'Zoom Out', 'Ctrl+-', -1),
+    {
+        id: 'view.fit-page',
+        label: 'Fit Page',
+        scope: application,
+        keys: ['Ctrl+0'],
+        run: (context) => context.zoom('page'),
+    },
+    command(
+        'view.fit-width',
+        'Fit Width',
+        (context) => {
+            context.zoom('fit');
+            context.services.focusEditor();
+        },
+        {
+            checked: (state) => state.workspace.fitWidth,
+        },
+    ),
     {
         id: 'view.baseline-grid',
         label: 'Baseline Grid',
@@ -276,8 +307,6 @@ const viewSpecs: readonly CommandSpec[] = [
 
 const windowSpecs: readonly CommandSpec[] = [
     toggle('window.pages', 'pages', 'Pages', { menuTest: 'pages.toggle' }),
-    toggle('window.layers', 'layers', 'Layers', { menuTest: 'layers.toggle' }),
-    toggle('window.outline', 'outline', 'Outline', { menuTest: 'outline.toggle' }),
     toggle('window.properties', 'properties', 'Properties', { menuTest: 'properties.toggle' }),
     {
         id: 'window.styles',
@@ -304,19 +333,12 @@ const windowSpecs: readonly CommandSpec[] = [
         label: 'Open or Close a Properties Section',
         scope: application,
         run: (context, arg) => {
-            const { key, open, opens } = arg as { key: string; open: boolean; opens: boolean };
-            const others = context.state().workspace.toggled.filter((k) => k !== key);
+            const { key, open } = arg as { key: string; open: boolean };
+            const others = context.state().workspace.collapsed.filter((k) => k !== key);
             context.workspace.set({
-                toggled: open === opens ? others : [...others, key].slice(-TOGGLED_KEPT),
+                collapsed: open ? others : [...others, key].slice(-COLLAPSED_KEPT),
             });
         },
-    },
-    {
-        // The left panel's tab, remembered per browser.
-        id: 'left-panel.tab',
-        label: 'Show a Left Panel Tab',
-        scope: application,
-        run: (context, arg) => context.workspace.set({ leftTab: arg as LeftTab }),
     },
     command('help.about', 'About Litryn', dialog('about'), { menuTest: 'about.open' }),
     command('session.reconnect', 'Retry Connection', (context) => reconnect(context, false)),
@@ -340,7 +362,6 @@ export const commandSpecs: readonly CommandSpec[] = [
     ...editSpecs,
     ...textSpecs,
     ...viewSpecs,
-    ...canvasViewSpecs,
     ...windowSpecs,
     ...pageSpecs,
     ...propertySpecs,

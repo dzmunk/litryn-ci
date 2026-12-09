@@ -1,16 +1,11 @@
 // Properties for text (the workspace design's Properties): with the page's caret in a
 // paragraph, the style bar (style_bar.ts) names the paragraph's style, gives it another and
-// counts the fields written on the paragraph itself. The sections are named for the task, in
-// STYLE_SECTIONS' order: Character, Underline and strike, Scale and slant, OpenType and Language
-// hold its text properties; Paragraph its alignment, direction, indents, leading and space; Keeps
-// and breaks, Columns: span and split, Drop cap (an Enabled switch) and First line their fields;
-// Hyphenation (Enabled is `hyphenate`) its limits and "Better spacing ↔ Fewer hyphens";
-// Justification its ranges, optical margins, balance and at its foot "Better spacing ↔ Fewer
-// lines"; Paragraph rules and box its fill, stroke, rules, corner, inset and width; Baseline grid
-// its alignment to the grid. Each is written on that paragraph (LANGUAGE §6). Character and
-// Paragraph open first; the others open as the person last left them. In a list's
-// item, List holds the list's marker, marker gap and numbering, written on the list
-// (list_fields.ts). A field reading a shared value or written as
+// counts the fields written on the paragraph itself; Character holds its text properties,
+// Paragraph its alignment, direction, leading, space, indents, drop cap and split, Keeps and
+// breaks its breaks and keeps, Composition its hyphenation, ranges, optical margins and
+// penalties, and Paragraph box its fill, stroke, rules, corner, inset and width, each written on
+// that paragraph (LANGUAGE §6); in a list's item, List holds the list's marker, marker gap and
+// numbering, written on the list (list_fields.ts). A field reading a shared value or written as
 // an expression shows a link glyph and the value it gives; its menu replaces the expression with
 // that value or shows it in Source, and committing a field reading a value asks whether to change
 // the value for every reader (shared_links.ts). A field commits on Enter or leaving it (a choice
@@ -19,18 +14,15 @@
 import { hooked, make } from '../kit/dom';
 import { keepOptions } from '../kit/steady';
 import { type KitSection, panelSection } from '../kit/section';
-import { STYLE_FIELDS, STYLE_SECTIONS } from '../../edits/style_fields';
 import type { UiContext } from '../shell/context';
 import { type Commit, committer, type Marked, type Refusal, refusal } from './field_commit';
 import { listFields, showListKind } from './list_fields';
 import { countedFields, showCounted } from './counted_fields';
-import { dropCapSwitch, hyphenationSwitch } from './enabled_fields';
-import { ownFields } from './own_fields';
+import { ownFields, sectionOf } from './own_fields';
 import {
     type Bound,
     type FieldActions,
-    hyphenationFields,
-    justificationFields,
+    compositionFields,
     paragraphFields,
     showField,
 } from './paragraph_fields';
@@ -43,14 +35,33 @@ interface TextProperties {
     destroy(): void;
 }
 
-/** The sections: the style fields' (one hook, keyed by title, and one refusal line hook), then
- * List and Numbering, which stand only in a list or a numbered element. */
+/** The sections, each with its hook and its refusal line's. */
 const SECTIONS = [
-    ...STYLE_SECTIONS.map((title) => ({
-        title,
+    {
+        title: 'Character',
+        hook: { test: 'paragraph.character' },
+        line: { test: 'paragraph.character-error' },
+    },
+    {
+        title: 'Paragraph',
         hook: { test: 'paragraph.section' },
         line: { test: 'paragraph.error' },
-    })),
+    },
+    {
+        title: 'Keeps and breaks',
+        hook: { test: 'paragraph.keeps' },
+        line: { test: 'paragraph.keeps-error' },
+    },
+    {
+        title: 'Composition',
+        hook: { test: 'paragraph.composition' },
+        line: { test: 'paragraph.composition-error' },
+    },
+    {
+        title: 'Paragraph box',
+        hook: { test: 'paragraph.box' },
+        line: { test: 'paragraph.box-error' },
+    },
     {
         title: 'List',
         hook: { test: 'paragraph.list' },
@@ -63,22 +74,14 @@ const SECTIONS = [
     },
 ] as const;
 
-/** The sections with an Enabled switch, and its hook. */
-const SWITCHES: Readonly<Record<string, { test: string }>> = {
-    'Drop cap': { test: 'paragraph.drop-cap' },
-    Hyphenation: { test: 'paragraph.hyphenation' },
-};
-
-/** The sections open until the person closes them. */
-const OPEN = new Set(['Character', 'Paragraph']);
-
 /** The section a field is in. */
 const sectionFor = (name: string) =>
     name.startsWith('list.')
         ? 'List'
         : name.startsWith('counted.')
           ? 'Numbering'
-          : (STYLE_FIELDS.find((f) => f.name === name)?.section ?? 'Paragraph');
+          : (sectionOf(name) ??
+            (name === 'align' || name === 'direction' ? 'Paragraph' : 'Composition'));
 
 /** Commits and resets through the paragraph commands, for the paragraph shown; a refusal
  * shows on its section's line, keyed by the field that failed. A field reading a shared value
@@ -172,7 +175,6 @@ interface View {
     links: ReadonlyMap<string, LinkMark>;
     note: HTMLElement;
     sections: Map<string, KitSection>;
-    dropCap: (facts: ParagraphFacts | null) => void;
 }
 
 function show(view: View, text: TextFacts) {
@@ -185,20 +187,20 @@ function show(view: View, text: TextFacts) {
               : facts!.blocked;
     view.note.hidden = !view.note.textContent;
     const own = new Map<string, number>();
-    view.dropCap(facts);
     for (const bound of view.bound) {
         bound.field.setDisabled(!facts || !!facts.blocked);
         if (!facts) continue;
-        const origin = facts.origins[bound.name];
-        const section = sectionFor(bound.name);
-        if (origin?.origin === 'overridden') own.set(section, (own.get(section) ?? 0) + 1);
         if (bound.name === 'first-line-style') firstLineChoices(bound, facts);
         // Only a heading or a block takes it (LANGUAGE §4).
         if (bound.name === 'indent-after') bound.field.element.hidden = facts.indentAfter === null;
         showField(bound, facts.values[bound.name] ?? '', facts.mixed.has(bound.name));
         view.links.get(bound.name)?.set(facts.links[bound.name], facts.computed[bound.name]);
         // A list's fields have none outside a list.
-        if (origin) bound.origin.set(origin.origin, origin.source);
+        const origin = facts.origins[bound.name];
+        if (!origin) continue;
+        bound.origin.set(origin.origin, origin.source);
+        const section = sectionFor(bound.name);
+        own.set(section, (own.get(section) ?? 0) + (origin.origin === 'overridden' ? 1 : 0));
     }
     for (const [title, section] of view.sections) section.setOverrides(own.get(title) ?? 0);
     // List stands only for a paragraph in a list.
@@ -220,27 +222,6 @@ function firstLineChoices(bound: Bound, facts: ParagraphFacts) {
     select.options[0]!.disabled = true;
 }
 
-/** A section's fields, by its title. */
-function fieldsOf(title: string, act: FieldActions, bound: Bound[], section: KitSection) {
-    switch (title) {
-        case 'Paragraph':
-            return [...paragraphFields(act, bound), ...ownFields(title, act, bound)];
-        case 'Hyphenation':
-            hyphenationSwitch(section, act, bound);
-            return [...ownFields(title, act, bound), ...hyphenationFields(act, bound)];
-        case 'Justification': {
-            const { top, foot } = justificationFields(act, bound);
-            return [...top, ...ownFields(title, act, bound), ...foot];
-        }
-        case 'List':
-            return listFields(act, bound);
-        case 'Numbering':
-            return countedFields(act, bound);
-        default:
-            return ownFields(title, act, bound);
-    }
-}
-
 /** The sections with their fields and refusal lines. */
 function sectionsOf(actions: (lineOf: (name: string) => Refusal) => FieldActions) {
     const lines = new Map<string, Refusal>();
@@ -249,19 +230,21 @@ function sectionsOf(actions: (lineOf: (name: string) => Refusal) => FieldActions
     const act = actions((name) => lines.get(sectionFor(name))!);
     for (const { title, hook, line } of SECTIONS) {
         lines.set(title, refusal(hooked(make('p'), line.test)));
-        const enabled = SWITCHES[title];
-        const section = panelSection({
-            title,
-            test: hook.test,
-            expanded: OPEN.has(title),
-            ...(enabled ? { enabled: false, enabledTest: enabled.test } : {}),
-        });
-        section.dataset.testKey = title;
-        section.body.append(...fieldsOf(title, act, bound, section), lines.get(title)!.element);
+        const section = panelSection({ title, test: hook.test });
+        const fields =
+            title === 'Paragraph'
+                ? [...paragraphFields(act, bound), ...ownFields(title, act, bound)]
+                : title === 'Composition'
+                  ? [...compositionFields(act, bound), ...ownFields(title, act, bound)]
+                  : title === 'List'
+                    ? listFields(act, bound)
+                    : title === 'Numbering'
+                      ? countedFields(act, bound)
+                      : ownFields(title, act, bound);
+        section.body.append(...fields, lines.get(title)!.element);
         sections.set(title, section);
     }
-    const dropCap = dropCapSwitch(sections.get('Drop cap')!, act, bound);
-    return { lines, sections, bound, dropCap };
+    return { lines, sections, bound };
 }
 
 export function createTextProperties(ui: UiContext): TextProperties {
@@ -277,12 +260,12 @@ export function createTextProperties(ui: UiContext): TextProperties {
     const styleError = refusal(styleLine);
     const bar = styleBar(ui, shown, styleError);
     let links: ReadonlyMap<string, LinkMark> = new Map();
-    const { lines, sections, bound, dropCap } = sectionsOf((lineOf) =>
+    const { lines, sections, bound } = sectionsOf((lineOf) =>
         actionsFor(ui, shown, lineOf, (name) => links.get(name)),
     );
     links = linkMarks(ui, shown, bound, (name) => lines.get(sectionFor(name))!);
     root.append(bar.element, styleError.element, note, ...sections.values());
-    const view = { bound, links, note, sections, dropCap };
+    const view = { bound, links, note, sections };
     const unwatch = [
         ui.store.watch(
             textFacts,
