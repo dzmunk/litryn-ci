@@ -46,12 +46,4 @@ litryn_editor_boundary_validate_range(const litryn_source *source, litryn_u64 re
                                       size_t end, bool *out_valid,
                                       litryn_editor_delete_pass_measurement *out_measurement);
 
-/* Concatenation keeps one stateful stream and validates the surviving join
- * boundary, including the complete right suffix. No source mutation. */
-litryn_result litryn_editor_boundary_validate_join(
-    const litryn_source *source, litryn_u64 revision,
-    const litryn_authored_profile_projection *left, size_t left_start, size_t left_end,
-    const litryn_authored_profile_projection *right, size_t right_start, size_t right_end,
-    bool *out_valid, litryn_editor_delete_pass_measurement *out_measurement);
-
 #endif

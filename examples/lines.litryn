@@ -8,29 +8,33 @@
 -- the baseline down to the line's centre; underline: true is the face's own, in the text's colour.
 -- So do overline: and strike: (\strike{…} is strike: true), each with a dash as well, and
 -- text-stroke:, which strokes the glyphs' outlines over their fill with a paint, width and join.
+-- An underline or an overline breaks round each descender or accent it crosses; skip: false
+-- draws it whole (the style ruled: Edit Style, Underline, Through descenders).
 -- On a box, stroke: may be a record of its edges, (top:, right:, bottom:, left:), each a line. At
 -- a rounded corner an edge's line runs on along the corner's arc and stops at its middle, where
 -- another edge starts; edges alike are one line round the corners they share. A corner, an edge
 -- record or an inset may be a record named with \let, read as if written in place: the aside's
--- paragraph box takes its corner, edges and inset by name.
+-- paragraph box takes its corner, edges and inset by name. A dash is a list, and a list may be
+-- named too: the leader's dash is the list beat.
 \let(ink: (r: 32, g: 40, b: 52), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164))
+\let(beat: [3pt, 2pt])
 \let(hairline: (paint: ink, width: 0.25pt),
-  leader: (paint: rust, width: 1.5pt, dash: [3pt, 2pt], cap: round),
-  bracket: (paint: ink, width: 2pt, align: inside))
+  leader: (paint: rust, width: 1.5pt, dash: beat, cap: round),
+  bracket: (paint: ink, width: 2pt, position: inside))
 \let(soft: (top-left: 3mm, bottom-right: 3mm), rules: (top: (paint: rust, width: 1.5pt),
   bottom: hairline), pad: (top: 1mm, right: 2mm, bottom: 1mm, left: 2mm))
 
-\style(basic, font-size: 11pt)
+\style(ruled, underline: true)
 \style(cut, strike: (paint: rust, width: 0.75pt, dash: [2pt, 1pt]))
 \style(outlined, color: sand, text-stroke: (paint: rust, width: 0.5pt, join: round))
 \style(aside, fill: sand, corner: soft, stroke: rules, inset: pad)
-\document(style: basic)
+\document(font-size: 11pt)
 
 \page(plate, size: a6){
   \rectangle(x: 12mm, y: 12mm, width: 36mm, height: 24mm, fill: sand,
-    stroke: (paint: rust, width: 3pt, align: inside))
+    stroke: (paint: rust, width: 3pt, position: inside))
   \rectangle(x: 58mm, y: 12mm, width: 36mm, height: 24mm, fill: sand,
-    stroke: (paint: ink, width: 3pt, align: outside, join: round))
+    stroke: (paint: ink, width: 3pt, position: outside, join: round))
   \ellipse(x: 12mm, y: 46mm, width: 36mm, height: 24mm,
     stroke: (paint: ink, width: 1pt, dash: [1pt, 2pt], cap: round))
   \path(x: 58mm, y: 66mm, stroke: (paint: rust, width: 1.5pt, join: bevel, end: arrow)){
@@ -43,7 +47,7 @@
     stroke: (paint: rust, start: circle, end: triangle))
   \frame(caption, x: 12mm, y: 112mm, width: 81mm, height: 32mm){A word is
 \format(underline: (paint: rust, width: 1pt, offset: 2pt)){underlined with a line}, rust and one
-point wide, two points below its baseline; \underline{this one} is the face's own.
+point wide, two points below its baseline; \format(ruled){this copy} is the face's own.
 \format(cut){A dashed strike} and \format(overline: hairline){a hairline overline} are lines too,
 and so is \format(outlined){an outlined word}.}
 }
@@ -58,6 +62,6 @@ stops at their middles, where the next edge would start. This note is ruled the 
   \rectangle(x: 14mm, y: 102mm, width: 40mm, height: 30mm,
     corner: (top-right: 8mm, bottom-right: 8mm),
     stroke: (top: bracket, right: bracket, bottom: bracket))
-  \frame(aside, x: 60mm, y: 102mm, width: 31mm, height: 30mm){\block(aside){Its corners,
-edges and inset are named.}}
+  \frame(aside, x: 60mm, y: 102mm, width: 31mm, height: 30mm, text-style: aside){Its corners,
+edges and inset are named.}
 }

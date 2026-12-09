@@ -1,5 +1,5 @@
-\style(basic, align: justify, glyph-scaling: (min: 99%, max: 101%), letter-spacing: (min: -0.4%, max: 0.8%), protrusion: true, hyphenate: true, word-spacing: (min: 67%))
-\document(style: basic)
+\document(align: justify, glyph-scaling: (min: 99%, max: 101%),
+  letter-spacing: (min: -0.4%, max: 0.8%), protrusion: true, word-spacing: (min: 67%))
 
 \paginate(archive){
 At nine o’clock on a rainy Thursday, the caretaker unlocked the door of the small archive on Bell Street. Inside, twelve cartons stood in a careful row beside the window. Their labels were dated 1908–1914, though the newest box contained a note written only last winter. Nothing about the room was impressive: the lamps buzzed, the floorboards bent, and a kettle clicked in the corner. Yet the papers had drawn visitors from three cities, each certain that one folded page could settle a disagreement that had lasted almost a century.

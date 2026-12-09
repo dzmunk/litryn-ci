@@ -19,7 +19,7 @@ typedef struct litryn_text_svg_repeat
 } litryn_text_svg_repeat;
 
 /* Where a page of a spread stands when the editor's preview shows its pages side by side
- * (LANGUAGE_12 §7), in layout units: `kind` 1 for the spread's first page, 2 a later one, 3 its
+ * (LANGUAGE §7), in layout units: `kind` 1 for the spread's first page, 2 a later one, 3 its
  * last, 0 a page alone; `left` from the left of the box around its pages, `half` half that box's
  * width, `rise` its top below the bottom of the page before it (the first page: below the box's
  * top), and `tail` the box's bottom below its own (the last page). */
@@ -29,35 +29,13 @@ typedef struct litryn_text_svg_spread_page
     litryn_layout_unit left, half, rise, tail;
 } litryn_text_svg_spread_page;
 
-/* Where a compressor puts what it makes: the PDF writer's output, within its limits. */
-typedef litryn_result (*litryn_text_svg_sink)(void *sink, const unsigned char *bytes, size_t count);
-
-/* A zlib stream compressor (RFC 1950) PDF output compresses image samples with: `begin` starts a
- * stream on the allocator (*stream its state), `write` compresses count bytes and gives what it
- * makes to the sink, `last` finishing the stream, and `end` releases the state, finished or not.
- * Its output must depend only on the bytes written, never on how they are split into writes. The
- * raster provider lends zlib's at fixed settings (raster_image.h); without one the writer stores
- * the bytes in stored blocks. */
-typedef struct litryn_text_svg_deflate
-{
-    litryn_result (*begin)(void *context, litryn_allocator allocator, void **stream);
-    litryn_result (*write)(void *stream, const unsigned char *bytes, size_t count, bool last,
-                           litryn_text_svg_sink sink, void *sink_context);
-    void (*end)(void *stream);
-    void *context;
-} litryn_text_svg_deflate;
-
-/* Stored deflate blocks (RFC 1951 3.2.4) of at most 65,535 bytes in a zlib stream: what PDF output
- * writes without a lent compressor, needing none. */
-extern const litryn_text_svg_deflate litryn_text_svg_stored;
-
 typedef struct litryn_text_svg_limits
 {
     size_t outlines, segments, output_bytes, font_bytes, faces, storage_bytes;
     int64_t provider_work;
     litryn_u64 publication; /* Written on a publication's pages; its parts may be from earlier. */
     /* The editor's form: each run of consecutive glyphs is one `<g data-glyphs>` element holding
-     * the glyphs' exact draw records instead of one `<use>` each (TEXT_DISPLAY, Glyph runs).
+     * the glyphs' exact draw records instead of one `<use>` each (OUTPUT, Glyph runs).
      * Proofs, PDF and standalone HTML keep `<use>`. */
     bool glyph_runs;
     /* A publication's repeated lines' places, one for each repeated line in the order its lines
@@ -65,15 +43,17 @@ typedef struct litryn_text_svg_limits
     const litryn_text_svg_repeat *repeats;
     size_t repeat_count;
     /* The editor's preview paints each page's paper in the document's paper colour
-     * (`\document(paper:)`, LANGUAGE_12 §5), 0xRRGGBB; white without one. Output never does. */
+     * (`\document(paper:)`, LANGUAGE §5), 0xRRGGBB; white without one. Output never does. */
     bool paper_set;
     litryn_u32 paper_rgb;
     /* The editor's preview shows a spread's pages side by side: one place a page; none (NULL,
      * zero) shows every page alone, as output does. */
     const litryn_text_svg_spread_page *spreads;
     size_t spread_count;
-    /* PDF image samples' compressor; NULL stores them (stored deflate blocks). */
-    const litryn_text_svg_deflate *deflate;
+    /* PDF: every stream the writer generates is written as it is (no /Filter), and image
+     * samples in stored deflate blocks, for reading by eye and by tests; otherwise (false, the
+     * default) each is compressed (deflate.h; OUTPUT, "PDF output size"). */
+    bool uncompressed;
 } litryn_text_svg_limits;
 
 typedef struct litryn_text_svg_work
@@ -93,13 +73,17 @@ typedef struct litryn_text_svg_decimal
  * the input, not necessarily its nearest decimal. Rounded zero has no sign.
  * Nonfinite/range refusal and invalid arguments leave the output unchanged. */
 litryn_result litryn_text_svg_format_number(double, litryn_text_svg_decimal *);
+/* The same value as PDF writes it, in the fewest characters: its trailing zeros dropped, a point
+ * left bare dropped, and a whole part of zero (".5", "-.5"). Refuses as that does. */
+litryn_result litryn_text_svg_pdf_number(double, litryn_text_svg_decimal *);
 
 /* Backend-only approximation of a validated draw: a,b,c,d,e,f. Positions are
  * not rescaled; only outline x receives expansion. Failure preserves six values. */
 litryn_result litryn_text_svg_transform(const litryn_text_draw *, const litryn_text_draw_style *,
                                         double out[6]);
 
-/* Bounded complete HTML, opaque nonzero-winding outlines. No source access or
+/* Bounded SVG page fragments, opaque nonzero-winding outlines, for trusted host serializers to
+ * embed; they contain no source markup. No source access or
  * shaping; draws are reused by exact bundle-entry/glyph key. Output unchanged
  * on all failures. Provider allocations are outside the caller allocator.
  * Each use retains exact diagnostic data in a space-delimited data-draw tuple:
@@ -108,15 +92,8 @@ litryn_result litryn_text_svg_transform(const litryn_text_draw *, const litryn_t
  * and logical-start are relative to the smallest such value among the page's
  * draws, so unchanged pages keep identical bytes when earlier text moves. Only
  * x/y/size are signed. href/transform and native page/resource associations are unchanged.
- * The tuple is source-independent metadata, never query or mutation authority. */
-litryn_result litryn_text_svg(litryn_allocator, const litryn_text_display *, litryn_text_svg_limits,
-                              litryn_vector *, litryn_text_svg_work *);
-/* Same painter, without the standalone HTML/CSP/UI shell. Only trusted host
- * serializers may embed this generated fragment; it contains no source markup. */
-litryn_result litryn_text_svg_fragment(litryn_allocator, const litryn_text_display *,
-                                       litryn_text_svg_limits, litryn_vector *,
-                                       litryn_text_svg_work *);
-/* Private fixed call-boundary observer: setup(0), outlines(1), page/draws(2),
+ * The tuple is source-independent metadata, never query or mutation authority.
+ * The optional fixed call-boundary observer: setup(0), outlines(1), page/draws(2),
  * cleanup(3). Failure may skip stages; caller closes the last stage on return.
  * NULL observes nothing. Callback cannot affect admission and must not mutate
  * inputs. The backend supplies no clock, logging, allocation or per-item events. */
@@ -141,15 +118,15 @@ typedef struct litryn_text_svg_line
 {
     size_t display, line;
     unsigned paint; /* The owning frame's position in its page's flattened tree. */
-    /* Laid out but not output (a non-printing layer's, LANGUAGE_12 §12): the PDF and the
+    /* Laid out but not output (a non-printing layer's, LANGUAGE §12): the PDF and the
      * standalone page keep its place and write none of its glyphs, rules, text or links, so
      * nothing tags it. The editor's fragment paints it. */
     bool omitted;
     /* Part `display`'s line `line` painted again, where the next of the limits' repeats puts it
-     * (a table's header or footer row repeated after a break, LANGUAGE_12 §8): its glyphs and
+     * (a table's header or footer row repeated after a break, LANGUAGE §8): its glyphs and
      * rules moved there, generated, so no link is made of it and only an untagged artifact is. */
     bool repeated;
-    /* The box a gradient colour of its text spans (LANGUAGE_12 §12 "a gradient spans its object's
+    /* The box a gradient colour of its text spans (LANGUAGE §12 "a gradient spans its object's
      * bounding box"): the frame it stands in, left, top, right and bottom, in its glyphs' own
      * coordinates. Read only for gradient text. */
     litryn_layout_unit box[4];
@@ -203,8 +180,10 @@ typedef struct litryn_text_svg_image
      * objects copied; SVG, and so the preview, which renders no PDF, draws the box with `name`
      * (NUL-terminated), the page and a notice that the page paints in PDF output only. */
     unsigned pdf_page, pdf_box;
-    /* A shadow's or a glow's pixels (LANGUAGE_12 §5), a PNG from paint itself: PDF tells a reader
-     * to smooth them (/Interpolate true), as a browser smooths every image. */
+    /* A shadow's or a glow's pixels (LANGUAGE §5), a PNG from paint itself (effect_raster.h),
+     * `rgba` not read: PDF writes its paint as one pixel and, as the soft mask, its own zlib
+     * stream (litryn_effect_pixels_paint), and tells a reader to smooth the mask (/Interpolate
+     * true), as a browser smooths every image. */
     bool interpolate;
     /* A TIFF's: the PNG of its pixels the owner made (raster_image.h), which SVG embeds, and
      * whether every pixel is opaque, so PDF writes no soft mask. */
@@ -242,7 +221,7 @@ typedef struct litryn_text_svg_scope
     bool clip_even_odd; /* The clip's rule is even-odd (a placed SVG's), else non-zero. */
     unsigned mask;
     int64_t opacity; /* Q31.32; one is opaque. */
-    /* How the finished group composites into its backdrop, last (LANGUAGE_12 §5): 0 normal, then
+    /* How the finished group composites into its backdrop, last (LANGUAGE §5): 0 normal, then
      * multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light,
      * soft-light, difference, exclusion, hue, saturation, color, luminosity (as
      * litryn_publishing_blend). */
@@ -261,26 +240,25 @@ typedef struct litryn_text_svg_scope
     size_t figure_story, figure;
 } litryn_text_svg_scope;
 
-/* A filled shape's gradient (LANGUAGE_12 §5), spanning its bounding box: count zero for none. The
- * angle is in degrees, counter-clockwise from pointing right; a radial one reaches the corners.
- * Positions are exact fractions from 0 to 1, never decreasing. */
-#define LITRYN_TEXT_SVG_GRADIENT_STOPS 8u
-
+/* A filled shape's gradient (LANGUAGE §5), spanning its bounding box: count zero for none, else
+ * two or more stops at `stops`, borrowed from the record's producer, which keeps them while the
+ * record is read, every stop's ink in one space. The angle is in degrees, counter-clockwise from
+ * pointing right; a radial one reaches the corners. Positions are exact fractions from 0 to 1,
+ * never decreasing. */
 typedef struct litryn_text_svg_gradient
 {
-    unsigned count;
+    size_t count;
+    const litryn_gradient_stop *stops;
     bool radial, angle_negative;
     litryn_u64 angle_numerator, angle_denominator;
     /* Instead of the angle and the box: explicit geometry in the record's own units, relative to
      * its left and top, Q31.32 (a placed SVG's): a linear one from (geometry[0], geometry[1]) to
-     * (geometry[2], geometry[3]), a radial one centred at (geometry[0], geometry[1]) with radius
-     * geometry[2]. */
+     * (geometry[2], geometry[3]), a radial one centred at (geometry[0], geometry[1]), the images
+     * of its unit circle's x and y radii (geometry[2], geometry[3]) and (geometry[4],
+     * geometry[5]): (r, 0) and (0, r) for a circle of radius r, else an ellipse (a placed SVG's
+     * radial gradient under a map that keeps no circle). */
     bool placed;
-    int64_t geometry[4];
-    unsigned rgb[LITRYN_TEXT_SVG_GRADIENT_STOPS][3];
-    litryn_ink ink[LITRYN_TEXT_SVG_GRADIENT_STOPS]; /* One space for every stop. */
-    litryn_u64 at_numerator[LITRYN_TEXT_SVG_GRADIENT_STOPS],
-        at_denominator[LITRYN_TEXT_SVG_GRADIENT_STOPS];
+    int64_t geometry[6];
 } litryn_text_svg_gradient;
 
 /* Gives a gradient spanning `box` (left, top, right, bottom, in a record's units) explicit
@@ -291,9 +269,6 @@ void litryn_text_svg_gradient_span(litryn_text_svg_gradient *, const int64_t box
 /* The most segments a record's own outline holds: a rectangle with four rounded corners. */
 #define LITRYN_TEXT_SVG_OUTLINE 10u
 
-/* A stroke's dash pattern, an odd one written twice (LANGUAGE_12 §5). */
-#define LITRYN_TEXT_SVG_DASHES 16u
-
 typedef struct litryn_text_svg_graphic
 {
     litryn_text_svg_op op;
@@ -301,12 +276,17 @@ typedef struct litryn_text_svg_graphic
     bool line;
     litryn_layout_unit left, top, right, bottom, stroke;
     unsigned rgb[3];
-    /* What rgb previews (LANGUAGE_12 §5), and whether this record's paint overprints: it prints
+    /* What rgb previews (LANGUAGE §5), and whether this record's paint overprints: it prints
      * over what is under it instead of knocking it out, in the PDF; the screen does not show it. */
     litryn_ink ink;
     bool overprint;
     litryn_text_svg_image image; /* encoded != NULL selects an image, not a shape. */
     bool figure; /* Paints a story's figure, the one on before_line; otherwise decoration. */
+    /* A figure that is an object in its line's text (LANGUAGE §5): its object's first logical
+     * byte in before_line's display, where a Figure span of the structure may hold it; otherwise
+     * its line's element holds it. */
+    bool in_text;
+    size_t in_text_logical;
     /* A filled shape: `path` translated by left, top, with right, bottom its extent. An ellipse,
      * a rounded rectangle, a stroked rectangle or a run of a box's edges holds its own outline
      * instead, `outline`, when `path` is NULL. */
@@ -320,18 +300,19 @@ typedef struct litryn_text_svg_graphic
     bool outlined;
     litryn_text_svg_scope scope;       /* OPEN only. */
     litryn_text_svg_gradient gradient; /* A filled shape's, instead of rgb. */
-    /* A stroke's line (LANGUAGE_12 §5), zero for butt caps, mitred joins, solid and centred: cap
+    /* A stroke's line (LANGUAGE §5), zero for butt caps, mitred joins, solid and centred: cap
      * and join as PDF numbers them; `align` 1 inside or 2 outside a closed outline, drawn twice
      * as wide and clipped to the outline (inside, non-zero) or to its outside (even-odd, within
      * its extent widened by four widths); `dash_count` positive lengths, on and off alternately,
-     * an even number. */
+     * an even number (an odd pattern written twice, LANGUAGE §5), at `dash`, borrowed from the
+     * record's producer, which keeps them while the record is read. */
     unsigned char cap, join, align;
     /* A filled outline's rule is even-odd, else non-zero; a stroke's miter limit, Q31.32, zero
      * for the writer's own (4 for an outline). Both a placed SVG's. */
     bool even_odd;
     litryn_layout_unit miter;
     size_t dash_count;
-    litryn_layout_unit dash[LITRYN_TEXT_SVG_DASHES];
+    const litryn_layout_unit *dash;
     /* An arrowhead: its own closed outline, filled in its stroke's paint right after it (kind 4
      * in the editor's tuple, painted as a fill). */
     bool head;
@@ -372,6 +353,11 @@ typedef struct litryn_text_svg_page_retained
 {
     const unsigned char *paint, *key;
     size_t paint_length, key_length;
+    /* Optional: its section's frame attributes as written (`data-frames`, `data-frame-paints`),
+     * which a page whose key is this one's writes again unread: the key holds every line's paint
+     * order, rule and graphic, and the glyph records, they count. */
+    const unsigned char *frames;
+    size_t frames_length;
 } litryn_text_svg_page_retained;
 
 typedef struct litryn_text_svg_line_text
@@ -385,6 +371,8 @@ typedef struct litryn_text_svg_image_unit
 {
     size_t start, end; /* Its element in the output. */
     unsigned char digest[32];
+    /* The record it was defined from, borrowing what that record borrows. */
+    litryn_text_svg_image image;
 } litryn_text_svg_image_unit;
 
 typedef struct litryn_text_svg_paging
@@ -397,9 +385,14 @@ typedef struct litryn_text_svg_paging
      * to the page) equal those of the page `retained` was painted from, so its glyph key is that
      * page's (litryn_text_display_pages_equal). The rest of the key is computed as ever. */
     const bool *same;
-    size_t keys_taken;   /* Output: page keys taken from `retained` by `same`. */
-    size_t reused_pages; /* Output. */
-    bool *reused;        /* Optional output, one per page: its retained paint was copied. */
+    size_t keys_taken; /* Output: page keys taken from `retained` by `same`. */
+    /* Optional output: each page's frame attributes written afresh, in page order, page p's
+     * ending at frames_ends[p]; a page that wrote its retained ones adds none. */
+    litryn_vector *frames;
+    size_t *frames_ends;
+    size_t reused_pages;  /* Output. */
+    size_t pending_pages; /* Output: pages pending (PUBLISHING "Pending pages"), reused or blank. */
+    bool *reused;         /* Optional output, one per page: its retained paint was copied. */
     /* With reused: a reused page's paint and key are left out instead of copied, so its span
      * is empty and its key ends where the previous page's does; the retained bytes stand for
      * them, and the caller places them. */
@@ -421,7 +414,7 @@ typedef struct litryn_text_svg_paging
     litryn_text_svg_observe_fn observe;
     void *observer;
     /* Optional, one per line of the publication: the text its glyph run records had where the
-     * line last stood (TEXT_DISPLAY, Glyph runs: a line's records are relative to it), written
+     * line last stood (OUTPUT, Glyph runs: a line's records are relative to it), written
      * instead of formatting them again. NULL bytes: none. With verify_copies the records are
      * formatted all the same and a copy that differs refuses. */
     const litryn_text_svg_line_text *copies;
@@ -439,9 +432,15 @@ typedef struct litryn_text_svg_paging
      * the outline definitions, in first-use order over the publication's graphics, and placed by a
      * <use> of it; the vector receives those elements. NULL: each placement embeds its file. */
     litryn_vector *image_units;
+    /* Optional, with image_units: the pictures the last paint defined (each unit's image), its
+     * pixels borrowed for the call. With a pending page (PUBLISHING "Pending pages"), each one no
+     * graphic places is defined after them all the same, since a pending page's kept paint may
+     * place it; a pending page never paints less than it last did. */
+    const litryn_text_svg_image *retained_images;
+    size_t retained_image_count;
 } litryn_text_svg_paging;
 
-/* A page's output beyond its trim in layout units, each top, right, bottom, left (LANGUAGE_12
+/* A page's output beyond its trim in layout units, each top, right, bottom, left (LANGUAGE
  * §7): its bleed (PDF's BleedBox) and its media's reach (MediaBox and CropBox, the standalone
  * SVG's viewport), its bleed or the document's slug, whichever is farther. None is negative. */
 typedef struct litryn_text_svg_page_extent
@@ -449,7 +448,7 @@ typedef struct litryn_text_svg_page_extent
     litryn_layout_unit bleed[4], media[4];
 } litryn_text_svg_page_extent;
 
-/* The document's print colour for the PDF (LANGUAGE_12 §5): its spot inks, which a spot ink's
+/* The document's print colour for the PDF (LANGUAGE §5): its spot inks, which a spot ink's
  * index names, each a /Separation with its fallback CMYK as the tint transform, and the ICC
  * profile its CMYK is in, embedded as the output intent that characterises DeviceCMYK (NULL bytes:
  * none).
@@ -460,7 +459,7 @@ typedef struct litryn_text_svg_inks
     size_t spot_count;
     const unsigned char *cmyk_profile;
     size_t cmyk_profile_length;
-    /* PDF/X-4 (LIVE_PUBLISHING "PDF/X-4"), a tool setting, never the document's: NULL writes the
+    /* PDF/X-4 (OUTPUT "PDF/X-4"), a tool setting, never the document's: NULL writes the
      * ordinary PDF. */
     const struct litryn_text_svg_pdfx *pdfx;
 } litryn_text_svg_inks;
@@ -494,7 +493,9 @@ bool litryn_text_svg_pdfx_text(const unsigned char *text, size_t length);
 
 /* A publication with no story: its pages and graphics, in the mode the other entry
  * points select. Bleed non-NULL with proof_page SIZE_MAX is the PDF, with a page the
- * standalone SVG; a NULL bleed is the fragment, with optional paging. */
+ * standalone SVG; a NULL bleed is the fragment, with optional paging. Its pages carry
+ * limits.publication as their publication and, holding no font resource, as their resource
+ * namespace too, as the inspection identity of such a publication names them. */
 litryn_result litryn_text_svg_publication_blank(
     litryn_allocator, const litryn_page_box *pages, size_t page_count,
     const litryn_text_svg_graphic *, size_t graphic_count, const litryn_text_svg_page_extent *bleed,
@@ -524,7 +525,7 @@ typedef enum litryn_text_svg_role
     LITRYN_TEXT_SVG_ROLE_CODE,
     LITRYN_TEXT_SVG_ROLE_LINK,
     LITRYN_TEXT_SVG_ROLE_BLOCKQUOTE,
-    /* A table (LANGUAGE_12 §8): its caption is a Caption inside it, its header, body and footer
+    /* A table (LANGUAGE §8): its caption is a Caption inside it, its header, body and footer
      * rows each a section of TRs, a header row's cells THs, every other cell a TD. */
     LITRYN_TEXT_SVG_ROLE_TABLE,
     LITRYN_TEXT_SVG_ROLE_THEAD,
@@ -533,7 +534,7 @@ typedef enum litryn_text_svg_role
     LITRYN_TEXT_SVG_ROLE_TR,
     LITRYN_TEXT_SVG_ROLE_TH,
     LITRYN_TEXT_SVG_ROLE_TD,
-    /* Maths (LANGUAGE_12 §12), inline or an \\equation's: its TeX source is its /Alt. */
+    /* Maths (LANGUAGE §12), inline or an \\equation's: its TeX source is its /Alt. */
     LITRYN_TEXT_SVG_ROLE_FORMULA,
     /* A run of a paragraph in another language than the paragraph's, its /Lang. */
     LITRYN_TEXT_SVG_ROLE_SPAN,
@@ -563,10 +564,10 @@ typedef struct litryn_text_svg_tag
      * so the cells after it keep their columns. */
     unsigned row_span, column_span;
     /* A P that goes on from the paragraph before the block it follows, a block written inside its
-     * paragraph (LANGUAGE_12 §12): the block is its sibling, and this P is marked continuing, as
+     * paragraph (LANGUAGE §12): the block is its sibling, and this P is marked continuing, as
      * the user property `Continues`. */
     bool continues;
-    /* An H's plain text, UTF-8, its bookmark's title (LANGUAGE_12 §7: bookmarks come from
+    /* An H's plain text, UTF-8, its bookmark's title (LANGUAGE §7: bookmarks come from
      * headings); NULL: no bookmark. */
     const unsigned char *title;
     size_t title_length;
@@ -585,7 +586,7 @@ typedef struct litryn_text_svg_link
     const char *destination; /* Internal: a name in destinations; NULL for an external link. */
 } litryn_text_svg_link;
 
-/* A maths object of one child display's text (LANGUAGE_12 §12), its item's clusters (one, or one
+/* A maths object of one child display's text (LANGUAGE §12), its item's clusters (one, or one
  * per piece and space of inline maths with breaks) painting the maths and reading as `text`, its
  * TeX source: its marked content carries it as /ActualText where it starts and an empty one on each
  * line it continues on, so a reader copies and finds the notation once rather than the object's
@@ -608,22 +609,29 @@ typedef struct litryn_text_svg_span
     size_t tag;
 } litryn_text_svg_span;
 
-/* A place a link can go: the start of a global line, wherever it paints. Names are unique. */
+/* A place a link can go: the start of a global line, wherever it paints; or, with line SIZE_MAX,
+ * a place on page `page`: the whole page when `fit`, else the point (left, top) in Q31.32 inches
+ * from the page's top left (a frame's). Names are unique. */
 typedef struct litryn_text_svg_destination
 {
     const char *name;
     size_t line;
+    size_t page;
+    int64_t left, top;
+    bool fit;
 } litryn_text_svg_destination;
 
-/* A page's label (LANGUAGE_12 §7) for /PageLabels: style 'D', 'r', 'R', 'a' or 'A' with the
+/* A page's label (LANGUAGE §7) for /PageLabels: style 'D', 'r', 'R', 'a' or 'A' with the
  * label's first `prefix_length` bytes its prefix; 'P' for a label written whole (symbols); 0 for
  * the prefix alone (numbering none). */
 typedef struct litryn_text_svg_page_label
 {
     char style;
-    unsigned char prefix_length;
     unsigned number;
-    char label[64]; /* NUL-terminated UTF-8. */
+    /* Its `length` bytes of UTF-8, however long, the first `prefix_length` its prefix: borrowed
+     * from the structure's owner. */
+    const char *label;
+    size_t length, prefix_length;
 } litryn_text_svg_page_label;
 
 typedef struct litryn_text_svg_structure
@@ -643,7 +651,7 @@ typedef struct litryn_text_svg_structure
     const unsigned char *language; /* The document's; NULL for none. ASCII. */
     size_t language_length;
     /* The document's identity, UTF-8: title, author, description (its Subject) and keywords;
-     * written into the Info dictionary, the title shown as the window's (LANGUAGE_12 §7). */
+     * written into the Info dictionary, the title shown as the window's (LANGUAGE §7). */
     const unsigned char *identity[4];
     size_t identity_length[4];
     /* One per page, or none; written only when some page is not numbered 1, 2, 3, ... */
@@ -651,17 +659,17 @@ typedef struct litryn_text_svg_structure
     size_t page_label_count;
 } litryn_text_svg_structure;
 
-/* Vector-outline PDF 1.7 from the identical checked paint projection, in each colour's own
- * space (LIVE_PUBLISHING, Print colour): sRGB as DeviceRGB, grey as DeviceGray, CMYK as
+/* Vector PDF 1.7 from the identical checked paint projection, in each colour's own
+ * space (OUTPUT, Print colour): sRGB as DeviceRGB, grey as DeviceGray, CMYK as
  * DeviceCMYK (with the profile as the output intent), Lab as /Lab (D50), a spot ink as its
  * /Separation and registration as /Separation /All; overprinting paint, and text in the built-in
  * black, under an ExtGState with /OP, /op and /OPM 1. Bleed has one nonnegative Q31.32-inch value
  * per authored page. TrimBox is the paper; MediaBox/CropBox/BleedBox extend it by that bleed. Text
- * is offered on top of the outlines, and tagged (LIVE_PUBLISHING, PDF text layer and tagged
- * profile), each heading read in it a bookmark. With inks->pdfx it is PDF/X-4 as that struct
- * says; no press certification is claimed.
- * Resources and pixels are borrowed from immutable native owners. No image decoding here. Same
- * budgets and failure-atomic outputs as the SVG backend. */
+ * is shown in embedded subset fonts in reading order, and tagged (OUTPUT, PDF fonts, PDF text
+ * order and tagged profile), each heading read in it a bookmark. With inks->pdfx it is PDF/X-4 as
+ * that struct says; no press certification is claimed. Resources and pixels are borrowed from
+ * immutable native owners. No image decoding here. Same budgets and failure-atomic outputs as the
+ * SVG backend. */
 litryn_result litryn_text_svg_publication_pdf(
     litryn_allocator, const litryn_text_display *const *, size_t, const litryn_text_svg_line *,
     size_t, const litryn_text_svg_graphic *, size_t, const litryn_text_svg_page_extent *bleed,
@@ -681,8 +689,7 @@ litryn_result litryn_text_svg_publication_page(litryn_allocator, const litryn_te
  * litryn_effect_glyph_coordinate, so Q31.32 design units, y up, appended to `out`
  * (litryn_path_segment: MOVE, LINE, QUAD, CUBIC, CLOSE as drawn), at most
  * LITRYN_TEXT_SVG_GLYPH_SEGMENTS of them; an empty glyph appends none, and only where the font
- * says it is empty, as the writers check. A rule's box (left, top, right, bottom) is the
- * rectangle the writers fill for it. Failure leaves `out` as it was. */
+ * says it is empty, as the writers check. Failure leaves `out` as it was. */
 #define LITRYN_TEXT_SVG_GLYPH_SEGMENTS ((size_t)1 << 16)
 typedef struct litryn_text_svg_outlines litryn_text_svg_outlines;
 litryn_result litryn_text_svg_outlines_open(litryn_allocator, const litryn_text_display_view *,
@@ -690,6 +697,19 @@ litryn_result litryn_text_svg_outlines_open(litryn_allocator, const litryn_text_
 void litryn_text_svg_outlines_close(litryn_text_svg_outlines *);
 litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *, litryn_u64 face,
                                             litryn_u32 glyph, litryn_vector *out);
-litryn_result litryn_text_svg_rule_box(litryn_text_svg_outlines *, const litryn_text_rule *,
-                                       int64_t box[4]);
+/* The outline the writers fill for a rule of the view the outlines were opened with (which must
+ * outlive them), appended to `out` (litryn_path_segment) closed: its box (five segments), or for
+ * the first piece of a bent rule (litryn_text_rule.bent) the outline of the pieces it joins,
+ * nothing for a piece that continues one; `litryn_text_svg_rule_segments` counts them. */
+litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *, const litryn_text_rule *,
+                                           litryn_vector *out);
+litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *, const litryn_text_rule *,
+                                            size_t *count);
+/* The least and greatest u of a Bezier segment's points (`p`, degree 1 to 3, degree + 1 (u, v)
+ * pairs) whose v lies in [low, high], widened into *least and *most: its ends, where it crosses
+ * either bound, and its turns in u, each where v is inside. A decoration skipping ink cuts across
+ * each glyph from the least to the greatest u where its outline meets the line's band: a placed
+ * SVG's (cli/native_scene.c) and a text line's (litryn_text_rule) alike. */
+void litryn_text_svg_band_reach(const double (*p)[2], size_t degree, double low, double high,
+                                double *least, double *most);
 #endif

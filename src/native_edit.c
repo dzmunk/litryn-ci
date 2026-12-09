@@ -18,8 +18,8 @@
     } while (0)
 
 /* Cell, stop, line, page and group ordinals inside the query index. 32 bits is a representation
- * width (ROADMAP D11): it halves the index, and create refuses a story whose stops (two per cell),
- * lines, pages or groups it cannot number. */
+ * width (DEVELOPMENT "No artificial limits"): it halves the index, and create refuses a story whose
+ * stops (two per cell), lines, pages or groups it cannot number. */
 typedef uint32_t ordinal;
 #define ORDINAL_MAX UINT32_MAX
 
@@ -71,6 +71,9 @@ struct litryn_native_edit
     ordinal *group_positions;
     group_line *group_lines;
     size_t group_line_count;
+    /* data.lines + 1 counts: held[k] is how many view orders below k hold a cell, so a move
+     * crosses lines that hold none (a list item's marker line) as if adjacent. */
+    ordinal *held;
     word_candidate *words;
     size_t *word_targets;
     size_t word_count, word_storage;
@@ -214,7 +217,7 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
         CHUNK_HEAD + out->count * sizeof(litryn_native_edit_chunk_cell) + runs * sizeof(target_run);
     if (bent)
     {
-        /* A page holding a turned line keeps a bend per cell (STATUS "Text on a path"). */
+        /* A page holding a turned line keeps a bend per cell. */
         const size_t at = bends_at(out->count, runs);
         if (at < bytes || out->count > (SIZE_MAX - at) / sizeof(litryn_native_edit_bend))
         {
@@ -253,9 +256,11 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
             .cluster = UINT32_MAX,
             .length = k->length,
             .kind = (unsigned char)k->kind,
-            .flags = (unsigned char)((k->rtl ? 1u : 0u) | (k->suppressed ? 2u : 0u) |
-                                     (k->singleton_right ? 4u : 0u) | (k->bent ? 8u : 0u) |
-                                     (k->continuation ? 16u : 0u)),
+            .flags = (litryn_u16)((k->rtl ? 1u : 0u) | (k->suppressed ? 2u : 0u) |
+                                  (k->singleton_right ? 4u : 0u) | (k->bent ? 8u : 0u) |
+                                  (k->continuation ? 16u : 0u) | (k->continued ? 32u : 0u) |
+                                  (k->opening ? 64u : 0u) | (k->joined_before ? 128u : 0u) |
+                                  (k->joined_after ? 256u : 0u) | ((k->units & 15u) << 9)),
             .logical_before_word = (unsigned char)k->logical_before_word,
             .logical_after_word = (unsigned char)k->logical_after_word};
         if (kept)
@@ -369,9 +374,12 @@ static bool cells_equal(const litryn_native_edit_cell *x, const litryn_native_ed
            x->right == y->right && x->bottom == y->bottom && x->page == y->page &&
            x->line == y->line && x->length == y->length && x->kind == y->kind &&
            x->logical_before_word == y->logical_before_word &&
-           x->logical_after_word == y->logical_after_word && x->rtl == y->rtl &&
-           x->suppressed == y->suppressed && x->singleton_right == y->singleton_right &&
-           x->bent == y->bent && x->continuation == y->continuation;
+           x->logical_after_word == y->logical_after_word && x->units == y->units &&
+           x->rtl == y->rtl && x->suppressed == y->suppressed &&
+           x->singleton_right == y->singleton_right && x->bent == y->bent &&
+           x->continuation == y->continuation && x->continued == y->continued &&
+           x->opening == y->opening && x->joined_before == y->joined_before &&
+           x->joined_after == y->joined_after;
 }
 
 static bool bends_equal(const litryn_native_edit_bend *x, const litryn_native_edit_bend *y)
@@ -955,6 +963,8 @@ static void movement_free(litryn_native_edit *v)
                       _Alignof(ordinal));
     litryn_deallocate(v->allocator, v->group_lines, moving * sizeof(group_line),
                       _Alignof(group_line));
+    litryn_deallocate(v->allocator, v->held, (moving ? v->data.lines + 1 : 0) * sizeof(ordinal),
+                      _Alignof(ordinal));
     litryn_deallocate(v->allocator, v->words, v->word_count * sizeof(word_candidate),
                       _Alignof(word_candidate));
     litryn_deallocate(v->allocator, v->word_targets,
@@ -965,6 +975,7 @@ static void movement_free(litryn_native_edit *v)
     v->visual = v->group_visual = NULL;
     v->lines = NULL;
     v->group_lines = NULL;
+    v->held = NULL;
     v->words = NULL;
     v->word_targets = NULL;
     v->word_count = v->visual_count = v->line_count = v->group_line_count = 0;
@@ -1047,6 +1058,27 @@ static litryn_result finish(litryn_native_edit *v, const litryn_native_edit_desc
     return LITRYN_OK;
 }
 
+/* Whether `b` is the piece after `a` of one stretch across texts: on one line, in another text,
+ * starting where a ends. A cluster across texts is such pieces, sharing the cluster. */
+static bool next_piece(const litryn_native_edit_cell *a, const litryn_native_edit_cell *b)
+{
+    return a->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
+           b->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !a->suppressed && !b->suppressed &&
+           a->target != b->target && a->page == b->page && a->line == b->line && a->rtl == b->rtl &&
+           a->bent == b->bent && a->start + a->length == b->start;
+}
+
+/* Whether `b` continues the grapheme `a` holds (litryn_native_edit_cell.joined_after): the two
+ * pieces of one grapheme on one line, in one text or two of one navigation group, b's start
+ * where a ends. */
+static bool joined_pair(const litryn_native_edit_cell *a, const litryn_native_edit_cell *b)
+{
+    return a->joined_after && b->joined_before && a->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
+           b->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !a->suppressed && !b->suppressed &&
+           a->page == b->page && a->line == b->line && a->rtl == b->rtl && a->bent == b->bent &&
+           a->navigation_group == b->navigation_group && a->start + a->length == b->start;
+}
+
 /* Running facts of the cells checked so far (check_cell). */
 typedef struct check_state
 {
@@ -1087,8 +1119,14 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
         REQUIRE(!c->logical_before_word && !c->logical_after_word &&
                 (!c->bent || (c->kind == LITRYN_NATIVE_EDIT_HARDLINE && !c->suppressed)));
     }
-    REQUIRE(!c->continuation || (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed &&
-                                 !c->rtl && !c->logical_before_word && !c->logical_after_word));
+    REQUIRE(!c->continuation ||
+            (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed && !c->rtl &&
+             !c->logical_before_word && !c->logical_after_word && !c->continued));
+    REQUIRE(!c->opening || c->continuation);
+    /* A broken formula's own cell whose start stop its opening continuation holds has no word
+     * edge on that side (only a Text target's cells take edges). */
+    REQUIRE(!c->continued || (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed &&
+                              !c->rtl && !c->logical_before_word));
     k->words += (c->logical_before_word != 0) + (size_t)(c->logical_after_word != 0);
     if (c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH || c->kind == LITRYN_NATIVE_EDIT_HARDLINE)
     {
@@ -1117,7 +1155,7 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
     }
     else if (c->kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK)
     {
-        REQUIRE(c->cluster == SIZE_MAX && c->length == 1 && c->suppressed && !c->rtl &&
+        REQUIRE(c->cluster == SIZE_MAX && c->length && c->suppressed && !c->rtl &&
                 !c->singleton_right && c->left == c->right && next);
         REQUIRE((next->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
                  next->kind == LITRYN_NATIVE_EDIT_HARDLINE) &&
@@ -1128,10 +1166,27 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
     }
     else
     {
+        /* Clusters increase strictly, but for the pieces of a cluster across texts (a grapheme
+         * across texts shaped as one cluster), which share it, one after another. */
         REQUIRE(!c->singleton_right && c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
                 c->cluster < d->clusters && c->length &&
-                (k->last_cluster == SIZE_MAX || c->cluster > k->last_cluster));
+                (k->last_cluster == SIZE_MAX || c->cluster > k->last_cluster ||
+                 (c->cluster == k->last_cluster && previous && previous->cluster == c->cluster &&
+                  next_piece(previous, c))));
         k->last_cluster = c->cluster;
+    }
+    /* A grapheme's pieces (litryn_native_edit_cell.joined_before): each joined side faces its
+     * partner beside it in the cells' order, with no stop or word edge there. */
+    if (c->joined_before || c->joined_after)
+    {
+        REQUIRE(c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed && !c->continuation &&
+                !c->continued && !c->opening);
+        REQUIRE(!c->joined_before || !c->logical_before_word);
+        REQUIRE(!c->joined_after || !c->logical_after_word);
+        REQUIRE(!c->joined_before || (previous && joined_pair(previous, c)) ||
+                (next && joined_pair(next, c)));
+        REQUIRE(!c->joined_after || (previous && joined_pair(c, previous)) ||
+                (next && joined_pair(c, next)));
     }
     if (previous)
     {
@@ -1329,7 +1384,25 @@ static litryn_result build_movement(litryn_native_edit *v, const litryn_native_e
     TRY(allocate(v, 2 * d->count, sizeof(ordinal), _Alignof(ordinal),
                  (void **)&v->group_positions));
     TRY(allocate(v, d->count, sizeof(group_line), _Alignof(group_line), (void **)&v->group_lines));
+    TRY(allocate(v, d->count ? d->lines + 1 : 0, sizeof(ordinal), _Alignof(ordinal),
+                 (void **)&v->held));
     v->navigation_storage = v->storage - navigation_start;
+    if (v->held)
+    {
+        memset(v->held, 0, (d->lines + 1) * sizeof(ordinal));
+        for (size_t i = 0; i < d->count; ++i)
+        {
+            const size_t order = reading_order(d, d->cells[i].line);
+            if (order < d->lines)
+            {
+                v->held[order + 1] = 1;
+            }
+        }
+        for (size_t k = 0; k < d->lines; ++k)
+        {
+            v->held[k + 1] = (ordinal)(v->held[k + 1] + v->held[k]);
+        }
+    }
     const size_t word_storage_start = v->storage;
     const size_t word_count = v->word_cells;
     v->word_count = word_count;
@@ -1392,9 +1465,7 @@ static litryn_result build_movement(litryn_native_edit *v, const litryn_native_e
     for (size_t i = 0; i < 2 * d->count; ++i)
     {
         v->positions[i] = ORDINAL_MAX;
-        if (!d->cells[i / 2].suppressed && !d->cells[i / 2].continuation &&
-            (d->cells[i / 2].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
-             (i % 2 != 0) == d->cells[i / 2].singleton_right))
+        if (litryn_native_edit_has_stop(&d->cells[i / 2], i % 2 != 0))
         {
             v->visual[v->visual_count++].stop = (ordinal)i;
         }
@@ -1493,7 +1564,9 @@ static litryn_result create_with(litryn_allocator a, const litryn_native_edit_de
                                        .lines = d->lines,
                                        .clusters = d->clusters,
                                        .count = d->count,
-                                       .framed = d->framed},
+                                       .framed = d->framed,
+                                       .blanks = k.blanks,
+                                       .gaps = k.gaps},
                               .storage = sizeof(*v),
                               .leaves = 1,
                               .construction = construction,
@@ -2059,6 +2132,8 @@ litryn_result litryn_native_edit_assemble_pages(
         v->construction += d->targets + 1 + 6 * k.words;
     }
     v->word_cells = k.words;
+    v->data.blanks = k.blanks;
+    v->data.gaps = k.gaps;
     /* A target with no cell starts where the next target with one does. */
     v->targets[d->targets] = d->count;
     for (size_t t = d->targets; t-- > 0;)
@@ -2156,8 +2231,7 @@ litryn_result litryn_native_edit_stop_get(const litryn_native_edit *v,
     REQUIRE(v && out && identity(v->data.identity, id) && stop / 2 < v->data.count);
     const litryn_native_edit_cell c_cell = cell_at(v, stop / 2);
     const litryn_native_edit_cell *c = &c_cell;
-    REQUIRE(!c->suppressed && !c->continuation &&
-            (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER || (stop % 2 != 0) == c->singleton_right));
+    REQUIRE(litryn_native_edit_has_stop(c, stop % 2 != 0));
     bool right = (stop % 2) != 0,
          after = c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && right != c->rtl;
     *out = (litryn_native_edit_stop){.target = c->target,
@@ -2318,10 +2392,76 @@ static size_t successor(size_t n)
     return n == 1 ? 0 : n + 1;
 }
 
+/* The continuation holding a broken formula's start stop (litryn_native_edit_cell.opening), among
+ * the cells after its own one at position `at` in the target order (they follow it there): *out
+ * SIZE_MAX when it is not held. */
+static litryn_result opening_after(const litryn_native_edit *v, size_t at, size_t *out,
+                                   size_t *visits)
+{
+    const litryn_native_edit_cell own = cell_at(v, order_at(v, at));
+    *out = SIZE_MAX;
+    for (size_t i = at + 1; i < v->targets[own.target + 1]; ++i)
+    {
+        if (*visits == v->limits.visits)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        ++*visits;
+        const litryn_native_edit_cell m = cell_at(v, order_at(v, i));
+        if (m.start != own.start || !m.continuation)
+        {
+            break;
+        }
+        if (m.opening)
+        {
+            *out = order_at(v, i);
+            break;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The far piece of the grapheme cell i holds (litryn_native_edit_cell.joined_after): from piece to
+ * piece, beside each other in the cells' order, its last (`after`) or its first. */
+static litryn_result grapheme_end(const litryn_native_edit *v, size_t i, bool after, size_t *out,
+                                  size_t *visits)
+{
+    litryn_native_edit_cell c = cell_at(v, i);
+    while (after ? c.joined_after : c.joined_before)
+    {
+        size_t found = SIZE_MAX;
+        for (int d = -1; d <= 1; d += 2)
+        {
+            if (*visits == v->limits.visits)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            ++*visits;
+            if ((d < 0 && !i) || (d > 0 && i + 1 >= v->data.count))
+            {
+                continue;
+            }
+            const litryn_native_edit_cell n = cell_at(v, d < 0 ? i - 1 : i + 1);
+            if (after ? joined_pair(&c, &n) : joined_pair(&n, &c))
+            {
+                found = d < 0 ? i - 1 : i + 1;
+                c = n;
+                break;
+            }
+        }
+        REQUIRE(found != SIZE_MAX); /* The index's cells were checked to pair. */
+        i = found;
+    }
+    *out = i;
+    return LITRYN_OK;
+}
+
 /* The cell a broken formula's continuation stands for: its own, the first of its target in target
- * order at its start (litryn_native_edit_cell.continuation); *out SIZE_MAX when none is held. */
+ * order at its start (litryn_native_edit_cell.continuation); *out SIZE_MAX when none is held.
+ * *opening receives the cell holding its start stop: its own when it is no `continued` one, else
+ * its opening continuation (SIZE_MAX when not held). */
 static litryn_result continued_cell(const litryn_native_edit *v, const litryn_native_edit_cell *c,
-                                    size_t *out, size_t *visits)
+                                    size_t *out, size_t *opening, size_t *visits)
 {
     size_t first = v->targets[c->target];
     size_t end = v->targets[c->target + 1];
@@ -2345,6 +2485,7 @@ static litryn_result continued_cell(const litryn_native_edit *v, const litryn_na
     }
     /* Past any empty cell at its start; SIZE_MAX when its own cell is not held here. */
     *out = SIZE_MAX;
+    *opening = SIZE_MAX;
     for (; first < v->targets[c->target + 1]; ++first)
     {
         if (*visits == v->limits.visits)
@@ -2363,18 +2504,16 @@ static litryn_result continued_cell(const litryn_native_edit *v, const litryn_na
             if (!m.continuation && m.length == c->length && !m.suppressed)
             {
                 *out = own;
+                *opening = own;
+                if (m.continued)
+                {
+                    TRY(opening_after(v, first, opening, visits));
+                }
             }
             break;
         }
     }
     return LITRYN_OK;
-}
-
-litryn_result litryn_native_edit_point(const litryn_native_edit *v, litryn_inspection_identity id,
-                                       size_t target, size_t page, litryn_i64 x, litryn_i64 y,
-                                       litryn_native_edit_hit *out)
-{
-    return litryn_native_edit_frame_point(v, id, target, SIZE_MAX, page, x, y, out);
 }
 
 litryn_result litryn_native_edit_frame_point(const litryn_native_edit *v,
@@ -2410,6 +2549,13 @@ litryn_result litryn_native_edit_frame_point(const litryn_native_edit *v,
         size_t i = n - v->leaves;
         const litryn_native_edit_cell c_cell = cell_at(v, i);
         const litryn_native_edit_cell *c = &c_cell;
+        /* A point in a frame's local coordinates says nothing of another frame's cells: their
+         * local boxes may coincide with this frame's though the two paint apart. */
+        if (frame != SIZE_MAX && v->data.framed && v->data.line_boxes[c->line].frame != frame)
+        {
+            n = successor(n);
+            continue;
+        }
         /* A turned cell holds the points inside it turned, and its nearer edge is read along its
          * turned inline axis (bent_side). */
         int side = -1;
@@ -2425,38 +2571,60 @@ litryn_result litryn_native_edit_frame_point(const litryn_native_edit *v,
             }
         }
         if (c->target == target && !c->suppressed &&
-            !(c->kind == LITRYN_NATIVE_EDIT_VACANT_GAP && c->left == c->right) &&
-            (frame == SIZE_MAX || !v->data.framed || v->data.line_boxes[c->line].frame == frame))
+            !(c->kind == LITRYN_NATIVE_EDIT_VACANT_GAP && c->left == c->right))
         {
-            litryn_u64 left = c->bent ? (side == 1 ? 1u : 0u) : (litryn_u64)x - (litryn_u64)c->left;
+            /* A grapheme across texts (litryn_native_edit_cell.joined_before) is one unit: a
+             * point on any piece lands at the nearer edge of the whole, its first piece's start
+             * or its last's end; turned, at its piece's one stop. */
+            const bool joined = c->joined_before || c->joined_after;
+            size_t first_piece = i, last_piece = i;
+            litryn_i64 unit_left = c->left, unit_right = c->right;
+            if (joined && !c->bent)
+            {
+                TRY(grapheme_end(v, i, false, &first_piece, &h.visits));
+                TRY(grapheme_end(v, i, true, &last_piece, &h.visits));
+                const litryn_native_edit_cell f = cell_at(v, first_piece);
+                const litryn_native_edit_cell l = cell_at(v, last_piece);
+                unit_left = c->rtl ? l.left : f.left;
+                unit_right = c->rtl ? f.right : l.right;
+            }
+            litryn_u64 left =
+                c->bent ? (side == 1 ? 1u : 0u) : (litryn_u64)x - (litryn_u64)unit_left;
             litryn_u64 right =
-                c->bent ? (side == 0 ? 1u : 0u) : (litryn_u64)c->right - (litryn_u64)x;
-            if (left == right && c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+                c->bent ? (side == 0 ? 1u : 0u) : (litryn_u64)unit_right - (litryn_u64)x;
+            if (left == right && c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !(joined && c->bent))
             {
                 h.outcome = LITRYN_NATIVE_EDIT_AMBIGUOUS;
             }
             else
             {
                 /* A broken formula's pieces on an earlier line land before or after the whole
-                 * formula, at its own cell's stops, as a point on that cell would. */
-                size_t own = i;
-                if (c->continuation)
+                 * formula, as a point on its own cell would: after at its own cell's end stop,
+                 * before at its start stop, which its opening continuation holds. */
+                const bool after_side = c->kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER
+                                            ? c->singleton_right
+                                        : joined && c->bent ? litryn_native_edit_has_stop(c, true)
+                                                            : left > right;
+                size_t own = i, start_holder = i;
+                if (c->continuation || c->continued)
                 {
-                    TRY(continued_cell(v, c, &own, &h.visits));
+                    TRY(continued_cell(v, c, &own, &start_holder, &h.visits));
                 }
-                if (own == SIZE_MAX)
+                else if (joined && !c->bent)
                 {
-                    n = successor(n); /* Its formula's own cell is not held: no place to land. */
+                    /* The visual right edge is the last piece's end, or right to left the
+                     * first's start. */
+                    own = c->rtl ? first_piece : last_piece;
+                    start_holder = c->rtl ? last_piece : first_piece;
+                }
+                const size_t holder = after_side ? own : start_holder;
+                if (own == SIZE_MAX || holder == SIZE_MAX)
+                {
+                    n = successor(n); /* Its formula's stop is not held: no place to land. */
                     continue;
                 }
                 litryn_native_edit_stop stop;
-                TRY(litryn_native_edit_stop_get(
-                    v, id,
-                    2 * own + ((c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ? left > right
-                                                                           : c->singleton_right)
-                                   ? 1u
-                                   : 0u),
-                    &stop));
+                TRY(litryn_native_edit_stop_get(v, id, 2 * holder + (after_side ? 1u : 0u), &stop));
                 if (h.outcome == LITRYN_NATIVE_EDIT_NONE)
                 {
                     h.outcome = LITRYN_NATIVE_EDIT_CARET;
@@ -2709,10 +2877,11 @@ litryn_result litryn_native_edit_adjacent(const litryn_native_edit *v,
     TRY(litryn_native_edit_stop_get(v, id, stop, &a));
     litryn_native_edit_hit h = {0};
     /* An empty line's hard-line cell holds a stop of its text too: Backspace there deletes the
-     * break before it, as at a line's first cluster (LANGUAGE "Tables"). Only backward, and never
-     * to its own stop: an empty first line finds nothing, as before. */
+     * break before it, as at a line's first cluster (LANGUAGE "Tables"), and Delete the break
+     * after it, as at a line's last; never to its own stop: an empty first line finds nothing
+     * before it, an empty last line nothing after it. */
     const litryn_native_edit_cell_kind kind = cell_at(v, stop / 2).kind;
-    const bool empty_line = kind == LITRYN_NATIVE_EDIT_HARDLINE && !next;
+    const bool empty_line = kind == LITRYN_NATIVE_EDIT_HARDLINE;
     if (kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !empty_line)
     {
         *out = h;
@@ -2756,6 +2925,10 @@ litryn_result litryn_native_edit_adjacent(const litryn_native_edit *v,
         {
             break;
         }
+        if (c->continuation)
+        {
+            break; /* A broken formula whose own cell is not held: no stop beside it. */
+        }
         if (!c->suppressed && !(empty_line && i == stop / 2))
         {
             bool after = skipped ? !next : next;
@@ -2763,7 +2936,25 @@ litryn_result litryn_native_edit_adjacent(const litryn_native_edit *v,
             const size_t side = c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER
                                     ? ((after != c->rtl) ? 1u : 0u)
                                     : (c->singleton_right ? 1u : 0u);
-            TRY(litryn_native_edit_stop_get(v, id, 2 * i + side, &h.stop));
+            size_t holder = i;
+            size_t holder_side = side;
+            if (after ? c->joined_after : c->joined_before)
+            {
+                /* A grapheme across texts is one unit: past it, to its far piece's stop. */
+                TRY(grapheme_end(v, i, after, &holder, &h.visits));
+                holder_side = (after != cell_at(v, holder).rtl) ? 1u : 0u;
+            }
+            else if (!litryn_native_edit_has_stop(c, side != 0))
+            {
+                /* A broken formula's start stop is its opening continuation's. */
+                TRY(opening_after(v, lo, &holder, &h.visits));
+                if (holder == SIZE_MAX)
+                {
+                    break;
+                }
+                holder_side = 0;
+            }
+            TRY(litryn_native_edit_stop_get(v, id, 2 * holder + holder_side, &h.stop));
             h.outcome = LITRYN_NATIVE_EDIT_CARET;
             break;
         }
@@ -2780,6 +2971,42 @@ litryn_result litryn_native_edit_adjacent(const litryn_native_edit *v,
         else
         {
             break;
+        }
+    }
+    *out = h;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_edit_beside(const litryn_native_edit *v, litryn_inspection_identity id,
+                                        size_t stop, bool next, litryn_native_edit_hit *out)
+{
+    REQUIRE(v && !v->released);
+    REQUIRE(v && out);
+    litryn_native_edit_stop a;
+    TRY(litryn_native_edit_stop_get(v, id, stop, &a));
+    litryn_native_edit_hit h = {0};
+    const size_t t = a.target;
+    if (next ? t + 1 < v->data.targets : t != 0)
+    {
+        if (h.visits == v->limits.visits)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        ++h.visits;
+        const size_t u = next ? t + 1 : t - 1;
+        if (v->targets[u] != v->targets[u + 1])
+        {
+            /* Its first cell in logical order, or its last. */
+            const size_t i = order_at(v, next ? v->targets[u] : v->targets[u + 1] - 1);
+            const litryn_native_edit_cell c = cell_at(v, i);
+            const size_t side = (!next != c.rtl) ? 1u : 0u;
+            if (c.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c.suppressed && !c.continuation &&
+                (next ? c.start : c.start + c.length) == a.logical &&
+                litryn_native_edit_has_stop(&c, side != 0))
+            {
+                TRY(litryn_native_edit_stop_get(v, id, 2 * i + side, &h.stop));
+                h.outcome = LITRYN_NATIVE_EDIT_CARET;
+            }
         }
     }
     *out = h;
@@ -2826,7 +3053,7 @@ static bool co_located(const litryn_native_edit_stop *a, const litryn_native_edi
 }
 
 /* Whether a stop's line is set in a band of its own height: a split paragraph's lane holding one
- * line there (LANGUAGE_12 §4), whose line box is its lanes' band, exactly its line's extent; a line
+ * line there (LANGUAGE §4), whose line box is its lanes' band, exactly its line's extent; a line
  * beside a wrap has its column's whole height (litryn_publishing_flow_line), taller than itself. */
 static bool band_line(const litryn_native_edit *v, const litryn_native_edit_stop *s)
 {
@@ -2839,12 +3066,12 @@ static bool band_line(const litryn_native_edit *v, const litryn_native_edit_stop
 }
 
 /* Whether a line [b_first, b_end) continues the line [a_first, a_end) in a row (text on both sides
- * of a wrap, STATUS "Text wrap"), each a range of `stops` (the group's or a target's visual
+ * of a wrap), each a range of `stops` (the group's or a target's visual
  * order): it shares the band [top, bottom) on `page` (its first placement's), and both lines are
  * one Text at their ends (a table's cells, side by side, are Texts of their own; a paragraph's
  * next one starts below its rows). Lanes of one line each share a band too, yet each is a line of
- * its own in reading order (FORWARD_EDITING): a line in a band of its own height continues no
- * row. */
+ * its own in reading order (EDITING "Keyboard navigation"): a line in a band of its own height
+ * continues no row. */
 static litryn_result continues_row(const litryn_native_edit *v, litryn_inspection_identity id,
                                    const placement *stops, size_t a_first, size_t a_end,
                                    size_t b_first, size_t b_end, size_t page, litryn_i64 top,
@@ -2938,7 +3165,7 @@ static litryn_result move_same_target(const litryn_native_edit *v, litryn_inspec
     }
     else
     {
-        /* Past the current row's other stretches (text on both sides, STATUS "Text wrap"). */
+        /* Past the current row's other stretches (text on both sides). */
         for (;;)
         {
             if ((!next && line == 0) || (next && line + 1 == v->line_count))
@@ -3046,9 +3273,25 @@ static bool group_boundary(const litryn_native_edit_stop *a, const litryn_native
     return a->logical == b->logical && a->after != b->after;
 }
 
+/* Whether view order `to` is the next line after `from` (before it, `next` false) that holds
+ * a cell: lines between that hold none, a list item's marker line, are crossed. */
+static bool lines_adjacent(const litryn_native_edit *v, size_t from, size_t to, bool next)
+{
+    const size_t lo = next ? from : to, hi = next ? to : from;
+    if (hi <= lo)
+    {
+        return false;
+    }
+    if (hi == lo + 1)
+    {
+        return true;
+    }
+    return v->held && hi <= v->data.lines && v->held[hi] == v->held[lo + 1];
+}
+
 /* Nearest placement on the reading-order-adjacent row of the current group.
  * own_target also admits the current target's placements on that row. A row is
- * one line, or, beside a text wrap with text on both sides (STATUS "Text wrap"),
+ * one line, or, beside a text wrap with text on both sides,
  * the consecutive lines of its stretches, whose bands overlap: a vertical step
  * passes the current row's other stretches and takes the nearest placement in
  * any stretch of the next row. Ordinary text, where adjacent lines never share a
@@ -3092,7 +3335,7 @@ static litryn_result group_vertical(const litryn_native_edit *v, litryn_inspecti
     TRY(visit(v, &h));
     const size_t first = next ? line + 1 : line - 1;
     const size_t to = view_order(&v->data, v->group_lines[first].physical_line);
-    bool adjacent = next ? to == from + 1 : from && to == from - 1;
+    bool adjacent = lines_adjacent(v, from, to, next);
     if (!adjacent || v->group_lines[first].group != current->navigation_group)
     {
         *out = h;
@@ -3238,7 +3481,7 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
             const litryn_native_edit_cell *candidate = &candidate_cell;
             const size_t from = view_order(&v->data, current->line);
             const size_t to = view_order(&v->data, candidate->line);
-            bool adjacent = to == from || (next ? to == from + 1 : from && to == from - 1);
+            bool adjacent = to == from || lines_adjacent(v, from, to, next);
             if (adjacent && cross_eligible(current, candidate))
             {
                 litryn_native_edit_stop s;
@@ -3257,9 +3500,12 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
                         const litryn_native_edit_cell b_cell = cell_at(v, beyond / 2);
                         const litryn_native_edit_cell *b = &b_cell;
                         const size_t reached = view_order(&v->data, b->line);
-                        found =
-                            b->target == candidate->target &&
-                            (reached == to || (next ? reached == to + 1 : to && reached == to - 1));
+                        /* Past a broken formula's start its end, and past its end its start,
+                         * on whatever lines they stand. */
+                        found = b->target == candidate->target &&
+                                (reached == to ||
+                                 (next ? reached == to + 1 : to && reached == to - 1) ||
+                                 (next ? candidate->opening : b->opening));
                         if (found)
                         {
                             TRY(litryn_native_edit_stop_get(v, id, beyond, &s));
@@ -3424,5 +3670,253 @@ litryn_result litryn_native_edit_word_move(const litryn_native_edit *v,
         h.stop = (litryn_native_edit_stop){0};
     }
     *out = h;
+    return LITRYN_OK;
+}
+
+/* Whether cell c bounds a unit of `unit` at its logical start (`end` false) or end. A word is
+ * bounded at any word edge, a sentence at a sentence or paragraph edge, a paragraph at its own. */
+static bool unit_edge(const litryn_native_edit_cell *c, litryn_native_edit_unit unit, bool end)
+{
+    if (unit == LITRYN_NATIVE_EDIT_UNIT_WORD)
+    {
+        return (end ? c->logical_after_word : c->logical_before_word) != LITRYN_NATIVE_WORD_NONE;
+    }
+    const unsigned paragraph = end ? LITRYN_NATIVE_PARAGRAPH_AFTER : LITRYN_NATIVE_PARAGRAPH_BEFORE;
+    const unsigned sentence = end ? LITRYN_NATIVE_SENTENCE_AFTER : LITRYN_NATIVE_SENTENCE_BEFORE;
+    return (c->units &
+            (unit == LITRYN_NATIVE_EDIT_UNIT_SENTENCE ? paragraph | sentence : paragraph)) != 0;
+}
+
+/* Whether the walk over a unit passes cell c: text clusters take part, a suppressed source
+ * interval and a broken formula's continuation are stepped over, and anything else (a picture's
+ * or an empty line's cell) ends a word but not a sentence or a paragraph. */
+static int unit_cell(const litryn_native_edit_cell *c, litryn_native_edit_unit unit)
+{
+    if (c->suppressed || c->continuation)
+    {
+        return 0; /* Stepped over. */
+    }
+    if (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+    {
+        return 1;
+    }
+    return unit == LITRYN_NATIVE_EDIT_UNIT_WORD ? -1 : 0;
+}
+
+/* From position `at` of the target order (the cell of the stop), the position of the unit's
+ * first (`forward` false) or last text cell. A word keeps to its target; a sentence or paragraph
+ * goes on into the targets beside it until an edge: its own, or the facing edge of the cell
+ * beyond (a paragraph's last cell before the next paragraph's first). */
+static litryn_result unit_walk(const litryn_native_edit *v, size_t at, size_t target,
+                               litryn_native_edit_unit unit, bool forward,
+                               litryn_native_edit_hit *h, size_t *out)
+{
+    const size_t first = unit == LITRYN_NATIVE_EDIT_UNIT_WORD ? v->targets[target] : 0;
+    const size_t end =
+        unit == LITRYN_NATIVE_EDIT_UNIT_WORD ? v->targets[target + 1] : v->data.count;
+    size_t last = at;
+    for (;;)
+    {
+        TRY(visit(v, h));
+        const litryn_native_edit_cell c = cell_at(v, order_at(v, last));
+        if (unit_edge(&c, unit, forward))
+        {
+            break;
+        }
+        /* The next cell the unit could take, past those stepped over. */
+        size_t next = last;
+        int kind = 0;
+        litryn_native_edit_cell n = {0};
+        while (!kind)
+        {
+            if (forward ? next + 1 >= end : next <= first)
+            {
+                kind = -1;
+                break;
+            }
+            next = forward ? next + 1 : next - 1;
+            TRY(visit(v, h));
+            n = cell_at(v, order_at(v, next));
+            kind = unit_cell(&n, unit);
+        }
+        if (kind < 0 || n.start < (forward ? c.start + c.length : 0) ||
+            (!forward && n.start + n.length > c.start) || unit_edge(&n, unit, !forward))
+        {
+            break; /* The unit ends at this cell's own edge. */
+        }
+        last = next;
+    }
+    *out = last;
+    return LITRYN_OK;
+}
+
+/* The position of cell `index` (own) in the target order: the first of its target at its start,
+ * then on to the cell itself among those starting there. */
+static litryn_result order_position(const litryn_native_edit *v, size_t index,
+                                    const litryn_native_edit_cell *own, litryn_native_edit_hit *h,
+                                    size_t *out)
+{
+    size_t lo = v->targets[own->target];
+    size_t hi = v->targets[own->target + 1];
+    while (lo < hi)
+    {
+        TRY(visit(v, h));
+        const size_t mid = lo + (hi - lo) / 2;
+        if (cell_at(v, order_at(v, mid)).start < own->start)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    while (lo < v->targets[own->target + 1] && order_at(v, lo) != index)
+    {
+        TRY(visit(v, h));
+        ++lo;
+    }
+    REQUIRE(lo < v->targets[own->target + 1]); /* Every cell is in the target order. */
+    *out = lo;
+    return LITRYN_OK;
+}
+
+/* The logical start (`end` false) or end stop of the text cell at position `at` of the target
+ * order: the left stop of a left-to-right cell's start, the right of a right-to-left one. A cell
+ * without it (a grapheme's later piece) answers NONE. */
+static litryn_result unit_stop(const litryn_native_edit *v, litryn_inspection_identity id,
+                               size_t at, bool end, litryn_native_edit_hit *out)
+{
+    const size_t index = order_at(v, at);
+    const litryn_native_edit_cell c = cell_at(v, index);
+    const bool right = end != c.rtl;
+    out->outcome = LITRYN_NATIVE_EDIT_NONE;
+    out->stop = (litryn_native_edit_stop){0};
+    if (litryn_native_edit_has_stop(&c, right))
+    {
+        TRY(litryn_native_edit_stop_get(v, id, 2 * index + (right ? 1 : 0), &out->stop));
+        out->outcome = LITRYN_NATIVE_EDIT_CARET;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_edit_unit_range(const litryn_native_edit *v,
+                                            litryn_inspection_identity id, size_t stop,
+                                            litryn_native_edit_unit unit,
+                                            litryn_native_edit_hit *start,
+                                            litryn_native_edit_hit *end)
+{
+    REQUIRE(v && !v->released && start && end && start != end &&
+            (unit == LITRYN_NATIVE_EDIT_UNIT_WORD || unit == LITRYN_NATIVE_EDIT_UNIT_SENTENCE ||
+             unit == LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH));
+    litryn_native_edit_stop from;
+    TRY(litryn_native_edit_stop_get(v, id, stop, &from));
+    litryn_native_edit_hit h = {0};
+    const litryn_native_edit_cell own = cell_at(v, stop / 2);
+    *start = *end = (litryn_native_edit_hit){0};
+    if (own.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || own.continuation || own.suppressed)
+    {
+        start->visits = end->visits = 1;
+        return LITRYN_OK;
+    }
+    size_t at;
+    TRY(order_position(v, stop / 2, &own, &h, &at));
+    size_t first;
+    size_t last;
+    TRY(unit_walk(v, at, own.target, unit, false, &h, &first));
+    TRY(unit_walk(v, at, own.target, unit, true, &h, &last));
+    TRY(unit_stop(v, id, first, false, start));
+    TRY(unit_stop(v, id, last, true, end));
+    if (start->outcome != LITRYN_NATIVE_EDIT_CARET || end->outcome != LITRYN_NATIVE_EDIT_CARET)
+    {
+        *start = *end = (litryn_native_edit_hit){0};
+    }
+    start->visits = end->visits = h.visits;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_edit_unit_step(const litryn_native_edit *v,
+                                           litryn_inspection_identity id, size_t stop,
+                                           litryn_native_edit_unit unit, bool forward,
+                                           litryn_native_edit_hit *out)
+{
+    REQUIRE(v && !v->released && out &&
+            (unit == LITRYN_NATIVE_EDIT_UNIT_WORD || unit == LITRYN_NATIVE_EDIT_UNIT_SENTENCE ||
+             unit == LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH));
+    litryn_native_edit_stop from;
+    TRY(litryn_native_edit_stop_get(v, id, stop, &from));
+    litryn_native_edit_hit h = {0};
+    const litryn_native_edit_cell own = cell_at(v, stop / 2);
+    *out = (litryn_native_edit_hit){.visits = 1};
+    if (own.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || own.continuation || own.suppressed)
+    {
+        return LITRYN_OK;
+    }
+    size_t at;
+    TRY(order_position(v, stop / 2, &own, &h, &at));
+    size_t first;
+    TRY(unit_walk(v, at, own.target, unit, false, &h, &first));
+    litryn_native_edit_hit start;
+    TRY(unit_stop(v, id, first, false, &start));
+    if (!forward && start.outcome == LITRYN_NATIVE_EDIT_CARET && start.stop.logical != from.logical)
+    {
+        start.visits = h.visits;
+        *out = start;
+        return LITRYN_OK;
+    }
+    /* The unit beside: past this unit's last text cell, or before its first. */
+    size_t edge = first;
+    if (forward)
+    {
+        TRY(unit_walk(v, at, own.target, unit, true, &h, &edge));
+    }
+    const size_t bound =
+        unit == LITRYN_NATIVE_EDIT_UNIT_WORD ? v->targets[own.target + 1] : v->data.count;
+    const size_t floor = unit == LITRYN_NATIVE_EDIT_UNIT_WORD ? v->targets[own.target] : 0;
+    for (;;)
+    {
+        if (forward ? edge + 1 >= bound : edge <= floor)
+        {
+            out->visits = h.visits;
+            return LITRYN_OK;
+        }
+        edge = forward ? edge + 1 : edge - 1;
+        TRY(visit(v, &h));
+        const litryn_native_edit_cell c = cell_at(v, order_at(v, edge));
+        if (unit_cell(&c, unit) > 0)
+        {
+            break;
+        }
+    }
+    if (!forward)
+    {
+        TRY(unit_walk(v, edge, cell_at(v, order_at(v, edge)).target, unit, false, &h, &edge));
+    }
+    TRY(unit_stop(v, id, edge, false, out));
+    out->visits = h.visits;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_edit_target_edge(const litryn_native_edit *v,
+                                             litryn_inspection_identity id, size_t target, bool end,
+                                             litryn_native_edit_hit *out)
+{
+    REQUIRE(v && !v->released && out && identity(v->data.identity, id) && target < v->data.targets);
+    litryn_native_edit_hit h = {0};
+    *out = h;
+    const size_t first = v->targets[target];
+    const size_t last = v->targets[target + 1];
+    for (size_t i = 0; i < last - first; ++i)
+    {
+        TRY(visit(v, &h));
+        const size_t at = end ? last - 1 - i : first + i;
+        const litryn_native_edit_cell c = cell_at(v, order_at(v, at));
+        if (unit_cell(&c, LITRYN_NATIVE_EDIT_UNIT_WORD) > 0)
+        {
+            TRY(unit_stop(v, id, at, end, out));
+            break;
+        }
+    }
+    out->visits = h.visits;
     return LITRYN_OK;
 }

@@ -1,7 +1,7 @@
 // A finite checked batch, not an atomic multi-command transaction. Every command
 // keeps its caller-supplied document/revision/sequence and the engine's receipt.
 import { Buffer } from 'buffer';
-// A batch of any size and length (ROADMAP D11); its JSON is read whole.
+// A batch of any size and length (DEVELOPMENT "No artificial limits"); its JSON is read whole.
 const MAX = Number.MAX_SAFE_INTEGER;
 export function sourceDifference(before, after) {
     let start = 0,

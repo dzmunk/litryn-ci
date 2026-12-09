@@ -7,7 +7,15 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    queriesQuiet,
+    withEditorBrowser,
+    openSourcePane,
+    closeSourcePane,
+    applyStyle,
+} from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
 const [width, height] = (process.env.LITRYN_AUTHORING_VIEWPORT || '1280x800')
@@ -22,17 +30,14 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 // New opens the blank starter: an empty story on its first generated page.
 // The authoring journey then opens an explicit fixed-page publication.
 const starter = await fs.readFile('examples/starters/blank.litryn', 'utf8');
 const blank = await fs.readFile('examples/authoring-blank.litryn', 'utf8');
-const blankFile = path.join(
-    await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-authoring-')),
-    'Untitled.litryn',
-);
+const blankFile = path.join(temporaryDirectory('litryn-authoring-'), 'Untitled.litryn');
 await fs.writeFile(blankFile, blank);
 const png = path.resolve('examples/resources/gradient.png');
 let stage = 'startup';
@@ -55,7 +60,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
         const shot = async (name) => {
@@ -71,15 +76,15 @@ try {
         // The canvas scrolls so the point is visible, as a person would.
         const pagePoint = async (page, x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),s=f.contentDocument.querySelectorAll('svg.page')[${page}],at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}],at=()=>{const p=s.createSVGPoint();p.x=${x};p.y=${y};return p.matrixTransform(s.getScreenCTM());};let q=at();const h=f.clientHeight,w=f.clientWidth;if(q.y<40||q.y>h-40||q.x<20||q.x>w-20){f.contentWindow.scrollBy(q.x<20||q.x>w-20?q.x-w/2:0,q.y-h/2);q=at();}const r=f.getBoundingClientRect();return{x:q.x+r.x,y:q.y+r.y};})()`,
             );
         const objectPoint = async (id) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect'),centre=()=>{const r=g.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};};let c=centre();const h=f.clientHeight,w=f.clientWidth;if(c.y<40||c.y>h-40||c.x<20||c.x>w-20){f.contentWindow.scrollBy(c.x<20||c.x>w-20?c.x-w/2:0,c.y-h/2);c=centre();}const fr=f.getBoundingClientRect();return{x:fr.x+c.x,y:fr.y+c.y};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect'),centre=()=>{const r=g.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};};let c=centre();const h=f.clientHeight,w=f.clientWidth;if(c.y<40||c.y>h-40||c.x<20||c.x>w-20){f.contentWindow.scrollBy(c.x<20||c.x>w-20?c.x-w/2:0,c.y-h/2);c=centre();}const fr=f.getBoundingClientRect();return{x:fr.x+c.x,y:fr.y+c.y};})()`,
             );
         const objectSelected = (id) =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-object="${id}"]')?.getAttribute('aria-pressed')==='true'`,
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="${id}"]')?.getAttribute('aria-pressed')==='true'`,
             );
         const changed = async (before, expected, steps = 1) => {
             await b.wait(async () => (await source()) === expected);
@@ -116,7 +121,7 @@ try {
             await b.wait(async () => {
                 try {
                     return await b.evaluate(
-                        '!!document.querySelector(".cm-content")&&!!document.querySelector("#native-frame").contentWindow.litrynPreview',
+                        `!!document.querySelector(".cm-content")&&!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
                     );
                 } catch {
                     return false;
@@ -129,26 +134,25 @@ try {
             assert(start.trusted);
             assert.equal(await source(), starter);
             assert.equal(
-                await b.evaluate('document.querySelector("#workspace").dataset.mode'),
-                'document',
-            );
-            // One composition: no Optimize control exists.
-            assert.equal(
-                await b.evaluate('document.querySelector("[data-command=optimize]")'),
-                null,
+                await b.evaluate(
+                    `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
+                ),
+                'closed',
             );
             assert.equal(
-                await b.evaluate('document.querySelector("#composition-view").textContent'),
+                await b.evaluate(
+                    `document.querySelector(${jsHook('typography.view')}).textContent`,
+                ),
                 'Publication',
             );
             await shot('startup');
 
             stage = 'new-publication';
             await b.evaluate('window.confirm=()=>true');
-            await click('[data-command=new]');
-            assert(await b.evaluate('document.querySelector("#new-publication").open'));
+            await click(hook('file.new'));
+            await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
             await shot('new-dialog');
-            await click('[data-command=new-publication]');
+            await click(hook('new.create'));
             await b.wait(async () => (await state()).document !== start.document);
             await ready();
             let now = await state();
@@ -157,7 +161,7 @@ try {
             assert(now.trusted);
 
             stage = 'open-fixed-page';
-            await b.files('#open-file', [blankFile]);
+            await b.files(hook('file.open-input'), [blankFile]);
             await b.wait(async () => (await state()).document !== now.document);
             assert.equal(await source(), blank);
             // Nothing in this source can execute, so no authorization is asked for.
@@ -167,10 +171,10 @@ try {
             assert.equal(now.steps, 0);
 
             stage = 'draw-frame';
-            await click('#tool-frame');
+            await click(hook('tool.frame'));
             await b.wait(() =>
                 b.evaluate(
-                    '!!document.querySelector("#native-frame").contentDocument.querySelector("[data-publishing-draw]")',
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("[data-publishing-draw]")`,
                 ),
             );
             await drag(0, [1, 9.125], [7, 9.75]);
@@ -183,7 +187,7 @@ try {
             stage = 'type';
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector('#native-frame').contentWindow.litrynPreview?.selectionState().story==='story1'`,
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState().story==='story1'`,
                 ),
             );
             await b.type('Live journey text.');
@@ -206,14 +210,12 @@ try {
             for (let i = 0; i < 5; i++) await b.key('ArrowLeft', ['Shift']);
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector('#native-frame').contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===false`,
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState().nativeSelection?.collapsed===false`,
                 ),
             );
             await shot('text-range');
-            await click('#styles-open');
+            await applyStyle(b, 'body', 'selection');
             await shot('styles');
-            await click('#style-list button[data-style=body]');
-            await click('#publishing-style-selection');
             await b.wait(async () => (await source()).includes(String.raw`\format(body){`));
             await ready();
             const styled = await source();
@@ -221,11 +223,10 @@ try {
             // The only change is one wrapper around the native range; no other byte moves.
             assert.equal(styled.replace(/\\format\(body\)\{([^{}]*)\}/, '$1'), typed);
             now = await changed(now, styled);
-            await click('#styles-close');
 
             stage = 'add-page';
             await queriesQuiet(b);
-            await click('#pages-add');
+            await click(hook('pages.add'));
             await b.wait(async () => (await source()).includes('\\page(width:'));
             await ready();
             const pagedSource = await source();
@@ -233,7 +234,7 @@ try {
             now = await changed(now, pagedSource);
 
             stage = 'thread';
-            await click('#publishing-frame-tool');
+            await click(hook('tool.select'));
             {
                 await queriesQuiet(b);
                 const p = await objectPoint('frame1');
@@ -242,11 +243,11 @@ try {
             await b.wait(() => objectSelected('frame1'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#properties-title").textContent==="Text frame"',
+                    `document.querySelector(${jsHook('properties.title')}).textContent==="Text frame"`,
                 ),
             );
             await shot('frame-selected');
-            await click('#thread-draw');
+            await click(hook('thread.draw-next'));
             await drag(1, [1, 1], [7, 4]);
             await b.wait(async () => /\\frame\(\s*frame2,/.test(await source()));
             await ready();
@@ -256,10 +257,10 @@ try {
             now = await changed(now, threaded);
 
             stage = 'place-image';
-            await b.files('#place-image-file', [png]);
+            await b.files(hook('image.place-file'), [png]);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#tool-image").getAttribute("aria-pressed")==="true"',
+                    `document.querySelector(${jsHook('tool.image')}).getAttribute("aria-pressed")==="true"`,
                 ),
             );
             await drag(1, [1, 5], [4, 8]);
@@ -273,9 +274,9 @@ try {
             now = await changed(now, placed);
 
             stage = 'image-crop-fit';
-            await click('#publishing-frame-tool');
+            await click(hook('tool.select'));
             // The canvas names an object with no id by `#N`, its node in this revision.
-            const unnamedImage = `document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-object^="#"][aria-label^="Image"]')`;
+            const unnamedImage = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object^="#"][aria-label^="Image"]')`;
             await b.wait(() => b.evaluate(`!!${unnamedImage}`));
             const imageId = await b.evaluate(`${unnamedImage}.dataset.publishingObject`);
             {
@@ -284,7 +285,9 @@ try {
                 await b.click(p.x, p.y);
             }
             await b.wait(() =>
-                b.evaluate('document.querySelector("#properties-title").textContent==="Image"'),
+                b.evaluate(
+                    `document.querySelector(${jsHook('properties.title')}).textContent==="Image"`,
+                ),
             );
             await shot('image-selected');
             const fill = async (selector, value) => {
@@ -294,17 +297,17 @@ try {
                 await b.key('Tab');
             };
             await b.wait(() =>
-                b.evaluate('!document.querySelector("#publishing-image-controls").disabled'),
+                b.evaluate(`!document.querySelector(${jsHook('image.controls')}).disabled`),
             );
             const imageEvaluate = (selector) =>
                 b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
             // A drag wrote x, y and a width; the height follows the picture.
-            assert.equal(await imageEvaluate('#publishing-image-height'), '');
-            await b.evaluate('document.querySelector("#publishing-image-fit").focus()');
+            assert.equal(await imageEvaluate(hook('image.height')), '');
+            await b.evaluate(`document.querySelector(${jsHook('image.fit')}).focus()`);
             await b.key('ArrowDown');
-            assert.equal(await imageEvaluate('#publishing-image-fit'), 'contain');
+            assert.equal(await imageEvaluate(hook('image.fit')), 'contain');
             // Fitting is a group's: a new group wraps the image, its box the rectangle it fills.
-            await click('#publishing-image-fit-apply');
+            await click(hook('image.fit-apply'));
             await b.wait(async () => (await source()) !== placed);
             await ready();
             const cropped = await source();
@@ -333,19 +336,21 @@ try {
             assert.notEqual(groupCall(movedGroup), groupCall(cropped));
             assert.match(groupCall(movedGroup), /x: [^,]+, y: [^,]+/);
             assert.equal((await state()).cursor, now.cursor + 1);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await source()) === cropped);
             await ready();
             now = await state();
 
             stage = 'reorder-pages';
-            await click('#page-list li:nth-child(2) button');
+            await click(`${hook('pages.list')} li:nth-child(2) button`);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#properties-title").textContent==="Page properties"',
+                    `document.querySelector(${jsHook('properties.title')}).textContent==="Page"`,
                 ),
             );
-            await click('#publishing-page-earlier');
+            // Page › Move Page Earlier moves the page Properties is about.
+            await click(hook('menu.page'));
+            await click(hook('page-menu.earlier'));
             await b.wait(async () => (await source()) !== cropped);
             await ready();
             const reordered = await source();
@@ -362,10 +367,10 @@ try {
             await shot('pages');
 
             stage = 'undo-redo';
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await source()) === cropped);
             await ready();
-            await click('[data-command=redo]');
+            await click(hook('edit.redo'));
             await b.wait(async () => (await source()) === reordered);
             await ready();
             now = await state();
@@ -374,15 +379,15 @@ try {
                 // Browser-owned recovery keeps the exact readable bytes and admitted PNG;
                 // Restore is a fresh untrusted owner with empty history.
                 stage = 'local-recovery';
-                await click('#local-recovery summary');
-                await click('#recovery-enabled');
+                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.enabled'));
                 // The first checkpoint can be source-only while the profile/files are
                 // still collected; restore the complete one (its row is rebuilt on upgrade).
                 const complete =
                     'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Untitled.litryn")&&e.textContent.includes("checkpoint with files and matching profile"))?.dataset.recoveryId';
                 await b.wait(() =>
                     b.evaluate(
-                        `document.querySelector("#recovery-status").textContent.startsWith("Recovery checkpoint persisted locally. ")&&!!${complete}`,
+                        `document.querySelector(${jsHook('recovery.status')}).textContent.startsWith("Recovery checkpoint kept in this browser. ")&&!!${complete}`,
                     ),
                 );
                 const record = await b.evaluate(complete);
@@ -400,7 +405,7 @@ try {
                 now = await state();
             }
             stage = 'source-view';
-            await click('[data-mode=source]');
+            await openSourcePane(b);
             assert.equal(
                 await b.evaluate(
                     '[...document.querySelectorAll(".cm-content .cm-line")].map(l=>l.textContent).join("\\n")',
@@ -413,11 +418,11 @@ try {
                 'switching views never edits source',
             );
             await shot('source');
-            await click('[data-mode=document]');
+            await closeSourcePane(b);
             await ready();
 
             stage = 'save-project';
-            await click('[data-command=save-project]');
+            await click(hook('file.save-project'));
             const project = path.join(b.downloadDir, 'Untitled.litryn-project');
             await downloaded(project);
             const projectBytes = await fs.readFile(project);
@@ -425,17 +430,12 @@ try {
 
             stage = 'open-project';
             await b.evaluate('window.confirm=()=>true');
-            await b.files('#open-file', [project]);
+            await b.files(hook('file.open-input'), [project]);
             await b.wait(async () => (await state()).document !== now.document);
             const opened = await state();
             assert.equal(await source(), reordered);
             assert.equal(opened.trusted, false);
             assert.equal(opened.steps, 0);
-            assert.equal(
-                await b.evaluate('document.querySelector("[data-command=optimize]")'),
-                null,
-                'untrusted Open has no Optimize control',
-            );
             await shot('untrusted');
             assert((await state()).authorized, 'no Lua: composes without an authorization grant');
             await ready();
@@ -444,65 +444,68 @@ try {
             // A deliberately too-small frame: preflight names the blocked story, proof is
             // refused without changing source, and one Undo restores the exact bytes.
             const beforeOverset = await state();
-            await click('#publishing-frame-tool');
+            await click(hook('tool.select'));
             {
                 const p = await objectPoint('frame');
                 await b.click(p.x, p.y);
             }
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#properties-title").textContent==="Text frame"',
+                    `document.querySelector(${jsHook('properties.title')}).textContent==="Text frame"`,
                 ),
             );
-            await fill('#publishing-height', '1/16');
-            await click('#publishing-frame-apply');
-            await b.wait(async () => (await source()).includes('height:0.0625in'));
+            await fill(hook('frame.height'), '1/16');
+            await click(hook('frame.apply'));
+            await b.wait(async () => (await source()).includes('height: 0.0625in'));
             await ready();
-            await click('#export-open');
-            await click('#publishing-preflight');
+            await click(hook('export.open'));
+            await click(hook('export.preflight'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#publishing-preflight-stories").textContent.includes("story: overset")',
+                    `document.querySelector(${jsHook('export.preflight-blockers')}).textContent.includes("story: overset")`,
                 ),
             );
             await shot('export-blocked');
             const blockedSource = await source();
-            await click('#publishing-proof-pdf');
+            await click(hook('export.pdf-proof'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#publishing-proof-error").textContent.length>0',
+                    `document.querySelector(${jsHook('export.error')}).textContent.length>0`,
                 ),
             );
             assert.equal(await source(), blockedSource);
-            await click('#export-close');
-            await click('[data-command=undo]');
+            await click(hook('export.close'));
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === beforeOverset.source);
             await ready();
 
             stage = 'export';
-            await click('#export-open');
-            await click('#publishing-preflight');
+            await click(hook('export.open'));
+            await click(hook('export.preflight'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#publishing-proof-result").textContent.length>0',
+                    `document.querySelector(${jsHook('export.result')}).textContent.length>0`,
                 ),
             );
             await shot('export');
             const proofResult = await b.evaluate(
-                'document.querySelector("#publishing-proof-result").textContent',
+                `document.querySelector(${jsHook('export.result')}).textContent`,
             );
             console.log(JSON.stringify({ stage, proofResult }));
-            await click('#publishing-proof-pdf');
-            await b.wait(async () =>
-                (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.pdf')),
+            await click(hook('export.pdf-proof'));
+            // The name seen is the one read: Firefox may replace the file it created while it
+            // writes the download.
+            let pdf;
+            await b.wait(
+                async () =>
+                    (pdf = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'))),
             );
-            const pdf = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'));
             await downloaded(path.join(b.downloadDir, pdf));
             assert.equal(
                 (await fs.readFile(path.join(b.downloadDir, pdf))).subarray(0, 8).toString(),
                 '%PDF-1.7',
             );
-            await click('#export-close');
+            await click(hook('export.close'));
             assert.deepEqual(b.errors, []);
             console.log(
                 JSON.stringify({
@@ -523,7 +526,7 @@ try {
                     source: await source().catch(() => null),
                     feedback: await b
                         .evaluate(
-                            `({canvas:document.querySelector('#publishing-canvas-error').textContent,action:document.querySelector('#publishing-action-error').textContent,notice:document.querySelector('#notice').textContent,title:document.querySelector('#properties-title').textContent,tool:[...document.querySelectorAll('#publishing-tools [aria-pressed=true]')].map(e=>e.id),selection:document.querySelector('#native-frame').contentWindow.litrynPreview?.selectionState(),active:document.activeElement?.id})`,
+                            `({canvas:document.querySelector(${jsHook('canvas.error')}).textContent,action:document.querySelector(${jsHook('properties.action-error')}).textContent,notice:document.querySelector(${jsHook('status.notice')}).textContent,title:document.querySelector(${jsHook('properties.title')}).textContent,tool:[...document.querySelectorAll(${jsHook('tool.palette', ' [aria-pressed=true]')})].map(e=>e.id),selection:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState(),active:document.activeElement?.id})`,
                         )
                         .catch(() => null),
                 }),

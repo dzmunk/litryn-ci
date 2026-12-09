@@ -1,0 +1,12 @@
+# Styles: applying, editing and creating a named style.
+
+styles.unread The settings of this style could not be read: fix the problems listed under Problems.
+styles.choose-declared Choose a declared style.
+styles.name-format Name the style with a letter, then letters, digits, - or _.
+styles.name-words Name the style with letters and digits, words joined by hyphens.
+styles.name-taken A style named {name} is already declared.
+styles.not-an-option {field} is not a style option.
+styles.none-declared The document declares no style.
+styles.select-text Select text on the page first: the style goes around what is selected.
+styles.no-story Put the caret in a story's text, or select its frame, first.
+styles.in-library This style belongs to a library: edit it in the library's file, which opens from File › Dependencies.

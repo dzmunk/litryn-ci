@@ -133,8 +133,7 @@ int main(void)
             else
             {
                 const size_t at = 2 + (size_t)(v >> 8) % (m - 2);
-                bad[at] = v % 3 == 1 ? (unsigned char)(bad[at] ^ (1u << (v >> 40) % 8))
-                                     : (unsigned char)(v >> 48);
+                bad[at] = (unsigned char)(v % 3 == 1 ? bad[at] ^ (1u << (v >> 40) % 8) : v >> 48);
             }
             size_t a = 0;
             size_t b = 0;

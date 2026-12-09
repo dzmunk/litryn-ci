@@ -1,4 +1,5 @@
 #include "authored_internal.h"
+#include "authored_reuse_hooks.h"
 #include "test.h"
 
 #include "litryn/lexer.h"
@@ -581,18 +582,18 @@ static bool reusable_subtree_storage(const litryn_authored_result *result,
     {
         const litryn_authored_handle handle = stack[--stack_count];
         litryn_authored_node_info info;
-        litryn_authored_reuse_probe owner_probe;
+        test_reuse_probe owner_probe;
         CHECK(visited < total);
         CHECK(litryn_authored_result_node(result, handle, &info) == LITRYN_OK);
-        CHECK(litryn_authored_reuse_probe_node(result, handle, &owner_probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_node(result, handle, &owner_probe) == LITRYN_OK);
         pages[visited++] = owner_probe.semantic_page_identity;
         for (size_t i = 0; i < info.child_count; ++i)
         {
             litryn_authored_handle child;
-            litryn_authored_reuse_probe child_probe;
+            test_reuse_probe child_probe;
             CHECK(stack_count < total);
             CHECK(litryn_authored_result_child(result, handle, i, &child) == LITRYN_OK);
-            CHECK(litryn_authored_reuse_probe_node(result, child, &child_probe) == LITRYN_OK);
+            CHECK(test_reuse_probe_node(result, child, &child_probe) == LITRYN_OK);
             cross_page = cross_page ||
                          owner_probe.semantic_page_identity != child_probe.semantic_page_identity;
             stack[stack_count++] = child;
@@ -600,11 +601,10 @@ static bool reusable_subtree_storage(const litryn_authored_result *result,
         for (size_t i = 0; i < info.entry_count; ++i)
         {
             litryn_authored_entry entry;
-            litryn_authored_reuse_probe child_probe;
+            test_reuse_probe child_probe;
             CHECK(stack_count < total);
             CHECK(litryn_authored_result_entry(result, handle, i, &entry) == LITRYN_OK);
-            CHECK(litryn_authored_reuse_probe_node(result, entry.target, &child_probe) ==
-                  LITRYN_OK);
+            CHECK(test_reuse_probe_node(result, entry.target, &child_probe) == LITRYN_OK);
             cross_page = cross_page ||
                          owner_probe.semantic_page_identity != child_probe.semantic_page_identity;
             stack[stack_count++] = entry.target;
@@ -653,17 +653,15 @@ static bool shared_subtree_storage(const litryn_authored_result *old_result,
         const handle_pair pair = stack[--stack_count];
         litryn_authored_node_info old_info;
         litryn_authored_node_info new_info;
-        litryn_authored_reuse_probe old_probe;
-        litryn_authored_reuse_probe new_probe;
+        test_reuse_probe old_probe;
+        test_reuse_probe new_probe;
         CHECK(++visited <= total);
         CHECK(litryn_authored_result_node(old_result, pair.old_handle, &old_info) == LITRYN_OK);
         CHECK(litryn_authored_result_node(new_result, pair.new_handle, &new_info) == LITRYN_OK);
         CHECK(old_info.kind == new_info.kind && old_info.child_count == new_info.child_count &&
               old_info.entry_count == new_info.entry_count);
-        CHECK(litryn_authored_reuse_probe_node(old_result, pair.old_handle, &old_probe) ==
-              LITRYN_OK);
-        CHECK(litryn_authored_reuse_probe_node(new_result, pair.new_handle, &new_probe) ==
-              LITRYN_OK);
+        CHECK(test_reuse_probe_node(old_result, pair.old_handle, &old_probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_node(new_result, pair.new_handle, &new_probe) == LITRYN_OK);
         CHECK(old_probe.semantic_record_identity == new_probe.semantic_record_identity &&
               old_probe.semantic_page_identity == new_probe.semantic_page_identity);
         for (size_t i = 0; i < old_info.child_count; ++i)
@@ -894,10 +892,10 @@ static bool cardinality_and_order_key_cases(void)
     proof_fixture fixture;
     litryn_authored_result *current = NULL;
     litryn_authored_result *next = NULL;
-    litryn_authored_reuse_probe before;
-    litryn_authored_reuse_probe after;
-    litryn_authored_reuse_probe pair_before[2];
-    litryn_authored_reuse_probe pair_after[2];
+    test_reuse_probe before;
+    test_reuse_probe after;
+    test_reuse_probe pair_before[2];
+    test_reuse_probe pair_after[2];
     litryn_authored_reuse_measurement measurement;
     size_t source_start;
     size_t source_length;
@@ -910,8 +908,8 @@ static bool cardinality_and_order_key_cases(void)
     litryn_authored_result_destroy(current);
     current = next;
     next = NULL;
-    CHECK(litryn_authored_reuse_probe_root_child(current, 1, &pair_before[0]) == LITRYN_OK);
-    CHECK(litryn_authored_reuse_probe_root_child(current, 2, &pair_before[1]) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(current, 1, &pair_before[0]) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(current, 2, &pair_before[1]) == LITRYN_OK);
     {
         static const char other_pair[] = "M.\n\nN.\n";
         CHECK(body_child_interval(current, 1, 2, &source_start, &source_length));
@@ -919,8 +917,8 @@ static bool cardinality_and_order_key_cases(void)
                                 sizeof(other_pair) - 1, &next, &measurement));
     }
     CHECK(equal_to_oracle(next, fixture.flat) && measurement.placement_rebases == 0);
-    CHECK(litryn_authored_reuse_probe_root_child(next, 1, &pair_after[0]) == LITRYN_OK);
-    CHECK(litryn_authored_reuse_probe_root_child(next, 2, &pair_after[1]) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(next, 1, &pair_after[0]) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(next, 2, &pair_after[1]) == LITRYN_OK);
     CHECK(pair_before[0].placement_key == pair_after[0].placement_key &&
           pair_before[1].placement_key == pair_after[1].placement_key);
     litryn_authored_result_destroy(current);
@@ -939,7 +937,7 @@ static bool cardinality_and_order_key_cases(void)
     CHECK(apply_replacement(&fixture, current, 0, 0, 0, 0, only, sizeof(only) - 1, &next,
                             &measurement));
     CHECK(equal_to_oracle(next, fixture.flat));
-    CHECK(litryn_authored_reuse_probe_root_child(next, 0, &before) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(next, 0, &before) == LITRYN_OK);
     litryn_authored_result_destroy(current);
     current = next;
     next = NULL;
@@ -947,7 +945,7 @@ static bool cardinality_and_order_key_cases(void)
                             sizeof(single) - 1, &next, &measurement));
     CHECK(equal_to_oracle(next, fixture.flat));
     CHECK(measurement.placement_rebases == 0);
-    CHECK(litryn_authored_reuse_probe_root_child(next, 0, &after) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(next, 0, &after) == LITRYN_OK);
     CHECK(before.placement_key == after.placement_key);
     litryn_authored_result_destroy(current);
     current = next;
@@ -967,11 +965,11 @@ static bool repeated_equal_cardinality_keys(void)
     size_t length = 0;
     proof_fixture fixture;
     litryn_authored_result *current = NULL;
-    litryn_authored_reuse_probe initial_probe;
+    test_reuse_probe initial_probe;
     CHECK(make_paragraphs(12, &bytes, &length));
     CHECK(fixture_build(&fixture, bytes, length));
     CHECK(litryn_authored_reuse_initialize(fixture.flat, &current, NULL) == LITRYN_OK);
-    CHECK(litryn_authored_reuse_probe_root_child(current, 5, &initial_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(current, 5, &initial_probe) == LITRYN_OK);
     for (size_t iteration = 0; iteration < 1000; ++iteration)
     {
         static const char plain[] = "Plain.\n";
@@ -982,7 +980,7 @@ static bool repeated_equal_cardinality_keys(void)
         litryn_authored_result *next = NULL;
         litryn_authored_handle child;
         litryn_authored_origin origin;
-        litryn_authored_reuse_probe probe;
+        test_reuse_probe probe;
         litryn_authored_reuse_measurement measurement;
         CHECK(body_child(current, 5, &child));
         CHECK(whole_origin(current, child, &origin));
@@ -990,7 +988,7 @@ static bool repeated_equal_cardinality_keys(void)
                                 replacement_length, &next, &measurement));
         CHECK(equal_to_oracle(next, fixture.flat));
         CHECK(measurement.placement_rebases == 0);
-        CHECK(litryn_authored_reuse_probe_root_child(next, 5, &probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_root_child(next, 5, &probe) == LITRYN_OK);
         CHECK(probe.placement_key == initial_probe.placement_key);
         litryn_authored_result_destroy(current);
         current = next;
@@ -1239,9 +1237,9 @@ static bool multi_page_failure_atomicity(void)
         {
             litryn_authored_result *published = old;
             litryn_result status;
-            CHECK(litryn_authored_reuse_test_fail_retain(old, ordinal) == LITRYN_OK);
+            CHECK(test_reuse_fail_retain(old, ordinal) == LITRYN_OK);
             status = litryn_authored_reuse_replace(old, &edit, &published, NULL);
-            CHECK(litryn_authored_reuse_test_fail_retain(old, 0) == LITRYN_OK);
+            CHECK(test_reuse_fail_retain(old, 0) == LITRYN_OK);
             if (status == LITRYN_OK)
             {
                 litryn_authored_result_destroy(published);
@@ -1286,7 +1284,7 @@ static bool placement_rebase_failure_atomicity(void)
         CHECK(
             fixture_build_with_allocator(&fixture, bytes, length, failing_allocator_make(&state)));
         CHECK(litryn_authored_reuse_initialize(fixture.flat, &base, NULL) == LITRYN_OK);
-        CHECK(litryn_authored_reuse_test_rekey(base, 1, &tight) == LITRYN_OK);
+        CHECK(test_reuse_rekey(base, 1, &tight) == LITRYN_OK);
         litryn_authored_result_destroy(base);
         litryn_authored_result_destroy(fixture.flat);
         fixture.flat = NULL;
@@ -1342,8 +1340,8 @@ static bool structural_replacement_and_old_new_views(void)
     litryn_authored_handle new_rich;
     litryn_authored_origin old_origin;
     litryn_authored_origin new_origin;
-    litryn_authored_reuse_probe old_probe;
-    litryn_authored_reuse_probe new_probe;
+    test_reuse_probe old_probe;
+    test_reuse_probe new_probe;
     litryn_authored_reuse_storage_state state;
     litryn_authored_reuse_measurement initialization = {0};
     litryn_authored_reuse_measurement update = {0};
@@ -1365,7 +1363,7 @@ static bool structural_replacement_and_old_new_views(void)
     CHECK(body_child(reusable, 2, &old_rich));
     CHECK(whole_origin(reusable, old_rich, &old_origin));
     CHECK(old_origin.start == 15 && old_origin.length == 44);
-    CHECK(litryn_authored_reuse_probe_root_child(reusable, 2, &old_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(reusable, 2, &old_probe) == LITRYN_OK);
     CHECK(fixture_apply(&fixture, 0, 7, replacement_bytes, sizeof(replacement_bytes) - 1));
     edit.new_source = fixture.source;
     edit.replacement = donor.flat;
@@ -1378,7 +1376,7 @@ static bool structural_replacement_and_old_new_views(void)
     CHECK(whole_origin(updated, new_rich, &new_origin));
     CHECK(new_origin.start == 29 && new_origin.length == old_origin.length);
     CHECK(shifted_subtree(reusable, old_rich, updated, new_rich, 14));
-    CHECK(litryn_authored_reuse_probe_root_child(updated, 2, &new_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(updated, 2, &new_probe) == LITRYN_OK);
     CHECK(old_probe.semantic_page_identity == new_probe.semantic_page_identity);
     CHECK(old_probe.semantic_record_identity == new_probe.semantic_record_identity);
     CHECK(old_probe.origin_group_identity == new_probe.origin_group_identity);
@@ -1425,8 +1423,8 @@ static bool reverse_replacement_changes_dense_handles(void)
     litryn_authored_result *updated = NULL;
     litryn_authored_handle old_rich;
     litryn_authored_handle new_rich;
-    litryn_authored_reuse_probe old_probe;
-    litryn_authored_reuse_probe new_probe;
+    test_reuse_probe old_probe;
+    test_reuse_probe new_probe;
     litryn_authored_reuse_storage_state state;
     litryn_authored_reuse_measurement measurement;
     litryn_authored_handle old_bold;
@@ -1440,7 +1438,7 @@ static bool reverse_replacement_changes_dense_handles(void)
     CHECK(body_child(old, 0, &old_rich));
     CHECK(body_child(old, 1, &old_bold));
     CHECK(whole_origin(old, old_bold, &old_bold_origin));
-    CHECK(litryn_authored_reuse_probe_root_child(old, 0, &old_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(old, 0, &old_probe) == LITRYN_OK);
     change = (litryn_text_change){old_bold_origin.start, old_bold_origin.length,
                                   sizeof(replacement) - 1};
     transition = (litryn_text_transition){1,
@@ -1457,7 +1455,7 @@ static bool reverse_replacement_changes_dense_handles(void)
     CHECK(litryn_authored_reuse_replace(old, &edit, &updated, &measurement) == LITRYN_OK);
     CHECK(equal_to_oracle(updated, fixture.flat));
     CHECK(body_child(updated, 0, &new_rich));
-    CHECK(litryn_authored_reuse_probe_root_child(updated, 0, &new_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(updated, 0, &new_probe) == LITRYN_OK);
     CHECK(old_probe.semantic_record_identity == new_probe.semantic_record_identity);
     CHECK(old_rich.index != new_rich.index);
     CHECK(litryn_authored_reuse_get_storage_state(updated, old, &state) == LITRYN_OK);
@@ -1486,8 +1484,8 @@ static bool syntax_displacement_and_missing_origins(void)
     litryn_authored_result *fixed = NULL;
     litryn_authored_handle old_beta;
     litryn_authored_handle new_beta;
-    litryn_authored_reuse_probe old_probe;
-    litryn_authored_reuse_probe new_probe;
+    test_reuse_probe old_probe;
+    test_reuse_probe new_probe;
     litryn_authored_reuse_measurement malformed_initialization = {0};
     const litryn_text_change comment_change = {8, 8, sizeof(comment_new) - 1};
     const litryn_text_transition comment_transition = {1,
@@ -1502,14 +1500,14 @@ static bool syntax_displacement_and_missing_origins(void)
     CHECK(fixture_build(&donor, comment_new, sizeof(comment_new) - 1));
     CHECK(litryn_authored_reuse_initialize(fixture.flat, &old, NULL) == LITRYN_OK);
     CHECK(body_child(old, 1, &old_beta));
-    CHECK(litryn_authored_reuse_probe_root_child(old, 1, &old_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(old, 1, &old_probe) == LITRYN_OK);
     CHECK(fixture_apply(&fixture, 8, 8, comment_new, sizeof(comment_new) - 1));
     edit.new_source = fixture.source;
     edit.replacement = donor.flat;
     CHECK(litryn_authored_reuse_replace(old, &edit, &updated, NULL) == LITRYN_OK);
     CHECK(equal_to_oracle(updated, fixture.flat));
     CHECK(body_child(updated, 1, &new_beta));
-    CHECK(litryn_authored_reuse_probe_root_child(updated, 1, &new_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(updated, 1, &new_probe) == LITRYN_OK);
     CHECK(old_probe.semantic_record_identity == new_probe.semantic_record_identity &&
           old_probe.origin_group_identity == new_probe.origin_group_identity);
     CHECK(shifted_subtree(old, old_beta, updated, new_beta, 7));
@@ -1530,8 +1528,8 @@ static bool syntax_displacement_and_missing_origins(void)
         litryn_authored_origin origin;
         litryn_authored_origin construct_whole;
         litryn_authored_issue issue;
-        litryn_authored_reuse_origin_probe construct_probe;
-        litryn_authored_reuse_origin_probe missing_probe;
+        test_reuse_origin_probe construct_probe;
+        test_reuse_origin_probe missing_probe;
         size_t construct_whole_index = SIZE_MAX;
         CHECK(body_child(old, 1, &construct));
         CHECK(find_first_kind(old, LITRYN_AUTHORED_MISSING, &missing));
@@ -1552,9 +1550,9 @@ static bool syntax_displacement_and_missing_origins(void)
               origin.role == LITRYN_AUTHORED_ORIGIN_INSERTION_POINT);
         CHECK(construct_whole.start <= origin.start &&
               origin.start <= construct_whole.start + construct_whole.length);
-        CHECK(litryn_authored_reuse_probe_origin(old, construct, construct_whole_index,
-                                                 &construct_probe) == LITRYN_OK);
-        CHECK(litryn_authored_reuse_probe_origin(old, missing, 0, &missing_probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_origin(old, construct, construct_whole_index, &construct_probe) ==
+              LITRYN_OK);
+        CHECK(test_reuse_probe_origin(old, missing, 0, &missing_probe) == LITRYN_OK);
         CHECK(construct_probe.group != missing_probe.group &&
               construct_probe.placement_key == missing_probe.placement_key &&
               construct_probe.current_group_base == missing_probe.current_group_base);
@@ -1639,8 +1637,8 @@ static bool large_sequence_case(size_t count, size_t insertion_index)
     litryn_authored_result *removed_result = NULL;
     litryn_authored_handle boundary;
     litryn_authored_origin boundary_origin;
-    litryn_authored_reuse_probe before_probe;
-    litryn_authored_reuse_probe after_probe;
+    test_reuse_probe before_probe;
+    test_reuse_probe after_probe;
     litryn_authored_reuse_storage_state state;
     litryn_authored_reuse_measurement insertion_measurement;
     size_t insertion_start;
@@ -1653,13 +1651,12 @@ static bool large_sequence_case(size_t count, size_t insertion_index)
         CHECK(body_child(old, insertion_index, &boundary));
         CHECK(whole_origin(old, boundary, &boundary_origin));
         insertion_start = boundary_origin.start;
-        CHECK(litryn_authored_reuse_probe_root_child(old, insertion_index, &before_probe) ==
-              LITRYN_OK);
+        CHECK(test_reuse_probe_root_child(old, insertion_index, &before_probe) == LITRYN_OK);
     }
     else
     {
         insertion_start = length;
-        CHECK(litryn_authored_reuse_probe_root_child(old, count - 1, &before_probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_root_child(old, count - 1, &before_probe) == LITRYN_OK);
     }
     {
         const litryn_text_change change = {insertion_start, 0, sizeof(inserted) - 1};
@@ -1678,9 +1675,9 @@ static bool large_sequence_case(size_t count, size_t insertion_index)
           state.shared_sequence_nodes != 0 && state.shared_semantic_pages != 0);
     CHECK(insertion_measurement.semantic_records_copied_or_created < count);
     CHECK(insertion_measurement.mapping_entries_changed < count);
-    CHECK(litryn_authored_reuse_probe_root_child(
-              inserted_result, insertion_index < count ? insertion_index + 1 : count - 1,
-              &after_probe) == LITRYN_OK);
+    CHECK(test_reuse_probe_root_child(inserted_result,
+                                      insertion_index < count ? insertion_index + 1 : count - 1,
+                                      &after_probe) == LITRYN_OK);
     CHECK(before_probe.semantic_record_identity == after_probe.semantic_record_identity);
     {
         const litryn_text_change change = {insertion_start, sizeof(inserted) - 1, 0};
@@ -1726,7 +1723,7 @@ static bool large_ordered_content_and_rebase(void)
     CHECK(fixture_build(&fixture, bytes, length));
     CHECK(fixture_build(&donor, inserted, sizeof(inserted) - 1));
     CHECK(litryn_authored_reuse_initialize(fixture.flat, &base, NULL) == LITRYN_OK);
-    CHECK(litryn_authored_reuse_test_rekey(base, 1, &tight) == LITRYN_OK);
+    CHECK(test_reuse_rekey(base, 1, &tight) == LITRYN_OK);
     CHECK(equal_to_oracle(tight, fixture.flat));
     {
         const litryn_text_change change = {0, 0, sizeof(inserted) - 1};
@@ -1829,7 +1826,7 @@ static bool invalid_inputs_and_summary_detection(void)
         --record->children.count;
         CHECK(litryn_authored_result_check(donor.flat) == LITRYN_OK);
     }
-    CHECK(litryn_authored_reuse_test_corrupt_summary(old, &corrupt) == LITRYN_OK);
+    CHECK(test_reuse_corrupt_summary(old, &corrupt) == LITRYN_OK);
     CHECK(litryn_authored_result_check(corrupt) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_authored_reuse_replace(corrupt, &edit, &sentinel, NULL) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -2021,9 +2018,9 @@ static bool allocation_and_retain_failures(void)
         {
             litryn_authored_result *published = old;
             litryn_result status;
-            CHECK(litryn_authored_reuse_test_fail_retain(old, ordinal) == LITRYN_OK);
+            CHECK(test_reuse_fail_retain(old, ordinal) == LITRYN_OK);
             status = litryn_authored_reuse_replace(old, &edit, &published, NULL);
-            CHECK(litryn_authored_reuse_test_fail_retain(old, 0) == LITRYN_OK);
+            CHECK(test_reuse_fail_retain(old, 0) == LITRYN_OK);
             if (status == LITRYN_OK)
             {
                 CHECK(published != old);
@@ -2164,23 +2161,23 @@ static bool story_body_groups(void)
     litryn_authored_node_info body_info;
     CHECK(litryn_authored_result_node(old, body, &body_info) == LITRYN_OK &&
           body_info.child_count == 3);
-    litryn_authored_reuse_origin_probe story_probe;
-    CHECK(litryn_authored_reuse_probe_origin(old, story, 0, &story_probe) == LITRYN_OK);
+    test_reuse_origin_probe story_probe;
+    CHECK(test_reuse_probe_origin(old, story, 0, &story_probe) == LITRYN_OK);
     litryn_u32 previous = story_probe.group;
     for (size_t k = 0; k < body_info.child_count; ++k)
     {
         litryn_authored_handle paragraph;
         litryn_authored_origin whole;
-        litryn_authored_reuse_origin_probe probe;
+        test_reuse_origin_probe probe;
         CHECK(litryn_authored_result_child(old, body, k, &paragraph) == LITRYN_OK);
         CHECK(litryn_authored_result_origin(old, paragraph, 0, &whole) == LITRYN_OK);
-        CHECK(litryn_authored_reuse_probe_origin(old, paragraph, 0, &probe) == LITRYN_OK);
+        CHECK(test_reuse_probe_origin(old, paragraph, 0, &probe) == LITRYN_OK);
         CHECK(probe.group != story_probe.group && probe.group != previous &&
               probe.current_group_base == whole.start);
         previous = probe.group;
     }
     litryn_authored_result *rekeyed = NULL;
-    CHECK(litryn_authored_reuse_test_rekey(old, 7, &rekeyed) == LITRYN_OK);
+    CHECK(test_reuse_rekey(old, 7, &rekeyed) == LITRYN_OK);
     CHECK(litryn_authored_result_check(rekeyed) == LITRYN_OK &&
           equal_to_oracle(rekeyed, fixture.flat));
     litryn_authored_result_destroy(rekeyed);

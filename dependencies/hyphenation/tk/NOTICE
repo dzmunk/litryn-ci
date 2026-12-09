@@ -1,0 +1,10 @@
+Hyphenation patterns for Turkmen (tk), version 0.1 16 March 2010.
+Copyright (C) 2010-2015 Nazar Annagurban
+Authors: Nazar Annagurban.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-tk.tex is the original source, and upstream/hyph-tk.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/tk.hyph is generated from hyph-tk.pat.txt by tools/compile_hyphenation.py,
+leaving out the 1 pattern over the hyphen-minus (docs/TEXT_COMPOSITION.md "Alphabets").
+
+Licence: MIT; see LICENSE.

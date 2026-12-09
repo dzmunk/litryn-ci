@@ -11,8 +11,7 @@
 \let(ink: (r: 32, g: 40, b: 52), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164),
   paper-tone: (r: 248, g: 241, b: 228))
 
-\style(basic, font-size: 10pt, leading: 13pt, space-after: 4pt)
-\document(style: basic)
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
 
 \style(callout, fill: paper-tone, stroke: (paint: rust, width: 0.75pt), corner: 3mm, inset: 3mm)
 \style(ruled, stroke: (top: (paint: rust, width: 1.5pt)), inset: (top: 2mm))

@@ -31,6 +31,29 @@ typedef struct litryn_shape_cluster
 void litryn_shape_cluster_next(const litryn_typesetting_shaper_glyph *wire, size_t count, bool rtl,
                                size_t byte_length, size_t *cursor, litryn_shape_cluster *out);
 
+/* The text a margin note joins (litryn_typesetting_run.joins_next) as its shaper reads it: the
+ * note's U+FFFC given as U+2060 WORD JOINER (three bytes alike), a default-ignorable that pair
+ * positioning and ligature matching skip, so the text either side shapes as without the note. */
+typedef struct litryn_shape_joined
+{
+    litryn_vector bytes;  /* unsigned char: the text [lo, hi), each note as U+2060. */
+    litryn_vector starts; /* litryn_u32: each shaped scalar's start in `bytes`. */
+    litryn_typesetting_text_slice pre, post; /* The context outside [lo, hi), as it stands. */
+} litryn_shape_joined;
+
+litryn_result litryn_shape_joined_init(litryn_shape_joined *joined, litryn_allocator allocator);
+void litryn_shape_joined_destroy(litryn_shape_joined *joined);
+
+/* Rewrites q, whose utf8 is the logical text and whose logical range lies in [lo, hi), within its
+ * context, to read [lo, hi) from joined's copy, every OBJECT scalar of `scalars` (those covering
+ * [lo, hi) exactly, absolute starts, each three bytes) given as U+2060, and its context outside
+ * [lo, hi) from the logical text as slices. joined->starts then holds what litryn_shape_collect
+ * reads as the shaped scalars' starts (stride and width sizeof(litryn_u32), offset zero). */
+litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
+                                          const litryn_typesetting_scalar *scalars,
+                                          size_t scalar_count, size_t lo, size_t hi,
+                                          litryn_typesetting_shape_request *q);
+
 /* Append an already-validated complete range (or a proved whole-cluster prefix).
  * Wire cluster starts are relative to run.logical_start. Caller staging owns
  * rollback on failure. run receives vector ranges; clusters refer to run_index. */

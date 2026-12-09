@@ -1,6 +1,6 @@
-\style(basic, align: justify, word-spacing: (min: 100%, max: 100%), glyph-scaling: (min: 99%, max: 101%), letter-spacing: (min: -0.4%, max: 0.8%))
-\document(style: basic)
-\paginate(text, width: 4in, margin: (top: 0.5in, right: 1in, bottom: 0.5in, left: 0.5in)){
+\document(align: justify, word-spacing: (min: 100%, max: 100%),
+  glyph-scaling: (min: 99%, max: 101%), letter-spacing: (min: -0.4%, max: 0.8%))
+\paginate(text, width: 4in, height: 9in, margin: (top: 0.5in, right: 1in, bottom: 0.5in, left: 0.5in)){
 “Typography begins with words and spaces. A paragraph can choose its lines together so that a short word on one line leaves more room for the next sentence. The native engine measures every glyph from the supplied font.”
 
 The final short line remains ragged. Tracking consumes only the residual after spacing and expansion. These narrow lines deliberately reach their small capacities; an underfull line is an honest result, not an exact fill.

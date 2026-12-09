@@ -125,8 +125,8 @@ static bool flow(void)
         {"\\style(basic, font-size: 12pt)\n\\document(style: basic)\nBefore\n\\b{words}\nafter.",
          "Before words after.", NULL},
         {"a \\strong{ b} c", "a b c", NULL},
-        {"\\strong{A.\n\nB.}", "A.", "B."},
-        {"\\format{A.\n\nB.}", "A.", "B."},
+        {"\\strong{A.}\n\n\\strong{B.}", "A.", "B."},
+        {"\\format{A.}\n\n\\format{B.}", "A.", "B."},
         {"\\lua{}", "", NULL},
         {"", "", NULL},
         {"Text.", "Text.", NULL},
@@ -244,7 +244,7 @@ static bool safety(void)
     litryn_content_destroy(value);
     destroy(&f);
 
-    CHECK(create(&f, "Before\n-- comment\n--\n--\n\\strong{A.\n\nB.} after.", 2));
+    CHECK(create(&f, "Before\n-- comment\n--\n--\n\\strong{A.}\n\n\\strong{B.} after.", 2));
     r = assembly_request(&f);
     test_allocator_state state = {0};
     CHECK(litryn_content_assembly_create(test_allocator_make(&state), &r, &a) == LITRYN_OK &&

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { packetOracle } from './native_packet_oracle.mjs';
 import { caretAtOffset, storySource } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { installExchangeHold } from './editor_exchange_hold.mjs';
 // Shared real-input journey, run by native-host and browser-owned acceptance.
 export async function headingJourney(b, state, click, ready) {
     await click('.cm-content');
@@ -15,35 +17,36 @@ export async function headingJourney(b, state, click, ready) {
     await b.key('ArrowDown');
     await b.key('End', ['Shift']);
     const before = await state();
-    await click('[data-command=heading-1]');
-    await b.wait(async () => (await state()).projection.includes('\\heading(level: 1){Title}'));
+    await click(hook('insert.heading-1'));
+    // Level 1, the default, is not written.
+    await b.wait(async () => (await state()).projection.includes('\\heading{Title}'));
     await ready();
     const h1 = await state();
     assert.equal(h1.cursor, before.cursor + 1);
     assert.equal(h1.compositionView, 'Publication');
-    await click('[data-command=undo]');
+    await click(hook('edit.undo'));
     await b.wait(async () => (await state()).source === before.source);
     await ready();
-    await click('[data-command=redo]');
+    await click(hook('edit.redo'));
     await b.wait(async () => (await state()).source === h1.source);
     await ready();
     await click('.cm-content');
-    await caretAtOffset(b, h1.projection.indexOf('\\heading(') + 1);
-    await click('[data-command=heading-2]');
+    await caretAtOffset(b, h1.projection.indexOf('\\heading{') + 1);
+    await click(hook('insert.heading-2'));
     await b.wait(async () => (await state()).projection.includes('\\heading(level: 2){Title}'));
     await ready();
     assert.equal((await state()).cursor, h1.cursor + 1);
-    await click('[data-command=undo]');
+    await click(hook('edit.undo'));
     await b.wait(async () => (await state()).source === h1.source);
     await ready();
     // Click the actual first native glyph of the forwarded body, not a guessed source offset.
     const point = await b.evaluate(
-        `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,g=w.litrynPreview&&w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)?.find(g=>g.ink);if(!g)throw Error('No heading paint');const svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=g.ink[0]+(g.ink[2]-g.ink[0])/4;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),fr=f.getBoundingClientRect();return{x:fr.x+s.x,y:fr.y+s.y};})()`,
+        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,g=w.litrynPreview&&w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)?.find(g=>g.ink);if(!g)throw Error('No heading paint');const svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=g.ink[0]+(g.ink[2]-g.ink[0])/4;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),fr=f.getBoundingClientRect();return{x:fr.x+s.x,y:fr.y+s.y};})()`,
     );
     await b.click(point.x, point.y);
     await b.wait(() =>
         b.evaluate(
-            '!!document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
+            `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
         ),
     );
     await b.type('Z');
@@ -53,11 +56,11 @@ export async function headingJourney(b, state, click, ready) {
             (await state()).projection.includes('ZTitle'),
     );
     await ready();
-    await click('[data-command=undo]');
+    await click(hook('edit.undo'));
     await b.wait(async () => (await state()).source === h1.source);
     await ready();
     const snapshot = await b.evaluate(
-        `(async()=>{const w=document.querySelector('#native-frame').contentWindow;return ${snapshotExpression('w')};})()`,
+        `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return ${snapshotExpression('w')};})()`,
     );
     assert(snapshot.native);
     // A generated heading has paint but no editable cells; the same constructor
@@ -71,26 +74,96 @@ export async function headingJourney(b, state, click, ready) {
     await b.key('a', ['Control']);
     await b.type(generated);
     await b.wait(async () => (await state()).projection === generated);
-    if (!(await state()).authorized) await click('[data-command=trust]');
+    // An untrusted document composes too, each Lua call a stand-in. Trust pressed while a render
+    // runs is held, shown as taken, and sent when the render settles: hold the render a blank
+    // line at the end requests and press Trust under it.
+    await ready();
+    assert.equal((await state()).authorized, false);
+    // A blank line at the end of the source, typed in Source (a press moves focus to the button).
+    const endOfSource = async () => {
+        await click('.cm-content');
+        await b.key('End', ['Control']);
+        await b.key('Enter');
+    };
+    // Holds the next render (a render request's reply, or the render a source command's exchange
+    // carries after its reply), or the reply to the next source command, that a blank line typed
+    // at the end requests, until release().
+    const hold = async (what) => {
+        await b.evaluate(`(${installExchangeHold.toString()})()`);
+        await b.evaluate(
+            `(()=>{const original=window.fetch,rendering=${JSON.stringify(what)}==='render';window.releaseTrustHeld=null;const wait=()=>new Promise(resolve=>{window.releaseTrustHeld=resolve;});window.__exchangeHold=rendering?()=>window.releaseTrustHeld?undefined:wait():undefined;window.fetch=async(...a)=>{const r=await original(...a);const route=String(a[0]),held=rendering?route==='render':route==='command'&&JSON.parse(a[1].body).kind==='source';if(held&&!window.releaseTrustHeld)await wait();return r;};window.restoreTrustHeld=()=>{window.fetch=original;window.__exchangeHold=undefined;};})()`,
+        );
+        await endOfSource();
+        await b.wait(() => b.evaluate('!!window.releaseTrustHeld'));
+    };
+    const holdRender = () => hold('render');
+    const pressTaken = async () => {
+        await click(hook('scripts.trust'));
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const t=document.querySelector(${jsHook('scripts.trust')});return t.disabled&&!t.hidden&&t.textContent==='Trusting after this update…';})()`,
+            ),
+        );
+        assert.equal((await state()).authorized, false, 'the held press waits');
+        assert(
+            !(
+                await b.evaluate(`document.querySelector(${jsHook('status.notice')}).textContent`)
+            ).startsWith('The document is still updating'),
+            'the press is not refused',
+        );
+    };
+    const release = () => b.evaluate('(window.restoreTrustHeld(),window.releaseTrustHeld(),true)');
+    // A refused press trusts nothing and offers the control again over the new stand-in.
+    const refused = async (projection) => {
+        await b.wait(async () => (await state()).projection === projection);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('status.notice')}).textContent.startsWith('The document changed before Trust took effect')`,
+            ),
+        );
+        await ready();
+        assert.equal((await state()).authorized, false, 'the refused press trusted nothing');
+        assert(
+            await b.evaluate(
+                `(()=>{const t=document.querySelector(${jsHook('scripts.trust')});return !t.disabled&&!t.hidden&&t.textContent==='Trust and run this document';})()`,
+            ),
+        );
+    };
+    // Trust is bound to the Lua bytes it was pressed on: source changed while the press waited
+    // refuses it with a notice, the control offered again over the new stand-in.
+    await holdRender();
+    await pressTaken();
+    await endOfSource();
+    await release();
+    await refused(generated + '\n\n');
+    await holdRender();
+    const underRender = await state();
+    assert.equal(underRender.projection, generated + '\n\n\n');
+    await pressTaken();
+    await release();
+    // Trust keeps the revision: the host's publication is current again only once the trusted
+    // one is composed, and ready() waits for it.
+    await b.wait(async () => (await state()).authorized);
+    assert.equal((await state()).revision, underRender.revision);
     await ready();
     const readOnly = await b.evaluate(
-        `(async()=>{const w=document.querySelector('#native-frame').contentWindow;return ${snapshotExpression('w')};})()`,
+        `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return ${snapshotExpression('w')};})()`,
     );
     const text = readOnly.stories.find(
         (story) => Buffer.from(story.id, 'hex').toString() === 'text',
     );
     assert.equal(Buffer.from(text.text, 'hex').toString(), 'Generated heading');
     const packet = packetOracle(readOnly.native);
-    assert.equal(packet[3], 15);
+    assert.equal(packet[3], 16);
     assert.equal(packet.readBigUInt64LE(120), 0n, 'generated heading has no native edit cells');
     const beforeRefusal = await state();
     const generatedPoint = await b.evaluate(
-        `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,g=w.litrynPreview&&w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)?.find(g=>g.ink);if(!g)throw Error('No heading paint');const svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=g.ink[0]+(g.ink[2]-g.ink[0])/4;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),fr=f.getBoundingClientRect();return{x:fr.x+s.x,y:fr.y+s.y};})()`,
+        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,g=w.litrynPreview&&w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication)?.find(g=>g.ink);if(!g)throw Error('No heading paint');const svg=w.document.querySelectorAll('svg.page')[g.page],p=svg.createSVGPoint();p.x=g.ink[0]+(g.ink[2]-g.ink[0])/4;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),fr=f.getBoundingClientRect();return{x:fr.x+s.x,y:fr.y+s.y};})()`,
     );
     await b.click(generatedPoint.x, generatedPoint.y);
     assert.equal(
         await b.evaluate(
-            'document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection',
+            `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection`,
         ),
         null,
     );
@@ -99,32 +172,47 @@ export async function headingJourney(b, state, click, ready) {
     // A Lua call's argument reads a shared value; editing the value changes the generated text.
     const storyText = async () => {
         const shot = await b.evaluate(
-            `(async()=>{const w=document.querySelector('#native-frame').contentWindow;return ${snapshotExpression('w')};})()`,
+            `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return ${snapshotExpression('w')};})()`,
         );
         const story = shot.stories.find((s) => Buffer.from(s.id, 'hex').toString() === 'text');
         return Buffer.from(story.text, 'hex').toString();
     };
     const valued = storySource(
-        String.raw`\let(small: 9pt)
+        String.raw`\let(fine: 9pt)
 \command(size-of, inputs: (s: length)){ return 'at ' .. doc.show(s) }
 `,
-        String.raw`\size-of(s: small)`,
+        String.raw`\size-of(s: fine)`,
     );
     await click('.cm-content');
     await b.key('a', ['Control']);
     await b.type(valued);
     await b.wait(async () => (await state()).projection === valued);
-    if (!(await state()).authorized) await click('[data-command=trust]');
+    await ready();
+    // Trust follows the Lua bytes, so this Lua asks again. Pressed while typed source is still
+    // unacknowledged, it trusts the text shown: more typed while it waits refuses it, and with
+    // nothing more it is sent once that source is acknowledged.
+    assert.equal((await state()).authorized, false);
+    await hold('source');
+    await pressTaken();
+    await endOfSource();
+    await release();
+    await refused(valued + '\n\n');
+    await hold('source');
+    await pressTaken();
+    await release();
+    await b.wait(async () => (await state()).authorized);
+    const trusted = (await state()).projection;
+    assert.equal(trusted, valued + '\n\n\n');
     await ready();
     assert.equal(await storyText(), 'at 9pt');
     await caretAtOffset(b, valued.indexOf('9pt'));
     await b.key('ArrowRight', ['Shift']);
     await b.type('12');
-    const changed = valued.replace('9pt', '12pt');
+    const changed = trusted.replace('9pt', '12pt');
     await b.wait(async () => (await state()).projection === changed);
     await ready();
     assert.equal(await storyText(), 'at 12pt');
-    // Edit → Insert page reference… writes \ref(id, show: page) at the caret (LANGUAGE_12 §12): the page its target
+    // Insert › Page Reference… writes \ref(id, show: page) at the caret (LANGUAGE §12): the page its target
     // was set on, settled after layout; the heading is on the second page, so it reads 2.
     const paged = storySource(
         '\\style(far, break-before: page)\n',
@@ -135,15 +223,41 @@ export async function headingJourney(b, state, click, ready) {
     await b.type(paged);
     await b.wait(async () => (await state()).projection === paged);
     await ready();
+    // The Reference dialog lists every target; typing narrows it, and Enter refers to the one
+    // chosen, the first listed (its title, or its id), showing its page.
+    const pick = async (typed, id = typed) => {
+        await click(hook('menu.edit'));
+        await click(hook('menu.page-reference'));
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const d=document.querySelector(${JSON.stringify(hook('reference.dialog'))});return !!d&&d.open&&document.activeElement===d.querySelector('input')})()`,
+            ),
+        );
+        await b.type(typed);
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(hook('reference.target'))}+'[aria-selected=true] .kit-list__label')?.textContent.split(' ').pop()===${JSON.stringify(id)}`,
+            ),
+        );
+        await b.key('Enter');
+    };
     await caretAtOffset(b, paged.indexOf('page .') + 5);
-    await b.evaluate("window.prompt=()=>'far'");
-    await click('.app-menu:nth-of-type(2)>summary');
-    await click('[data-menu-command=page-reference]');
+    await pick('far', 'Far');
     const referenced = paged.replace('page .', 'page \\ref(far, show: page).');
     await b.wait(async () => (await state()).projection === referenced);
     await ready();
     await b.wait(async () => (await storyText()).startsWith('See page 2.'));
-    await click('[data-command=undo]');
+    await click(hook('edit.undo'));
+    await b.wait(async () => (await state()).projection === paged);
+    await ready();
+    // A paginate is a target too (LANGUAGE §8): its id reads the page its text starts on.
+    await caretAtOffset(b, paged.indexOf('page .') + 5);
+    await pick('text');
+    const ownPage = paged.replace('page .', 'page \\ref(text, show: page).');
+    await b.wait(async () => (await state()).projection === ownPage);
+    await ready();
+    await b.wait(async () => (await storyText()).startsWith('See page 1.'));
+    await click(hook('edit.undo'));
     await b.wait(async () => (await state()).projection === paged);
     await ready();
     console.log(

@@ -2,10 +2,14 @@ import { build } from 'esbuild';
 import { VERSION } from './host/protocol_constants.mjs';
 import { enableExplicitContext, viewHash } from './codemirror-context.mjs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { iconModule, vendoredAssets } from './vendored.mjs';
+import { nameHashedReferences, servedOutput, writeServedForm } from './served_form.mjs';
+import { inspectionAbi } from '../../tools/inspection_abi.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const out = path.resolve(process.argv[2] || path.join(root, 'build-editor-app'));
@@ -14,6 +18,41 @@ const worker = path.resolve(
 );
 const inspector = path.resolve(process.argv[4] || path.join(root, 'build-native-inspection-wasm'));
 const browser = process.argv.includes('--browser');
+// The release's hyphenation packs (dependencies/hyphenation/manifest.json): the browser engine
+// fetches each the first time text in its language hyphenates, as the native worker reads it.
+const hyphenation = JSON.parse(
+    await fs.readFile(path.join(root, 'dependencies/hyphenation/manifest.json'), 'utf8'),
+);
+const packs = hyphenation.packs.sort((a, b) => (a.language < b.language ? -1 : 1));
+// The release's word lists (dependencies/line-dictionaries/manifest.json, docs/TEXT_COMPOSITION.md
+// "Dictionary line breaking"): Thai, Lao, Khmer and Burmese break between the words of their
+// script's list, which the engine reads beside the hyphenation packs the first time it is needed.
+const wordLists = JSON.parse(
+    await fs.readFile(path.join(root, 'dependencies/line-dictionaries/manifest.json'), 'utf8'),
+);
+// The release's font catalogue (dependencies/fonts/catalogue.json, docs/LANGUAGE.md "Font
+// catalogue"): each family's faces, which the browser engine fetches the first time a document
+// names the family, as the native worker reads them.
+const fontCatalogue = JSON.parse(
+    await fs.readFile(path.join(root, 'dependencies/fonts/catalogue.json'), 'utf8'),
+);
+// The release fallback (dependencies/fonts/fallback.json, docs/LANGUAGE.md "Selection"): the Noto
+// families after every list, served like the catalogue's from the font bundle, which
+// `tools/font_catalogue.py fetch` writes (LITRYN_FONT_BUNDLE, or its place in the user's cache).
+const fallback = JSON.parse(
+    await fs.readFile(path.join(root, 'dependencies/fonts/fallback.json'), 'utf8'),
+);
+const bundle = path.resolve(
+    process.env.LITRYN_FONT_BUNDLE ||
+        path.join(os.homedir(), '.cache/litryn/font-bundle-' + fallback.bundle),
+);
+try {
+    await fs.access(bundle);
+} catch {
+    throw Error(
+        `The font bundle is not at ${bundle}: run tools/font_catalogue.py fetch, or set LITRYN_FONT_BUNDLE`,
+    );
+}
 const workerBytes = await fs.readFile(browser ? worker.replace(/\.mjs$/, '.wasm') : worker);
 const workerModuleSha256 = browser
     ? createHash('sha256')
@@ -27,7 +66,7 @@ if (
 )
     throw Error('Build the native owned-shell-v1 preview before editor assets');
 if (
-    !workerBytes.includes(Buffer.from('LITRYNU2')) ||
+    !workerBytes.includes(Buffer.from('LITRYNU3')) ||
     !workerBytes.includes(Buffer.from('sections: 1'))
 )
     throw Error('Build native-sections-v2 app worker before editor assets');
@@ -47,12 +86,19 @@ try {
 const inspection = JSON.parse(
     await fs.readFile(path.join(inspector, 'litryn_inspection.json'), 'utf8'),
 );
-if (inspection.packet !== 16 || inspection.bridge !== 13)
-    throw Error('Build matching packet16/ABI13 inspection assets first');
+if (inspection.packet !== 16 || inspection.abi !== inspectionAbi())
+    throw Error(`Build matching packet16/ABI${inspectionAbi()} inspection assets first`);
 await fs.mkdir(out, { recursive: true });
-await build({
-    entryPoints: [path.join(root, 'apps/editor/src/app.ts')],
+// The production bundle: minified, split at its dynamic imports into content-named chunks
+// (parts a first view does not show load when first opened), with source maps written beside
+// the files but not referenced (docs/EDITOR_APP.md, Loading).
+const app = await build({
+    entryPoints: { app: path.join(root, 'apps/editor/src/main.ts') },
     bundle: true,
+    splitting: true,
+    minify: true,
+    metafile: true,
+    chunkNames: 'chunk-[hash]',
     loader: {
         '.litryn': 'text',
         '.png': 'base64',
@@ -62,11 +108,14 @@ await build({
         '.svg': 'base64',
         '.icc': 'base64',
         '.ttf': 'base64',
+        '.ttc': 'base64',
     },
-    outfile: path.join(out, 'app.js'),
+    outdir: out,
+    // The interface faces tokens.css names are served beside style.css, copied below.
+    external: ['*.woff2'],
     format: 'esm',
     target: ['chrome120', 'firefox120'],
-    sourcemap: true,
+    sourcemap: 'external',
     legalComments: 'linked',
     plugins: [
         {
@@ -83,8 +132,32 @@ await build({
         },
     ],
 });
-for (const name of ['index.html', 'style.css'])
-    await fs.copyFile(path.join(root, 'apps/editor/src', name), path.join(out, name));
+await fs.copyFile(path.join(root, 'apps/editor/src/index.html'), path.join(out, 'index.html'));
+// The page's icon, named by the page (and the publishing page), so a browser asks for no other.
+await fs.copyFile(path.join(root, 'apps/editor/src/icon.svg'), path.join(out, 'icon.svg'));
+// The stylesheets main.ts imports (the legacy one, then each component's) bundle to app.css,
+// served as the one style.css with its map beside it. A lazily loaded part's stylesheets must
+// be among them (main.ts imports them too): loaded with the part, they would apply after it
+// painted. esbuild still writes a chunk's stylesheet, which is then not an asset.
+const sheets = Object.entries(app.metafile.outputs).filter(([name]) => name.endsWith('.css'));
+const shell = new Set(
+    Object.keys(sheets.find(([name]) => path.basename(name) === 'app.css')[1].inputs),
+);
+for (const [name, sheet] of sheets) {
+    if (path.basename(name) === 'app.css') continue;
+    const missing = Object.keys(sheet.inputs).filter((input) => !shell.has(input));
+    if (missing.length)
+        throw Error('Import from main.ts the stylesheets of lazily loaded parts: ' + missing);
+    await fs.rm(path.join(out, path.basename(name)));
+    await fs.rm(path.join(out, path.basename(name) + '.map'));
+}
+await fs.rename(path.join(out, 'app.css'), path.join(out, 'style.css'));
+await fs.rename(path.join(out, 'app.css.map'), path.join(out, 'style.css.map'));
+// Chunks of an earlier build in the same directory are not this build's assets.
+const outputs = new Set(Object.keys(app.metafile.outputs).map((name) => path.basename(name)));
+for (const name of await fs.readdir(out))
+    if (/^chunk-/.test(name) && !outputs.has(name.replace(/\.map$/, '')))
+        await fs.rm(path.join(out, name));
 const lock = JSON.parse(
     await fs.readFile(path.join(root, 'apps/editor/package-lock.json'), 'utf8'),
 );
@@ -126,6 +199,29 @@ for (const [key, entry] of Object.entries(lock.packages).sort()) {
         licenseSha256: createHash('sha256').update(license).digest('hex'),
     });
 }
+// The vendored icons and interface faces (dependencies/lucide, inter, jetbrains-mono), checked
+// against their manifests; the faces are served beside style.css under font-src 'self'.
+if (
+    (await fs.readFile(path.join(root, 'apps/editor/src/ui/kit/icon_data.ts'), 'utf8')) !==
+    (await iconModule(root))
+)
+    throw Error(
+        'icon_data.ts differs from dependencies/lucide: run node tools/editor_icons.mjs --write',
+    );
+for (const { name, manifest, files } of await vendoredAssets(root)) {
+    const license = files.get('LICENSE').toString('utf8');
+    licenses.push(`${manifest.package} ${manifest.version} (${manifest.license})\n${license}`);
+    dependencies.push({
+        name: manifest.package,
+        version: manifest.version,
+        integrity: manifest.integrity,
+        license: manifest.license,
+        licenseSha256: createHash('sha256').update(license).digest('hex'),
+        vendored: 'dependencies/' + name,
+    });
+    for (const [file, bytes] of files)
+        if (file.endsWith('.woff2')) await fs.writeFile(path.join(out, file), bytes);
+}
 await fs.writeFile(path.join(out, 'LICENSES.txt'), licenses.join('\n\n'));
 await fs.writeFile(
     path.join(out, 'dependencies.json'),
@@ -158,7 +254,6 @@ if (browser) {
     );
     for (const [entry, name] of [
         ['start', 'browser-start'],
-        ['service', 'browser-service'],
         ['engine', 'browser-engine'],
     ])
         await build({
@@ -171,10 +266,13 @@ if (browser) {
             define: { LITRYN_ENGINE_SHA256: JSON.stringify(workerSha256) },
             legalComments: 'linked',
         });
+    // The page shows nothing until its start script keeps it (browser/start.mjs): one that starts
+    // again at its own address first never lays out, so it begins no load of an interface face
+    // that its navigation would abort.
     const index = await fs.readFile(path.join(out, 'index.html'), 'utf8');
     await fs.writeFile(
         path.join(out, 'index.html'),
-        index.replace('src="app.js"', 'src="browser-start.js"'),
+        index.replace('src="app.js"', 'src="browser-start.js"').replace('<body>', '<body hidden>'),
     );
     for (const name of [
         'dependencies/lua-5.1.5/COPYRIGHT',
@@ -183,43 +281,142 @@ if (browser) {
         'dependencies/libunibreak/LICENCE',
         'dependencies/harfbuzz/COPYING',
         'dependencies/harfbuzz/src/ms-use/COPYING',
-        'dependencies/hyphenation/en-us/PROVENANCE.md',
-        'dependencies/hyphenation/da/PROVENANCE.md',
+        // Each hyphenation pack's notice and licence, and the licences they name: the browser
+        // engine fetches the packs as files.
+        ...[
+            ...packs.flatMap((pack) => [pack.notice, pack.license_file]),
+            ...Object.values(hyphenation.licences),
+        ].map((name) => 'dependencies/hyphenation/' + name),
+        // ICU's licence, the word lists' (dependencies/line-dictionaries).
+        'dependencies/line-dictionaries/' + wordLists.license_file,
         'tests/unicode/data/LICENSE.txt',
-        'tests/fonts/tinos/OFL.txt',
+        'dependencies/fonts/tinos/OFL.txt',
         // The release's maths face, which the browser engine embeds (cmake/NativeHosts.cmake).
-        'tests/fonts/stix-two-math/OFL.txt',
+        'dependencies/fonts/stix-two-math/OFL.txt',
+        // Each catalogue and fallback family's licence: the engine fetches their faces as files.
+        ...fontCatalogue.families.map(
+            (family) => `dependencies/fonts/${family.directory}/${family.licenceFile.file}`,
+        ),
+        ...fallback.families.map(
+            (family) => `${bundle}/${family.directory}/${family.licenceFile.file}`,
+        ),
     ])
         await fs.appendFile(
             path.join(out, 'LICENSES.txt'),
-            '\n\n' + name + '\n' + (await fs.readFile(path.join(root, name), 'utf8')),
+            '\n\n' +
+                (path.isAbsolute(name) ? path.relative(bundle, name) : name) +
+                '\n' +
+                (await fs.readFile(path.resolve(root, name), 'utf8')),
         );
 }
-// Only the pinned licensed static family is bundled for portable projects.
-// Native custom-font launches retain source editing but cannot claim this profile.
-const projectFonts = await Promise.all(
-    ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(async (face) => {
-        const name = `Tinos-${face}.ttf`;
-        const bytes = await fs.readFile(path.join(root, 'tests/fonts/tinos', name));
-        return {
-            name,
-            sha256: createHash('sha256').update(bytes).digest('hex'),
-            bytes: bytes.toString('base64'),
-        };
-    }),
+// The pinned licensed static family, served as files: the browser engine's base faces, and what a
+// portable project carries with the license. Native custom-font launches retain source editing
+// but cannot claim this profile.
+const served = async (from, name) => {
+    const bytes = await fs.readFile(path.resolve(root, from));
+    await fs.writeFile(path.join(out, name), bytes);
+    return { name, sha256: createHash('sha256').update(bytes).digest('hex') };
+};
+const fonts = await Promise.all(
+    ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
+        served(`dependencies/fonts/tinos/Tinos-${face}.ttf`, `Tinos-${face}.ttf`),
+    ),
 );
-const projectLicense = await fs.readFile(path.join(root, 'tests/fonts/tinos/OFL.txt'));
-await fs.writeFile(
-    path.join(out, 'project-assets.json'),
-    JSON.stringify({
-        version: 1,
-        fonts: projectFonts,
-        license: {
-            sha256: createHash('sha256').update(projectLicense).digest('hex'),
-            bytes: projectLicense.toString('base64'),
-        },
-    }) + '\n',
-);
+const fontLicense = await served('dependencies/fonts/tinos/OFL.txt', 'Tinos-OFL.txt');
+// The release's maths face, which the browser engine fetches when a document first holds maths,
+// with its family, version and licence, which a portable project carries with it.
+const mathFont = {
+    ...(await served(
+        'dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf',
+        'STIXTwoMath-Regular.otf',
+    )),
+    path: 'stix-two-math/STIXTwoMath-Regular.otf',
+    family: 'STIX Two Math',
+    version: '2.13',
+    license: await served('dependencies/fonts/stix-two-math/OFL.txt', 'STIXTwoMath-OFL.txt'),
+};
+// The release's catalogue faces: each one's path under the catalogue's directory, as the engine
+// asks for it, its digest, family, version and licence; the app serves each as `catalogue-FILE`
+// and its family's licence as `catalogue-DIRECTORY-FILE`, which a portable project carries.
+// The release fallback's faces follow, from the font bundle, a collection's file once.
+const catalogue = (
+    await Promise.all(
+        [
+            ...fontCatalogue.families.map((family) => [family, 'dependencies/fonts/']),
+            ...fallback.families.map((family) => [family, bundle + '/']),
+        ].map(async ([family, from]) => {
+            const license = await served(
+                `${from}${family.directory}/${family.licenceFile.file}`,
+                `catalogue-${family.directory}-${family.licenceFile.file}`,
+            );
+            const files = [...new Map(family.faces.map((face) => [face.file, face])).values()];
+            return Promise.all(
+                files.map(async (face) => {
+                    const at = `${family.directory}/${face.file}`;
+                    const { name, sha256 } = await served(from + at, 'catalogue-' + face.file);
+                    if (sha256 !== face.sha256)
+                        throw Error(`${from + at} differs from its pinned bytes`);
+                    return {
+                        path: at,
+                        name,
+                        sha256,
+                        family: family.family,
+                        version: family.version,
+                        license,
+                    };
+                }),
+            );
+        }),
+    )
+).flat();
+// The release's hyphenation packs: each language's file (served by the browser app), its digest
+// and licence. The browser app also serves each pack's source and the compiler that made it, which
+// its licence may ask be offered with it; nothing fetches them.
+const policies = {
+    hyphenation: await Promise.all(
+        packs.map(async ({ language, pack_file: file, license, sources }) => {
+            const from = 'dependencies/hyphenation/' + file;
+            const { name, sha256 } = browser
+                ? await served(from, path.basename(file))
+                : {
+                      name: path.basename(file),
+                      sha256: createHash('sha256')
+                          .update(await fs.readFile(path.join(root, from)))
+                          .digest('hex'),
+                  };
+            const tex = sources.find((source) => source.file.endsWith('.tex')).file;
+            if (browser) await served('dependencies/hyphenation/' + tex, path.basename(tex));
+            return { language, name, sha256, license, source: path.basename(tex) };
+        }),
+    ),
+    // Each script's word list: its pack stem, the file served beside the hyphenation packs, its
+    // digest and licence.
+    words: await Promise.all(
+        wordLists.packs.map(async ({ script, license }) => {
+            const from = `dependencies/hyphenation/packs/${script}.words`;
+            const { name, sha256 } = browser
+                ? await served(from, path.basename(from))
+                : {
+                      name: path.basename(from),
+                      sha256: createHash('sha256')
+                          .update(await fs.readFile(path.join(root, from)))
+                          .digest('hex'),
+                  };
+            return { script, name, sha256, license };
+        }),
+    ),
+    // Every language the Language lists offer (TEXT_COMPOSITION "Language tags"): the tag they
+    // write, its name, the pack its lookup finds (or null) and, for languages whose words need a
+    // dictionary to break lines, `lines: 'dictionary'`.
+    languages: hyphenation.languages,
+    // The font catalogue's families the font lists offer, by name, with their kind and version.
+    // The release fallback's families follow, of kind `fallback`.
+    fonts: [
+        ...fontCatalogue.families.map(({ family, kind, version }) => ({ family, kind, version })),
+        ...fallback.families.map(({ family, version }) => ({ family, kind: 'fallback', version })),
+    ],
+};
+if (browser) await served('tools/compile_hyphenation.py', 'compile_hyphenation.py');
 if (browser) {
     await build({
         entryPoints: {
@@ -244,22 +441,11 @@ if (browser) {
         path.join(out, 'publishing-blank.litryn'),
     );
 }
-const fonts = browser
-    ? await Promise.all(
-          ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(async (face) => {
-              const name = 'Tinos-' + face + '.ttf';
-              return {
-                  name,
-                  sha256: createHash('sha256')
-                      .update(await fs.readFile(path.join(root, 'tests/fonts/tinos', name)))
-                      .digest('hex'),
-              };
-          }),
-      )
-    : undefined;
+// The browser app as a static host serves it (served_form.mjs): the page names hashed files.
+if (browser) await nameHashedReferences(out);
 const files = {};
 for (const name of (await fs.readdir(out)).sort())
-    if (name !== 'manifest.json')
+    if (name !== 'manifest.json' && !servedOutput(name))
         files[name] = createHash('sha256')
             .update(await fs.readFile(path.join(out, name)))
             .digest('hex');
@@ -267,30 +453,18 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding:
 const dirty =
     execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim().length >
     0;
-const policies = {
-    composition: ['score-only', 'fit-first'],
-    hyphenation: await Promise.all(
-        ['en-us', 'da'].map(async (language) => ({
-            language,
-            generatedSha256: createHash('sha256')
-                .update(
-                    await fs.readFile(
-                        path.join(root, `dependencies/hyphenation/${language}/generated.inc`),
-                    ),
-                )
-                .digest('hex'),
-        })),
-    ),
-};
 await fs.writeFile(
     path.join(out, 'manifest.json'),
     JSON.stringify(
         {
-            version: 8,
+            version: 13,
             workerProtocol: VERSION,
             execution: browser ? 'browser-lua51-v1' : 'native',
             workerModuleSha256,
             fonts,
+            fontLicense,
+            mathFont,
+            catalogue,
             flow: 'story-flows-v1',
             update: 'native-sections-v2',
             presentation: 'owned-shell-v1',
@@ -310,4 +484,5 @@ await fs.writeFile(
         2,
     ) + '\n',
 );
+if (browser) await writeServedForm(out, root, { files });
 console.log(`Editor assets: ${out} (${commit}${dirty ? ' dirty' : ''})`);

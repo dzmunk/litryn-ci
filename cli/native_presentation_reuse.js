@@ -3,11 +3,12 @@
 // geometry authority. Unknown structure refuses reuse; the cold renderer remains.
 window.litrynPaintResources = (definitions) => {
     const paths = new Map();
-    // Producer names are g<face * 2^32 + glyph>, independent of first use, so
-    // an earlier new glyph cannot renumber later pages. Names are unique; the
-    // bindings below prove each one denotes exactly one face/glyph resource.
+    // Producer names are g<face * 2^32 + glyph>, and after `v` a variable face's
+    // instance code, independent of first use, so an earlier new glyph cannot
+    // renumber later pages. Names are unique; the bindings below prove each one
+    // denotes exactly one face/glyph resource.
     for (const match of definitions.matchAll(
-        /<path id="(g(?:0|[1-9][0-9]{0,19}))" d="[^"]*"\/>/g,
+        /<path id="(g(?:0|[1-9][0-9]{0,19})(?:v[1-9][0-9]{0,7})?)" d="[^"]*"\/>/g,
     )) {
         if (paths.has(match[1])) throw Error('Duplicate native outline');
         paths.set(match[1], match[0]);
@@ -45,6 +46,63 @@ window.litrynPaintParts = (markup) => {
         cursor = end + 10;
     }
     return { definitions, pages };
+};
+// The same partition read from the body's units (PUBLISHING "Update transport"): a page's
+// paint is one unit, its svg element, keyed by its digest, between the units holding the section
+// tags. Each page's parts are views of its own units' text, so an unchanged page is found by its key
+// and nothing joins or scans the whole body. Returns the body before the article's content
+// (`head`), after it (`tail`), the definitions (and their key when one unit holds them) and the
+// pages with their keys; null when the units do not have this layout, and the body is read whole.
+window.litrynPaintUnits = (units) => {
+    if (!Array.isArray(units)) return null;
+    const isPage = (unit) => unit.text.startsWith('<s' + 'vg class="page" ');
+    const first = units.findIndex(isPage);
+    if (first < 0) return null;
+    const prefix = units.slice(0, first),
+        opening = prefix.map((u) => u.text).join(''),
+        article = opening.indexOf('<article id="document"'),
+        content = opening.indexOf('>', article) + 1,
+        sectionAt = opening.indexOf('<section data-page=', content);
+    if (article < 0 || !content || sectionAt < 0) return null;
+    // The definitions are one unit when the units before them end where the article opens.
+    let definitionsKey = null;
+    for (let i = 0, at = 0; i < prefix.length; at += prefix[i].text.length, i++)
+        if (at === content && at + prefix[i].text.length === sectionAt) {
+            definitionsKey = prefix[i].key || null;
+            break;
+        }
+    const pages = [];
+    let section = opening.slice(sectionAt),
+        tail = null;
+    for (let i = first; i < units.length; ) {
+        const unit = units[i],
+            svg = unit.text,
+            open = svg.indexOf('>'),
+            close = svg.lastIndexOf('</s' + 'vg>');
+        if (open < 0 || close < open || close + 6 !== svg.length) return null;
+        let between = '';
+        for (i++; i < units.length && !isPage(units[i]); i++) between += units[i].text;
+        const end = between.indexOf('</section>') + 10;
+        if (end < 10 || !section.startsWith('<section data-page="' + pages.length + '" '))
+            return null;
+        pages.push({
+            key: unit.key || null,
+            before: section + svg.slice(0, open + 1),
+            paint: svg.slice(open + 1, close),
+            after: svg.slice(close) + between.slice(0, end),
+        });
+        section = between.slice(end);
+        if (i === units.length) tail = section;
+        else if (!section.startsWith('<section data-page=')) return null;
+    }
+    if (tail === null || !tail.startsWith('</article>')) return null;
+    return {
+        head: opening.slice(0, content),
+        tail,
+        definitions: opening.slice(content, sectionAt),
+        definitionsKey,
+        pages,
+    };
 };
 // Fixed native clipped PNG elements; exact bytes and all geometry stay in the
 // visual key. Neither metadata nor pixels grant text interaction authority.
@@ -114,7 +172,7 @@ const litrynImageMarkup = (paint, ids, scope) => {
             size +
             ')" height="(' +
             size +
-            // An EXIF orientation (LIVE_PUBLISHING, Immutable image paint): the stored picture
+            // An EXIF orientation (PUBLISHING "Immutable image paint"): the stored picture
             // under a quarter-turn or mirror matrix, the browser's own turning off.
             ')"(?: transform="matrix\\(((?:-?1|0)\\.0{9}(?: (?:-?1|0)\\.0{9}){3}) (' +
             scalar +
@@ -244,17 +302,12 @@ const litrynPathData = (path) => {
     }
     return true;
 };
-// Closed native shape markup. It supplies exact paint/key data only. Source
-// selection still belongs to the current graph and native interaction owners.
-const litrynGraphicMarkup = (paint, ids, scope) => {
+// Gradients (LANGUAGE §5), a fill's, a stroke's or a text line's: a closed definition each, two
+// or more stops in page inches (a radial one a circle, or an ellipse as the unit circle under a
+// gradientTransform), named by what follows it. Checked and removed: the paint without
+// them, and their ids.
+const litrynGradientMarkup = (paint) => {
     const scalar = LITRYN_SCALAR;
-    const point = scalar + ' ' + scalar;
-    const rectangle = new RegExp(
-        '^M ' + point + ' L ' + point + ' L ' + point + ' L ' + point + ' Z$',
-    );
-    const line = new RegExp('^M ' + point + ' L ' + point + '$');
-    // Gradients (LANGUAGE_12 §5), a fill's or a stroke's: a closed definition each, two to eight
-    // stops in page inches, named by the one shape that follows it.
     const gradients = new Set();
     const gradient = new RegExp(
         '<defs><(linear|radial)Gradient id="(litryn-gradient-[0-9]+_[0-9]+)" gradientUnits="userSpaceOnUse"(?: x1="(' +
@@ -271,17 +324,33 @@ const litrynGraphicMarkup = (paint, ids, scope) => {
             scalar +
             ')" r="(' +
             scalar +
-            ')")>((?:<stop offset="' +
+            ')"(?: gradientTransform="matrix\\((' +
             scalar +
-            '" stop-color="#[0-9a-f]{6}"/>){2,8})</(linear|radial)Gradient></defs>',
+            ') (' +
+            scalar +
+            ') (' +
+            scalar +
+            ') (' +
+            scalar +
+            ') (' +
+            scalar +
+            ') (' +
+            scalar +
+            ')\\)")?)>((?:<stop offset="' +
+            scalar +
+            '" stop-color="#[0-9a-f]{6}"/>){2,})</(linear|radial)Gradient></defs>',
         'g',
     );
     const defined = paint.replace(gradient, (element, kind, id, ...rest) => {
-        const values = rest.slice(0, 7).filter((v) => v !== undefined);
+        // x1 y1 x2 y2, or cx cy r and an ellipse's map (a placed SVG's radial gradient whose map
+        // keeps no circle: the unit circle under it).
+        const values = rest.slice(0, 13).filter((v) => v !== undefined);
         if (
-            kind !== rest[8] ||
+            kind !== rest[14] ||
             gradients.has(id) ||
-            values.length !== (kind === 'linear' ? 4 : 3) ||
+            (kind === 'linear'
+                ? values.length !== 4
+                : values.length !== 3 && values.length !== 9) ||
             values.some((v) => Math.abs(Number(v)) > 1000000)
         )
             throw Error('Invalid native gradient');
@@ -289,11 +358,23 @@ const litrynGraphicMarkup = (paint, ids, scope) => {
         return '';
     });
     if (defined.includes('Gradient')) throw Error('Unknown native gradient');
+    return { defined, gradients };
+};
+// Closed native shape markup. It supplies exact paint/key data only. Source
+// selection still belongs to the current graph and native interaction owners.
+const litrynGraphicMarkup = (paint, ids, scope) => {
+    const scalar = LITRYN_SCALAR;
+    const point = scalar + ' ' + scalar;
+    const rectangle = new RegExp(
+        '^M ' + point + ' L ' + point + ' L ' + point + ' L ' + point + ' Z$',
+    );
+    const line = new RegExp('^M ' + point + ' L ' + point + '$');
+    const { defined, gradients } = litrynGradientMarkup(paint);
     const filled = (fill, color) =>
         fill === color ||
         (/^url\(#litryn-gradient-[0-9]+_[0-9]+\)$/.test(fill) && gradients.has(fill.slice(5, -1)));
 
-    // A shape's records share its source (LANGUAGE_12 §5): its fill, then its stroke, kind 1 or 3;
+    // A shape's records share its source (LANGUAGE §5): its fill, then its stroke, kind 1 or 3;
     // or a clipped stroke (aligned outside), then its fill; or an unclipped stroke, then its
     // arrowheads, filled. A box stroked by edge (§12) has an open unclipped kind 3 record for each
     // run of its edges, one after another.
@@ -374,7 +455,7 @@ const litrynGraphicMarkup = (paint, ids, scope) => {
                     .slice(8)
                     .map((n) => Number(n).toString(16).padStart(2, '0'))
                     .join('');
-            // A stroke's paint is its colour or a gradient, as a fill's is (LANGUAGE_12 §5).
+            // A stroke's paint is its colour or a gradient, as a fill's is (LANGUAGE §5).
             const stroked = () =>
                 fill === 'none' &&
                 filled(stroke, color) &&
@@ -442,7 +523,7 @@ window.litrynScopeMarkup = (paint, page) => {
     let rest = paint.replace(
         /<clipPath id="(litryn-clip-[0-9]+_[0-9]+)">(?:<path d="([^"]*)"( clip-rule="evenodd")?\/>)?<\/clipPath>/g,
         (element, id, path, evenOdd, offset, whole) => {
-            // An even-odd clip is an outside stroke's (LANGUAGE_12 §5), defined right before the
+            // An even-odd clip is an outside stroke's (LANGUAGE §5), defined right before the
             // stroked outline that names it, or a placed SVG's scope's, right before the scope;
             // every other clip is non-zero.
             const after = whole.slice(offset + element.length);
@@ -500,7 +581,15 @@ window.litrynScopeMarkup = (paint, page) => {
             number +
             '){5})\\)")?(?: clip-path="url\\(#(litryn-clip-[0-9]+_[0-9]+)\\)")?(?: mask="url\\(#(litryn-mask-[0-9]+_[0-9]+)\\)")?(?: opacity="(' +
             size +
-            ')")?(?: style="mix-blend-mode:(?:multiply|screen|overlay|darken|lighten|color-dodge|color-burn|hard-light|soft-light|difference|exclusion|hue|saturation|color|luminosity)")?>|</g>|<mask id="(litryn-mask-[0-9]+_[0-9]+)" mask-type="alpha" maskUnits="userSpaceOnUse" x="-8192" y="-8192" width="16384" height="16384">|</mask>',
+            ')")?(?: style="mix-blend-mode:(?:multiply|screen|overlay|darken|lighten|color-dodge|color-burn|hard-light|soft-light|difference|exclusion|hue|saturation|color|luminosity)")?>|</g>|<mask id="(litryn-mask-[0-9]+_[0-9]+)" mask-type="alpha" maskUnits="userSpaceOnUse" x="' +
+            number +
+            '" y="' +
+            number +
+            '" width="' +
+            size +
+            '" height="' +
+            size +
+            '">|</mask>',
         'g',
     );
     const open = [];
@@ -563,10 +652,24 @@ const litrynRuleMarkup = (paint) => {
             scalar +
             ') L \\1 \\4 Z$',
     );
+    // A rule on text bent onto a path (OUTPUT, Strike rules): its outline, each cluster's
+    // part standing as its glyphs do, its top edge and then its bottom edge back.
+    const outline = new RegExp(
+        '^M ' + scalar + ' ' + scalar + '(?: L ' + scalar + ' ' + scalar + '){3,} Z$',
+    );
+    // A rule in a gradient (LANGUAGE §5) names a definition this paint holds, which the
+    // gradient grammar of the shape markup checks.
+    const defined = new Set(
+        [
+            ...paint.matchAll(
+                /<defs><(?:linear|radial)Gradient id="(litryn-gradient-[0-9]+_[0-9]+)"/g,
+            ),
+        ].map((m) => m[1]),
+    );
     let count = 0;
     const stripped = paint.replace(
-        /<path data-rule="([^"]*)" d="([^"]*)" pointer-events="none"(?: fill="#[0-9a-f]{6}")?\/>/g,
-        (element, tuple, path) => {
+        /<path data-rule="([^"]*)" d="([^"]*)" pointer-events="none"(?: fill="(?:#[0-9a-f]{6}|url\(#(litryn-gradient-[0-9]+_[0-9]+)\))")?\/>/g,
+        (element, tuple, path, gradient) => {
             if (
                 !/^1 (?:0|[1-9][0-9]{0,18}) [1-9][0-9]{0,18}(?: (?:0|-?[1-9][0-9]{0,18})){4}$/.test(
                     tuple,
@@ -574,14 +677,15 @@ const litrynRuleMarkup = (paint) => {
             )
                 throw Error('Invalid native rule tuple');
             const f = tuple.split(' ').map(BigInt),
-                m = rectangle.exec(path);
+                m = rectangle.exec(path),
+                bent = !m && outline.test(path);
             if (
-                !m ||
+                (!m && !bent) ||
                 f.slice(3).some((n) => n > 9223372036854775807n || n < -9223372036854775808n) ||
                 f[5] <= f[3] ||
                 f[6] <= f[4] ||
-                Number(m[3]) < Number(m[1]) ||
-                Number(m[4]) < Number(m[2])
+                (m && (Number(m[3]) < Number(m[1]) || Number(m[4]) < Number(m[2]))) ||
+                (gradient !== undefined && !defined.has(gradient))
             )
                 throw Error('Invalid native rule');
             count++;
@@ -589,14 +693,14 @@ const litrynRuleMarkup = (paint) => {
         },
     );
     // A rule in its own paint (an underline, an overline or a strike drawn as a line) carries
-    // its fill; the text's colour none.
+    // its fill, a colour or a gradient's; the text's colour none.
     const element =
-        /<path data-rule="[^"]*" d="[^"]*" pointer-events="none"(?: fill="#[0-9a-f]{6}")?\/>/g;
+        /<path data-rule="[^"]*" d="[^"]*" pointer-events="none"(?: fill="(?:#[0-9a-f]{6}|url\(#litryn-gradient-[0-9]+_[0-9]+\))")?\/>/g;
     if (!count || stripped.replace(element, '').includes('data-rule'))
         throw Error('Unknown native rule structure');
     return paint.replace(element, '');
 };
-// A glyph run (TEXT_DISPLAY, Glyph runs): `data-lines` holds per line its line, x, y, cluster
+// A glyph run (OUTPUT, Glyph runs): `data-lines` holds per line its line, x, y, cluster
 // and logical start (`;` between lines), `data-glyphs` its lines' records (`|` between lines).
 // A record is the fifteen exact draw fields (tuple v3's fourteen, then color) comma-separated,
 // line, x, y, cluster and logical start relative to the line's header, then a turned glyph's axis
@@ -635,7 +739,7 @@ const litrynLineRecords = (text) => {
     if (records) return records;
     records = [];
     // Fields 15 and 16 are a turned glyph's inline axis, zero (upright) unless written, and 17 and
-    // 18 its block axis's shear, zero (a rotation) unless written (STATUS "Text on a path"); 19,
+    // 18 its block axis's shear, zero (a rotation) unless written; 19,
     // 20 and 21 a text-stroke's width (layout units), colour and join, zero (none) unless written;
     // 22 a gradient colour's place in its run's table, one based, zero (none) unless written.
     let previous = [],
@@ -707,13 +811,18 @@ const litrynLineRecords = (text) => {
             const resource = values[1] + ':' + values[2];
             id = litrynRunNames.get(resource);
             if (id === undefined) {
-                if (
-                    values[1] === '0' ||
-                    BigInt(values[1]) > 4294967295n ||
-                    BigInt(values[2]) > 4294967295n
-                )
+                // A face value is its face's index, above it a variable face's instance code, which
+                // the outline's id carries after `v`, as text_svg's, and from bit 56 the face's
+                // role in its text, which names no outline (font_resources.h).
+                const face = BigInt(values[1]),
+                    index = face & 4294967295n,
+                    instance = (face >> 32n) & 16777215n;
+                if (index === 0n || face > 18446744073709551615n || BigInt(values[2]) > 4294967295n)
                     throw Error('Invalid native glyph resource');
-                id = 'g' + ((BigInt(values[1]) << 32n) + BigInt(values[2])).toString();
+                id =
+                    'g' +
+                    ((index << 32n) + BigInt(values[2])).toString() +
+                    (instance ? 'v' + instance.toString() : '');
                 if (litrynRunNames.size > 65536) litrynRunNames.clear();
                 litrynRunNames.set(resource, id);
             }
@@ -852,7 +961,7 @@ window.litrynDrawSame = (a, b) => {
     const x = a.fields,
         y = b.fields;
     for (let i = 1; i < 15; i++) if (i !== 11 && i !== 12 && x[i] !== y[i]) return false;
-    // A glyph turned on a path paints its direction too (STATUS "Text on a path"), and a stroked
+    // A glyph turned on a path paints its direction too, and a stroked
     // glyph its stroke.
     return (
         (a.record?.turn ?? '0,0,0,0') === (b.record?.turn ?? '0,0,0,0') &&
@@ -860,7 +969,7 @@ window.litrynDrawSame = (a, b) => {
         (a.gradient?.key ?? '') === (b.gradient?.key ?? '')
     );
 };
-// A run's gradient table (TEXT_DISPLAY, Glyph runs): `;` between shades, each its form (0 linear,
+// A run's gradient table (OUTPUT, Glyph runs): `;` between shades, each its form (0 linear,
 // 1 radial), its geometry in page inches (x1 y1 x2 y2, or cx cy r), its stop count and each
 // stop's offset and #rrggbb, space-separated; what a glyph's field 22 names, one based.
 const litrynRunGradients = (table) => {
@@ -873,7 +982,7 @@ const litrynRunGradients = (table) => {
             count = Number(parts[size + 1]);
         if (
             (parts[0] !== '0' && !radial) ||
-            !(count >= 2 && count <= 8) ||
+            !(Number.isInteger(count) && count >= 2) ||
             parts.length !== size + 2 + 2 * count ||
             !parts.slice(1, size + 1).every((v) => scalar.test(v) && Math.abs(Number(v)) <= 1000000)
         )
@@ -970,9 +1079,12 @@ window.litrynVisualPaint = (page, resources) => {
         : null;
     const ids = new Set(),
         ruled = rules ? litrynRuleMarkup(scope ? scope.plain : marked) : (scope?.plain ?? marked);
+    // Without shapes, a gradient's definitions are its text lines' (litrynRuleMarkup).
     const plain = shapes
         ? litrynGraphicMarkup(litrynImageMarkup(ruled, ids, scope), ids, scope)
-        : ruled;
+        : rules && ruled.includes('Gradient')
+          ? litrynGradientMarkup(ruled).defined
+          : ruled;
     if (
         !/^(?:<rect class="paper" x="0" y="0" width="(?:0|[1-9][0-9]{0,6})\.[0-9]{9}" height="(?:0|[1-9][0-9]{0,6})\.[0-9]{9}" fill="(?:white|#[0-9a-f]{6})" pointer-events="none"\/>)?$/.test(
             plain.replace(/~/g, ''),

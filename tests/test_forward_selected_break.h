@@ -34,7 +34,7 @@ static bool selected_native_breaks(void)
             snprintf(text, sizeof(text), "%s%s\n\n%s}", setup, rows[row].left, rows[row].right);
             CHECK(story_source(expected, sizeof(expected), text, STORY_FLOW_BODY("1in", "6in")));
             test_allocator_state memory = {0};
-            litryn_live_native_policy native = {.fonts = fonts};
+            litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
             litryn_live_policy policy = litryn_live_default_policy();
             policy.native = &native;
             policy.editable = true;
@@ -43,7 +43,7 @@ static bool selected_native_breaks(void)
             litryn_live_session *session = NULL;
             CHECK(litryn_live_create(test_allocator_make(&memory), 181, &policy, source,
                                      strlen(source), &session) == LITRYN_OK);
-            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
+            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
             litryn_live_report report;
             CHECK(litryn_live_prepare_story(session, 181, 1, 1, "s", &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);

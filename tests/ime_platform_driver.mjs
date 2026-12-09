@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { browserEnvironment, temporaryDirectory } from './temporary_directory.mjs';
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Keep capability paths, queries and encoded error-page URLs out of shared logs.
 export function redactNavigation(value) {
@@ -62,7 +63,19 @@ export function requireDesktopIme() {
             'BLOCKED: desktop IME tests change the shared keyboard language. Explicit operator consent and LITRYN_ALLOW_DESKTOP_IME=1 are required.',
         );
 }
-export async function withFirefoxIme(run, { desktopIme = true } = {}) {
+// A browser command, held by a user scope to `cpuQuota` of one CPU when one is given. The scope
+// runs the browser itself (same process), so stopping the child stops the browser.
+export const throttledCommand = (executable, cpuQuota, args) =>
+    cpuQuota
+        ? [
+              'systemd-run',
+              ['--user', '--scope', '-q', '-p', `CPUQuota=${cpuQuota}`, executable, ...args],
+          ]
+        : [executable, args];
+
+// `cpuQuota` (as systemd's CPUQuota=, e.g. '25%') runs the browser in a user scope holding its
+// processes to that share of one CPU, for load measurements on a slow machine's profile.
+export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) {
     if (desktopIme) requireDesktopIme();
     const helper = fileURLToPath(new URL('./ime_platform_keys.py', import.meta.url));
     const python = (args, env = process.env) => {
@@ -75,7 +88,7 @@ export async function withFirefoxIme(run, { desktopIme = true } = {}) {
         return r.stdout.trim();
     };
     const info = JSON.parse(python(['info'])),
-        profile = fs.mkdtempSync(path.join(os.tmpdir(), 'litryn-firefox-ime-'));
+        profile = temporaryDirectory('litryn-firefox-ime-');
     const title = `Litryn IME ${path.basename(profile)}`;
     const downloadDir = path.join(profile, 'downloads');
     fs.mkdirSync(downloadDir);
@@ -142,9 +155,15 @@ export async function withFirefoxIme(run, { desktopIme = true } = {}) {
                 `user_pref("browser.download.folderList", 2);\nuser_pref("browser.download.dir", ${JSON.stringify(downloadDir)});\nuser_pref("browser.download.useDownloadDir", true);\n`,
         );
         browser = spawn(
-            'firefox',
-            ['--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank'],
-            { env, stdio: ['ignore', 'ignore', 'pipe'] },
+            ...throttledCommand('firefox', cpuQuota, [
+                '--no-remote',
+                '--profile',
+                profile,
+                '--remote-debugging-port',
+                '0',
+                'about:blank',
+            ]),
+            { env: browserEnvironment(env), stdio: ['ignore', 'ignore', 'pipe'] },
         );
         browser.stderr.on('data', (part) => {
             browserStderr = (browserStderr + part).slice(-8192);
@@ -195,7 +214,9 @@ export async function withFirefoxIme(run, { desktopIme = true } = {}) {
                     pending.delete(id);
                     record.completed = performance.now();
                     record.outcome = 'timeout';
-                    const error = Error(`BiDi timeout ${method}`);
+                    const error = Error(
+                        `BiDi timeout ${method}${params.expression ? ' ' + params.expression.slice(0, 160) : ''}`,
+                    );
                     error.command = { id, method };
                     reject(error);
                 }, deadline);

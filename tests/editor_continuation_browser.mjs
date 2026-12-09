@@ -1,8 +1,10 @@
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { installExchangeHold } from './editor_exchange_hold.mjs';
 
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
@@ -12,7 +14,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -20,7 +22,7 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -41,11 +43,13 @@ try {
                 app.snapshot().preview === 'current',
         );
         await b.wait(() =>
-            b.evaluate('document.querySelector("iframe").contentWindow.litrynPreview?.isActive()'),
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+            ),
         );
         check(
             await b.evaluate(
-                '(()=>{const w=document.querySelector("iframe").contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] > canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()',
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,p=w.litrynPreview,layers=w.document.querySelectorAll("#document svg.page foreignObject[data-glyphs] canvas"),first=p&&w.litrynPreviewInstallation.diagnostic(p.publication,0,0);return layers.length>0&&!!first&&/^g[0-9]+$/.test(first.outline)&&first.fields.length===15;})()`,
             ),
             'right pane paints actual native outlines',
         );
@@ -53,9 +57,9 @@ try {
         for (let i = steps; i > 0; i--) {
             // Undo is disabled while the previous step's publication is composed.
             await b.wait(() =>
-                b.evaluate('!document.querySelector("[data-command=undo]").disabled'),
+                b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`),
             );
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             // Typed one character per step, intermediate sources need not compose.
             await b.wait(() => app.snapshot().cursor === i - 1);
         }
@@ -63,9 +67,9 @@ try {
         check(app.snapshot().projection === starter, 'Undo restores the exact starter');
         for (let i = 0; i < steps; i++) {
             await b.wait(() =>
-                b.evaluate('!document.querySelector("[data-command=redo]").disabled'),
+                b.evaluate(`!document.querySelector(${jsHook('edit.redo')}).disabled`),
             );
-            await click('[data-command=redo]');
+            await click(hook('edit.redo'));
             await b.wait(() => app.snapshot().cursor === i + 1);
         }
         await b.wait(() => app.snapshot().preview === 'current');
@@ -74,7 +78,9 @@ try {
             'Redo restores exact typed source',
         );
         await b.wait(() =>
-            b.evaluate('document.querySelector("iframe").contentWindow.litrynPreview?.isActive()'),
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
+            ),
         );
         await b.evaluate(
             `(()=>{const button=document.createElement('button');button.id='continuation-clipboard-fixture';button.textContent='Set test clipboard';button.style='position:fixed;top:0;left:0;z-index:99';window.clipboardSeeded=false;button.onclick=()=>navigator.clipboard.writeText('river').then(()=>window.clipboardSeeded=true);document.body.append(button);})()`,
@@ -83,23 +89,22 @@ try {
         await b.wait(() => b.evaluate('window.clipboardSeeded'));
         await b.evaluate('document.querySelector("#continuation-clipboard-fixture").remove()');
         const rootPoint = await b.evaluate(
-            `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),at=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;if(!n(120))throw Error('No direct root cells');const x=Number(v.getBigInt64(at+48,true))/4294967296+(Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296)*0.2,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`,
+            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),at=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;if(!n(120))throw Error('No direct root cells');const x=Number(v.getBigInt64(at+48,true))/4294967296+(Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296)*0.2,y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`,
         );
         await b.click(rootPoint.x, rootPoint.y);
         await b.wait(() =>
             b.evaluate(
-                '!!document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection',
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
             ),
         );
         await b.evaluate(
-            `(()=>{const w=document.querySelector('iframe').contentWindow;w.__events=[];for(const t of ['focus','keydown','beforeinput','input'])w.addEventListener(t,e=>w.__events.push({t,trusted:e.isTrusted,type:e.inputType,data:e.data,key:e.key,cancelable:e.cancelable,composing:e.isComposing,hasFocus:w.document.hasFocus(),focus:w.document.activeElement?.outerHTML.slice(0,120)}),true);})()`,
+            `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;w.__events=[];for(const t of ['focus','keydown','beforeinput','input'])w.addEventListener(t,e=>w.__events.push({t,trusted:e.isTrusted,type:e.inputType,data:e.data,key:e.key,cancelable:e.cancelable,composing:e.isComposing,hasFocus:w.document.hasFocus(),focus:w.document.activeElement?.outerHTML.slice(0,120)}),true);})()`,
         );
+        // Delay actual mutation/render replies, and the render a typed command's exchange carries
+        // after its reply; never synthesize a positive input.
+        await b.evaluate(`(${installExchangeHold.toString()})()`);
         await b.evaluate(
-            `(()=>{window.__continuationEvents=[];const s=document.querySelector('[aria-label="Pending committed document input"]');for(const t of ['focus','blur','beforeinput','input','keydown'])s.addEventListener(t,e=>__continuationEvents.push({type:t,data:e.data,inputType:e.inputType,focus:document.activeElement===s,trusted:e.isTrusted,documentFocus:document.hasFocus()}));s.editContext?.addEventListener('textupdate',e=>__continuationEvents.push({type:'textupdate',text:e.text,from:e.updateRangeStart,to:e.updateRangeEnd,focus:document.activeElement===s,trusted:e.isTrusted,documentFocus:document.hasFocus()}));})()`,
-        );
-        // Delay actual mutation/render replies; never synthesize a positive input.
-        await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'||String(args[0])==='render')await new Promise(resolve=>setTimeout(resolve,350));return response;};})()`,
+            `(()=>{window.__exchangeHold=()=>new Promise(resolve=>setTimeout(resolve,350));const original=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'||String(args[0])==='render')await new Promise(resolve=>setTimeout(resolve,350));return response;};})()`,
         );
         await b.type('X');
         for (const letter of 'abcdef') await b.type(letter);
@@ -114,7 +119,7 @@ try {
                 JSON.stringify({
                     snapshot: app.snapshot(),
                     browser: await b.evaluate(
-                        `({continuation:window.__continuationEvents,notice:document.querySelector('#notice').textContent,focus:document.activeElement.outerHTML.slice(0,140),events:document.querySelector('iframe').contentWindow.__events,status:document.querySelector('footer')?.textContent,observe:document.querySelector('iframe').contentWindow.litrynPreview?.observe()})`,
+                        `({continuation:window.__continuationEvents,notice:document.querySelector(${jsHook('status.notice')}).textContent,focus:document.activeElement.outerHTML.slice(0,140),events:document.querySelector(${jsHook('preview.frame')}).contentWindow.__events,status:document.querySelector('footer')?.textContent,observe:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe()})`,
                     ),
                 }),
             );
@@ -122,7 +127,7 @@ try {
         }
         await b.wait(() =>
             b.evaluate(
-                '!!document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection',
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
             ),
         );
         await b.type('Y');
@@ -131,22 +136,34 @@ try {
                 app.snapshot().projection === inStory('XabcdefYHello world.') &&
                 app.snapshot().preview === 'current',
         );
-        const beforePaste = app.snapshot();
-        await b.type('P');
+        // The caret steps away and back, so P opens an Undo step of its own instead of continuing
+        // the typed word's (EDITOR_APP "Typing and Undo"). The server's state leads the page's,
+        // whose replies are delayed: the arrows wait for the page to hold Y's revision and its
+        // relocated caret, or the page refuses them while Y's edit lands.
         await b.wait(() =>
             b.evaluate(
-                `document.activeElement===document.querySelector('[aria-label="Pending committed document input"]')`,
+                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&!!p.observe().nativeSelection})()`,
+            ),
+        );
+        await b.key('ArrowLeft');
+        await b.key('ArrowRight');
+        const beforePaste = app.snapshot();
+        await b.type('P');
+        // While P's edit lands the page's field keeps the keyboard; the continuation holds input.
+        await b.wait(() =>
+            b.evaluate(
+                `window.litrynEditorFrame.continuing(document.querySelector(${jsHook('preview.frame')}).contentWindow)`,
             ),
         );
         await b.evaluate(
-            `(()=>{const sink=document.activeElement;window.pendingPaste=null;sink.addEventListener('paste',event=>{window.pendingPaste={trusted:event.isTrusted,text:event.clipboardData?.getData('text/plain'),active:document.activeElement===sink,editContext:!!sink.editContext};},{once:true});})()`,
+            `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument,sink=d.activeElement;window.pendingPaste=null;sink.addEventListener('paste',event=>{window.pendingPaste={trusted:event.isTrusted,text:event.clipboardData?.getData('text/plain'),active:d.activeElement===sink&&sink.id==='litryn-input',editContext:!!sink.editContext};},{once:true});})()`,
         );
         await b.key('v', ['Control']);
         check(
             await b.evaluate(
                 'pendingPaste?.trusted&&pendingPaste?.active&&pendingPaste?.text==="river"',
             ),
-            'real trusted paste reaches current continuation sink',
+            'a real trusted paste reaches the page field while the continuation holds input',
         );
         try {
             await b.wait(
@@ -162,7 +179,7 @@ try {
                     before: beforePaste,
                     after: app.snapshot(),
                     ui: await b.evaluate(
-                        '({paste:pendingPaste,notice:document.querySelector("#notice").textContent})',
+                        `({paste:pendingPaste,notice:document.querySelector(${jsHook('status.notice')}).textContent})`,
                     ),
                 }),
             );
@@ -170,10 +187,10 @@ try {
         }
         check(
             app.snapshot().cursor === beforePaste.cursor + 2,
-            'pending paste remains its own one-step literal transaction',
+            `pending paste remains its own one-step literal transaction (history ${beforePaste.cursor} to ${app.snapshot().cursor})`,
         );
         for (let cursor = app.snapshot().cursor; cursor > beforePaste.cursor; cursor--) {
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(
                 () => app.snapshot().cursor === cursor - 1 && app.snapshot().preview === 'current',
             );
@@ -191,32 +208,41 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const p=document.querySelector('iframe').contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
             ),
         );
         const resumedPoint = await b.evaluate(
-            `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)!==8||(n(at+80)&2))continue;const svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing restored native location');})()`,
+            `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)!==8||(n(at+80)&2))continue;const svg=w.document.querySelectorAll('svg.page')[n(at+8)],p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing restored native location');})()`,
         );
         await b.click(resumedPoint.x, resumedPoint.y);
         await b.wait(() =>
             b.evaluate(
-                '!!document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection',
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
             ),
         );
         await b.type('Q');
         await b.wait(() => app.snapshot().projection === inStory('XabcdefYQHello world.'));
         for (const letter of 'rst') await b.type(letter);
         await click('.cm-content');
+        // The host's publication can be current before the page adopts the reply that made it
+        // (EDITOR_APP "Rendering ahead"): the page shows that revision's publication too.
         await b.wait(() => app.snapshot().preview === 'current');
         await b.wait(() =>
-            b.evaluate('document.querySelector("#notice").textContent.includes("Unsent")'),
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+            ),
+        );
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('status.notice')}).textContent.includes("could not be placed")`,
+            ),
         );
         check(
             app.snapshot().projection === inStory('XabcdefYQHello world.'),
             'Interrupted continuation does not redirect queued text',
         );
-        await click('#problems-button');
-        await click('[data-command=recovery]');
+        await click(hook('problems.toggle'));
+        await click(hook('problems.recovery-bundle'));
         await b.wait(async () => {
             try {
                 const fs = await import('node:fs/promises');

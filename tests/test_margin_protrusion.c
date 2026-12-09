@@ -819,7 +819,7 @@ static bool harfbuzz(void)
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s.shaped) == LITRYN_OK &&
           s.shaped.result);
     CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &s.breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &s.breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK);
     litryn_line_compose_request cq = {.linebreak = s.breaks.result,

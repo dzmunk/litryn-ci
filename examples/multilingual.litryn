@@ -1,0 +1,24 @@
+-- Multilingual text: one family list, then the release fallback (LANGUAGE "Selection"). Each
+-- character takes the first listed family with a face holding it; text no listed family holds
+-- takes the release's Noto family for its script, read the first time the text needs it.
+\document(font-family: ["Source Serif 4", "Noto Serif Thai"], font-size: 10.5pt, leading: 14pt)
+\style(headline, font-size: 16pt, font-weight: 600)
+\style(japanese, language: "ja", hyphenate: false)
+\style(traditional, language: "zh-Hant", hyphenate: false)
+
+\paginate(greetings, size: a6, margin: 12mm){
+\block(headline){Greetings from the Harbour}
+
+The harbour office answers in each visitor’s language. Thai, listed second in the family list,
+is set in Noto Serif Thai: สวัสดีครับ ยินดีต้อนรับสู่ท่าเรือ. Its spaces and punctuation stay in
+the Thai face, and \emph{italic Thai} \emph{ภาษาไทย} is set upright, since Thai has no italic.
+
+Greek and Cyrillic are Source Serif 4’s own: Καλημέρα, Добро пожаловать. Armenian,
+Georgian and Hebrew come from the release fallback: Բարի գալուստ, მოგესალმებით, שלום.
+
+\block(japanese){Japanese takes the Japanese forms of Noto Serif CJK: 港へようこそ。}
+
+\block(traditional){Traditional Chinese takes its own: 歡迎來到港口。}
+
+Hindi and Arabic follow, each in its script’s Noto face: नमस्ते, مرحبا بكم.
+}

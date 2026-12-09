@@ -7,7 +7,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { readerModule } from './inspection_reader.mjs';
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-packet-replay-'));
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
+const directory = temporaryDirectory('litryn-packet-replay-');
 try {
     const file = path.join(directory, 'root.bin'),
         answers = path.join(directory, 'answers.txt');
@@ -75,7 +77,7 @@ try {
         }
     };
     for (const e of engines) {
-        assert.equal(e._litryn_inspection_abi_version(), 14);
+        assert.equal(e._litryn_inspection_abi_version(), inspectionAbi());
         assert.equal(load(e, bytes), 0);
         parity(e);
     }
@@ -107,7 +109,7 @@ try {
     old[3] = 8;
     assert.notEqual(load(await create(), old), 0);
     console.log(
-        `PASS real root packet v12 / two ABI11 modules: ${rows.length} point/word/range queries per replay, margin/blank cells, growth, retirement, root flags, old-v8 refusal`,
+        `PASS real root packet v12 / two reader modules: ${rows.length} point/word/range queries per replay, margin/blank cells, growth, retirement, root flags, old-v8 refusal`,
     );
 } finally {
     await fs.rm(directory, { recursive: true, force: true });

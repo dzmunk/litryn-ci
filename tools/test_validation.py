@@ -5,8 +5,6 @@ import json
 import contextlib
 import io
 import os
-import fnmatch
-import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -20,29 +18,12 @@ import validate
 import prerequisites
 from validation_evidence import Evidence
 from test_editor_ci_session import EditorCiSessionTests
+from test_ci_lanes import CiLaneTests
 
 
 class ValidationTests(unittest.TestCase):
-    def test_ci_covers_supported_branch_families(self):
-        workflow = (validate.ROOT / ".github/workflows/native-ci.yml").read_text()
-        # Deliberately check this workflow's small flow-style filter, not YAML generally.
-        match = re.search(r"^  push:\n    branches: \[([^\n]+)\]$", workflow, re.M)
-        self.assertIsNotNone(match, "Keep the branch filter explicit and reviewable")
-        patterns = [value.strip().strip('"') for value in match.group(1).split(",")]
-        for branch in (
-            "master",
-            "cleanup/foundation-baseline",
-            "edit/editor-prose-quality-performance",
-            "fix/editor-settings-after-undo",
-            "refactor/modular-architecture",
-        ):
-            self.assertTrue(
-                any(fnmatch.fnmatchcase(branch, pattern) for pattern in patterns), branch
-            )
-        for event in ("pull_request", "workflow_dispatch"):
-            self.assertRegex(workflow, rf"(?m)^  {event}:$")
-
     def test_local_editor_uses_real_wasm_and_both_browser_drivers(self):
+        mkdtemp = tempfile.mkdtemp
         with (
             patch.object(validate, "module_check"),
             patch.object(validate, "build"),
@@ -54,9 +35,13 @@ class ValidationTests(unittest.TestCase):
             patch.object(validate, "test") as tests,
             patch.object(validate, "run") as run,
             patch.object(
-                validate,
-                "capacity_output",
-                side_effect=lambda root, browser, route: root / f"{route}-{browser}.jsonl",
+                validate.tempfile,
+                "mkdtemp",
+                side_effect=lambda prefix, dir: (
+                    "isolated/journeys"
+                    if prefix == "journeys-"
+                    else mkdtemp(prefix=prefix, dir=dir)
+                ),
             ),
         ):
             validate.editor_browser(Path("isolated"), 2, "both")
@@ -94,6 +79,23 @@ class ValidationTests(unittest.TestCase):
                     ("wasm", "firefox"),
                 ],
             )
+            # The journeys that need the browser app run on its route in both browsers.
+            for name in (
+                "language_packs",
+                "font_catalogue",
+                "multilingual",
+                "thai",
+                "release_gone",
+                "release_update",
+            ):
+                self.assertEqual(
+                    [
+                        (command[3], command[4])
+                        for command in commands
+                        if f"tests/editor_{name}_browser.mjs" in command
+                    ],
+                    [("google-chrome", "wasm"), ("firefox", "wasm")],
+                )
             configure.assert_called_once()
             sdk = [command for command in commands if "tests/publishing_sdk_browser.mjs" in command]
             self.assertEqual([command[-2] for command in sdk], ["google-chrome", "firefox"])
@@ -101,6 +103,23 @@ class ValidationTests(unittest.TestCase):
             self.assertTrue(
                 all(command[2] == "isolated/sdk-native/litryn_editor_worker" for command in sdk)
             )
+
+    def test_sanitizer_lane_holds_the_image_fuzz(self):
+        inventory = {"tests": [{"name": "litryn.raster_png"}]}
+        with (
+            patch.object(validate, "configure"),
+            patch.object(validate, "build"),
+            patch.object(validate, "require", side_effect=lambda name: name),
+            patch.object(
+                validate.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(inventory)),
+            ),
+            patch.object(validate, "test") as tests,
+        ):
+            with self.assertRaisesRegex(SystemExit, "lacks litryn.image_fuzz"):
+                validate.sanitizer(Path("unused"), 1)
+            tests.assert_not_called()
 
     def test_empty_selection_is_an_error(self):
         with (
@@ -198,211 +217,6 @@ class ValidationTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('"command":', result.stdout)
-
-
-class ProviderEvidenceTests(unittest.TestCase):
-    """Execute the three jobs' literal shell blocks, with the real driver/Evidence.
-
-    Only provider work is replaced by a bounded child; hosted upload is not simulated.
-    """
-
-    stages = {
-        "hyphenation-liang": ["hyphenation_liang", "paragraph_optimizer_fast"],
-        "harfbuzz-vendored": ["modules", "harfbuzz"],
-        "luajit": ["luajit-native"],
-    }
-
-    def job(self, name):
-        workflow = (validate.ROOT / ".github/workflows/native-ci.yml").read_text()
-        block = re.search(rf"^  {name}:\n.*?(?=^  [a-z][a-z-]*:\n|\Z)", workflow, re.M | re.S)[0]
-        scripts = re.findall(r"^        run: \|\n((?:          .*\n|\n)+)", block, re.M)
-        self.assertEqual(len(scripts), 1 + len(self.stages[name]))
-        return block, ["\n".join(line[10:] for line in script.splitlines()) for script in scripts]
-
-    def attempt(self, job, *, fail="", early=False):
-        temporary = tempfile.TemporaryDirectory(prefix="litryn-provider-controls-")
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "--allow-empty",
-                "-qm",
-                "fixture",
-            ],
-            check=True,
-        )
-        binary = root / "bin"
-        binary.mkdir()
-        child = binary / "python3"
-        child.write_text(
-            "#!"
-            + sys.executable
-            + "\n"
-            + f"""
-import json, os, pathlib, sys
-if sys.argv[1:]==['--version']:
-    print('Python fixture'); raise SystemExit(0)
-sys.path.insert(0, {str(validate.ROOT / "tools")!r})
-import validate, validation_evidence
-root=pathlib.Path({str(root)!r})
-args=sys.argv[1:]
-with (root/'calls.jsonl').open('a') as f: f.write(json.dumps(args)+'\\n')
-stage=args[-1]
-if stage=={fail!r} and {early!r}:
-    print('first failure before evidence initialization', flush=True)
-    raise SystemExit(23)
-validate.ROOT=root
-validation_evidence.shutil.which=lambda tool: None
-sys.argv=[args[1],*args[2:]]
-def provider_work(options):
-    build=options.build_root/stage
-    (build/'CMakeFiles/1').mkdir(parents=True)
-    (build/'Testing/Temporary').mkdir(parents=True)
-    for path in ('CMakeCache.txt','compile_commands.json','CTestTestfile.cmake',
-                 'CMakeFiles/CMakeConfigureLog.yaml','CMakeFiles/1/CMakeCCompiler.cmake',
-                 'CMakeFiles/1/CMakeCXXCompiler.cmake','CMakeFiles/1/CMakeSystem.cmake',
-                 'Testing/Temporary/LastTest.log','Testing/Temporary/LastTestsFailed.log'):
-        (build/path).write_text('fixture metadata')
-    validate.run([sys.executable,'-c',"print("+repr("first child result: "+stage)+"); raise SystemExit("+str(17 if stage=={fail!r} else 0)+")"],cwd=root)
-validate.execute=provider_work
-raise SystemExit(validate.main())
-"""
-        )
-        child.chmod(0o755)
-        block, scripts = self.job(job)
-        env = {
-            **os.environ,
-            "RUNNER_TEMP": str(root / "runner"),
-            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
-        results = []
-        for script in scripts:
-            # Later ordinary steps run only after success; the job has no if/continue overrides.
-            result = subprocess.run(
-                ["bash", "-e", "-o", "pipefail", "-c", script],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            results.append(result)
-            if result.returncode:
-                break
-        calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
-        return root, block, calls, results
-
-    def test_commands_paths_and_retained_artifacts(self):
-        for job, stages in self.stages.items():
-            with self.subTest(job=job):
-                root, block, calls, results = self.attempt(job)
-                self.assertTrue(all(r.returncode == 0 for r in results), results[-1].stderr)
-                self.assertEqual([c[-1] for c in calls], stages)
-                base = root / "runner" / f"litryn-{job}"
-                self.assertTrue((base / "logs/context.log").is_file())
-                for call, stage in zip(calls, stages):
-                    expected = ["-B", "tools/validate.py"]
-                    if stage != "modules":
-                        expected += ["--jobs", "2"]
-                    expected += [
-                        "--build-root",
-                        str(base / "build"),
-                        "--evidence-dir",
-                        str(base / "evidence" / stage),
-                        stage,
-                    ]
-                    self.assertEqual(call, expected)
-                    evidence = base / "evidence" / stage
-                    report = json.loads((evidence / "report.json").read_text())
-                    self.assertEqual(report["status"], "passed")
-                    self.assertEqual(report["options"]["command"], stage)
-                    self.assertIn("first child result", (evidence / "001.log").read_text())
-                    self.assertIn(
-                        "first child result", (base / "logs" / f"{stage}.log").read_text()
-                    )
-                upload = block.split("uses: actions/upload-artifact@v4")[1]
-                self.assertIn("if: always()\n        uses: actions/upload-artifact@v4", block)
-                self.assertIn(f"name: {job}-${{{{ github.run_attempt }}}}", upload)
-                self.assertIn("if-no-files-found: error", upload)
-                paths = re.search(r"          path: \|\n((?:            .*\n)+)", upload)[1]
-                patterns = [
-                    line.strip().replace("${{ runner.temp }}", str(root / "runner"))
-                    for line in paths.splitlines()
-                ]
-                expected = [str(base / "logs"), str(base / "evidence")] + [
-                    str(base / "build" / p)
-                    for p in (
-                        "**/CMakeCache.txt",
-                        "**/compile_commands.json",
-                        "**/CTestTestfile.cmake",
-                        "**/CMakeFiles/CMakeConfigureLog.yaml",
-                        "**/CMakeFiles/*/CMakeCCompiler.cmake",
-                        "**/CMakeFiles/*/CMakeCXXCompiler.cmake",
-                        "**/CMakeFiles/*/CMakeSystem.cmake",
-                        "**/Testing/Temporary/*.log",
-                    )
-                ]
-                self.assertEqual(patterns, expected)
-                for file in (base / "build").rglob("*"):
-                    if file.is_file():
-                        self.assertTrue(
-                            any(fnmatch.fnmatchcase(str(file), p) for p in patterns), file
-                        )
-                self.assertIn("runs-on: ubuntu-latest", block)
-                self.assertEqual(
-                    re.findall(r"^    if: (.+)$", block, re.M),
-                    [
-                        "${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}"
-                    ],
-                )
-                self.assertEqual(re.findall(r"^        if: (.+)$", block, re.M), ["always()"])
-                self.assertEqual(block.count("if:"), 2)  # Job selection plus always-upload only.
-                self.assertNotIn("continue-on-error", block)
-                self.assertEqual(block.count("shell: bash"), len(results))
-
-    def test_each_failure_stops_dependents_and_keeps_original_evidence(self):
-        for job, stages in self.stages.items():
-            for stage in stages:
-                with self.subTest(job=job, stage=stage):
-                    root, _, calls, results = self.attempt(job, fail=stage)
-                    self.assertNotEqual(results[-1].returncode, 0)
-                    self.assertEqual([c[-1] for c in calls], stages[: stages.index(stage) + 1])
-                    base = root / "runner" / f"litryn-{job}"
-                    report = json.loads((base / "evidence" / stage / "report.json").read_text())
-                    self.assertEqual(report["status"], "failed")
-                    self.assertEqual(report["commands"][0]["exit"], 17)
-                    first = (base / "evidence" / stage / "001.log").read_text()
-                    self.assertIn(f"first child result: {stage}", first)
-                    self.assertIn(first.strip(), (base / "logs" / f"{stage}.log").read_text())
-                    for later in stages[stages.index(stage) + 1 :]:
-                        self.assertFalse((base / "evidence" / later).exists())
-                        self.assertFalse((base / "logs" / f"{later}.log").exists())
-
-    def test_failure_before_evidence_still_has_context_and_stage_log(self):
-        root, _, calls, results = self.attempt(
-            "hyphenation-liang", fail="hyphenation_liang", early=True
-        )
-        self.assertEqual(results[-1].returncode, 23)
-        self.assertEqual(len(calls), 1)
-        base = root / "runner/litryn-hyphenation-liang"
-        self.assertTrue((base / "logs/context.log").is_file())
-        self.assertIn(
-            "first failure before evidence initialization",
-            (base / "logs/hyphenation_liang.log").read_text(),
-        )
-        self.assertFalse((base / "evidence").exists())
 
 
 class PortableWasmTests(unittest.TestCase):
@@ -628,41 +442,6 @@ raise SystemExit('unexpected fixture invocation: '+repr([name,*args]))
         self.assertEqual(cache.read_text(), "keep existing configuration")
         self.assertFalse(any(c[0] == "emcmake" for c in calls))
         self.assertEqual(report["status"], "failed")
-
-    def test_workflow_uses_same_gate_and_retains_failures(self):
-        workflow = (validate.ROOT / ".github/workflows/native-ci.yml").read_text()
-        job = workflow.split("\n  portable-wasm:\n")[1].split("\n  editor-full:\n")[0]
-        self.assertIn("runs-on: ubuntu-26.04", job)
-        self.assertIn("python3 -B tools/validate.py --jobs 2", job)
-        self.assertIn('--evidence-dir "$RUNNER_TEMP/litryn-portable-wasm/evidence" wasm', job)
-        self.assertIn("33aee63cfc6362558d3adcc68a333035e75a391f", job)
-        self.assertIn("install 6.0.9", job)
-        self.assertIn("activate 6.0.9", job)
-        self.assertEqual(job.count("set -euo pipefail"), 3)
-        self.assertIn("if: always()\n        uses: actions/upload-artifact@v4", job)
-        for name in (
-            "-setup",
-            "/evidence",
-            "CMakeCache.txt",
-            "CMakeSystem.cmake",
-            "CMakeCCompiler.cmake",
-            "compile_commands.json",
-            "CTestTestfile.cmake",
-            "/Testing",
-            "wasm-*.json",
-        ):
-            self.assertIn(name, job)
-        self.assertIn("if-no-files-found: error", job)
-        for forbidden in (
-            "continue-on-error",
-            "|| true",
-            "npm ",
-            "ibus",
-            "--suite",
-            "inspection",
-            "-DCMAKE_BUILD_TYPE",
-        ):
-            self.assertNotIn(forbidden, job)
 
 
 class HeaderCheckTests(unittest.TestCase):
@@ -1053,7 +832,7 @@ class PrerequisiteTests(unittest.TestCase):
         ]:
             self.put("dependencies/" + name, "")
         for name in ["Regular", "Bold", "Italic", "BoldItalic"]:
-            self.put("tests/fonts/tinos/Tinos-" + name + ".ttf", "fixture")
+            self.put("dependencies/fonts/tinos/Tinos-" + name + ".ttf", "fixture")
         self.put("apps/editor/package.json", '{"devDependencies":{"esbuild":"0.28.2"}}')
         self.put(
             "apps/editor/package-lock.json",
