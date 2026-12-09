@@ -61,8 +61,7 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
 **Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
-an empty paginate of the chosen page's size, leaving out a width or height the document's own
-page size already gives it. The workspace, the theme and the declaration
+an empty paginate of the chosen page's size. The workspace, the theme and the declaration
 format are remembered in this browser.
 
 #### Keys
@@ -203,6 +202,26 @@ Open **Headings**.
 
 Rules: [\heading](LANGUAGE.md#heading),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
+
+#### Enter and Backspace
+
+Open **Bell Street**.
+
+1. Click after `corner. ` in the first paragraph and press Enter: the paragraph splits there and
+   both halves keep the `opening` style. Open Source: the space stays where it was written, at the
+   end of the first half. Press Backspace: the text is as it was, byte for byte.
+2. Click before `Yet` instead and press Enter twice: the second Enter leaves an empty paragraph
+   at the caret. Press Backspace twice, or Ctrl+Z twice: the source is as it was.
+3. Click in the middle of `Bell` in the heading and press Enter: it splits into two headings, the
+   second written with the first's level and style. Press Backspace: they join again. Press Enter
+   at the heading's end: a plain paragraph follows it, in the body's style.
+4. Click at the start of the quote's text (`Do not throw…`) and press Backspace: it joins the
+   paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
+   quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
+   made, the status bar says why and nothing changes.
+
+Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+[refusals](EDITING.md#planners-and-admission).
 
 #### Lists, links, references and figures
 

@@ -5,7 +5,16 @@ import { Buffer } from 'buffer';
 import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
 // litryn_live_edit_refusal, in value order.
-const EDIT_REFUSALS = [null, 'cell-boundary'];
+const EDIT_REFUSALS = [
+    null,
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+];
 // litryn_publishing_tree_refusal, in value order.
 const TREE_REFUSALS = [
     null,
@@ -90,7 +99,6 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         html = Number(fields[FIELD.paint_length]),
         diagnostic = Number(fields[FIELD.diagnostic_length]),
         problemCount = Number(fields[FIELD.problem_count]),
-        notesLength = Number(fields[FIELD.problem_notes_length]),
         languageLength = Number(fields[FIELD.language_length]),
         lineCount = Number(fields[FIELD.line_count]),
         publishingLength = Number(fields[FIELD.publishing_length]),
@@ -153,8 +161,6 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         (proofLength && (!proofOperation || fields[FIELD.status] !== 0n || proofLength < 8)) ||
         (proofOperation && fields[FIELD.status] === 0n && !proofLength) ||
         problemCount > LIMIT.problems ||
-        notesLength > Number.MAX_SAFE_INTEGER ||
-        notesLength % 8 !== 0 ||
         lineCount > LIMIT.lines ||
         HEADER +
             source +
@@ -162,7 +168,6 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
             html +
             diagnostic +
             problemCount * RECORD.problem +
-            notesLength +
             languageLength +
             lineCount * RECORD.line +
             publishingLength +
@@ -330,22 +335,6 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
             throw Error('Invalid UTF-8 in native text field');
         }
     };
-    // Then each problem's note, what `litryn compile` says after its text where the source before
-    // it decides it: its length the record's last word, its bytes padded to eight with zeros, in
-    // the records' order, filling the notes' length exactly.
-    const notesEnd = offset + problemCount * RECORD.problem + notesLength;
-    let noteAt = offset + problemCount * RECORD.problem;
-    problems.forEach((problem, i) => {
-        const length = b.readBigUInt64BE(offset + i * RECORD.problem + 72);
-        if (length > BigInt(notesEnd - noteAt)) throw Error('Contradictory problem notes');
-        const end = noteAt + Number(length),
-            next = end + ((8 - (Number(length) % 8)) % 8);
-        if (next > notesEnd || b.subarray(end, next).some((byte) => byte !== 0))
-            throw Error('Contradictory problem notes');
-        if (length) problem.note = decode(b.subarray(noteAt, end));
-        noteAt = next;
-    });
-    if (noteAt !== notesEnd) throw Error('Contradictory problem notes');
     // A replacement's kept parts come from the base, whole otherwise.
     const replaces = fields[FIELD.source_replaces],
         [keptStart, keptEnd, , , unitsStart, unitsEnd] = [
@@ -451,7 +440,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         (fields[FIELD.refused_file] && (op !== OP.open_with_files || fields[FIELD.status] === 0n))
     )
         throw Error('Invalid refused file');
-    for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
+    for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_5; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
     for (let i = FIELD.search_reserved_0; i <= FIELD.search_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid optimizer usage');
@@ -475,8 +464,8 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                   outcome: Number(fields[FIELD.language_outcome]),
                   text: decode(
                       b.subarray(
-                          offset + problemCount * RECORD.problem + notesLength,
-                          offset + problemCount * RECORD.problem + notesLength + languageLength,
+                          offset + problemCount * RECORD.problem,
+                          offset + problemCount * RECORD.problem + languageLength,
                       ),
                   ),
                   revealable: fields[FIELD.language_revealable] === 1n,
@@ -547,12 +536,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         ),
         cpuUs: fields.slice(FIELD.cpu_us_0, FIELD.command_cpu_us).map(Number),
         lineDetails: Array.from({ length: lineCount }, (_, i) => {
-            const at =
-                offset +
-                problemCount * RECORD.problem +
-                notesLength +
-                languageLength +
-                i * RECORD.line;
+            const at = offset + problemCount * RECORD.problem + languageLength + i * RECORD.line;
             return {
                 line: Number(b.readBigUInt64BE(at)),
                 page: Number(b.readBigUInt64BE(at + 8)),

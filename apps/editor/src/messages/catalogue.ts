@@ -396,6 +396,12 @@ export const MESSAGES = Object.freeze({
     "recovery.unnamed": "Unknown document",
     "refusals.edit": "This edit cannot be made here.",
     "refusals.edit-cell-boundary": "An edit cannot cross a table cell's edge: join or move cells in Source.",
+    "refusals.edit-empty": "This would leave formatting, a block or one side of the change with no text: select its whole extent instead.",
+    "refusals.edit-profile": "This element or style does not take that edit: a caption holds one paragraph, and a style's own formatting changes in the style.",
+    "refusals.edit-selection": "No one edit can rewrite everything this selection holds: select within one paragraph or one formatted run.",
+    "refusals.edit-source": "This text is written in a form only Source edits, such as malformed bytes or an escape the edit would cut.",
+    "refusals.edit-spacing": "Spacing or a comment written at this edge would change: make this change in Source.",
+    "refusals.edit-structure": "This would split or join across a block, note, field or command written here: make this change in Source.",
     "refusals.fit": "This frame cannot be fitted.",
     "refusals.fit-composition": "A trial layout did not compose (see Problems).",
     "refusals.fit-generated": "The thread's last frame is on a page a paginate makes, which cannot be copied. Move that frame to a page you designed.",
@@ -880,6 +886,12 @@ export interface MessageValues {
     "recovery.unnamed": {};
     "refusals.edit": {};
     "refusals.edit-cell-boundary": {};
+    "refusals.edit-empty": {};
+    "refusals.edit-profile": {};
+    "refusals.edit-selection": {};
+    "refusals.edit-source": {};
+    "refusals.edit-spacing": {};
+    "refusals.edit-structure": {};
     "refusals.fit": {};
     "refusals.fit-composition": {};
     "refusals.fit-generated": {};

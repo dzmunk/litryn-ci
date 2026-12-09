@@ -524,14 +524,9 @@ static litryn_result paragraph_length(const litryn_text_itemization_view *iv, si
     return q.absolute.numerator ? litryn_layout_from_length(q, out) : LITRYN_OK;
 }
 
-/* `leading`'s default (LANGUAGE §6): 1.2em of the paragraph's own font size, as layout and the
- * editor's presets read it (litryn_publishing_paragraph_default). */
-static litryn_quantity_length default_leading(void)
-{
-    litryn_quantity_length leading = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    (void)litryn_publishing_paragraph_default(LITRYN_PUBLISHING_LEADING, 0, &leading);
-    return leading;
-}
+/* `leading`'s default (LANGUAGE §6): 1.2em of the paragraph's own font size. */
+static const litryn_quantity_length default_leading = {.absolute = {0, 1, false},
+                                                       .em = {6, 5, false}};
 
 /* A line's strut for a leading: ten thirteenths of it above the baseline, the rest below. */
 static litryn_result leading_strut(litryn_layout_unit leading, litryn_line_geometry_strut *out)
@@ -4898,7 +4893,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK && !has_story_strut)
         {
             litryn_layout_unit leading = 0;
-            s = paragraph_length(&iv, SIZE_MAX, default_leading(), &leading);
+            s = paragraph_length(&iv, SIZE_MAX, default_leading, &leading);
             s = s == LITRYN_OK ? leading_strut(leading, &body_strut) : s;
         }
         if (s == LITRYN_OK)
@@ -5136,7 +5131,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 /* The default leading, 1.2em of the paragraph's own font size (LANGUAGE §6). */
                 litryn_layout_unit leading = 0;
-                s = paragraph_length(&iv, i, default_leading(), &leading);
+                s = paragraph_length(&iv, i, default_leading, &leading);
                 s = s == LITRYN_OK ? leading_strut(leading, &strut) : s;
             }
             /* A marker shares its item's first line, and so its strut: the item's leading. The

@@ -37,6 +37,32 @@ export function paragraphBounds(source: string, at: number) {
         end = stop;
     }
     if (end > start && source[end - 1] === '\r') --end;
+    return innerBounds(source, start, end, at);
+}
+
+/** The paragraph's own text within `start`..`end`: past the headers of bodies its first line
+ * opens and before the closings its last line ends with, which it does not close or open itself
+ * (`\\paginate(text){First.` … `Last.}`), so a story's first and last paragraphs convert as the
+ * others do. Those headers and closings stay where they are written. */
+function innerBounds(source: string, start: number, end: number, at: number) {
+    const open: number[] = [];
+    let close = -1;
+    for (let i = start; i < end; ++i) {
+        const c = source[i];
+        if (c === '\\') {
+            ++i;
+            continue;
+        }
+        if (c === '{') open.push(i);
+        else if (c === '}') {
+            if (open.length) open.pop();
+            else if (close < 0) close = i;
+        }
+    }
+    const headers = /^(?:[ \t]*\\[A-Za-z][A-Za-z0-9-]*(?:\([^(){}\r\n]*\))?\{)+$/;
+    const last = open.length ? open[open.length - 1] : -1;
+    if (last >= 0 && last < at && headers.test(source.slice(start, last + 1))) start = last + 1;
+    if (close >= at && /^[\s}]*$/.test(source.slice(close, end))) end = close;
     return { start, end };
 }
 
@@ -58,6 +84,9 @@ function linesOf(source: string, from: number, to: number) {
     return paragraphBounds(source, from);
 }
 
+/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
+export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
+
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
 }
@@ -76,7 +105,8 @@ export function listChanges(source: string, from: number, to: number, ordered: b
     const open = ordered ? '\\list(kind: numbered){' : '\\list{';
     const { start, end } = linesOf(source, from, to);
     const text = source.slice(start, end);
-    if (text.trim() === '') return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
+    if (text.trim() === '' || emptyParagraph(text))
+        return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const lines = from === to ? [text.trim().replace(/\s*\r?\n\s*/g, ' ')] : text.split(/\r?\n/);
     if (lines.some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
@@ -93,7 +123,8 @@ export function quoteChanges(source: string, from: number, to: number) {
     checkRange(source, from, to);
     const { start, end } = linesOf(source, from, to);
     const text = source.slice(start, end);
-    if (text.trim() === '') return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
+    if (text.trim() === '' || emptyParagraph(text))
+        return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
     if (text.split(/\r?\n/).some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
         throw refusal('edits.quote-plain');
     const body = text.replace(/^\s+|\s+$/g, '');

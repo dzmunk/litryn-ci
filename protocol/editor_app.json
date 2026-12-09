@@ -1,5 +1,5 @@
 {
-  "version": 180,
+  "version": 182,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -234,7 +234,7 @@
     "score_reserved_2",
     "score_reserved_3",
     "score_reserved_4",
-    "problem_notes_length",
+    "score_reserved_5",
     "scope_paragraphs",
     "scope_mixed",
     "scope_supplier_mixed",
@@ -360,7 +360,7 @@
     "lines": 16
   },
   "records": {
-    "problem": 80,
+    "problem": 72,
     "line": 88,
     "publishing_header": 168,
     "publishing_page": 296,

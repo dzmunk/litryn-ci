@@ -27,6 +27,7 @@ import optical from '../../../../../examples/editor-optical.litryn';
 import authority from '../../../../../examples/editor-authority.litryn';
 import typography from '../../../../../examples/editor-typography.litryn';
 import headings from '../../../../../examples/headings.litryn';
+import bellStreet from '../../../../../examples/bell-street.litryn';
 import literalText from '../../../../../examples/literal-text.litryn';
 import generatedReport from '../../../../../examples/generated-report.litryn';
 import technicalArticle from '../../../../../examples/technical-article.litryn';
@@ -829,6 +830,13 @@ export const examples: Example[] = [
         source: headings,
         tryThis:
             'Click in a plain paragraph and choose Insert → Heading 2 (Ctrl+Alt+2): it becomes a level-2 heading, one Undo step. Choose Type → Edit Style…, pick for \\heading(level: 2) and type 20pt in Character › Size: every level-2 heading grows, and the others do not.',
+    },
+    {
+        name: 'Bell Street',
+        filename: 'Bell Street.litryn',
+        source: bellStreet,
+        tryThis:
+            'A short story set as LuaLaTeX with microtype sets it, opening paragraphs in the opening style, a quote, a scene break and a footnote. Click after “corner. ” in the first paragraph and press Enter: the paragraph splits and both halves keep the opening style; press Enter again and an empty paragraph stands at the caret. Press Backspace twice: the text is as it was, byte for byte, its space included. Click in the heading and press Enter mid-word: it splits into two headings; Backspace joins them. Press Enter at the heading’s end: a plain paragraph follows it. Where an edit cannot be made the status bar says why.',
     },
     {
         name: 'JPEG images',

@@ -56,9 +56,7 @@ export type ProblemMark = {
     frame: number | null;
     box: [number, number, number, number];
 };
-// `note`: what follows the problem's text where the source before it decides it, as `litryn
-// compile` says it (for a value its option refuses, what the option takes); absent for none.
-export type Problem = { code: number; from: number; to: number; mark?: ProblemMark; note?: string };
+export type Problem = { code: number; from: number; to: number; mark?: ProblemMark };
 export type FormatInfo = { state: number; on: boolean; off: boolean; reason: number };
 export type CompositionState = {
     specified: number;
@@ -572,9 +570,6 @@ export type PublishingState = {
     documentLayers: { name: string; nonPrinting: boolean }[];
     // \document(baseline-grid:, baseline-grid-start:) (LANGUAGE §4): a zero increment is none.
     baselineGrid?: { increment: ExactInches; start: ExactInches };
-    // The size a paginate or page writing none takes (PUBLISHING "Paginate and page order"):
-    // \document's size, else A4.
-    pageSize?: { width: ExactInches; height: ExactInches };
     // \document(paper:) (LANGUAGE §5): the preview's paper colour, 0xRRGGBB, and its name
     // when it is one; absent without one (white).
     paper?: { rgb: number; name: string };
@@ -867,9 +862,7 @@ export type HeadShow = 'label' | 'number' | 'title' | 'label-title';
 /** A paint as a box's inspector shows it: none, written otherwise than by a name, or a
  * built-in colour or shared value (an index into values) by its name. */
 export type BoxPaint =
-    | { kind: 'none' }
-    | { kind: 'written' }
-    | { kind: 'named'; name?: string; value?: number };
+    { kind: 'none' } | { kind: 'written' } | { kind: 'named'; name?: string; value?: number };
 /** A box's edges, clockwise from the top (LANGUAGE §12). */
 export type BoxEdge = 'top' | 'right' | 'bottom' | 'left';
 /** One edge of a box's stroke by edge: how it is written, its paint, and its width when it
@@ -918,6 +911,17 @@ export type BoxField =
     | 'column-rule';
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
+// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
+const EDIT_REFUSALS: ReadonlySet<string> = new Set([
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+]);
+
 const BLEND_MODES = [
     'multiply',
     'screen',
@@ -1007,7 +1011,9 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason: 'cell-boundary', across a table cell's edge.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
+    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
+    // 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1248,7 +1254,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (
         item.editRefusal !== undefined &&
         item.editRefusal !== null &&
-        item.editRefusal !== 'cell-boundary'
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
     )
         throw Error('Invalid edit refusal');
     if (

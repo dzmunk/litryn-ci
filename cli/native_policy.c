@@ -130,19 +130,6 @@ litryn_result litryn_native_strut(void *u, const litryn_line_geometry_strut_requ
     return LITRYN_OK;
 }
 
-/* Layout's length for `field` where nothing writes it, in layout units; zero is none. */
-static bool default_measure(litryn_publishing_paragraph_field field, unsigned heading,
-                            litryn_layout_unit *out)
-{
-    litryn_quantity_length length;
-    if (!litryn_publishing_paragraph_default(field, heading, &length))
-    {
-        return false;
-    }
-    *out = 0;
-    return !length.absolute.numerator || litryn_layout_from_length(length, out) == LITRYN_OK;
-}
-
 litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_request *q,
                                     litryn_block_layout_spacing *out)
 {
@@ -157,13 +144,13 @@ litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_r
         }
         heading = view.paragraphs[q->input_paragraph].heading_level;
     }
-    litryn_block_layout_spacing spacing;
-    if (!default_measure(LITRYN_PUBLISHING_SPACE_BEFORE, heading, &spacing.before) ||
-        !default_measure(LITRYN_PUBLISHING_SPACE_AFTER, heading, &spacing.after))
+    litryn_layout_unit after;
+    if (!point_measure("6", &after))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    *out = spacing;
+    /* Use the existing exact 6pt prose gap as the native heading rhythm. */
+    *out = (litryn_block_layout_spacing){heading ? after * 2 : 0, after};
     return LITRYN_OK;
 }
 
