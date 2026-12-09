@@ -78,6 +78,4 @@ export interface CommandServices {
     /** Asks the person for a file to open. */
     openFile(): void;
     showFormats(formats: Formats): void;
-    /** Saves Help › Report a Problem's file: its name, or null with no document. */
-    reportProblem(): Promise<string | null>;
 }

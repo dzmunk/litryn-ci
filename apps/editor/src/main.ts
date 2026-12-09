@@ -16,7 +16,6 @@ import { createPublishing } from './publishing';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
 import { createRegistry, type Registry } from './commands/registry';
-import { createEditorActionLog, reportProblem } from './root/action_log_root';
 import { commandSpecs } from './commands/specs';
 import { createRecoveryService } from './core/recovery';
 import { openRecoveryStore } from './core/recovery_store';
@@ -70,8 +69,6 @@ const owners = {} as Owners;
 const stageTiming: StageTiming = {};
 // A document New made takes its caret on its first adoption.
 let newDocumentCaret = false;
-// The person's recent actions, for Help › Report a Problem.
-const actions = createEditorActionLog(() => parts);
 
 // The elements the services and owners render into, looked up here only (when first asked for).
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -204,7 +201,6 @@ function createCommands(): Registry {
         hosts,
         caretOnNewDocument: () => (newDocumentCaret = true),
         showFormats: selection.formats,
-        reportProblem: () => reportProblem(actions, parts),
     });
     return createRegistry(
         commandSpecs,
@@ -226,7 +222,7 @@ function createCommands(): Registry {
 }
 
 function createRoot(): RootPorts {
-    const commands = actions.recording(createCommands());
+    const commands = createCommands();
     // The composition test composes the root without a page (tests/editor_assembly.mjs).
     if (globalThis.document) {
         const ui = { store, commands, events };
@@ -360,7 +356,6 @@ function compose(): Promise<void> {
                 selection.source();
                 parts.queries.followParagraph();
             },
-            actions,
             sourceSubject: () => {
                 const { subject } = store.get().selection;
                 return subject.kind === 'text' && !subject.page;

@@ -171,7 +171,7 @@ export const menuBar: readonly MenuLayout[] = [
             'window.problems',
         ],
     },
-    { label: 'Help', test: 'menu.help', items: ['help.report-problem', '-', 'help.about'] },
+    { label: 'Help', test: 'menu.help', items: ['help.about'] },
 ];
 
 /** The Insert ▾ verb of the text action bar: the same inserts, listed again (no hooks). */

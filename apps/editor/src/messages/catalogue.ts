@@ -19,8 +19,6 @@ export const MESSAGES = Object.freeze({
     "commands.nothing-to-redo": "Nothing to redo",
     "commands.nothing-to-undo": "Nothing to undo",
     "commands.paper-format": "Name a declared colour or a built-in one, such as white.",
-    "commands.problem-report-empty": "Open a document first: a report holds its source.",
-    "commands.problem-report-saved": "Saved {name}: your recent actions in this document and its source. Attach it to your report with what you expected to happen.",
     "commands.select-object": "Select an object on the page first.",
     "commands.slug-format": "Use decimal inches, such as 0.5, or empty for none.",
     "composition.choose-start": "Choose a starting set.",
@@ -521,8 +519,6 @@ export interface MessageValues {
     "commands.nothing-to-redo": {};
     "commands.nothing-to-undo": {};
     "commands.paper-format": {};
-    "commands.problem-report-empty": {};
-    "commands.problem-report-saved": { "name": string | number };
     "commands.select-object": {};
     "commands.slug-format": {};
     "composition.choose-start": {};
