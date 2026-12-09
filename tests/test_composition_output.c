@@ -3569,6 +3569,7 @@ static const struct
     CASE(edges_where_blocks_stand),
     CASE(margin_notes_in_lines),
     CASE(free_objects),
+    CASE(free_objects_named),
     CASE(kern_across_notes),
     CASE(element_ids_shared),
     CASE(style_property_warnings),

@@ -1088,8 +1088,8 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
                                litryn_vector *out)
 {
     if (!c->sequence || !c->revision || c->kind < LITRYN_EDITOR_SOURCE_EDIT ||
-        c->kind > LITRYN_EDITOR_FREE_MOVE || (c->count && !c->changes) || (c->length && !c->text) ||
-        (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
+        c->kind > LITRYN_EDITOR_TEXT_OBJECT_SET || (c->count && !c->changes) ||
+        (c->length && !c->text) || (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1112,8 +1112,9 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
          c->kind != LITRYN_EDITOR_DECORATION_FIELD && c->kind != LITRYN_EDITOR_VALUE_SET &&
          c->kind != LITRYN_EDITOR_VALUE_FIX && c->kind != LITRYN_EDITOR_FONT_ADD &&
          c->kind != LITRYN_EDITOR_USE_INPUT && c->kind != LITRYN_EDITOR_USE_PLACE &&
-         c->kind != LITRYN_EDITOR_FREE_MOVE && c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS &&
-         c->kind != LITRYN_EDITOR_STYLE_COMPOSITION && c->length))
+         c->kind != LITRYN_EDITOR_FREE_MOVE && c->kind != LITRYN_EDITOR_TEXT_OBJECT_SET &&
+         c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->kind != LITRYN_EDITOR_STYLE_COMPOSITION &&
+         c->length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1980,6 +1981,8 @@ static litryn_result document_identity_command(litryn_editor_session *s,
 
 static litryn_result proposal_resolves(litryn_editor_session *, const litryn_source_edit *, bool *,
                                        unsigned *);
+static litryn_result proposal_edits_resolve(litryn_editor_session *, const litryn_source_edit *,
+                                            size_t, bool *, unsigned *);
 
 /* One language's hyphenation exceptions (furniture_field 9; text the tag, NUL, then the words
  * as typed) written into \\document's record (litryn_exceptions_plan), or a \\document declared
@@ -3676,10 +3679,145 @@ static litryn_result free_graphic(litryn_editor_session *s, const litryn_editor_
     return r;
 }
 
-/* A free shape moved or resized with Select (EDITOR_APP "Drawing on a paginate's page"): found by
- * its story and its index among the story's figures in the current publication, its values
- * displaced exactly. One
- * structural edit, one Undo step. */
+/* The current publication's graph (*report, to destroy whatever the outcome) and the object in
+ * the text of the story named `story` (`length` bytes) that is its figure `figure`
+ * (litryn_live_text_object_at). */
+static litryn_result text_object_find(litryn_editor_session *s, litryn_u64 revision,
+                                      const char *story, size_t length, size_t figure,
+                                      litryn_publishing_report *report,
+                                      litryn_publishing_view *view, litryn_live_text_object *out)
+{
+    litryn_result r = litryn_editor_session_publishing(s, revision, report);
+    if (r == LITRYN_OK)
+    {
+        r = report->outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report->result, view)
+                                                       : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t found = SIZE_MAX;
+    for (size_t i = 0; r == LITRYN_OK && i < view->story_count; ++i)
+    {
+        found = strlen(view->stories[i].id) == length && !memcmp(view->stories[i].id, story, length)
+                    ? i
+                    : found;
+    }
+    r = r == LITRYN_OK && found == SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+    return r == LITRYN_OK ? litryn_live_text_object_at(s->live, revision, found, figure, out) : r;
+}
+
+/* Option `key`'s value on `command` as written, an exact length (none: *written false, *out
+ * unchanged); a name or a share of the line refuses (RELATIONSHIP). */
+static litryn_result written_length(litryn_editor_session *s, litryn_source_id id,
+                                    litryn_authored_handle command, const char *key,
+                                    litryn_authored_origin *origin, bool *written,
+                                    litryn_quantity_length *out)
+{
+    const litryn_authored_result *authored = litryn_live_authored(s->live);
+    litryn_authored_handle value = {0};
+    litryn_result r = litryn_semantic_option_origin(litryn_live_source(s->live), id, authored,
+                                                    command, key, origin);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_semantic_option_value(litryn_live_source(s->live), id, authored, command, key,
+                                         &value);
+    }
+    *written = r == LITRYN_OK && litryn_authored_handle_is_valid(value);
+    if (*written)
+    {
+        litryn_quantity_evaluation e;
+        r = litryn_quantity_evaluate(s->allocator, litryn_live_source(s->live), id, authored, value,
+                                     NULL, &e);
+        if (r == LITRYN_OK &&
+            (e.outcome != LITRYN_QUANTITY_EVALUATED || e.value.kind != LITRYN_QUANTITY_LENGTH ||
+             e.value.as.length.em.numerator))
+        {
+            r = LITRYN_ERROR_RELATIONSHIP;
+        }
+        *out = r == LITRYN_OK ? e.value.as.length : *out;
+    }
+    return r;
+}
+
+/* A free group, bare \\image, artwork use or visual call moved (its `x` and `y`) or, but a call,
+ * resized (a group's `width` and `height`; an image's or a use's one written length, its width
+ * when it writes none, the other following) by `delta`: its options written exactly, as one edit.
+ * An unwritten `x` or `y` is zero, an unwritten size its laid-out box's; a size must stay
+ * positive. A group fitting nothing is given `fit: stretch` with its size, so that what it holds
+ * takes the box dragged, as the handle showed it. A call takes no option: its artwork sizes it. */
+static litryn_result free_options_move(litryn_editor_session *s, litryn_u64 revision,
+                                       litryn_source_id id, const litryn_live_text_object *o,
+                                       const char *name, const litryn_quantity_length delta[2],
+                                       bool resize, litryn_vector *bytes, litryn_source_edit *edit)
+{
+    const bool group = !strncmp(name, "\\group", 6);
+    if (resize && !o->sized)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A call: its artwork sizes it. */
+    }
+    static const char *const keys[2][2] = {{"x", "y"}, {"width", "height"}};
+    litryn_quantity_length values[2] = {
+        resize ? o->size[0]
+               : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}},
+        resize ? o->size[1]
+               : (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}}};
+    bool written[2] = {false, false};
+    litryn_result r = LITRYN_OK;
+    for (size_t k = 0; r == LITRYN_OK && k < 2; ++k)
+    {
+        litryn_authored_origin origin;
+        r = written_length(s, id, o->command, keys[resize][k], &origin, &written[k], &values[k]);
+    }
+    /* An image or a use sizes by one length: its height when that alone is written, else its
+     * width. */
+    const size_t first = !group && resize && written[1] && !written[0] ? 1 : 0;
+    const size_t last = !group && resize ? first + 1 : 2;
+    char spelled[2][128];
+    litryn_option_change changes[3];
+    size_t count = 0;
+    for (size_t k = first; r == LITRYN_OK && k < last; ++k)
+    {
+        litryn_quantity_outcome outcome;
+        litryn_quantity sum;
+        r = litryn_quantity_binary(
+            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = values[k]},
+            (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = delta[k]},
+            LITRYN_AUTHORED_OPERATOR_ADD, &outcome, &sum);
+        if (r == LITRYN_OK &&
+            (outcome != LITRYN_QUANTITY_EVALUATED ||
+             (resize && (sum.as.length.absolute.negative || !sum.as.length.absolute.numerator))))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        r = r == LITRYN_OK
+                ? litryn_publishing_length_spelling(sum.as.length, spelled[k], sizeof(spelled[k]))
+                : r;
+        if (r == LITRYN_OK)
+        {
+            changes[count++] = (litryn_option_change){.name = keys[resize][k],
+                                                      .spelling = (const unsigned char *)spelled[k],
+                                                      .length = strlen(spelled[k])};
+        }
+    }
+    litryn_authored_origin fit;
+    if (r == LITRYN_OK && resize && group &&
+        litryn_semantic_option_origin(litryn_live_source(s->live), id,
+                                      litryn_live_authored(s->live), o->command, "fit",
+                                      &fit) == LITRYN_OK &&
+        !fit.length)
+    {
+        changes[count++] = (litryn_option_change){
+            .name = "fit", .spelling = (const unsigned char *)"stretch", .length = 7};
+    }
+    return r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
+                                                revision, litryn_live_authored(s->live), o->command,
+                                                NULL, changes, count, bytes, edit)
+                          : r;
+}
+
+/* A free object moved or resized with Select (EDITOR_APP "Objects in text"): found by its story
+ * and its index among the story's figures in the current publication, its values displaced
+ * exactly. A drawn rectangle, ellipse or line is moved or resized as drawn
+ * (litryn_publishing_free_graphic_move); any other free object by its options
+ * (free_options_move). One structural edit, one Undo step. */
 static litryn_result free_move_command(litryn_editor_session *s, const litryn_editor_command *c,
                                        litryn_live_update *out)
 {
@@ -3713,71 +3851,237 @@ static litryn_result free_move_command(litryn_editor_session *s, const litryn_ed
                                             .em = {0, 1, false}};
     }
     litryn_publishing_report report = {0};
-    litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
-    litryn_publishing_view view;
-    if (r == LITRYN_OK)
-    {
-        r = report.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(report.result, &view)
-                                                      : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    size_t story = SIZE_MAX;
-    for (size_t i = 0; r == LITRYN_OK && i < view.story_count; ++i)
-    {
-        const size_t length = strlen(view.stories[i].id);
-        story = length == c->length - 16 && !memcmp(view.stories[i].id, t + 16, length) ? i : story;
-    }
-    r = r == LITRYN_OK && story == SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-    size_t at = 0;
-    litryn_authored_handle command = {0};
-    if (r == LITRYN_OK)
-    {
-        r = litryn_live_free_at(s->live, c->revision, story, c->from, &at, &command);
-    }
-    /* Its `x` and `y` as written, exact: a name or a share of the line refuses. */
+    litryn_publishing_view view = {0};
+    litryn_live_text_object o = {0};
+    litryn_result r = text_object_find(s, c->revision, (const char *)t + 16, c->length - 16,
+                                       c->from, &report, &view, &o);
+    r = r == LITRYN_OK && !o.free ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+    /* Its command's name, which says how it is drawn. */
+    char name[12] = {0};
+    const litryn_authored_origin head = {.start = o.at, .length = o.length < 11 ? o.length : 11};
+    r = r == LITRYN_OK
+            ? litryn_authored_result_copy_origin(litryn_live_authored(s->live), &head,
+                                                 view.source_id, litryn_live_source(s->live), name)
+            : r;
+    const bool drawn = !strncmp(name, "\\rectangle(", 11) || !strncmp(name, "\\ellipse(", 9) ||
+                       !strncmp(name, "\\line(", 6);
+    /* A drawn shape's `x` and `y` as written, exact: a name or a share of the line refuses. */
     litryn_authored_origin origins[2] = {{0}, {0}};
     litryn_quantity_length place[2] = {{.absolute = {0, 1, false}, .em = {0, 1, false}},
                                        {.absolute = {0, 1, false}, .em = {0, 1, false}}};
-    const litryn_authored_result *authored = litryn_live_authored(s->live);
-    for (size_t k = 0; r == LITRYN_OK && !c->to && k < 2; ++k)
+    for (size_t k = 0; r == LITRYN_OK && drawn && !c->to && k < 2; ++k)
     {
-        const char *key = k ? "y" : "x";
-        litryn_authored_handle value = {0};
-        r = litryn_semantic_option_origin(litryn_live_source(s->live), view.source_id, authored,
-                                          command, key, &origins[k]);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_semantic_option_value(litryn_live_source(s->live), view.source_id, authored,
-                                             command, key, &value);
-        }
-        if (r == LITRYN_OK && litryn_authored_handle_is_valid(value))
-        {
-            litryn_quantity_evaluation e;
-            r = litryn_quantity_evaluate(s->allocator, litryn_live_source(s->live), view.source_id,
-                                         authored, value, NULL, &e);
-            if (r == LITRYN_OK &&
-                (e.outcome != LITRYN_QUANTITY_EVALUATED || e.value.kind != LITRYN_QUANTITY_LENGTH ||
-                 e.value.as.length.em.numerator))
-            {
-                r = LITRYN_ERROR_RELATIONSHIP;
-            }
-            place[k] = r == LITRYN_OK ? e.value.as.length : place[k];
-        }
+        bool written = false;
+        r = written_length(s, view.source_id, o.command, k ? "y" : "x", &origins[k], &written,
+                           &place[k]);
     }
     char bytes[8192];
-    litryn_publishing_graphic_plan plan;
-    if (r == LITRYN_OK)
+    litryn_publishing_graphic_plan plan = {0};
+    litryn_vector spelled = {0};
+    litryn_source_edit edit = {0};
+    if (r == LITRYN_OK && drawn)
     {
         r = litryn_publishing_free_graphic_move(report.result, litryn_live_source(s->live),
-                                                view.source_id, c->revision, at, origins, place,
+                                                view.source_id, c->revision, o.at, origins, place,
                                                 delta, c->to, bytes, sizeof(bytes), &plan);
+    }
+    else if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&spelled, s->allocator, 1, 1);
+        r = r == LITRYN_OK ? free_options_move(s, c->revision, view.source_id, &o, name, delta,
+                                               c->to, &spelled, &edit)
+                           : r;
     }
     litryn_publishing_report_destroy(&report);
     if (r == LITRYN_OK)
     {
         const litryn_live_state state = litryn_live_get(s->live);
-        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits, plan.count,
-                                         out);
+        r = drawn ? litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits,
+                                                 plan.count, out)
+                  : litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit,
+                                                 edit.delete_length || edit.insert_length ? 1 : 0,
+                                                 out);
     }
+    litryn_vector_destroy(&spelled);
+    return r;
+}
+
+/* The options Properties writes on an object in text (EDITOR_APP "Objects in text"). */
+static const char *const text_object_options[] = {
+    "x", "y", "width", "height", "fill", "stroke", "wrap", "anchor", "align", "span", "alt"};
+
+static bool text_object_option(const char *name)
+{
+    for (size_t k = 0; k < sizeof(text_object_options) / sizeof(text_object_options[0]); ++k)
+    {
+        if (!strcmp(name, text_object_options[k]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An object in text given options from Properties: each written as spelled, or removed when its
+ * spelling is empty. A change of `anchor` converts what the new anchor reads otherwise or not at
+ * all (LANGUAGE "Anchored objects"): to `free` its `align` and `span` go, which a free object
+ * takes none of; from `free` its `x` and `y` go, its place from its line, which the new anchor
+ * gives it; `inline` (written as no anchor) takes no wrap either; `above`, `top` or `bottom`
+ * stand on lines of their own, so a blank line parts it from text written before or after it on
+ * its lines. An option the person also changes is written as given. One structural edit, one Undo
+ * step; an edit that leaves a problem refuses, naming it. */
+static litryn_result text_object_set_command(litryn_editor_session *s,
+                                             const litryn_editor_command *c,
+                                             litryn_editor_receipt *receipt)
+{
+    enum
+    {
+        MOST = 16
+    };
+
+    const char *text = (const char *)c->text, *end = text + c->length;
+    const char *gap = c->length ? memchr(text, 0, c->length) : NULL;
+    if (!gap || end[-1])
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_option_change changes[MOST];
+    size_t count = 0;
+    const char *anchor = NULL;
+    for (const char *at = gap + 1; at < end;)
+    {
+        const char *name = at, *value = name + strlen(name) + 1;
+        if (value >= end || count == MOST - 4 || !text_object_option(name))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        for (size_t k = 0; k < count; ++k)
+        {
+            if (!strcmp(changes[k].name, name))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        /* `inline` is the default anchor, written as none. */
+        const bool inline_anchor = !strcmp(name, "anchor") && !strcmp(value, "inline");
+        const size_t length = inline_anchor ? 0 : strlen(value);
+        anchor = !strcmp(name, "anchor") ? value : anchor;
+        changes[count++] =
+            (litryn_option_change){.name = name,
+                                   .spelling = length ? (const unsigned char *)value : NULL,
+                                   .length = length};
+        at = value + strlen(value) + 1;
+    }
+    litryn_publishing_report report = {0};
+    litryn_publishing_view view = {0};
+    litryn_live_text_object o = {0};
+    litryn_result r =
+        text_object_find(s, c->revision, text, (size_t)(gap - text), c->from, &report, &view, &o);
+    const litryn_source_id id = view.source_id;
+    litryn_publishing_report_destroy(&report);
+    /* The anchor's conversion: each option it drops that is written and not changed besides. */
+    const bool to_free = anchor && !strcmp(anchor, "free");
+    const bool to_inline = anchor && (!*anchor || !strcmp(anchor, "inline"));
+    static const char *const dropped[] = {"align", "span", "x", "y", "wrap"};
+    for (size_t d = 0; r == LITRYN_OK && anchor && d < 5; ++d)
+    {
+        const bool drop = d < 2 ? to_free || to_inline : d < 4 ? o.free && !to_free : to_inline;
+        bool given = false, written = false;
+        for (size_t k = 0; k < count; ++k)
+        {
+            given = given || !strcmp(changes[k].name, dropped[d]);
+        }
+        litryn_authored_origin origin;
+        litryn_authored_handle value = {0};
+        if (drop && !given)
+        {
+            r = litryn_semantic_option_origin(litryn_live_source(s->live), id,
+                                              litryn_live_authored(s->live), o.command, dropped[d],
+                                              &origin);
+            r = r == LITRYN_OK ? litryn_semantic_option_value(litryn_live_source(s->live), id,
+                                                              litryn_live_authored(s->live),
+                                                              o.command, dropped[d], &value)
+                               : r;
+            written = r == LITRYN_OK && litryn_authored_handle_is_valid(value);
+        }
+        if (written)
+        {
+            changes[count++] = (litryn_option_change){.name = dropped[d]};
+        }
+    }
+    litryn_vector bytes = {0};
+    litryn_source_edit edit = {0};
+    r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
+                                             c->revision, litryn_live_authored(s->live), o.command,
+                                             NULL, changes, count, &bytes, &edit)
+                       : r;
+    /* On lines of its own: a blank line before it after what its paragraph holds before it, and
+     * after it before what its line or the next holds after it. */
+    litryn_source_edit edits[3];
+    size_t parts = 0;
+    const bool apart =
+        anchor && (!strcmp(anchor, "above") || !strcmp(anchor, "top") || !strcmp(anchor, "bottom"));
+    unsigned char after[2] = {'\n', '\n'};
+    const size_t end_at = o.at + o.length, source_length = litryn_live_get(s->live).source_length;
+    const size_t follow = r == LITRYN_OK && source_length - end_at < 2 ? source_length - end_at : 2;
+    r = r == LITRYN_OK && apart && follow
+            ? litryn_source_copy(litryn_live_source(s->live), c->revision, end_at, follow, after)
+            : r;
+    /* Before it as after: what its line holds before it (text or another object) is parted from it
+     * by a blank line, the space written between them going with it. */
+    unsigned char prior[2] = {'\n', '\n'};
+    const size_t back = r == LITRYN_OK && o.at < 2 ? o.at : 2;
+    r = r == LITRYN_OK && apart && back
+            ? litryn_source_copy(litryn_live_source(s->live), c->revision, o.at - back, back,
+                                 prior + 2 - back)
+            : r;
+    if (apart && back && prior[1] != '\n' && prior[1] != '{')
+    {
+        const size_t space = prior[1] == ' ';
+        edits[parts++] = (litryn_source_edit){
+            .start = o.at - space, .delete_length = space, .insert = "\n\n", .insert_length = 2};
+    }
+    else if (apart && back == 2 && prior[1] == '\n' && prior[0] != '\n' && prior[0] != '{')
+    {
+        edits[parts++] = (litryn_source_edit){.start = o.at, .insert = "\n", .insert_length = 1};
+    }
+    if (edit.delete_length || edit.insert_length)
+    {
+        edits[parts++] = edit;
+    }
+    if (apart && follow && after[0] != '\n' && after[0] != '}')
+    {
+        const size_t space = after[0] == ' ';
+        edits[parts++] = (litryn_source_edit){
+            .start = end_at, .delete_length = space, .insert = "\n\n", .insert_length = 2};
+    }
+    else if (apart && follow == 2 && after[0] == '\n' && after[1] != '\n' && after[1] != '}')
+    {
+        edits[parts++] =
+            (litryn_source_edit){.start = end_at + 1, .insert = "\n", .insert_length = 1};
+    }
+    const bool changed = r == LITRYN_OK && parts;
+    if (changed)
+    {
+        bool resolves = false;
+        unsigned problem = 0;
+        r = proposal_edits_resolve(s, edits, parts, &resolves, &problem);
+        if (r == LITRYN_OK && !resolves)
+        {
+            receipt->refusal_problem = problem;
+            receipt->tree_refusal =
+                problem ? LITRYN_PUBLISHING_TREE_ACCEPTED : LITRYN_PUBLISHING_TREE_VALUE_INVALID;
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (r == LITRYN_OK && changed)
+    {
+        const litryn_live_state state = litryn_live_get(s->live);
+        r = litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, parts,
+                                         &receipt->update);
+    }
+    litryn_vector_destroy(&bytes);
     return r;
 }
 
@@ -6979,6 +7283,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     {
         receipt.status = free_move_command(s, c, &receipt.update);
     }
+    else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_SET)
+    {
+        receipt.status = text_object_set_command(s, c, &receipt);
+    }
     else if (c->kind == LITRYN_EDITOR_OWNER_DECORATIONS)
     {
         receipt.status = decorations_command(s, c, &receipt.update);
@@ -8052,6 +8360,90 @@ static litryn_result outline_targets(const litryn_editor_session *s, litryn_u64 
         }
     }
     return r;
+}
+
+static bool text_object_written(const char *name, bool cell)
+{
+    (void)cell;
+    return text_object_option(name);
+}
+
+litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litryn_u64 revision,
+                                                 size_t cap, litryn_vector *out)
+{
+    if (!s || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report report = {0};
+    litryn_publishing_view view = {0};
+    litryn_result r = litryn_editor_session_publishing(s, revision, &report);
+    r = r == LITRYN_OK && report.outcome != LITRYN_PUBLISHING_READY ? LITRYN_ERROR_INVALID_ARGUMENT
+        : r == LITRYN_OK ? litryn_publishing_get(report.result, &view)
+                         : r;
+    litryn_vector v = {0}, options = {0};
+    r = r == LITRYN_OK ? litryn_vector_init(&v, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&options, s->allocator, sizeof(litryn_option_written),
+                                            _Alignof(litryn_option_written))
+                       : r;
+    r = r == LITRYN_OK ? json_put(&v, cap, "{\"objects\":[") : r;
+    const char *comma = "";
+    for (size_t story = 0; r == LITRYN_OK && story < view.story_count; ++story)
+    {
+        const size_t figures = litryn_live_figure_count(s->live, story);
+        for (size_t figure = 0; r == LITRYN_OK && figure < figures; ++figure)
+        {
+            litryn_live_text_object o;
+            const litryn_result found =
+                litryn_live_text_object_at(s->live, revision, story, figure, &o);
+            if (found == LITRYN_ERROR_INVALID_ARGUMENT)
+            {
+                continue; /* A \\figure, another file's object or a generated one. */
+            }
+            r = found;
+            /* Its command's name: `rectangle`, `group`, `image`, an artwork's or a command's. */
+            char head[48] = {0};
+            const size_t read = o.length < sizeof(head) - 1 ? o.length : sizeof(head) - 1;
+            r = r == LITRYN_OK
+                    ? litryn_source_copy(litryn_live_source(s->live), revision, o.at, read, head)
+                    : r;
+            const size_t named = head[0] == '\\' ? strcspn(head + 1, "({ \t\r\n") : 0;
+            const size_t page = o.frame < view.frame_count ? view.frames[o.frame].page : SIZE_MAX;
+            r = r == LITRYN_OK ? json_put(&v, cap, "%s{\"story\":", comma) : r;
+            r = r == LITRYN_OK
+                    ? json_text(&v, cap, view.stories[story].id, strlen(view.stories[story].id))
+                    : r;
+            r = r == LITRYN_OK
+                    ? json_put(&v, cap, ",\"figure\":%zu,\"page\":%lld,\"command\":", figure,
+                               page == SIZE_MAX ? -1LL : (long long)page)
+                    : r;
+            r = r == LITRYN_OK ? json_text(&v, cap, head + 1, named) : r;
+            r = r == LITRYN_OK ? json_put(&v, cap, ",\"free\":%s,\"inLine\":%s,\"sized\":%s",
+                                          o.free ? "true" : "false", o.in_line ? "true" : "false",
+                                          o.sized ? "true" : "false")
+                               : r;
+            r = r == LITRYN_OK
+                    ? json_origin(s, revision, &v, cap, "source",
+                                  (litryn_authored_origin){.start = o.at, .length = o.length})
+                    : r;
+            r = r == LITRYN_OK ? json_put(&v, cap, ",\"options\":[") : r;
+            r = r == LITRYN_OK ? written_options_json(s, revision, view.source_id, o.command,
+                                                      text_object_written, false, &options, &v, cap)
+                               : r;
+            r = r == LITRYN_OK ? json_put(&v, cap, "]}") : r;
+            comma = ",";
+        }
+    }
+    r = r == LITRYN_OK ? json_put(&v, cap, "]}") : r;
+    litryn_vector_destroy(&options);
+    litryn_publishing_report_destroy(&report);
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&v);
+        return r;
+    }
+    *out = v;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64 revision,
