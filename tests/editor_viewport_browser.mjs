@@ -62,11 +62,18 @@ try {
         await click('.cm-content');
         await caretToStoryEnd(b, source);
         await click(hook('selection.reveal-document'));
-        await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
-            ),
-        );
+        await b
+            .wait(() =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
+                ),
+            )
+            .catch(async (error) => {
+                const notice = await b.evaluate(
+                    `[document.querySelector(${jsHook('status.notice')}).textContent,document.activeElement?.className,JSON.stringify(document.querySelector('.cm-content').cmTile.root.view.state.selection.main)]`,
+                );
+                throw Error(`${error.message}: reveal left ${JSON.stringify(notice)}`);
+            });
         // Inside the frame's viewport, to half a pixel: a page wider than the frame scrolls by
         // fractions of a pixel, and the caret revealed at an edge stands flush with it.
         const visible = () =>

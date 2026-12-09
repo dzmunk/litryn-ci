@@ -260,9 +260,14 @@ try {
         await b.wait(() => app.snapshot().projection === inStory('\\quote{Quoted words.}'));
         await current();
         await b.drag(await edge(7, false), await edge(12, true));
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
-        );
+        await b
+            .wait(() => b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`))
+            .catch(async (error) => {
+                const held = await b.evaluate(
+                    `[document.querySelector(${jsHook('format.strong')}).title,document.querySelector(${jsHook('status.notice')}).textContent,String(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection)]`,
+                );
+                throw Error(`${error.message}: Bold stood disabled: ${JSON.stringify(held)}`);
+            });
         await b.clickElement(hook('format.strong'));
         await b.wait(
             () => app.snapshot().projection === inStory('\\quote{Quoted \\strong{words}.}'),
