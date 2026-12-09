@@ -420,12 +420,7 @@ const exists = (at) =>
         await fs.readFile(path.join(directory, path.dirname(deep), 'images/river.png')),
         await fs.readFile(path.join(starters, 'images/river.png')),
     );
-    // Windows takes a whole path longer than a command line can carry: there, a name past the
-    // 255 characters its file systems take.
-    const past =
-        process.platform === 'win32'
-            ? `started/${'p'.repeat(300)}/x.litryn`
-            : `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
+    const past = `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
     result = run(['new', past]);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /cannot write/);

@@ -33,9 +33,7 @@
 -- first lines keep to its left, its 2mm gap from it; composition settles where it stands. anchor:
 -- free stands an object at its line's column edge and top, taking no room, x and y moving it from
 -- there: the rust ring round "The tide table" moves with that line, in front of its text, as a shape
--- drawn on a paginate's page in the editor is written. A group, an image and an artwork's use stand
--- free as a shape does: the quay's last line holds three, a group drawing its can as it is, one
--- fitting the star into its box, and the post.
+-- drawn on a paginate's page in the editor is written.
 \let(ink: (r: 32, g: 40, b: 52), sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40),
      weed: (r: 40, g: 120, b: 70), amber: (r: 220, g: 160, b: 30), sea: (r: 30, g: 90, b: 160))
 \style(for: \figure, numbering: "Figure {n}")
@@ -148,6 +146,4 @@ text goes on across the whole column once it has passed below the buoy.
 
 The bollards along the edge are cast iron, painted black each spring, and the ladders between
 them are numbered from the office end, so a pilot can say where a boat should lie by its ladder.
-
-\group(anchor: free, x: 50mm, y: -2mm){\can}\group(anchor: free, x: 56mm, y: -3mm, width: 6mm, height: 6mm, fit: contain){\image("resources/star.png")}\post(anchor: free, x: 50mm, y: 6mm)The harbourmaster keeps a can, a star and a post standing free by this line, each moved from its column edge.
 }

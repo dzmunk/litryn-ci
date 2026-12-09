@@ -1,7 +1,6 @@
 #include "publication_compile.h"
 #include "library.h"
 #include "native_policy.h"
-#include "platform.h"
 #include "preview_policy.h"
 #include <string.h>
 
@@ -87,7 +86,8 @@ litryn_result litryn_publication_fonts(litryn_allocator allocator, const char *f
     *failed = SIZE_MAX;
     for (size_t i = 0; r == LITRYN_OK && i < LITRYN_PUBLICATION_FAMILY_FACES; ++i)
     {
-        r = litryn_platform_read_file(allocator, paths[i], SIZE_MAX, files + i, NULL);
+        struct stat metadata;
+        r = litryn_native_read_file(allocator, paths[i], SIZE_MAX, files + i, &metadata);
         if (r != LITRYN_OK)
         {
             *failed = i;

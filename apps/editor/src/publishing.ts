@@ -9,7 +9,7 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './edits/paint_values';
+import { colorOf, paintOf } from './paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -1541,9 +1541,9 @@ export function createPublishing(
             workspace();
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
-        create: (page, bounds, context) => void createObject(page, bounds, context),
-        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
-        selectInText: (key) => void ports.commands.run('object.select-in-text', key),
+        create: (page, bounds, context) => {
+            void createObject(page, bounds, context);
+        },
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);
