@@ -5908,7 +5908,8 @@ enum
     ANCHOR_TOP,
     ANCHOR_BOTTOM,
     ANCHOR_OUTSIDE,
-    ANCHOR_INSIDE
+    ANCHOR_INSIDE,
+    ANCHOR_FREE
 };
 
 static litryn_result anchor_word(builder *b, litryn_authored_handle value, unsigned admits,
@@ -6372,7 +6373,8 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         {
             TRY(anchor_word(b, values[6],
                             1u << ANCHOR_ABOVE | 1u << ANCHOR_INLINE | 1u << ANCHOR_TOP |
-                                1u << ANCHOR_BOTTOM | 1u << ANCHOR_OUTSIDE | 1u << ANCHOR_INSIDE,
+                                1u << ANCHOR_BOTTOM | 1u << ANCHOR_OUTSIDE | 1u << ANCHOR_INSIDE |
+                                1u << ANCHOR_FREE,
                             &anchor));
         }
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
@@ -6385,11 +6387,12 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         {
             TRY(anchored_wrap(b, values + 9, out->inline_object, false, out));
         }
-        if ((out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN)) &&
+        if ((out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE)) &&
             litryn_authored_handle_is_valid(values[7]))
         {
             /* `align` places an object on its own lines within its column; one in a line stands
-             * where its text puts it, a margin note one gutter from the text. */
+             * where its text puts it, a margin note one gutter from the text and a free object at
+             * its column's left edge. */
             return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, values[7],
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
@@ -6401,7 +6404,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             TRY(table_word(b, values[7], aligns, &align));
             out->object_place |= align; /* Beside its edge, if any. */
         }
-        else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
+        else if (!out->inline_object && !(out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
         {
             /* Across its column (`above`, `top`, `bottom`), centred unless `align:` says
              * otherwise, as a figure, table and equation are (LANGUAGE "Anchored objects"). */
@@ -6410,9 +6413,9 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED &&
             litryn_authored_handle_is_valid(values[8]))
         {
-            /* Across columns (LANGUAGE §5): an object on its own lines, not one in its line or a
-             * margin note. */
-            if (out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_MARGIN))
+            /* Across columns (LANGUAGE §5): an object on its own lines, not one in its line, a
+             * margin note or a free object. */
+            if (out->inline_object || (out->object_place & LITRYN_TYPOGRAPHY_OBJECT_BESIDE))
             {
                 return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, values[8],
                               LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
@@ -7065,14 +7068,14 @@ static litryn_result table_word(builder *b, litryn_authored_handle value, const 
 }
 
 /* An anchored object's `anchor:` (LANGUAGE §5), one of the words below in that order: those
- * `admits` holds (bit k for word k) are set; the others, among them `outside` and `inside`
- * everywhere, `inline` on a figure or table and `top` and `bottom` on a table, are refused where
- * written until their placement exists; any other word is no anchor. */
+ * `admits` holds (bit k for word k) are set; the others, among them `inline` and `free` on a
+ * figure or table and `top`, `bottom`, `outside` and `inside` on a table, are refused where
+ * written, an anchor that places nothing; any other word is no anchor. */
 static litryn_result anchor_word(builder *b, litryn_authored_handle value, unsigned admits,
                                  unsigned char *anchor)
 {
-    static const char *const anchors[] = {"above",   "inline", "top", "bottom",
-                                          "outside", "inside", NULL};
+    static const char *const anchors[] = {"above",   "inline", "top",  "bottom",
+                                          "outside", "inside", "free", NULL};
     *anchor = 0;
     TRY(table_word(b, value, anchors, anchor));
     if (b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED && !(admits & (1u << *anchor)))
@@ -7117,7 +7120,8 @@ static litryn_result edge_site(builder *b, litryn_authored_handle value, unsigne
     static const unsigned char places[] = {[ANCHOR_TOP] = LITRYN_TYPOGRAPHY_OBJECT_TOP,
                                            [ANCHOR_BOTTOM] = LITRYN_TYPOGRAPHY_OBJECT_BOTTOM,
                                            [ANCHOR_OUTSIDE] = LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE,
-                                           [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE};
+                                           [ANCHOR_INSIDE] = LITRYN_TYPOGRAPHY_OBJECT_INSIDE,
+                                           [ANCHOR_FREE] = LITRYN_TYPOGRAPHY_OBJECT_FREE};
     out->object_place |= places[anchor];
     return LITRYN_OK;
 }
@@ -8524,8 +8528,8 @@ static litryn_result native_table(builder *b, const litryn_content_value *value,
     if (native_find(&o, "anchor", &s))
     {
         /* `above`, a table's own place (LANGUAGE §5); the others are refused, unplaced. */
-        static const char *const anchors[] = {"above",   "inline", "top", "bottom",
-                                              "outside", "inside", NULL};
+        static const char *const anchors[] = {"above",   "inline", "top",  "bottom",
+                                              "outside", "inside", "free", NULL};
         unsigned char anchor = 0;
         TRY(native_choice(b, &s, anchors, &anchor));
         if (anchor)
@@ -12828,20 +12832,20 @@ static litryn_result generated_figure_place(builder *b, const litryn_content_val
     litryn_content_setting s;
     if (litryn_content_setting_find(value, node, "anchor", &s))
     {
-        static const char *const anchors[] = {"above",  "inline",  "top",
-                                              "bottom", "outside", "inside"};
+        static const char *const anchors[] = {"above",   "inline", "top", "bottom",
+                                              "outside", "inside", "free"};
         unsigned char anchor = 0;
-        while (anchor < 6 && (s.text_length != strlen(anchors[anchor]) ||
+        while (anchor < 7 && (s.text_length != strlen(anchors[anchor]) ||
                               memcmp(s.text, anchors[anchor], s.text_length)))
         {
             ++anchor;
         }
-        if (anchor == 6)
+        if (anchor == 7)
         {
             return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, none,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        if (anchor == ANCHOR_INLINE)
+        if (anchor == ANCHOR_INLINE || anchor == ANCHOR_FREE)
         {
             return refuse(b, LITRYN_TYPOGRAPHY_ANCHOR_UNPLACED, none,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
