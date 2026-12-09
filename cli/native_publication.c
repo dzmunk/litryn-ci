@@ -154,13 +154,6 @@ struct litryn_publication_retention
     /* Per line of that publication: where its glyph run records stand in its page's paint, for a
      * later publication's line moved from it (paint_line; length SIZE_MAX: none). */
     litryn_vector paint_lines;
-    /* Whether that publication left pages pending (PUBLISHING "Pending pages"), and while it and
-     * every one since did: the last whole publication's pages, packet units, stories and lines
-     * (no other part), held from before the first of them wrote over its own. A capture made
-     * against that publication's records, as a completion's story takes its last whole capture,
-     * proves its pages and lines the same from these. */
-    bool stopped;
-    litryn_publication_retention *whole;
 };
 
 typedef struct paint_line
@@ -288,92 +281,6 @@ static void retention_contents_destroy(litryn_publication_retention *r)
     r->publication = 0;
 }
 
-/* A copy of units, each held once more; NULL for none, and on failure (*ok false). */
-static litryn_section_unit **units_copy(litryn_allocator a, litryn_section_unit *const *units,
-                                        size_t count, bool *ok)
-{
-    litryn_section_unit **copy = NULL;
-    if (!*ok || !units || !count)
-    {
-        return NULL;
-    }
-    *ok = litryn_allocate(a, count * sizeof(*copy), _Alignof(litryn_section_unit *),
-                          (void **)&copy) == LITRYN_OK;
-    for (size_t i = 0; *ok && i < count; ++i)
-    {
-        copy[i] = units[i];
-        if (copy[i])
-        {
-            ++copy[i]->references;
-        }
-    }
-    return *ok ? copy : NULL;
-}
-
-static litryn_result vector_copy(litryn_vector *to, const litryn_vector *from, litryn_allocator a)
-{
-    TRY(litryn_vector_init(to, a, from->element_size, from->alignment));
-    const litryn_result r = litryn_vector_append(to, from->data, from->length);
-    if (r != LITRYN_OK)
-    {
-        litryn_vector_destroy(to);
-    }
-    return r;
-}
-
-/* A copy of a vector that may be empty and never made: then none. */
-static bool held_copy(litryn_allocator a, const litryn_vector *from, litryn_vector *to)
-{
-    *to = (litryn_vector){0};
-    return !from->element_size || vector_copy(to, from, a) == LITRYN_OK;
-}
-
-/* What the whole retention keeps of r (litryn_publication_retention.whole): its pages, packet
- * units, stories and lines, the units shared. NULL when it cannot be made: later proofs then
- * simply find less. */
-static litryn_publication_retention *retention_pages_copy(const litryn_publication_retention *r)
-{
-    litryn_publication_retention *c = NULL;
-    if (litryn_publication_retention_create(r->allocator, &c) != LITRYN_OK)
-    {
-        return NULL;
-    }
-    c->resources = r->resources;
-    c->publication = r->publication;
-    bool ok = true;
-    c->paints = units_copy(r->allocator, r->paints, r->pages, &ok);
-    c->keys = units_copy(r->allocator, r->keys, r->pages, &ok);
-    c->frames = units_copy(r->allocator, r->frames, r->pages, &ok);
-    c->pages = ok ? r->pages : 0;
-    c->packets = units_copy(r->allocator, r->packets, r->packet_count, &ok);
-    c->packet_count = ok ? r->packet_count : 0;
-    if (ok && r->packet_first)
-    {
-        ok = litryn_allocate(r->allocator, (r->pages + 1) * sizeof(size_t), _Alignof(size_t),
-                             (void **)&c->packet_first) == LITRYN_OK;
-        if (ok)
-        {
-            memcpy(c->packet_first, r->packet_first, (r->pages + 1) * sizeof(size_t));
-        }
-    }
-    ok = ok && held_copy(r->allocator, &r->owners, &c->owners) &&
-         held_copy(r->allocator, &r->owner_ends, &c->owner_ends) &&
-         held_copy(r->allocator, &r->locals, &c->locals) &&
-         held_copy(r->allocator, &r->paint_lines, &c->paint_lines) &&
-         held_copy(r->allocator, &r->stories, &c->stories);
-    retained_story *story = c->stories.data;
-    for (size_t k = 0; ok && k < c->stories.length; ++k)
-    {
-        ok = litryn_held_text_copy(&c->story_names, story[k].id, &story[k].id) == LITRYN_OK;
-    }
-    if (!ok)
-    {
-        litryn_publication_retention_destroy(c);
-        return NULL;
-    }
-    return c;
-}
-
 /* Keeps this publication's outline element and key; a failure keeps nothing. */
 static void retention_definitions(litryn_publication_retention *r, const unsigned char *svg,
                                   const litryn_text_svg_paging *paging)
@@ -471,7 +378,6 @@ void litryn_publication_retention_destroy(litryn_publication_retention *r)
 {
     if (r)
     {
-        litryn_publication_retention_destroy(r->whole);
         retention_contents_destroy(r);
         snapshot_state_release(r);
         source_state_release(r);
@@ -734,8 +640,7 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
                              litryn_section_unit **made_paint, const unsigned char *html,
                              const litryn_section_piece *pieces, size_t piece_count,
                              litryn_section_unit **fresh, const size_t *kept_from, size_t **first,
-                             size_t packet_count, const litryn_publication_retention *records,
-                             size_t pending)
+                             size_t packet_count)
 {
     /* Units are shared: a unit the output refers to is a kept or freshly made one, and only the
      * others are copied out of the output, each into its own exactly sized unit. */
@@ -748,11 +653,6 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
     size_t *old_first = r->packet_first;
     const size_t old_pages = r->pages;
     const size_t old_count = r->packet_count;
-    /* Kept units come from where they were proved (records_of): this retention, or the whole
-     * one, except a pending page's paint, which is always this retention's. */
-    const bool apart = records && records != r;
-    litryn_section_unit *const *kept_packets = apart ? records->packets : old_packets;
-    const size_t kept_count = apart ? records->packet_count : old_count;
     r->packets = r->paints = r->keys = r->frames = NULL;
     r->packet_first = NULL;
     r->pages = r->packet_count = 0;
@@ -847,13 +747,13 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
             else if (referred)
             {
                 /* A unit this retention held, kept. */
-                if (!was || was > kept_count || !kept_packets[was - 1] ||
-                    litryn_section_unit_bytes(kept_packets[was - 1]) != pieces[piece].bytes)
+                if (!was || was > old_count || !old_packets[was - 1] ||
+                    litryn_section_unit_bytes(old_packets[was - 1]) != pieces[piece].bytes)
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
                     break;
                 }
-                next[0][k] = kept_packets[was - 1];
+                next[0][k] = old_packets[was - 1];
                 ++next[0][k]->references;
             }
             else
@@ -882,11 +782,6 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
     size_t frames_start = 0;
     for (size_t page = 0; s == LITRYN_OK && page < pages; ++page)
     {
-        const bool elsewhere = apart && page < pending;
-        litryn_section_unit *const *was_paints = elsewhere ? records->paints : old_paints;
-        litryn_section_unit *const *was_keys = elsewhere ? records->keys : old_keys;
-        litryn_section_unit *const *was_frames = elsewhere ? records->frames : old_frames;
-        const size_t was_pages = elsewhere ? records->pages : old_pages;
         /* Its frame attributes: written afresh, or the retained ones it wrote again. */
         if (frames_ends && frames_ends[page] > frames_start)
         {
@@ -894,10 +789,10 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
                                            (const unsigned char *)frames->data + frames_start,
                                            frames_ends[page] - frames_start, &next[3][page]);
         }
-        else if (frames_ends && referred_pages && referred_pages[page] && page < was_pages &&
-                 was_frames && was_frames[page])
+        else if (frames_ends && referred_pages && referred_pages[page] && page < old_pages &&
+                 old_frames && old_frames[page])
         {
-            next[3][page] = was_frames[page];
+            next[3][page] = old_frames[page];
             ++next[3][page]->references;
         }
         frames_start = frames_ends ? frames_ends[page] : 0;
@@ -907,14 +802,14 @@ static void retention_update(litryn_publication_retention *r, litryn_u64 resourc
         }
         if (referred_pages && referred_pages[page])
         {
-            if (page >= was_pages || !was_paints[page] || !was_keys[page] ||
+            if (page >= old_pages || !old_paints[page] || !old_keys[page] ||
                 spans[2 * page] != spans[2 * page + 1] || key_ends[page] != key_start)
             {
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
             }
-            next[1][page] = was_paints[page];
-            next[2][page] = was_keys[page];
+            next[1][page] = old_paints[page];
+            next[2][page] = old_keys[page];
             ++next[1][page]->references;
             ++next[2][page]->references;
         }
@@ -1801,6 +1696,17 @@ static void mark_entries_release(litryn_vector *entries)
         }
     }
     litryn_vector_destroy(entries);
+}
+
+static litryn_result vector_copy(litryn_vector *to, const litryn_vector *from, litryn_allocator a)
+{
+    TRY(litryn_vector_init(to, a, from->element_size, from->alignment));
+    const litryn_result r = litryn_vector_append(to, from->data, from->length);
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(to);
+    }
+    return r;
 }
 
 litryn_result litryn_story_store_mark_create(litryn_story_store *store,
@@ -5727,80 +5633,6 @@ static litryn_result unit_reuse_map(const litryn_allocator *allocator, const lit
     return packet == units ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-/* With records other than the last publication's retention (records_of): the wire reuses the
- * units the last sections held, so each kept unit is that publication's own unit, found by the unit
- * itself (1 + its index there, 0: none, sent whole), and a page referring to paint refers to that
- * page's last paint only where the last publication's page held that very unit (a pending page's
- * always does). */
-static litryn_result last_units(litryn_allocator a, const litryn_publication_retention *last,
-                                const litryn_publication_retention *records,
-                                const size_t *kept_from, size_t units, const bool *reused_pages,
-                                size_t pages, size_t pending, size_t **out_from, bool **out_pages)
-{
-    size_t slots = 16;
-    while (slots / 2 < last->packet_count && slots < SIZE_MAX / 2 / sizeof(size_t))
-    {
-        slots *= 2;
-    }
-    size_t *table = NULL;
-    size_t *from = NULL;
-    bool *same = NULL;
-    litryn_result r = litryn_allocate(a, slots * sizeof(size_t), _Alignof(size_t), (void **)&table);
-    r = r == LITRYN_OK ? litryn_allocate(a, (units ? units : 1) * sizeof(size_t), _Alignof(size_t),
-                                         (void **)&from)
-                       : r;
-    r = r == LITRYN_OK
-            ? litryn_allocate(a, (pages ? pages : 1) * sizeof(bool), _Alignof(bool), (void **)&same)
-            : r;
-    if (r != LITRYN_OK)
-    {
-        litryn_deallocate(a, table, slots * sizeof(size_t), _Alignof(size_t));
-        litryn_deallocate(a, from, (units ? units : 1) * sizeof(size_t), _Alignof(size_t));
-        return r;
-    }
-    memset(table, 0, slots * sizeof(size_t));
-    for (size_t j = 0; j < last->packet_count && last->packet_count < slots; ++j)
-    {
-        if (last->packets[j])
-        {
-            size_t at =
-                (size_t)(((uintptr_t)last->packets[j] >> 4) * 0x9E3779B97F4A7C15u) & (slots - 1);
-            while (table[at])
-            {
-                at = (at + 1) & (slots - 1);
-            }
-            table[at] = j + 1;
-        }
-    }
-    for (size_t k = 0; k < units; ++k)
-    {
-        from[k] = 0;
-        const litryn_section_unit *u =
-            kept_from && kept_from[k] && kept_from[k] <= records->packet_count
-                ? records->packets[kept_from[k] - 1]
-                : NULL;
-        size_t at = u ? (size_t)(((uintptr_t)u >> 4) * 0x9E3779B97F4A7C15u) & (slots - 1) : 0;
-        for (; u && table[at]; at = (at + 1) & (slots - 1))
-        {
-            if (last->packets[table[at] - 1] == u)
-            {
-                from[k] = table[at];
-                break;
-            }
-        }
-    }
-    for (size_t i = 0; i < pages; ++i)
-    {
-        same[i] = reused_pages && reused_pages[i] &&
-                  (i >= pending || (i < last->pages && i < records->pages && last->paints &&
-                                    records->paints && last->paints[i] == records->paints[i]));
-    }
-    litryn_deallocate(a, table, slots * sizeof(size_t), _Alignof(size_t));
-    *out_from = from;
-    *out_pages = same;
-    return LITRYN_OK;
-}
-
 /* The cold oracle: the same scene painted and serialized from nothing must give exactly the
  * artifact the retained pages gave; any difference refuses this publication. */
 /* Whether bytes equal a sections output: its buffer with its pieces in place. */
@@ -6068,7 +5900,6 @@ static litryn_section_unit **made_paints(litryn_allocator a,
 
 static litryn_section_unit **fresh_units(litryn_allocator a,
                                          litryn_publication_retention *retention,
-                                         const litryn_publication_retention *records,
                                          litryn_vector *packet, const size_t *unit_ends,
                                          litryn_native_html_kept_unit *kept_units,
                                          const size_t *kept_from, size_t count, bool keep_packet)
@@ -6080,9 +5911,7 @@ static litryn_section_unit **fresh_units(litryn_allocator a,
     {
         return NULL;
     }
-    /* The retained units no unit is kept from go now (not the whole retention's, which a later
-     * completion may read), so the old and new are not all alive at once. */
-    if (records == retention && retention->packet_count &&
+    if (retention->packet_count &&
         litryn_allocate(a, retention->packet_count, _Alignof(bool), (void **)&used) != LITRYN_OK)
     {
         litryn_deallocate(a, fresh, count * sizeof(*fresh), _Alignof(litryn_section_unit *));
@@ -6105,7 +5934,7 @@ static litryn_section_unit **fresh_units(litryn_allocator a,
     if (!made)
     {
         units_release(a, fresh, count);
-        litryn_deallocate(a, used, used ? retention->packet_count : 0, _Alignof(bool));
+        litryn_deallocate(a, used, retention->packet_count, _Alignof(bool));
         return NULL;
     }
     if (used)
@@ -6121,7 +5950,7 @@ static litryn_section_unit **fresh_units(litryn_allocator a,
                                                .length = fresh[k]->length,
                                                .external = true};
         }
-        else if (used && kept_from[k] && kept_from[k] <= retention->packet_count)
+        else if (kept_from[k] && kept_from[k] <= retention->packet_count)
         {
             used[kept_from[k] - 1] = true;
         }
@@ -6135,7 +5964,7 @@ static litryn_section_unit **fresh_units(litryn_allocator a,
             retention->packets[k] = NULL;
         }
     }
-    litryn_deallocate(a, used, used ? retention->packet_count : 0, _Alignof(bool));
+    litryn_deallocate(a, used, retention->packet_count, _Alignof(bool));
     if (!keep_packet)
     {
         packet->length = unit_ends[1];
@@ -6436,57 +6265,6 @@ static litryn_result paint_copies(const litryn_native_publication *p,
     return r;
 }
 
-/* The retention whose units this publication's records were captured against: the last
- * publication's, or the last whole one's while pages are pending (litryn_publication_retention
- * .whole) when more of the stories' records were taken from its captures, as a completion's are. */
-static const litryn_publication_retention *records_of(const litryn_native_publication *p,
-                                                      const litryn_publication_retention *r)
-{
-    const litryn_publication_retention *w = r->whole;
-    if (!w || w->resources != r->resources)
-    {
-        return r;
-    }
-    size_t votes[2] = {0, 0};
-    const publication_child *c = p->children.data;
-    for (size_t i = 0; i < p->children.length; ++i)
-    {
-        const litryn_u64 made = c[i].retained  ? captured_for(c[i].current)
-                                : c[i].current ? c[i].current->record_publication
-                                               : 0;
-        for (size_t side = 0; made && side < 2; ++side)
-        {
-            const litryn_publication_retention *t = side ? w : r;
-            const retained_story *was = t->stories.data;
-            for (size_t k = 0; k < t->stories.length; ++k)
-            {
-                votes[side] += was[k].captured == made && !strcmp(was[k].id, c[i].id);
-            }
-        }
-    }
-    return votes[1] > votes[0] ? w : r;
-}
-
-/* The first page left pending (PUBLISHING "Pending pages"): the fewest exact pages of a story
- * that stopped, or SIZE_MAX when none did. */
-static size_t pending_from(const litryn_native_publication *p)
-{
-    size_t from = SIZE_MAX;
-    const publication_child *c = p->children.data;
-    for (size_t i = 0; i < p->children.length; ++i)
-    {
-        litryn_text_display_view d;
-        if (c[i].current && c[i].current->frame &&
-            litryn_text_display_get(litryn_render_frame_display(c[i].current->frame), &d) ==
-                LITRYN_OK &&
-            d.exact_pages < d.page_count && d.exact_pages < from)
-        {
-            from = d.exact_pages;
-        }
-    }
-    return from;
-}
-
 /* This publication's paint_lines: each line's records where the paint wrote them (line_texts,
  * relative to its page's paint), or, on a page whose retained paint stands for it, that page's
  * line in the same place. A pending page (from `pending` on) keeps paint of other lines, so its
@@ -6586,17 +6364,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_text_svg_work work;
     /* Bytes are retained only for sections, whose directory locates them. */
     litryn_publication_retention *retention = sections ? p->retention : NULL;
-    /* A publication leaving pages pending after a whole one: that one's pages are held before
-     * this one writes over them, for the completion that takes its records from there. */
-    const size_t pending = pending_from(p);
-    if (retention && pending < inspection.pages && !retention->stopped && retention->publication)
-    {
-        litryn_publication_retention_destroy(retention->whole);
-        retention->whole = retention_pages_copy(retention);
-    }
-    /* Where this publication's pages and lines are proved the same from; pending pages keep the
-     * last publication's paint whatever it is. */
-    const litryn_publication_retention *records = retention ? records_of(p, retention) : NULL;
     /* Pages the retention has none for, after an edit that added some, are written afresh. */
     const bool usable = retention && retention->resources == scene.identity.resources;
     litryn_text_svg_page_retained *kept_pages = NULL;
@@ -6632,7 +6399,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     const publication_child *only = p->children.length == 1 ? p->children.data : NULL;
     litryn_result r = LITRYN_OK;
     if (usable && only && !only->retained && litryn_native_scene_borrowed(p->scene) &&
-        records->publication && only->current->record_publication == records->publication &&
+        retention->publication && only->current->record_publication == retention->publication &&
         only->current->record_pages.length == inspection.pages && inspection.pages)
     {
         r = litryn_allocate(p->allocator, inspection.pages * sizeof(bool), _Alignof(bool),
@@ -6642,22 +6409,22 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         {
             size_t first;
             size_t count;
-            identical[i] = from[i] == i && retained_page(records, i, &first, &count);
+            identical[i] = from[i] == i && retained_page(retention, i, &first, &count);
         }
     }
-    else if (usable && records->publication && inspection.pages && p->children.length)
+    else if (usable && retention->publication && inspection.pages && p->children.length)
     {
         r = litryn_allocate(p->allocator, inspection.pages * sizeof(bool), _Alignof(bool),
                             (void **)&identical);
         if (r == LITRYN_OK)
         {
-            r = pages_same(p, records, &scene, &inspection, identical);
+            r = pages_same(p, retention, &scene, &inspection, identical);
         }
         for (size_t i = 0; r == LITRYN_OK && i < inspection.pages; ++i)
         {
             size_t first;
             size_t count;
-            identical[i] = identical[i] && retained_page(records, i, &first, &count);
+            identical[i] = identical[i] && retained_page(retention, i, &first, &count);
         }
     }
     /* Pages whose units the packet leaves out: their retained units stand for them, a head and a
@@ -6665,7 +6432,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     const bool *omitted = p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY ? NULL : identical;
     litryn_packet_kept *kept_arg = NULL;
     size_t *kept_lengths = NULL;
-    const size_t old_units = records ? records->packet_count : 0;
+    const size_t old_units = retention ? retention->packet_count : 0;
     if (r == LITRYN_OK && omitted && inspection.framed && old_units)
     {
         r = litryn_allocate(p->allocator, inspection.pages * sizeof(*kept_arg),
@@ -6687,11 +6454,11 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             size_t first;
             size_t count;
             kept_arg[i] = (litryn_packet_kept){0};
-            if (omitted[i] && retained_page(records, i, &first, &count) && count == lines + 1)
+            if (omitted[i] && retained_page(retention, i, &first, &count) && count == lines + 1)
             {
                 for (size_t k = 0; k < count; ++k)
                 {
-                    kept_lengths[first + k] = records->packets[first + k]->length;
+                    kept_lengths[first + k] = retention->packets[first + k]->length;
                 }
                 kept_arg[i] = (litryn_packet_kept){kept_lengths + first, count};
             }
@@ -6705,12 +6472,12 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
      * packet too. */
     size_t *line_from = NULL;
     size_t *kept_lines = NULL;
-    if (r == LITRYN_OK && usable && records->publication && records->packet_first &&
-        records->packet_count > records->pages && inspection.lines &&
+    if (r == LITRYN_OK && usable && retention->publication && retention->packet_first &&
+        retention->packet_count > retention->pages && inspection.lines &&
         scene.line_count == inspection.lines &&
-        records->locals.length == records->packet_count - records->pages)
+        retention->locals.length == retention->packet_count - retention->pages)
     {
-        r = moved_lines(p, records, &scene, inspection.lines, omitted != NULL, &line_from,
+        r = moved_lines(p, retention, &scene, inspection.lines, omitted != NULL, &line_from,
                         &kept_lines);
     }
     litryn_serialization_begin(profile, 1);
@@ -6811,18 +6578,16 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         {
             litryn_text_svg_page_retained *page = &kept_pages[i];
             *page = (litryn_text_svg_page_retained){0};
-            /* A pending page's paint is the last publication's; another's, where its records'. */
-            const litryn_publication_retention *painted = i < pending ? records : retention;
-            if (i < painted->pages)
+            if (i < retention->pages)
             {
-                page->paint = litryn_section_unit_bytes(painted->paints[i]);
-                page->paint_length = painted->paints[i]->length;
-                page->key = litryn_section_unit_bytes(painted->keys[i]);
-                page->key_length = painted->keys[i]->length;
-                if (painted->frames && painted->frames[i])
+                page->paint = litryn_section_unit_bytes(retention->paints[i]);
+                page->paint_length = retention->paints[i]->length;
+                page->key = litryn_section_unit_bytes(retention->keys[i]);
+                page->key_length = retention->keys[i]->length;
+                if (retention->frames && retention->frames[i])
                 {
-                    page->frames = litryn_section_unit_bytes(painted->frames[i]);
-                    page->frames_length = painted->frames[i]->length;
+                    page->frames = litryn_section_unit_bytes(retention->frames[i]);
+                    page->frames_length = retention->frames[i]->length;
                 }
             }
             /* The retained units are current when they are this page's exact relative bytes:
@@ -6831,7 +6596,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             const size_t count = first_unit[i + 1] - from;
             size_t old;
             size_t old_count;
-            const bool held = retained_page(records, i, &old, &old_count) && old_count == count;
+            const bool held = retained_page(retention, i, &old, &old_count) && old_count == count;
             const bool left_out = held && kept_arg && kept_arg[i].count;
             size_t taken = 0;
             for (size_t k = 0; k < count; ++k)
@@ -6842,8 +6607,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                  * own retained unit when its bytes are the same. */
                 const size_t line = from - i + k - 1;
                 const size_t moved = !left_out && k && line_from ? line_from[line] : 0;
-                const litryn_section_unit *was = moved  ? records->packets[moved - 1]
-                                                 : held ? records->packets[old + k]
+                const litryn_section_unit *was = moved  ? retention->packets[moved - 1]
+                                                 : held ? retention->packets[old + k]
                                                         : NULL;
                 const bool absent_here =
                     left_out || (moved && kept_lines && kept_lines[line] != SIZE_MAX);
@@ -6872,8 +6637,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     }
     litryn_section_unit **fresh =
         r == LITRYN_OK && kept_units
-            ? fresh_units(p->allocator, retention, records, &packet, packet_ends.data, kept_units,
-                          kept_from, units, p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
+            ? fresh_units(p->allocator, retention, &packet, packet_ends.data, kept_units, kept_from,
+                          units, p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
             : NULL;
     litryn_vector glyphs = {0};
     if (r == LITRYN_OK && retention)
@@ -6947,11 +6712,11 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_text_svg_line_text *copies = NULL;
     size_t *line_texts = NULL;
     size_t *line_keys = NULL;
-    if (r == LITRYN_OK && usable && !repeated_rows && records->paints && inspection.framed &&
+    if (r == LITRYN_OK && usable && !repeated_rows && retention->paints && inspection.framed &&
         inspection.lines && scene.line_count == inspection.lines &&
-        records->paint_lines.length == records->locals.length)
+        retention->paint_lines.length == retention->locals.length)
     {
-        r = paint_copies(p, records, &scene, inspection.lines, &copies);
+        r = paint_copies(p, retention, &scene, inspection.lines, &copies);
     }
     if (r == LITRYN_OK && retention && !repeated_rows && inspection.framed && inspection.lines)
     {
@@ -7471,19 +7236,17 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
             const size_t at = piece[k].unit - 2; /* A packet piece's. */
             const size_t was = piece[k].unit >= 2 && at < units && kept_from ? kept_from[at] : 0;
-            const litryn_publication_retention *painted =
-                piece[k].unit < pending ? records : retention;
             litryn_section_unit *u =
                 piece[k].kind == 3 ? piece[k].held
                 : piece[k].kind == 1
                     ? (made_paint && piece[k].unit < inspection.pages && made_paint[piece[k].unit]
                            ? made_paint[piece[k].unit]
-                       : piece[k].unit < painted->pages ? painted->paints[piece[k].unit]
-                                                        : NULL)
-                : piece[k].unit < 2 || at >= units    ? NULL
-                : fresh && fresh[at]                  ? fresh[at]
-                : was && was <= records->packet_count ? records->packets[was - 1]
-                                                      : NULL;
+                       : piece[k].unit < retention->pages ? retention->paints[piece[k].unit]
+                                                          : NULL)
+                : piece[k].unit < 2 || at >= units      ? NULL
+                : fresh && fresh[at]                    ? fresh[at]
+                : was && was <= retention->packet_count ? retention->packets[was - 1]
+                                                        : NULL;
             if (!u || litryn_section_unit_bytes(u) != piece[k].bytes ||
                 u->length != piece[k].length)
             {
@@ -7503,25 +7266,12 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         r = verify_cold(p, identity, stories, &paging, &parts, limits, cap, &html, &pieces);
     }
     litryn_vector unit_reuse = {0};
-    size_t *wire_from = NULL;
-    bool *wire_pages = NULL;
-    if (r == LITRYN_OK && retention && records != retention)
-    {
-        r = last_units(p->allocator, retention, records, kept_from, units, reused_pages,
-                       inspection.pages, pending, &wire_from, &wire_pages);
-    }
     if (r == LITRYN_OK && retention)
     {
-        r = unit_reuse_map(&p->allocator, &html, &paging, wire_pages ? wire_pages : reused_pages,
-                           wire_from ? wire_from : kept_from, fresh, packet_ends.length,
-                           retention->had_definitions, retention->image_count,
+        r = unit_reuse_map(&p->allocator, &html, &paging, reused_pages, kept_from, fresh,
+                           packet_ends.length, retention->had_definitions, retention->image_count,
                            &retention->image_digests, &unit_reuse);
     }
-    litryn_deallocate(p->allocator, wire_from, wire_from ? (units ? units : 1) * sizeof(size_t) : 0,
-                      _Alignof(size_t));
-    litryn_deallocate(p->allocator, wire_pages,
-                      wire_pages ? (inspection.pages ? inspection.pages : 1) * sizeof(bool) : 0,
-                      _Alignof(bool));
     if (r == LITRYN_OK && retention)
     {
         r = snapshot_reuse(p->allocator, retention, &html, &pieces, &made, unit_reuse.data,
@@ -7564,7 +7314,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_vector next_paint_lines = {0};
     if (r == LITRYN_OK && retention)
     {
-        paint_lines_next(records, &inspection, paint_spans ? paint_spans : spans.data,
+        paint_lines_next(retention, &inspection, paint_spans ? paint_spans : spans.data,
                          key_ends.data, line_texts, line_keys, paging.refer ? reused_pages : NULL,
                          inspection.pages - paging.pending_pages, &next_paint_lines);
     }
@@ -7574,7 +7324,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                          scene.identity.frame, &keys, key_ends.data, &frames,
                          frames_ends.length ? frames_ends.data : NULL, spans.data, svg.data,
                          paging.refer ? reused_pages : NULL, made_paint, html.data, pieces.data,
-                         pieces.length, fresh, kept_from, &first_unit, units, records, pending);
+                         pieces.length, fresh, kept_from, &first_unit, units);
         retention->html_length = html.length;
         retention_layout(retention, &p->children, &scene, &inspection);
         retention_definitions(retention, svg.data, &paging);
@@ -7583,13 +7333,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         litryn_vector_destroy(&retention->paint_lines);
         retention->paint_lines = next_paint_lines;
         next_paint_lines = (litryn_vector){0};
-        /* Whole again, its pages are the last whole ones. */
-        retention->stopped = paging.pending_pages != 0;
-        if (!retention->stopped)
-        {
-            litryn_publication_retention_destroy(retention->whole);
-            retention->whole = NULL;
-        }
     }
     litryn_vector_destroy(&next_paint_lines);
     if (copies)
@@ -7614,11 +7357,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     }
     report->packet_bytes = packet_bytes;
     report->svg_bytes = svg_bytes;
-    report->kept_units = 0;
-    for (size_t k = 0; r == LITRYN_OK && kept_from && k < units; ++k)
-    {
-        report->kept_units += kept_from[k] != 0;
-    }
     report->regions = inspection.region_count;
     report->query_bytes = scene.storage_bytes;
     litryn_serialization_begin(profile, 5);
