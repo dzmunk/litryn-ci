@@ -6797,6 +6797,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             parts.plan_reuse[2] = layout.reuse_key_bytes;
             parts.plan_reuse[3] = layout.reuse_compare_bytes;
             parts.plan_reuse[4] = layout.reuse_probes;
+            parts.plan_reuse[5] = layout.reuse_restacked;
             s = litryn_native_presentation_relocation(&p, post, policy->direct_story, &parts);
             litryn_serialization_end(profile, 3);
             if (s == LITRYN_OK)

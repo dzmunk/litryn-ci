@@ -1348,6 +1348,7 @@ static litryn_result report_add(litryn_native_report *total, const litryn_native
     ADD(reuse_compare_bytes);
     ADD(reuse_probes);
     ADD(reuse_partner_hits);
+    ADD(reuse_restacked);
     ADD(placed_lines);
 #undef ADD
     for (size_t i = 0; i < 22; ++i)
@@ -7518,6 +7519,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             parts.plan_reuse[2] += child->layout.reuse_key_bytes;
             parts.plan_reuse[3] += child->layout.reuse_compare_bytes;
             parts.plan_reuse[4] += child->layout.reuse_probes;
+            parts.plan_reuse[5] += child->layout.reuse_restacked;
         }
         litryn_native_html_parts local = {0};
         /* Only a single-story blank publication can choose an initial marker.

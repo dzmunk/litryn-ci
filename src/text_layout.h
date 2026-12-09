@@ -377,6 +377,8 @@ typedef struct litryn_text_layout_report
     size_t reuse_hits, reuse_misses, reuse_key_bytes, reuse_compare_bytes, reuse_probes;
     size_t reuse_partner_hits; /* Of reuse_hits, those found in the store's partner. */
     size_t reuse_kept; /* Of reuse_hits, taken at their places unkeyed (equal signatures). */
+    /* Of reuse_hits, plans found elsewhere placed without their search (reuse_restacked). */
+    size_t reuse_restacked;
     /* Paragraphs whose first line's break was chosen this layout (LANGUAGE §4), each shaped
      * as a probe first and then again; an unchanged one keeps its break and takes none. */
     size_t first_line_probes;

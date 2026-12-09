@@ -111,8 +111,9 @@ typedef struct litryn_native_html_parts
      * outline definitions and before the pages (litryn_text_svg_paging.image_units). */
     const size_t *image_spans;
     size_t image_span_count;
-    /* Diagnostic tuple v2; no reader/source authority. */
-    size_t plan_reuse[5];
+    /* Diagnostic tuple v3 (hits, misses, key bytes, compared bytes, probes, restacked); no
+     * reader/source authority. */
+    size_t plan_reuse[6];
     size_t story_reuse[2]; /* Stories captured for this publication, and stories retained. */
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other

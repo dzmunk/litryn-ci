@@ -5736,6 +5736,42 @@ static bool a_paragraph_over_two_pages_leaves_none_pending(void)
     return true;
 }
 
+/* A paragraph split moves every later one, and the ones a page boundary now falls inside, plans
+ * found elsewhere, have their kept lines placed without their search (PARAGRAPH_OPTIMIZATION
+ * "Plan reuse", `reuse_restacked`): equal to a cold open, the verifying session's too. */
+static bool plans_found_elsewhere_are_placed_without_their_search(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then it goes on with more words, "
+                              "so that it takes four or five lines of its page.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 0));
+    litryn_vector whole[2] = {0};
+    CHECK(stopping_edit(t, 0, "Paragraph 3 of the body has enough words",
+                        "Paragraph 3 of the body has\n\nenough words", whole));
+    size_t reuse[6] = {0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(reuse_tuple(t[i].s, "planReuse", reuse, 6) == 6 && reuse[5] > 0);
+        CHECK(equals_cold(t[i].s, &t[i].report));
+    }
+    CHECK(whole[0].length == whole[1].length);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    printf("PASS %zu plans found elsewhere placed without their search equal a cold open\n",
+           reuse[5]);
+    return true;
+}
+
 static bool taken_pages_stay_exact(void)
 {
     size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
@@ -5912,6 +5948,7 @@ int main(int argc, char **argv)
                     moved_lines_keep_their_paint_units() && pending_pages_keep_their_paint() &&
                     pending_pages_copy_no_line() && pending_pages_keep_their_pictures() &&
                     exact_pages_follow_the_edit() && taken_pages_stay_exact() &&
+                    plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&
                     several_stories_pages() && paragraph_boxes_invalidate() &&

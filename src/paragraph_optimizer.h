@@ -1004,6 +1004,9 @@ typedef struct litryn_paragraph_optimizer_report
      * from the front or the back of the store's last generation, taken there without their inputs
      * keyed again or a probe. */
     size_t reuse_kept;
+    /* Of reuse_hits, plans found elsewhere whose kept lines were placed where they now stand
+     * without their search (litryn_optimizer_reuse_restack). */
+    size_t reuse_restacked;
     size_t kept_spacing_lines;   /* Justified lines kept from the store's last search. */
     size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */
