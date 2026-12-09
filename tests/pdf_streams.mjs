@@ -1,27 +1,11 @@
 // A PDF as text to search, every stream the writer compressed (OUTPUT "PDF output size")
 // inflated in place by node's zlib, a stranger's inflater: a stream whose dictionary says
-// /FlateDecode and has no /DecodeParms (image samples, a PNG's own data and the cross-reference
-// stream keep their bytes). The /Filter entry is dropped, and each object stream (OUTPUT "PDF file
-// structure") is replaced by its objects, each written `N 0 obj\n<value>endobj\n`, so the text
-// reads as objects one after another.
+// /FlateDecode and has no /DecodeParms (image samples and a PNG's own data keep their bytes).
+// The /Filter entry is dropped, so the text reads as `litryn compile --pdf-uncompressed` writes it
+// apart from the lengths and cross-reference offsets.
 import zlib from 'node:zlib';
 
 const FILTER = '/Filter /FlateDecode ';
-
-// An object stream's objects (ISO 32000-1 7.5.7), `head` its dictionary and `data` its decoded
-// text: N pairs of object number and offset from /First, then the values.
-function objectStreamMembers(head, data) {
-    const count = Number(/\/N ([0-9]+)/.exec(head)[1]);
-    const first = Number(/\/First ([0-9]+)/.exec(head)[1]);
-    const pairs = data.slice(0, first).trim().split(/\s+/).map(Number);
-    let out = '';
-    for (let i = 0; i < count; i += 1) {
-        const from = first + pairs[2 * i + 1];
-        const to = i + 1 < count ? first + pairs[2 * i + 3] : data.length;
-        out += `${pairs[2 * i]} 0 obj\n${data.slice(from, to)}endobj\n`;
-    }
-    return out;
-}
 
 export function pdfText(bytes) {
     const text = Buffer.from(bytes).toString('latin1');
@@ -34,15 +18,6 @@ export function pdfText(bytes) {
         if (end < 0) break;
         const dictionary = text.lastIndexOf(' 0 obj\n', begin);
         const head = text.slice(dictionary, begin);
-        if (head.includes('/Type /ObjStm')) {
-            const data = Buffer.from(text.slice(begin + 7, end), 'latin1');
-            const members = head.includes(FILTER) ? zlib.inflateSync(data) : data;
-            let object = dictionary;
-            while (object > at && /[0-9]/.test(text[object - 1])) object -= 1;
-            out += text.slice(at, object) + objectStreamMembers(head, members.toString('latin1'));
-            at = end + '\nendstream\nendobj\n'.length;
-            continue;
-        }
         if (!head.includes(FILTER) || head.includes('/DecodeParms')) {
             out += text.slice(at, end);
         } else {

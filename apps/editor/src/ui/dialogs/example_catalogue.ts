@@ -398,7 +398,7 @@ export const examples: Example[] = [
         filename: 'Callouts.litryn',
         source: callouts,
         tryThis:
-            'A paragraph box is a style: fill:, stroke:, corner: and inset: draw a box behind its text. Choose Type → Edit Style…, pick callout and type 6pt in Paragraph box › Inset: every callout’s lines move in; pick ruled and type rust in Rule below for a bottom edge.',
+            'A paragraph box is a style: fill:, stroke:, corner: and inset: draw a box behind its text. Choose Type → Edit Style…, pick callout and type 6pt in Paragraph rules and box › Inset: every callout’s lines move in; pick ruled and type rust in Rule below for a bottom edge.',
     },
     {
         name: 'Print colour',
@@ -459,7 +459,7 @@ export const examples: Example[] = [
         filename: 'Drop caps.litryn',
         source: dropCaps,
         tryThis:
-            'The opening O stands three lines deep. Click just before it and type W: the W is the cap now. Choose Type → Edit Style…, pick opening and type 2 in Paragraph › Drop cap (lines): the caps are two lines deep.',
+            'The opening O stands three lines deep. Click just before it and type W: the W is the cap now. Choose Type → Edit Style…, pick opening and type 2 in Drop cap › Drop cap lines: the caps are two lines deep.',
     },
     {
         name: 'Balanced columns',
@@ -510,7 +510,7 @@ export const examples: Example[] = [
         filename: 'Split paragraphs.litryn',
         source: splitParagraphs,
         tryThis:
-            'The ingredients stand in two lanes side by side; press Down from the first lane’s foot and the caret goes on to the second lane’s top. Choose Type → Edit Style…, pick ingredients and type 3 in Paragraph › Split (lanes): the list stands in three lanes.',
+            'The ingredients stand in two lanes side by side; press Down from the first lane’s foot and the caret goes on to the second lane’s top. Choose Type → Edit Style…, pick ingredients and type 3 in Columns: span and split › Split (lanes): the list stands in three lanes.',
     },
     {
         name: 'Footnotes',
@@ -585,7 +585,7 @@ export const examples: Example[] = [
         filename: 'Spanning paragraphs.litryn',
         source: spanningParagraphs,
         tryThis:
-            'The title and the quote stand across all three columns, the text balanced above and below the quote. Choose Type → Edit Style…, pick quote and type 2 in Paragraph › Span: the quote stands across two columns.',
+            'The title and the quote stand across all three columns, the text balanced above and below the quote. Choose Type → Edit Style…, pick quote and type 2 in Columns: span and split › Span: the quote stands across two columns.',
     },
     {
         name: 'First-line styles',
@@ -593,14 +593,14 @@ export const examples: Example[] = [
         source: firstLine,
         assets: [{ path: 'mixed-publication/fonts/SourceSerif4-Regular.ttf', bytes: mixedSerif }],
         tryThis:
-            'The first line of each opening is in small capitals, wherever composition ends it: click at its start and type a few words, and the small capitals follow the new first line. Choose Type → Edit Style…, pick opening and choose capital in Paragraph › First line style: the first lines turn red.',
+            'The first line of each opening is in small capitals, wherever composition ends it: click at its start and type a few words, and the small capitals follow the new first line. Choose Type → Edit Style…, pick opening and choose capital in First line › First line style: the first lines turn red.',
     },
     {
         name: 'Baseline grid',
         filename: 'Baseline grid.litryn',
         source: baselineGrid,
         tryThis:
-            'The two columns’ lines stand level across the gutter on a 12pt grid. View → Baseline Grid shows the grid on screen. Choose Type → Edit Style…, pick quote and choose Off for Paragraph › Align to baseline grid: the quote is set at its own leading.',
+            'The two columns’ lines stand level across the gutter on a 12pt grid. View → Baseline Grid shows the grid on screen. Choose Type → Edit Style…, pick quote and choose Off for Baseline grid › Align to baseline grid: the quote is set at its own leading.',
     },
     {
         name: 'Discretionary hyphens',
@@ -635,7 +635,7 @@ export const examples: Example[] = [
         filename: 'Hyphenation rules.litryn',
         source: hyphenationRules,
         tryThis:
-            'The careful paragraph leaves no fewer than five letters after a hyphen, so registers stays whole. Choose Type → Edit Style…, pick careful and type 2 in Composition › Letters after: registers breaks again. File → Document Settings › Hyphenation exceptions holds the document’s own word breaks.',
+            'The careful paragraph leaves no fewer than five letters after a hyphen, so registers stays whole. Choose Type → Edit Style…, pick careful and type 2 in Hyphenation › Letters after: registers breaks again. File → Document Settings › Hyphenation exceptions holds the document’s own word breaks.',
     },
     {
         name: 'Keeps',
@@ -656,7 +656,7 @@ export const examples: Example[] = [
         filename: 'Line endings.litryn',
         source: lineEndings,
         tryThis:
-            'The title breaks into three even lines, and the first column ends on “Visiting”, whole. Click in the title and set Properties › Paragraph › Balance ragged lines to Off: “Yachts” stands alone on its last line. Undo. Click in the moorings paragraph and set Composition › Hyphenate across to Columns and pages: the column ends “Visit-” instead.',
+            'The title breaks into three even lines, and the first column ends on “Visiting”, whole. Click in the title and set Properties › Justification › Balance ragged lines to Off: “Yachts” stands alone on its last line. Undo. Click in the moorings paragraph and set Hyphenation › Hyphenate across to Columns and pages: the column ends “Visit-” instead.',
     },
     {
         name: 'Writing direction',
@@ -786,7 +786,7 @@ export const examples: Example[] = [
             { path: 'resources/Tinos-Pair.ttc', bytes: tinosPair },
         ],
         tryThis:
-            "Litryn Margin Bounds, a demonstration font, carries its own optical margin amounts: its quotation marks, full stops and hyphens hang farther than the same marks in the Tinos paragraph below, which take microtype's. The third paragraph lists its own amounts: click in it and, under Properties › Composition › Protrusion amounts, set the first row's Right to 50: its full stops and commas hang half as far. Undo.",
+            "Litryn Margin Bounds, a demonstration font, carries its own optical margin amounts: its quotation marks, full stops and hyphens hang farther than the same marks in the Tinos paragraph below, which take microtype's. The third paragraph lists its own amounts: click in it and, under Properties › Justification › Protrusion amounts, set the first row's Right to 50: its full stops and commas hang half as far. Undo.",
     },
     {
         name: 'Mixed formatting and authority',

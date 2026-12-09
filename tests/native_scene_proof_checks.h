@@ -2542,20 +2542,9 @@ static bool native_print_profile(litryn_font_opentype *fonts)
           scene_occurrences(&pdf, " cm\n0 0 0 1 k\n") == 1 &&
           scene_occurrences(&pdf, "\n.8 .1 0 .2 k\n") == 1 &&
           scene_occurrences(&pdf, "\n/sp0 CS 1 SCN\n") == 1);
-    /* The profile and its length are the last objects the plan numbers: after them come only
-     * the object streams, which the expanded file holds no more, and the cross-reference stream,
-     * the last of all. */
-    const unsigned char *xref = pdf_streams_find(
-        pdf.data, (const unsigned char *)pdf.data + pdf.length, "<< /Type /XRef /Size ");
-    CHECK(xref);
-    const unsigned long size = strtoul((const char *)xref + 21, NULL, 10);
-    CHECK(size > object + 2);
-    for (unsigned long id = object + 2; id < size; ++id)
-    {
-        char number[40];
-        snprintf(number, sizeof(number), "\n%lu 0 obj\n", id);
-        CHECK(scene_occurrences(&pdf, number) == (id == size - 1));
-    }
+    char trailer[64];
+    snprintf(trailer, sizeof(trailer), "trailer\n<< /Size %u ", object + 2);
+    CHECK(scene_occurrences(&pdf, trailer) == 1);
     litryn_vector_destroy(&pdf);
     litryn_native_publication_destroy(publication);
     litryn_publishing_report_destroy(&graph);

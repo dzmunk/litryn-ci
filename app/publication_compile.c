@@ -324,8 +324,7 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
              const litryn_document_request *document, const litryn_publishing_view *graph,
              litryn_document_semantics *semantics, litryn_native_publication **publication,
              litryn_publication_compile_report *report, litryn_paragraph_reuse **stores,
-             unsigned *anchors, size_t anchor_count, litryn_native_page_marks *marks,
-             bool counts_exact)
+             unsigned *anchors, size_t anchor_count, litryn_native_page_marks *marks)
 {
     const litryn_result r = stores_get(&q->stores, graph, false, stores);
     if (r != LITRYN_OK)
@@ -376,8 +375,7 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .anchor_count = anchor_count,
         .marks = marks,
         .wraps_settling = q->wraps_settling,
-        .wraps_provisional = q->wraps_provisional,
-        .counts_exact = counts_exact};
+        .wraps_provisional = q->wraps_provisional};
     litryn_native_publication_report_release(&report->produced);
     return litryn_native_publication_create(allocator, &request, publication, &report->produced);
 }
@@ -387,7 +385,7 @@ produce(litryn_allocator allocator, const litryn_publication_compile_request *q,
         const litryn_document_request *document, const litryn_publishing_view *graph,
         litryn_document_semantics *semantics, litryn_native_publication **publication,
         litryn_publication_compile_report *report, unsigned *anchors, size_t anchor_count,
-        litryn_native_page_marks *marks, bool counts_exact)
+        litryn_native_page_marks *marks)
 {
     litryn_paragraph_reuse **stores = NULL;
     const litryn_result created = stores_create(allocator, graph->story_count, &stores);
@@ -395,9 +393,8 @@ produce(litryn_allocator allocator, const litryn_publication_compile_request *q,
     {
         return created;
     }
-    const litryn_result r =
-        produce_with(allocator, q, document, graph, semantics, publication, report, stores, anchors,
-                     anchor_count, marks, counts_exact);
+    const litryn_result r = produce_with(allocator, q, document, graph, semantics, publication,
+                                         report, stores, anchors, anchor_count, marks);
     stores_destroy(allocator, stores, graph->story_count);
     return r;
 }
@@ -487,29 +484,16 @@ static litryn_result speculate_at(litryn_allocator allocator,
         if (r == LITRYN_OK)
         {
             r = produce(allocator, q, &document, &view, semantics, &publication, report, anchors,
-                        places, &flow.marks, true);
+                        places, &flow.marks);
         }
-        /* A story whose placed lines showed the counts are not its own stopped there: the
-         * estimate is its layout's. */
-        const bool stopped = r != LITRYN_OK && report->produced.native.layout.placement_stopped;
-        if (stopped)
-        {
-            ++report->speculation_stops;
-            r = LITRYN_OK;
-            *estimated = estimate && litryn_native_publication_flow_estimate_stopped(
-                                         &view, report->produced.story,
-                                         &report->produced.native.layout, estimate);
-        }
-        *exact = !stopped && r == LITRYN_OK &&
+        *exact = r == LITRYN_OK &&
                  litryn_native_publication_flow_exact(publication, &view, &flow) &&
                  litryn_native_publication_text_places_held(publication, &view) &&
                  (!places || !memcmp(anchors, q->expected_after, places * sizeof(unsigned))) &&
                  litryn_native_page_marks_equal(flow.marks.marks, flow.marks.count,
                                                 q->expected_marks, q->expected_mark_count);
-        *estimated =
-            stopped ? *estimated
-                    : r == LITRYN_OK && !*exact && estimate &&
-                          litryn_native_publication_flow_estimate(publication, &view, estimate);
+        *estimated = r == LITRYN_OK && !*exact && estimate &&
+                     litryn_native_publication_flow_estimate(publication, &view, estimate);
         /* The places it held are the report's. */
         r = r == LITRYN_OK && *exact
                 ? litryn_native_flow_report_places(&flow, allocator, view.places, view.place_count)
@@ -702,7 +686,7 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
     {
         litryn_document_request with = *document;
         with.document.publishing = placed.result;
-        r = produce(allocator, q, &with, &view, semantics, &again, report, NULL, 0, NULL, false);
+        r = produce(allocator, q, &with, &view, semantics, &again, report, NULL, 0, NULL);
     }
     if (r == LITRYN_OK && !litryn_native_publication_text_places_held(again, &view))
     {
@@ -804,10 +788,8 @@ static bool speculate_counted(litryn_allocator allocator,
     }
     if (!kept)
     {
-        *report =
-            (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX},
-                                                .speculation = report->speculation,
-                                                .speculation_stops = report->speculation_stops};
+        *report = (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX},
+                                                      .speculation = report->speculation};
     }
     return kept;
 }
@@ -932,8 +914,8 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     litryn_native_publication *publication = NULL;
     if (r == LITRYN_OK)
     {
-        r = produce(allocator, q, &document, &graph, semantics, &publication, report, NULL, 0, NULL,
-                    false);
+        r = produce(allocator, q, &document, &graph, semantics, &publication, report, NULL, 0,
+                    NULL);
         if (r == LITRYN_OK && graph.text_uses &&
             !litryn_native_publication_text_places_held(publication, &graph))
         {

@@ -140,8 +140,6 @@ typedef struct writer
     size_t deflate_bytes;
     litryn_vector body, deflated;
     bool body_open, staging;
-    /* PDF: the object streams objects that are not streams are gathered into (text_svg_pdf.c). */
-    struct pdf_pack *pack;
 } writer;
 
 /* One gradient spanning one box, as a filled shape's would (a graphic record for the shading and

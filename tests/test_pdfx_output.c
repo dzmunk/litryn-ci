@@ -130,33 +130,11 @@ static size_t error_count(const char *name, const char *text)
     return count;
 }
 
-static bool output_raw(const char *name, bytes *out)
+static bool output(const char *name, bytes *out)
 {
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s.pdf", work, name);
     return read_file(path, out);
-}
-
-/* name.pdf as the rules read it: its object streams' objects in their places and its compressed
- * streams inflated (pdf_streams.h). */
-static bool output(const char *name, bytes *out)
-{
-    bytes raw = {0};
-    CHECK(output_raw(name, &raw));
-    /* Its file structure whole (OUTPUT "PDF file structure"), as ISO 15930-7 admits it. */
-    pdf_streams_file file;
-    CHECK(pdf_streams_structure(raw.data, raw.length, &file));
-    litryn_vector expanded;
-    const bool made = pdf_streams_expand(raw.data, raw.length, &expanded);
-    bytes_free(&raw);
-    CHECK(made);
-    out->data = malloc(expanded.length + 1);
-    CHECK(out->data);
-    memcpy(out->data, expanded.data, expanded.length);
-    out->data[expanded.length] = 0;
-    out->length = expanded.length;
-    litryn_vector_destroy(&expanded);
-    return true;
 }
 
 static const unsigned char *find_in(const unsigned char *data, size_t length, const char *needle)
@@ -271,10 +249,11 @@ static bool stream_of(const bytes *pdf, unsigned long id, const unsigned char **
     }
 }
 
-/* The trailer's entries: the cross-reference stream's dictionary (OUTPUT "PDF file structure"). */
+/* The trailer dictionary's bytes. */
 static const unsigned char *trailer(const bytes *pdf)
 {
-    return find(pdf, "<< /Type /XRef ");
+    const unsigned char *at = find(pdf, "trailer\n<<");
+    return at;
 }
 
 /* ---- The rules -------------------------------------------------------------------------- */
@@ -605,16 +584,12 @@ static bool rules_hold(void)
     CHECK(compile(rich, "rich-x4", x4_plain) == 0);
     CHECK(compile(rich, "rich", math_plain) == 0);
     bytes x = {0}, ordinary = {0}, packed = {0};
-    {
-        bytes a_raw = {0}, b_raw = {0};
-        CHECK(output_raw("rich-x4-packed", &a_raw) && output_raw("rich-x4", &b_raw));
-        const litryn_vector a = {.data = a_raw.data, .length = a_raw.length, .element_size = 1};
-        const litryn_vector b = {.data = b_raw.data, .length = b_raw.length, .element_size = 1};
-        CHECK(pdf_streams_same(&a, &b) && a_raw.length < b_raw.length);
-        bytes_free(&a_raw);
-        bytes_free(&b_raw);
-    }
     CHECK(output("rich-x4", &x) && output("rich", &ordinary) && output("rich-x4-packed", &packed));
+    {
+        const litryn_vector a = {.data = packed.data, .length = packed.length, .element_size = 1};
+        const litryn_vector b = {.data = x.data, .length = x.length, .element_size = 1};
+        CHECK(pdf_streams_same(&a, &b) && packed.length < x.length);
+    }
     for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); ++i)
     {
         const rule *r = &rules[i];
@@ -675,11 +650,8 @@ static bool reproducible(void)
     CHECK(compile(plain, "same-a", "--pdf-standard x4") == 0);
     CHECK(compile(plain, "same-b", "--pdf-standard x4") == 0);
     bytes a = {0}, b = {0};
-    CHECK(output_raw("same-a", &a) && output_raw("same-b", &b));
-    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
-    bytes_free(&a);
-    bytes_free(&b);
     CHECK(output("same-a", &a) && output("same-b", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
     /* A publication with no story holds every rule but those of what it does not paint. */
     CHECK(rule_version(&a) && rule_output_intent(&a) && rule_info(&a) && rule_identifier(&a) &&
           rule_no_device_rgb(&a) && rule_srgb(&a) && rule_boxes(&a));
@@ -835,14 +807,13 @@ static bool output_expanded(const char *source, const char *name, const char *ex
     snprintf(plain, sizeof(plain), "%s-plain", name);
     snprintf(flags, sizeof(flags), "%s --pdf-uncompressed", extra);
     CHECK(compile(source, plain, flags) == 0);
-    bytes packed = {0}, unpacked = {0};
-    CHECK(output_raw(name, &packed) && output_raw(plain, &unpacked));
+    bytes packed = {0};
+    CHECK(output(name, &packed) && output(plain, out));
     const litryn_vector a = {.data = packed.data, .length = packed.length, .element_size = 1};
-    const litryn_vector b = {.data = unpacked.data, .length = unpacked.length, .element_size = 1};
+    const litryn_vector b = {.data = out->data, .length = out->length, .element_size = 1};
     const bool same = pdf_streams_same(&a, &b);
     bytes_free(&packed);
-    bytes_free(&unpacked);
-    return same && output(plain, out);
+    return same;
 }
 
 static bool refusal(const char *source, const char *name, const char *says)
