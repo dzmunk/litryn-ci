@@ -2266,7 +2266,7 @@ try {
             if (route === 'wasm') {
                 stage = 'resource-recovery-checkpoint';
                 const beforeRecoveryEnable = await state();
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 await click(hook('recovery.enabled'));
                 await b.wait(() =>
                     b.evaluate(
@@ -2285,7 +2285,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${recoveryId}"]')`),
                 );
@@ -2298,7 +2298,7 @@ try {
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
                 assert(!recovered.saved);
                 assert(!recovered.exported);
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2515,7 +2515,7 @@ try {
             await closeSurface();
             if (route === 'wasm') {
                 stage = 'editorial-recovery';
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 assert.equal(
                     await b.evaluate(
                         `document.querySelector(${jsHook('recovery.enabled')}).checked`,
@@ -2537,7 +2537,7 @@ try {
                 await ready();
                 await installObservations();
                 await b.evaluate('window.confirm=()=>true');
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector('[data-recovery-id="${id}"]')`),
                 );
@@ -2547,7 +2547,7 @@ try {
                 assert(!recovered.trusted);
                 assert.equal(recovered.steps, 0);
                 assert(recovered.filesGeneration > 0, 'its image file came with it');
-                await click(hook('recovery.item'));
+                await click(`${hook('recovery.panel')} summary`);
                 if (!(await state()).authorized) await click(hook('scripts.trust'));
                 await b.wait(async () => (await state()).authorized);
                 await ready();
@@ -2638,7 +2638,7 @@ try {
                     state: await state().catch(() => null),
                     ui: await b
                         .evaluate(
-                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{disabled:e?.disabled,matchesDisabled:e?.matches(':disabled'),height:e?.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')})?.disabled,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
+                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{disabled:e?.disabled,matchesDisabled:e?.matches(':disabled'),height:e?.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')})?.disabled,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],queue:(()=>{try{return JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue}catch{return null}})(),preflight:(()=>{const e=document.querySelector(${jsHook('export.preflight')});return{disabled:e?.disabled,busy:e?.getAttribute('aria-busy'),pendingPages:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.()??null}})(),diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
                         )
                         .catch(() => null),
                 }),

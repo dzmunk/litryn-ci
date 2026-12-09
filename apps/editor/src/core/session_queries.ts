@@ -8,8 +8,12 @@ import { type Session, phase, waitQuery, waitTurn } from './session_state';
 import { problemNames } from './problem_names';
 import { base64Bytes } from '../edits/base64';
 
-/** Holds the slot for `run`; the slot passes on when it settles. */
+/** Holds the slot for `run`; the slot passes on when it settles. A query made while a request is
+ * in flight waits its turn behind it (a source edit, a render or completion, another read): the
+ * host serves one request at a time. It takes the slot in the same turn as its last check that
+ * the slot is free. */
 async function asking<T>(s: Session, run: () => Promise<T>): Promise<T> {
+    while (s.state.querying || s.state.busy) await (s.state.querying ? waitQuery(s) : waitTurn(s));
     s.state.querying = true;
     try {
         return await run();
@@ -185,10 +189,8 @@ export async function querySourceAt(
     revision: string,
 ): Promise<Snapshot> {
     // A status refresh asks this as the page's selection moves: it waits its turn behind a
-    // source edit, a render or another read (Copy, a format query), since the host takes one
-    // request at a time and refuses another meanwhile. Its end refreshes the formats of a
-    // selection that moved meanwhile (finishQuery).
-    while (s.state.querying || s.state.busy) await (s.state.querying ? waitQuery(s) : waitTurn(s));
+    // source edit, a render or another read (Copy, a format query). Its end refreshes the
+    // formats of a selection that moved meanwhile (finishQuery).
     return asking(s, () =>
         s.deps.post('reveal', {
             document,

@@ -69,6 +69,3 @@
 .kit-field[data-disabled] .kit-field__label {
     color: var(--c-fg-3);
 }
-.kit-field[data-inherited] .kit-field__input::placeholder {
-    color: var(--c-fg-2);
-}

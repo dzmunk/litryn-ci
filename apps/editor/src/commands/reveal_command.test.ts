@@ -5,14 +5,14 @@ import type { CommandContext } from './registry';
 
 /** A Show on Page context over a page with `pending` pages left pending (PUBLISHING "Pending
  * pages"), whose place for the source caret is on a pending page when `onPending`. */
-function setup(pending: boolean, onPending: boolean) {
+function setup(pending: boolean, onPending: boolean, shown = '7') {
     const said: string[] = [];
     const asked: string[] = [];
     let completions = 0;
     let complete = !pending;
     const page = {
         publication: 'token',
-        identity: { publication: '7' },
+        identity: { publication: shown },
         pendingPages: () => (complete ? null : { exact: 2, pages: 9 }),
         revealSelection: () => complete || !onPending,
     };
@@ -29,6 +29,11 @@ function setup(pending: boolean, onPending: boolean) {
                 completePages: async () => {
                     completions++;
                     complete = true;
+                },
+                // The publication the session adopted reaches the page.
+                settled: async () => {
+                    asked.push('settled');
+                    page.identity.publication = '7';
                 },
             },
             input: {
@@ -71,5 +76,14 @@ test('Show on Page to a pending page completes every page, then asks again', asy
     await reveal(context, false);
     assert.equal(completions(), 1);
     assert.deepEqual(asked, ['reveal', 'pane document', 'reveal', 'pane document']);
+    assert.deepEqual(said, []);
+});
+
+test('Show on Page found in a publication still on its way to the page shows it once there', async () => {
+    // A completion adopted as the reveal was asked: the worker answers in publication 7 while the
+    // page still shows 6.
+    const { context, said, asked } = setup(false, false, '6');
+    await reveal(context, false);
+    assert.deepEqual(asked, ['reveal', 'settled', 'pane document']);
     assert.deepEqual(said, []);
 });

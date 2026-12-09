@@ -441,8 +441,6 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
-    // The Outline's tree stands before its note.
-    before() {}
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
@@ -554,6 +552,7 @@ const panelPorts = {
     holdCompletion: () => {},
     // Output completes pages left pending first (PUBLISHING "Pending pages"): none are here.
     completePages: async () => {},
+    settled: async () => {},
 };
 const panel = createPublishing(panelPorts);
 const panelElement = element('publishing-panel');
@@ -1098,7 +1097,7 @@ await control('one pointer owns temporary frame geometry', () => {
     assert.equal(first.children[0].attrs.x, String(1 / 3), 'temporary first rectangle restored');
     owner.sync(null);
 });
-await control('a query started by a press keeps the handle, a moved gesture cancels', () => {
+await control('a read keeps a gesture on its publication; a change of it ends the gesture', () => {
     const page = new SvgElement('svg'),
         doc = {
             querySelectorAll: () => [page],
@@ -1119,13 +1118,16 @@ await control('a query started by a press keeps the handle, a moved gesture canc
             frames: [canvasFrame],
         },
     };
-    const reports = [];
-    let live = c;
+    const reports = [],
+        changes = [];
+    let live = c,
+        held = c.key;
     const owner = createCanvasOverlay({
         context: () => live,
+        held: () => held,
         select() {},
         report: (message) => reports.push(message),
-        change: async () => {},
+        change: async (intention, captured) => changes.push({ intention, captured }),
     });
     owner.sync(c);
     const [layer] = page.children;
@@ -1136,11 +1138,29 @@ await control('a query started by a press keeps the handle, a moved gesture canc
     assert.equal(page.children[0], layer, 'the pressed handle stays installed');
     live = c;
     layer.event('pointerup', { pointerId: 1 });
+    // A read starts mid-drag (the selection's typography, read once typing rests): the drag
+    // goes on, moves on and is released while the read still runs; its change waits it out.
     layer.event('pointerdown', { pointerId: 2 });
     layer.event('pointermove', { pointerId: 2, clientX: 1.125 });
     live = null;
     owner.sync(null, true);
+    layer.event('pointermove', { pointerId: 2, clientX: 1.25 });
+    layer.event('pointerup', { pointerId: 2 });
+    assert.deepEqual(reports.filter(Boolean), [], 'a read does not end the drag');
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0].intention.values, { x: exact(7, 12), y: exact(1) });
+    assert.equal(changes[0].captured, c, 'committed against the publication it was made on');
+    live = c;
+    owner.sync(c);
+    // The publication or source changes under a moved drag: it ends, and says so.
+    layer.event('pointerdown', { pointerId: 3 });
+    layer.event('pointermove', { pointerId: 3, clientX: 1.125 });
+    live = null;
+    held = 'press-query:2';
+    owner.sync(null, true);
     assert.match(reports.at(-1), /changed meanwhile/);
+    layer.event('pointerup', { pointerId: 3 });
+    assert.equal(changes.length, 1);
 });
 await control('a press on a handle standing without a current graph waits for it', async () => {
     const page = new SvgElement('svg'),
@@ -2425,8 +2445,54 @@ console.log(
     panelPorts.sourceComposition = false;
     panelPorts.continuation.active = false;
     panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: {} });
+    // Export after its own completion: the completed publication is shown and the graph read
+    // its showing starts holds the session. Export waits for the session to settle and that read
+    // to end, then exports the completed publication; it never refuses as still updating.
+    panelPorts.current = proofState();
+    await refresh();
+    const completion = deferred();
+    let settle = deferred();
+    panelPorts.completePages = () => completion.promise;
+    panelPorts.settled = () => settle.promise;
+    proofGate = deferred();
+    const asked = proofCalls.length;
+    click('proof-pdf');
+    await drain();
+    panelPorts.current = proofState('1', '1', '8');
+    // The completed publication is on its way to the page: Preflight and Export stay offered,
+    // a click then is not lost, and what it asks waits for the page as this one does.
+    panelPorts.upToDate = () => false;
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    assert.equal(
+        element('publishing-proof-controls').disabled,
+        false,
+        'a publication still installing does not take Preflight and Export away',
+    );
+    panelPorts.upToDate = () => true;
+    panelPorts.querying = true;
+    completion.resolve();
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '', 'no refusal while it reads');
+    assert.equal(proofCalls.length, asked, 'nothing is asked of a session still reading');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.equal(proofCalls.length, asked, 'it waits for the session to settle');
+    settle.resolve();
+    settle = { promise: Promise.resolve() };
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '');
+    assert.deepEqual(proofCalls.at(-1), [{ kind: 'pdf' }, '1', '1', '8']);
+    proofGate.resolve({ ...proofReply(), proofPublication: '8', proof: encoded });
+    await drain();
+    assert.equal(downloads.length, 2);
+    assert.equal(element('publishing-proof-error').textContent, '');
+    panelPorts.completePages = async () => {};
+    panelPorts.settled = async () => {};
     console.log(
-        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page and exact download',
+        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page, exact download and the wait for its own completion',
     );
 }
 
@@ -2449,9 +2515,11 @@ console.log(
         graph: { pages: [{ id: 'p' }], frames: [], images: [], graphics: [] },
     };
     const creations = [];
-    let feedback = '';
+    let feedback = '',
+        held = '';
     const owner = createCanvasOverlay({
         context: () => current,
+        held: () => held,
         select() {},
         change() {
             throw Error('draw cannot mutate geometry');
@@ -2488,6 +2556,23 @@ console.log(
     current = { ...current, key: 'draw:2', revision: '2' };
     surface.event('pointerup');
     assert.equal(creations.length, 1);
+    // A press while a read holds the session (no context, its publication and source held)
+    // draws: a read refuses no gesture, and what it places waits the read out.
+    current = { ...current, key: 'draw:3', revision: '3' };
+    owner.sync(current);
+    surface = page.children[0].children[0];
+    held = current.key;
+    const drawn = current;
+    current = null;
+    owner.sync(null, true, { tool: drawn.tool, guidesOnly: drawn.guidesOnly });
+    feedback = '';
+    surface.event('pointerdown');
+    surface.event('pointermove', { clientX: 4, clientY: 3 });
+    surface.event('pointerup');
+    assert.equal(feedback, '', 'a read refuses no press');
+    assert.equal(creations.length, 2);
+    assert.equal(creations[1][2], drawn, 'placed on the publication it was drawn on');
+    current = drawn;
     owner.sync(null);
     assert.equal(page.children.length, 0);
 }

@@ -75,7 +75,6 @@ export function createStoreMirror(
             exported: current.exported,
             trusted: current.trusted,
             encoding: `UTF-8${current.bom ? ' BOM' : ''} · inserted ${current.eol}`,
-            kind: current.compositionView || 'Publication',
             phase: current.phase,
             history,
             problems,

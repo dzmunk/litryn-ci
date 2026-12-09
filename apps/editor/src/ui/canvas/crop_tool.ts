@@ -89,7 +89,8 @@ function press(c: Cropping, event: PointerEvent) {
     if (!part) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!c.inst.current()) {
+    // A read in flight refuses no press: the crop goes on, and its change waits the read out.
+    if (!c.inst.kept()) {
         c.inst.report(say('editor.still-updating'));
         return;
     }
@@ -134,7 +135,7 @@ function finish(c: Cropping, event: PointerEvent) {
         c.view.layer.releasePointerCapture(event.pointerId);
     if (!steps.dx && !steps.dy) return;
     try {
-        if (!c.inst.current()) throw refusal('editor.changed-meanwhile');
+        if (!c.inst.kept()) throw refusal('editor.changed-meanwhile');
         c.inst.report('');
         void c.inst.ports.change(intention(c, part, steps.dx, steps.dy), c.inst.context);
     } catch (error) {
