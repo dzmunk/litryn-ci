@@ -920,14 +920,20 @@ litryn_result litryn_deflate_create(litryn_allocator allocator, litryn_deflate_m
             d->length_code[length - MIN_MATCH] = (unsigned char)l;
         }
     }
-    /* Each code's distances less one: the first 256 one entry each, the rest one entry for each
-     * 128, which no code past the first 256 divides (its bases less one are multiples of 128). */
     for (unsigned s = 0; s < DISTANCES; ++s)
     {
-        const unsigned end = (s + 1 < DISTANCES ? distance_base[s + 1] : 32769) - 1;
-        for (unsigned x = distance_base[s] - 1u; x < end; x += x < 256 ? 1 : 128)
+        const unsigned end = s + 1 < DISTANCES ? distance_base[s + 1] : 32769;
+        for (unsigned distance = distance_base[s]; distance < end; ++distance)
         {
-            d->distance_code[x < 256 ? x : 256 + (x >> 7)] = (unsigned char)s;
+            const unsigned x = distance - 1;
+            if (x < 256)
+            {
+                d->distance_code[x] = (unsigned char)s;
+            }
+            else
+            {
+                d->distance_code[256 + (x >> 7)] = (unsigned char)s;
+            }
         }
     }
     d->base = 1;

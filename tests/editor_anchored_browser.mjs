@@ -30,7 +30,6 @@ import {
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
-import { pdfText } from './pdf_streams.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -808,8 +807,8 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'the exported PDF tags an object in its line with alt as a Figure';
-        // The PDF proof of the source now, read with its object streams expanded and then removed
-        // from the browser's own download folder, so the next export may write the same name.
+        // The PDF proof of the source now, read and then removed from the browser's own download
+        // folder, so the next export may write the same name.
         const exportPdf = async () => {
             await click(hook('export.open'));
             await click(hook('export.preflight'));
@@ -824,7 +823,7 @@ try {
             await b.wait(async () => !!(pdf = await whole()));
             await click(hook('export.close'));
             await fs.rm(pdf.at);
-            return pdfText(pdf.bytes);
+            return pdf.bytes.toString('latin1');
         };
         // "Red can", "Green cone", "Star", "Beacon" in their lines and "The small mark" in a
         // margin beside its line, each its own Figure with its /Alt in UTF-16BE.

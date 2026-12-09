@@ -1476,6 +1476,275 @@ bool litryn_live_composed_reads(const litryn_live_session *s, litryn_u64 revisio
     return false;
 }
 
+/* The source byte logical byte `logical` of paragraph `q` is written at, for an object written
+ * before it: the start of the first text or object at or after it in its paragraph, else false. A
+ * byte inside a text is its own when the text is spelled byte for byte. */
+static bool free_source(const litryn_evaluated_snapshot *v, const litryn_text_paragraph *q,
+                        size_t logical, size_t source_length, size_t *out)
+{
+    size_t chunk = 0;
+    for (size_t i = q->first_mapping; i < q->first_mapping + q->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &chunk, i);
+        if ((m.role != LITRYN_TEXT_ITEM_TEXT && m.role != LITRYN_TEXT_ITEM_OBJECT) ||
+            !m.logical_length || m.logical_start + m.logical_length <= logical)
+        {
+            continue;
+        }
+        if (!litryn_authored_handle_is_valid(m.text) || m.origin.source_entry ||
+            m.origin.start > source_length || m.origin.length > source_length - m.origin.start)
+        {
+            return false; /* Generated, or another file's. */
+        }
+        if (logical <= m.logical_start)
+        {
+            *out = m.origin.start;
+            return true;
+        }
+        if (m.role != LITRYN_TEXT_ITEM_TEXT || m.logical_length != m.origin.length)
+        {
+            return false;
+        }
+        *out = m.origin.start + (logical - m.logical_start);
+        return true;
+    }
+    return false;
+}
+
+/* A layout length as an exact length on the drawing grid (litryn_live_free_place). */
+static litryn_quantity_length grid_length(litryn_layout_unit value)
+{
+    const litryn_u64 step = (litryn_u64)LITRYN_LAYOUT_ONE_INCH / 64u;
+    const bool negative = value < 0;
+    const litryn_u64 magnitude = negative ? 0u - (litryn_u64)value : (litryn_u64)value;
+    const litryn_u64 sixty_fourths = (magnitude + step / 2u) / step;
+    return (litryn_quantity_length){.absolute = {sixty_fourths, 64, negative && sixty_fourths},
+                                    .em = {0, 1, false}};
+}
+
+litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revision,
+                                      const litryn_publishing *graph, size_t page,
+                                      const litryn_quantity_length point[2],
+                                      litryn_live_free_place *out)
+{
+    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
+    if (!scene || !graph || !point || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_layout_unit drawn[2] = {0, 0};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        litryn_quantity_length magnitude = point[k];
+        magnitude.absolute.negative = false;
+        const litryn_result r = magnitude.absolute.numerator || magnitude.em.numerator
+                                    ? litryn_layout_from_length(magnitude, &drawn[k])
+                                    : LITRYN_OK;
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        drawn[k] = point[k].absolute.negative ? -drawn[k] : drawn[k];
+    }
+    const litryn_layout_unit x = drawn[0], y = drawn[1];
+    if (s->good.info.revision != revision || s->state.revision != revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    litryn_publishing_view model;
+    litryn_result r = litryn_publishing_get(graph, &model);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (page >= model.page_count || model.pages[page].sequence >= model.sequence_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t story = model.sequences[model.pages[page].sequence].story;
+    if (story >= model.story_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_native_presentation *child = NULL;
+    r = story_current(s, story);
+    r = r == LITRYN_OK ? litryn_native_scene_child(scene, story, &child) : r;
+    litryn_text_display_view d;
+    litryn_evaluated_snapshot v;
+    r = r == LITRYN_OK ? litryn_text_display_get(litryn_render_frame_display(child->frame), &d) : r;
+    r = r == LITRYN_OK ? litryn_evaluated_get(litryn_render_frame_semantics(child->frame), &v) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (!d.line_frames || !d.line_boxes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The line under the point, or nearest it on the page; on a page with none, the text's
+     * first. */
+    size_t best = SIZE_MAX, first = SIZE_MAX, at = 0, first_at = 0;
+    litryn_layout_unit best_down = 0, best_across = 0;
+    for (size_t l = 0; l < d.exact_lines; ++l)
+    {
+        const litryn_glyph_geometry_line *line = &d.lines[l];
+        const size_t frame = d.line_frames[l];
+        size_t written = 0;
+        if (frame >= model.frame_count || line->paragraph >= v.paragraph_count || line->turned ||
+            v.paragraphs[line->paragraph].object || v.paragraphs[line->paragraph].list_marker ||
+            v.paragraphs[line->paragraph].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
+            !free_source(&v, &v.paragraphs[line->paragraph], line->logical_start,
+                         s->state.source_length, &written))
+        {
+            continue;
+        }
+        if (first == SIZE_MAX || line->logical_start < d.lines[first].logical_start)
+        {
+            first = l;
+            first_at = written;
+        }
+        if (model.frames[frame].page != page)
+        {
+            continue;
+        }
+        const litryn_line_box *box = &d.line_boxes[l];
+        const litryn_layout_unit down = y < line->block_start ? line->block_start - y
+                                        : y > line->block_end ? y - line->block_end
+                                                              : 0;
+        const litryn_layout_unit across = x < box->left    ? box->left - x
+                                          : x > box->right ? x - box->right
+                                                           : 0;
+        if (best == SIZE_MAX || down < best_down || (down == best_down && across < best_across))
+        {
+            best = l;
+            at = written;
+            best_down = down;
+            best_across = across;
+        }
+    }
+    if (best == SIZE_MAX && first != SIZE_MAX)
+    {
+        best = first;
+        at = first_at;
+    }
+    if (best != SIZE_MAX)
+    {
+        /* Its column: the one of its frame holding the line's start (a wrap's stretch is not). */
+        const size_t frame = d.line_frames[best];
+        litryn_layout_unit left = d.line_boxes[best].left;
+        for (size_t k = 0; k < model.frames[frame].columns; ++k)
+        {
+            litryn_publishing_column_box column;
+            r = litryn_publishing_column_materialize(graph, frame, k, &column);
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
+            if (column.left <= d.line_boxes[best].left && d.line_boxes[best].left < column.right)
+            {
+                left = column.left;
+                break;
+            }
+        }
+        *out = (litryn_live_free_place){
+            .at = at, .x = grid_length(x - left), .y = grid_length(y - d.lines[best].block_start)};
+        return LITRYN_OK;
+    }
+    /* A text holding no line: inside its braces, at its first frame's first column there. */
+    const litryn_authored_origin text = model.stories[story].text;
+    if (text.source_entry || text.length < 2 || text.start > s->state.source_length - 2)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t f = 0; f < model.frame_count; ++f)
+    {
+        if (model.frames[f].page == page && model.frames[f].story == story &&
+            model.frames[f].columns)
+        {
+            litryn_publishing_column_box column;
+            r = litryn_publishing_column_materialize(graph, f, 0, &column);
+            if (r == LITRYN_OK)
+            {
+                *out = (litryn_live_free_place){.at = text.start + 1,
+                                                .x = grid_length(x - column.left),
+                                                .y = grid_length(y - column.top)};
+            }
+            return r;
+        }
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_live_free_at(litryn_live_session *s, litryn_u64 revision, size_t story,
+                                  size_t figure, size_t *at, litryn_authored_handle *command)
+{
+    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
+    if (!scene || !at || !command)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (s->good.info.revision != revision || s->state.revision != revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const litryn_native_presentation *child = NULL;
+    litryn_result r = story_current(s, story);
+    r = r == LITRYN_OK ? litryn_native_scene_child(scene, story, &child) : r;
+    litryn_evaluated_snapshot v;
+    r = r == LITRYN_OK ? litryn_evaluated_get(litryn_render_frame_semantics(child->frame), &v) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    /* The story's free figure, and the object written for it: one on lines of its own is its
+     * paragraph's, one in a line of text the object at its logical byte. */
+    const litryn_native_figure *f = figure < child->figures.length
+                                        ? (const litryn_native_figure *)child->figures.data + figure
+                                        : NULL;
+    if (!f || !f->free)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_handle owner = {0};
+    litryn_authored_origin origin = {0};
+    if (!f->in_text)
+    {
+        litryn_text_display_view display;
+        r = litryn_text_display_get(litryn_render_frame_display(child->frame), &display);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        const size_t paragraph =
+            f->line < display.line_count ? display.lines[f->line].paragraph : SIZE_MAX;
+        if (paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
+        {
+            owner = v.paragraphs[paragraph].owner;
+            origin = v.paragraphs[paragraph].marker_origin;
+        }
+    }
+    size_t chunk = 0;
+    for (size_t i = 0; f->in_text && i < v.mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&v.records, &chunk, i);
+        if (m.role == LITRYN_TEXT_ITEM_OBJECT && m.logical_start == f->logical)
+        {
+            owner = m.text;
+            origin = m.origin;
+            break;
+        }
+    }
+    /* Generated, or another file's, it is none of this source's. */
+    if (!litryn_authored_handle_is_valid(owner) || origin.source_entry ||
+        origin.start > s->state.source_length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *at = origin.start;
+    *command = owner;
+    return LITRYN_OK;
+}
+
 size_t litryn_live_resource_count(const litryn_live_session *s)
 {
 #if LITRYN_NATIVE_RASTER
