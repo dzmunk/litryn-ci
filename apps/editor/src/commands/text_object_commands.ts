@@ -1,8 +1,8 @@
 // Objects written in text (EDITOR_APP "Objects in text"): their options read for a publication
 // when first wanted, and again at each paint after; the commands on one load with the first one
 // chosen (text_object_choice.ts).
-import { shown } from '../messages/say';
-import type { Outcome } from '../state/slices';
+import { say, shown } from '../messages/say';
+import type { EditorState, Outcome, TextObject } from '../state/slices';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 
@@ -27,6 +27,25 @@ export function revealInText(context: CommandContext): boolean {
     return true;
 }
 
+/** The object in text the selection holds, as read for the publication shown; null when none is
+ * selected or it is not read yet. */
+function chosenObject(state: EditorState): TextObject | null {
+    const subject = state.selection.subject;
+    const read = state.model.textObjects;
+    if (subject.kind !== 'in-text' || read?.key.publication !== subject.publication) return null;
+    return read.objects.find((o) => `${o.story} ${o.figure}` === subject.key) ?? null;
+}
+
+/** Float: an object in text stands free of its line where it is, or a free one goes back into its
+ * line, as Anchor sets it (one Undo step). */
+async function float(context: CommandContext): Promise<Outcome> {
+    const o = chosenObject(context.state());
+    if (!o) return refused(say('layers.choose-in-text'));
+    const value = o.free ? 'inline' : 'free';
+    const key = `${o.story} ${o.figure}`;
+    return (await choice()).setInText(context, { key, name: 'anchor', value });
+}
+
 export const textObjectSpecs: readonly CommandSpec[] = [
     {
         id: 'object.read-in-text',
@@ -45,5 +64,14 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         label: 'Set Object Option',
         scope: 'application',
         run: async (context, arg) => (await choice()).setInText(context, arg),
+    },
+    {
+        id: 'object.float-in-text',
+        label: 'Float',
+        scope: 'application',
+        hidden: (state) => state.selection.subject.kind !== 'in-text',
+        enabled: (state) => !!chosenObject(state) || say('layers.choose-in-text'),
+        checked: (state) => chosenObject(state)?.free,
+        run: float,
     },
 ];

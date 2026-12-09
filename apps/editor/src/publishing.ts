@@ -40,6 +40,7 @@ import type {
 } from './protocol';
 import { objectStyleChanges } from './edits/heading_source';
 import { nameableStyle } from './edits/styles';
+import type { TextObject } from './state/slices';
 import { onChange } from './state/store';
 import type { PageAction } from './state/events';
 import {
@@ -958,6 +959,7 @@ export function createPublishing(
     );
     // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
     onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
+    onChange(ports.store, (s) => s.model.textObjects, sync);
     $('publishing-preflight').addEventListener('click', () => void proof({ kind: 'preflight' }));
     $('publishing-proof-pdf').addEventListener('click', () => exportOrAsk({ kind: 'pdf' }));
     // PDF/X-4 for a press, dated now (OUTPUT "PDF/X-4"): a tool setting, not source.
@@ -1486,7 +1488,28 @@ export function createPublishing(
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
+            inText: commandsInText(state),
         };
+    }
+    // The commands of the objects in text read on the publication shown, by `story figure`: one
+    // map for each reading, so that a new reading installs the handles again.
+    let inTextRead: { objects: readonly TextObject[]; map: ReadonlyMap<string, string> } | null =
+        null;
+    function commandsInText(state: NonNullable<typeof ports.current>) {
+        const read = ports.store.get().model.textObjects;
+        if (
+            !read ||
+            read.key.document !== state.document ||
+            read.key.revision !== state.revision ||
+            read.key.publication !== (state.artifact?.publication ?? '')
+        )
+            return undefined;
+        if (inTextRead?.objects !== read.objects)
+            inTextRead = {
+                objects: read.objects,
+                map: new Map(read.objects.map((o) => [`${o.story} ${o.figure}`, o.command])),
+            };
+        return inTextRead.map;
     }
     /* Each frame's reach for visual text: plain, mapped by a translation, or refused with a reason. */
     function textStates() {
@@ -1542,7 +1565,8 @@ export function createPublishing(
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context) => void createObject(page, bounds, context),
-        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
+        readInText: (painted, wanted) =>
+            void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);

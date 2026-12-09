@@ -14,7 +14,16 @@ import { svgFactory } from './svg';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
-const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
+const IDENTITY = [
+    'key',
+    'root',
+    'graph',
+    'tool',
+    'cropTarget',
+    'guidesOnly',
+    'gridLines',
+    'inText',
+] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
 // The tool a press is made with: a press waits only for an installation of the same tool.
@@ -147,8 +156,10 @@ class CanvasOverlay {
             kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
+        const select = !context.guidesOnly && (!context.tool || context.tool === 'select');
         this.ports.readInText?.(
             context.root.querySelectorAll('svg.page g[data-object]').length > 0,
+            select && !context.inText && !!context.root.querySelector('svg.page g[data-free]'),
         );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
