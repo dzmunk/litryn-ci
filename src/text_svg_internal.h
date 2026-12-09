@@ -24,6 +24,17 @@ typedef struct entry
     size_t id; /* Dense first-use ordinal: PDF object numbers. */
 } entry;
 
+/* One line's draws on a page as its glyph run writes them: [first, end), its header's smallest
+ * x, y, cluster and logical start, its largest x and y, whether it holds gradient text, and
+ * whether its head was read from where it last stood (copied: its records are then a copy's). */
+typedef struct line_head
+{
+    size_t first, end, line;
+    litryn_i64 x, y, right, bottom;
+    size_t cluster, logical;
+    bool shaded, copied;
+} line_head;
+
 typedef struct writer
 {
     litryn_vector bytes;
@@ -133,6 +144,11 @@ typedef struct writer
     struct text_shade *text_shades;
     size_t text_shade_count, text_shade_capacity;
     size_t text_shade_runs; /* Glyph runs (the editor's) that named a shade, numbering them. */
+    /* The editor's paint: page head_page's lines in draw order (page_heads), each line's draws,
+     * header and extent read once; head_view the display they are of. */
+    struct line_head *heads;
+    size_t head_count, head_capacity, head_page;
+    const void *head_view;
     /* PDF: the compressor every generated stream and image's samples share (made at first use,
      * for the longest stream yet; deflate_bytes its memory), a stream being generated (body, while
      * body_open) and what it compresses to (deflated). */

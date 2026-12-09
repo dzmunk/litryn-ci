@@ -4,8 +4,9 @@
 import type { EditorState } from '../../state/slices';
 import { textWhere } from './paragraph_facts';
 
-/** The sections that apply: a page's (nothing selected), text's or an object's. */
-export type PropertiesScope = 'page' | 'text' | 'object';
+/** The sections that apply: a page's (nothing selected), text's, an object's, or an object's
+ * written in text. */
+export type PropertiesScope = 'page' | 'text' | 'object' | 'in-text';
 
 export interface FrameHeader {
     scope: PropertiesScope;
@@ -18,8 +19,8 @@ export interface FrameHeader {
 /** The header of the selection's subject. */
 export function frameHeader(state: EditorState): FrameHeader {
     const subject = state.selection.subject;
-    if (subject.kind === 'object')
-        return { scope: 'object', kind: subject.what, where: `page ${subject.page}` };
+    if (subject.kind === 'object' || subject.kind === 'in-text')
+        return { scope: subject.kind, kind: subject.what, where: `page ${subject.page}` };
     if (subject.kind === 'text') return { scope: 'text', kind: 'Text', where: textWhere(state) };
     const read = state.model.publishing;
     const pages =

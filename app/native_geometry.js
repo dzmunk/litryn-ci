@@ -856,7 +856,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             }
             window.litrynCaret?.place(
                 pages[f.page]?.editOverlay.querySelector('[data-native-edit=caret]') ?? null,
-                !selection.collapsed,
             );
             return selection;
         };
@@ -953,22 +952,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             ++navigationQueries;
             if (r) throw Error(`Native line edge refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
-        };
-        // Where a stop's caret starts (its top end) in this window's client coordinates, through
-        // its frame's transform: for measuring a move by the view's height (PageDown).
-        const stopPoint = (id) => {
-            const s = stop(id),
-                frame = frameOfStop(s);
-            let x = Number(s.ends[0]) / 4294967296,
-                y = Number(s.ends[1]) / 4294967296;
-            if (frame && moved(frame)) {
-                const [a, b, c, d, e, f] = frame.matrix.map((v) => Number(v) / 4294967296);
-                [x, y] = [a * x + c * y + e, b * x + d * y + f];
-            }
-            const matrix = pages[s.page]?.svg.getScreenCTM();
-            if (!matrix) throw Error('Unplaced page');
-            const p = new DOMPoint(x, y).matrixTransform(matrix);
-            return { x: p.x, y: p.y };
         };
         const move = (id, direction, preferredX) => {
             if (!active) throw Error('Retired geometry');
@@ -1118,7 +1101,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             findRanges,
             adjacent,
             move,
-            stopPoint,
             lineEdge,
             targetEdge,
             unitRange,
