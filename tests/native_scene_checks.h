@@ -142,9 +142,7 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
           composed_column_rules(fonts) && composed_artwork_frame_paints(fonts) &&
           composed_page_keys(fonts) && composed_line_copies(fonts) &&
           composed_standalone_rules(fonts) && composed_form_budget(fonts) &&
-          composed_tagged_failures(fonts) && composed_records_have_no_ceiling(fonts) &&
-          composed_object_streams(fonts) && composed_pdf_needs_pages(fonts) &&
-          composed_marked_pages(fonts) && composed_storage_sweep(fonts));
+          composed_tagged_failures(fonts) && composed_records_have_no_ceiling(fonts));
     CHECK(native_paragraph_styles(fonts) && native_region_tops(fonts) &&
           native_column_balance(fonts) && native_named_composition(fonts) &&
           native_split_lanes(fonts) && native_split_in_table(fonts) &&

@@ -1173,7 +1173,7 @@ static void digest_wrap(litryn_vector *out, const litryn_publishing_wrap *w)
 /* Whether a paragraph's own options or its styles set `field`; where they do not, its readers
  * take their own default: one letter's drop cap, a gutter of 1em, a marker gap of 0.5em, two
  * lines of orphans and of widows and a hyphen limit of 3 (src/typesetting.c,
- * cli/native_presentation.c, src/text_layout.c). */
+ * app/native_presentation.c, src/text_layout.c). */
 #define SET(p, field) ((p)->specified & (1u << LITRYN_PUBLISHING_##field))
 
 /* A paragraph's values as its readers take them, never how they were written (`specified`). */
@@ -1287,7 +1287,7 @@ static void digest_graphic(litryn_vector *out, const litryn_publishing_view *v,
 }
 
 /* One more than a row of the frame paints, or zero for none; a row that neither fills nor strokes
- * paints nothing, as none (paint_frame_box in cli/native_scene.c). */
+ * paints nothing, as none (paint_frame_box in app/native_scene.c). */
 static void digest_paint_box(litryn_vector *out, const litryn_publishing_view *v, size_t box)
 {
     const bool paints = box && (v->frame_paints[box - 1].paints &
@@ -1736,7 +1736,7 @@ static void digest_tables(litryn_vector *out, const litryn_typography_result *t)
         }
         digest_box(out, &a->box);
         /* An alternate fill or a rule painting nothing is none, and an unwritten nudge zero
-         * (table painting in cli/native_presentation.c). */
+         * (table painting in app/native_presentation.c). */
         const bool alternating =
             a->alternating &&
             (a->alternate.paint.paints & (LITRYN_PUBLISHING_FILLED | LITRYN_PUBLISHING_STROKED));

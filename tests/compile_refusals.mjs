@@ -1022,7 +1022,7 @@ try {
             pdf,
         );
         assert.equal(hard.status, 0, `star hard shadow: ${hard.stderr}`);
-        const bytes = pdfText(await fs.readFile(pdf));
+        const bytes = (await fs.readFile(pdf)).toString('latin1');
         assert.equal(
             bytes.split('/S /Alpha /G').length - 1,
             1,

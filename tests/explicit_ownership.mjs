@@ -10,7 +10,6 @@ import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
-import { pdfText } from './pdf_streams.mjs';
 
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
 const fontDir = path.resolve('dependencies/fonts/tinos');
@@ -293,7 +292,7 @@ const para = (n) =>
         { length: n },
         (_, i) => `Paragraph ${i} grows a story across generated pages.`,
     ).join('\n\n');
-const pdfPages = (pdf) => (pdfText(pdf).match(/\/Type\s*\/Page\b/g) ?? []).length;
+const pdfPages = (pdf) => (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length;
 const composed = async (source) => {
     const pdf = outputFile('placement.pdf');
     const done = await compile(source, '-o', pdf);

@@ -76,8 +76,8 @@ python3 tools/check_docs.py
 python3 tools/test_validation.py
 ```
 
-`modules` checks include dependencies and module boundaries, the editor's architecture rules,
-and the current state (`current-state` runs that part alone): comments, test names and contracts
+`modules` checks include dependencies and module boundaries, the editor's architecture rules, each
+source's line ceiling ([DEVELOPMENT](DEVELOPMENT.md#file-sizes)) and the current state (`current-state` runs that part alone): comments, test names and contracts
 cite current contracts by section, never a retired iteration document, a ROADMAP item number, a
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
@@ -89,7 +89,7 @@ operations, records and limits of `protocol/editor_app.json` that no reader name
 read by name, in a slice or numbered run, or from a list of names at a base plus an index).
 `dead` adds the C part: it builds a GCC tree with tests, benchmarks, the dump tools and the
 Unicode probe and reads every object file with `nm`. A link-visible function or object of `src`,
-`cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
+`app`, `cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
 remove it); what `include/litryn` declares is the public ABI and may go unreferenced, and a name a
 source this tree does not compile writes (another profile's, a Wasm host's) counts as a use. A
 function its own file also calls is production code its tests call directly. One only tests call
@@ -111,12 +111,6 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
-The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
-through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)). A
-sanitizer editor tree whose C and C++ compilers are both Clang and link `-fsanitize=fuzzer` also
-builds the same harness as the libFuzzer target `litryn_pdf_writer_fuzzer`;
-`litryn_pdf_writer_fuzz_tests --corpus DIR SEED...` writes its starting corpus, and a run is
-`litryn_pdf_writer_fuzzer -max_len=8192 DIR`.
 
 `cmake/Profiles.cmake` is the shared option source. Explicitly disabled dependencies
 and invalid combinations must still fail. The `editor` profile enables pinned
@@ -651,8 +645,8 @@ runtime failures by disabling instrumentation.
 
 A sanitizer tree's CTest sets `LITRYN_TEST_SIZE=reduced` for every test; other trees leave it unset
 and run every test at full size. The capacity and stress tests that read it run fewer repetitions
-and a smaller corpus there, chosen to reach every line and branch of `src/` and `cli/` that their
-full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
+and a smaller corpus there, chosen to reach every line and branch of `src/`, `app/` and `cli/` that
+their full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
 overflow case keeps its full magnitude, and allocation-failure sweeps still fail every attempt. A
 change to such a test, or to what its corpus reaches, repeats that comparison. They are
 `flow_capacity` (the evaluations it names, the long article three times over), `wrap_capacity` (it

@@ -46,16 +46,16 @@ size_t litryn_scope_option_takers(const unsigned char *name, size_t length,
 /* What the option whose value is written at bytes[start] takes, said into `note` as "`space-before`
  * takes a nonnegative Length, …" (or "`min` in `word-spacing` takes …" for a record's field): the
  * Expected of its value matrix row (docs/VALUE_MATRIX.md) in the first context its built-in command
- * reads options in (cli/command_options.h), as the editor's Problems list says it. False when the
+ * reads options in (app/command_options.h), as the editor's Problems list says it. False when the
  * value is written as no `name:` option of a built-in command the matrix lists. */
 bool litryn_scope_option_takes(const unsigned char *bytes, size_t length, size_t start, char *note,
                                size_t capacity);
 
 /* Offers `search` the names in scope that the language and the document's own text give for a
  * name of `kind` written at `start`: every built-in command; the options of the built-in command
- * whose parentheses hold `start` (cli/command_options.h); each style a `\style` declares; each
+ * whose parentheses hold `start` (app/command_options.h); each style a `\style` declares; each
  * shared value a `\let` declares, and for a paint those and the built-in colours
- * (cli/command_options.h). The commands a `\command` declares, in the document or a library, and
+ * (app/command_options.h). The commands a `\command` declares, in the document or a library, and
  * their inputs, and the maths names, the caller offers. */
 void litryn_scope_offer(litryn_close_name *search, litryn_scope_kind kind,
                         const unsigned char *bytes, size_t length, size_t start);
