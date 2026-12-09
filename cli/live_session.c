@@ -6955,35 +6955,6 @@ static litryn_forward_limits forward_limits(const litryn_live_session *s)
     return limits;
 }
 
-/* The name a planner's refusal reaches the person by (litryn_live_edit_refusal). */
-static litryn_live_edit_refusal capability_refusal(litryn_authored_edit_capability capability)
-{
-    switch (capability)
-    {
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA:
-            return LITRYN_LIVE_EDIT_REFUSAL_SPACING;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_SIDE:
-            return LITRYN_LIVE_EDIT_REFUSAL_EMPTY;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_WORD_SELECTION:
-            return LITRYN_LIVE_EDIT_REFUSAL_SELECTION;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE:
-            return LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT:
-            return LITRYN_LIVE_EDIT_REFUSAL_SOURCE;
-        case LITRYN_AUTHORED_EDIT_CAPABLE:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY:
-            break;
-    }
-    return LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE;
-}
-
 litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
                                litryn_live_edit_action action, const void *bytes, size_t length,
                                litryn_live_update *out, litryn_authored_edit_measurement *work)
@@ -7064,9 +7035,6 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
          ((const litryn_forward_target *)targets->targets.data)[proved.target].kind !=
              LITRYN_FORWARD_TARGET_TEXT))
     {
-        s->refusal = LITRYN_LIVE_EDIT_REFUSAL_SELECTION;
-        s->refusal_start = selection.start;
-        s->refusal_length = selection.length;
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_authored_text_edit_plan *plan = NULL;
@@ -7152,12 +7120,6 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
             s->refusal = LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY;
             s->refusal_start = from;
             s->refusal_length = to - from;
-        }
-        else
-        {
-            s->refusal = capability_refusal(capability);
-            s->refusal_start = selection.start;
-            s->refusal_length = selection.length;
         }
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }

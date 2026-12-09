@@ -228,7 +228,7 @@ try {
                 batch < 60 && grown.generated.length === initial.generated.length;
                 batch++
             ) {
-                // A short paragraph per batch, the typed space ending it where it is written.
+                // A short paragraph per batch: Enter beside the typed space absorbs it.
                 await b.type('and one more quiet street to notice on the long way home ');
                 await b.key('Enter');
                 await b.type('Another walk ');

@@ -55,7 +55,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication})()`,
                 ),
             );
         const until = async (expected) => {
@@ -415,34 +415,21 @@ try {
         await undoTo(listed);
         await ready();
 
-        stage = 'Backspace makes an item a paragraph, and a second joins it back, as in Word';
-        // At an item's start the first Backspace makes the item a paragraph between the list's two
-        // halves; the second joins it to the item before.
-        const parted = (before, text) =>
-            listed.replace(
-                '\\item{Oars}\n\\item{Rope}',
-                `\\item{${before}}}\n\n${text}\n\n\\list{\\item{Rope}`,
-            );
+        stage = 'Backspace removes an empty item and joins a split item back';
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
         await until(opened);
         await ready();
         await b.key('Backspace');
-        await until(parted('Oars', '\\blankline{}'));
-        await ready();
-        await b.key('Backspace');
         await until(listed);
         await ready();
         // Enter inside "Oars" splits the item, the caret at the new item's start; Backspace there
-        // makes "rs" a paragraph, and a second joins it back.
+        // joins it back.
         await b.key('ArrowLeft');
         await b.key('ArrowLeft');
         await b.key('Enter');
         await until(listed.replace('\\item{Oars}', '\\item{Oa}\n\\item{rs}'));
-        await ready();
-        await b.key('Backspace');
-        await until(parted('Oa', 'rs'));
         await ready();
         await b.key('Backspace');
         await until(listed);
@@ -451,15 +438,11 @@ try {
         await ready();
 
         stage = 'Arrows cross from one item to the next and back';
-        // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace makes
-        // "Rope" a paragraph and a second joins it to "Oars", as in Word; Down from "Oars" reaches
-        // "Rope" and Up from "Rope" comes back to "Oars".
+        // Right at "Oars"'s end stands at "Rope"'s start (past the marker), where Backspace joins
+        // the items; Down from "Oars" reaches "Rope" and Up from "Rope" comes back to "Oars".
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('ArrowRight');
-        await b.key('Backspace');
-        await until(listed.replace('\\item{Oars}\n\\item{Rope}}', '\\item{Oars}}\n\nRope'));
-        await ready();
         await b.key('Backspace');
         await until(listed.replace('\\item{Oars}\n\\item{Rope}', '\\item{OarsRope}'));
         await ready();
