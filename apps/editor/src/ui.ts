@@ -14,7 +14,6 @@ import { placeOf, showNotice } from './ui/shell/notice';
 import { type MessageKind, fault, say } from './messages/say';
 import { base64Encode } from './edits/base64';
 import { statusSchedule } from './status_schedule';
-import { loadPart } from './state/code_parts';
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
@@ -514,7 +513,7 @@ export function createUi(
     // The example and starter lists load with their catalogues when their dialog first opens.
     let lists: Promise<void> | null = null;
     const loadLists = () =>
-        (lists ??= loadPart(() => import('./ui/dialogs/example_list')).then((module) => {
+        (lists ??= import('./ui/dialogs/example_list').then((module) => {
             $('example-list').append(
                 module.createExampleList({ open: (example) => void openExample(example) }).root,
             );

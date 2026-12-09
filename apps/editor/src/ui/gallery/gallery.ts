@@ -65,7 +65,5 @@ export function showKitGallery() {
         statusGroup(say, toasts),
         toasts.root,
     );
-    // The gallery takes the page's place; the stylesheet, at the page's end, stays.
-    for (const child of [...document.body.children]) if (child.localName !== 'link') child.remove();
-    document.body.prepend(main);
+    document.body.replaceChildren(main);
 }

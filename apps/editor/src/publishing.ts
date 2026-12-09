@@ -59,7 +59,6 @@ import { MOST_COLUMNS, producerName } from './edits/pages';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
-import { loadPart } from './state/code_parts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -202,9 +201,8 @@ export function createPublishing(
     const early = ports.events.on('object-action', (verb) => {
         void loadLayers().then(() => ports.events.emit('object-action', verb));
     });
-    const layersPart = () => loadPart(() => import('./layers_panel'));
     const loadLayers = () =>
-        (loadingLayers ??= layersPart().then(({ createLayersPanel }) => {
+        (loadingLayers ??= import('./layers_panel').then(({ createLayersPanel }) => {
             early();
             layers = createLayersPanel({
                 graph: () => graph,

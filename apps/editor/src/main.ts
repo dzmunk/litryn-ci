@@ -50,8 +50,6 @@ import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
 import { createSourcePane } from './ui/source/source_pane';
 import { createSplitter } from './ui/source/splitter';
-import { loadPart } from './state/code_parts';
-import { revealShell } from './core/shell_reveal';
 
 const { store, writers } = createStore(initialState());
 const storage = browserStorage();
@@ -127,7 +125,7 @@ function mountProperties(ui: UiContext) {
         {
             scopes: ['in-text'],
             component: lazyComponent(() =>
-                loadPart(() => import('./ui/properties/in_text_properties')).then((m) =>
+                import('./ui/properties/in_text_properties').then((m) =>
                     m.createInTextProperties(ui),
                 ),
             ),
@@ -135,9 +133,7 @@ function mountProperties(ui: UiContext) {
         {
             scopes: ['text'],
             component: lazyComponent(() =>
-                loadPart(() => import('./ui/properties/text_properties')).then((m) =>
-                    m.createTextProperties(ui),
-                ),
+                import('./ui/properties/text_properties').then((m) => m.createTextProperties(ui)),
             ),
         },
     ]);
@@ -157,7 +153,7 @@ function mountLeftPanel(ui: UiContext) {
         (s) => s.workspace.leftTab === 'layers',
         (shown) => {
             if (!shown) return;
-            inText ??= loadPart(() => import('./ui/pages/in_text_list')).then((m) =>
+            inText ??= import('./ui/pages/in_text_list').then((m) =>
                 element('layers-in-text-slot').replaceWith(m.createInTextList(ui).root),
             );
         },
@@ -359,9 +355,7 @@ function compose(): Promise<void> {
     let dependencies: Promise<{ openDependencies(): void }> | null = null;
     owners.dependencies = {
         openDependencies() {
-            dependencies ??= loadPart(() => import('./dependencies')).then((m) =>
-                m.createDependencies(ports),
-            );
+            dependencies ??= import('./dependencies').then((m) => m.createDependencies(ports));
             void dependencies.then((d) => d.openDependencies());
         },
     };
@@ -385,7 +379,5 @@ function watchRelease(save: () => void, checkpoint: () => void) {
 }
 
 // The component kit's gallery is a development page at #kit; it opens no session.
-if (globalThis.location?.hash === '#kit') {
-    (await import('./ui/gallery/gallery')).showKitGallery();
-    revealShell();
-} else await compose();
+if (globalThis.location?.hash === '#kit') (await import('./ui/gallery/gallery')).showKitGallery();
+else await compose();
