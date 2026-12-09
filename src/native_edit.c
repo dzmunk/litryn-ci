@@ -91,14 +91,16 @@ typedef struct target_run
 
 /* One allocation: this header, then the cells, then the target runs. The header also holds what
  * assembling an index from the chunk without reading its cells needs (litryn_native_edit_
- * assemble_pages): its cells' extent and whether they are in both orders, with each target's
- * first cell when they are. */
+ * assemble_pages), every number relative to the chunk's bases: counts, largest numbers, its first
+ * and last text clusters (UINT32_MAX: none) and whether its cells are in both orders, with each
+ * target's first cell when they are. */
 struct litryn_native_edit_chunk
 {
     litryn_allocator allocator;
-    size_t references, bytes, count, target_runs;
+    size_t references, bytes, count;
+    size_t words, blanks, gaps, target_runs, bent;
+    litryn_u32 max_target, max_line, max_group, first_cluster, last_cluster;
     bool ordered;
-    litryn_native_edit_extent extent;
 };
 
 #define CHUNK_HEAD \
@@ -185,84 +187,6 @@ static bool any_bent(const litryn_native_edit_cell *in, size_t first, size_t end
     return false;
 }
 
-static const litryn_native_edit_chunk_cell *chunk_cells(const litryn_native_edit_chunk *c)
-{
-    return (const litryn_native_edit_chunk_cell *)(const void *)((const unsigned char *)c +
-                                                                 CHUNK_HEAD);
-}
-
-static const target_run *chunk_runs(const litryn_native_edit_chunk *c)
-{
-    return (const target_run *)(const void *)(chunk_cells(c) + c->count);
-}
-
-/* The extent of chunk c's cells [cells, cells + n), its runs' cells (c's target runs, written). */
-static litryn_native_edit_extent range_extent(const litryn_native_edit_chunk *c,
-                                              const litryn_native_edit_chunk_cell *cells, size_t n)
-{
-    litryn_native_edit_extent e = {.min_line = SIZE_MAX,
-                                   .min_target = SIZE_MAX,
-                                   .min_group = SIZE_MAX,
-                                   .min_start = SIZE_MAX,
-                                   .ordered = c->ordered};
-    for (size_t i = 0; i < n; ++i)
-    {
-        const litryn_native_edit_chunk_cell *w = &cells[i];
-        e.words += (w->logical_before_word != 0) + (size_t)(w->logical_after_word != 0);
-        e.blanks +=
-            w->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH || w->kind == LITRYN_NATIVE_EDIT_HARDLINE;
-        e.gaps += w->kind == LITRYN_NATIVE_EDIT_VACANT_GAP;
-        e.bent += (w->flags & 8u) != 0;
-        e.min_line = w->line < e.min_line ? w->line : e.min_line;
-        e.max_line = w->line > e.max_line ? w->line : e.max_line;
-        e.min_target = w->target < e.min_target ? w->target : e.min_target;
-        e.max_target = w->target > e.max_target ? w->target : e.max_target;
-        e.min_group = w->navigation_group < e.min_group ? w->navigation_group : e.min_group;
-        e.max_group = w->navigation_group > e.max_group ? w->navigation_group : e.max_group;
-        e.min_start = w->start < e.min_start ? w->start : e.min_start;
-        if (w->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && w->cluster != UINT32_MAX)
-        {
-            e.first_cluster = e.has_clusters ? e.first_cluster : w->cluster;
-            e.last_cluster = w->cluster;
-            e.has_clusters = true;
-        }
-        if (!(w->flags & (2u | 8u)))
-        {
-            e.top = !e.has_box || w->top < e.top ? w->top : e.top;
-            e.bottom = !e.has_box || w->bottom > e.bottom ? w->bottom : e.bottom;
-            e.has_box = true;
-        }
-    }
-    if (n && c->ordered)
-    {
-        /* The run holding the first cell, then each starting before the last. */
-        const target_run *runs = chunk_runs(c);
-        const size_t at = (size_t)(cells - chunk_cells(c));
-        size_t lo = 0;
-        size_t hi = c->target_runs;
-        while (hi - lo > 1)
-        {
-            const size_t mid = lo + (hi - lo) / 2;
-            if (runs[mid].first <= at)
-            {
-                lo = mid;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        e.first_run = lo;
-        size_t end = lo + 1;
-        while (end < c->target_runs && runs[end].first < at + n)
-        {
-            ++end;
-        }
-        e.runs = end - lo;
-    }
-    return e;
-}
-
 static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cell *in,
                                 const litryn_native_edit_bend *bends, size_t first, size_t end,
                                 litryn_native_edit_segment *out)
@@ -308,6 +232,8 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
                                     .bytes = bytes,
                                     .count = out->count,
                                     .target_runs = runs,
+                                    .first_cluster = UINT32_MAX,
+                                    .last_cluster = UINT32_MAX,
                                     .ordered = ordered};
     litryn_native_edit_chunk_cell *cells =
         (litryn_native_edit_chunk_cell *)(void *)((unsigned char *)c + CHUNK_HEAD);
@@ -358,6 +284,22 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
         {
             s = relative(k->navigation_group, out->navigation_group, &w->navigation_group);
         }
+        if (s == LITRYN_OK)
+        {
+            c->words += (k->logical_before_word != 0) + (size_t)(k->logical_after_word != 0);
+            c->blanks += k->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH ||
+                         k->kind == LITRYN_NATIVE_EDIT_HARDLINE;
+            c->gaps += k->kind == LITRYN_NATIVE_EDIT_VACANT_GAP;
+            c->bent += k->bent;
+            c->max_target = w->target > c->max_target ? w->target : c->max_target;
+            c->max_line = w->line > c->max_line ? w->line : c->max_line;
+            c->max_group = w->navigation_group > c->max_group ? w->navigation_group : c->max_group;
+            if (k->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && w->cluster != UINT32_MAX)
+            {
+                c->first_cluster = c->first_cluster == UINT32_MAX ? w->cluster : c->first_cluster;
+                c->last_cluster = w->cluster;
+            }
+        }
     }
     target_run *directory = (target_run *)(void *)(cells + out->count);
     size_t run = 0;
@@ -372,11 +314,8 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
     {
         chunk_release(c);
         *out = (litryn_native_edit_segment){0};
-        return s;
     }
-    c->extent = range_extent(c, cells, out->count);
-    out->extent = c->extent;
-    return LITRYN_OK;
+    return s;
 }
 
 /* The segment holding cell i (one exists: i < data.count). */
@@ -487,83 +426,17 @@ litryn_result litryn_native_edit_chunk_build(litryn_allocator a,
     return chunk_make(a, cells, bends, 0, count, out);
 }
 
-litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_edit_segment *g,
-                                                            size_t first, size_t end)
+litryn_native_edit_chunk_extent
+litryn_native_edit_chunk_extent_get(const litryn_native_edit_chunk *c)
 {
-    if (!g || !g->chunk || first >= end || end > g->count)
-    {
-        return (litryn_native_edit_segment){0};
-    }
-    litryn_native_edit_segment r = *g;
-    r.cells = g->cells + first;
-    r.bends = g->bends ? g->bends + first : NULL;
-    r.count = end - first;
-    r.extent = range_extent(g->chunk, r.cells, r.count);
-    return r;
-}
-
-bool litryn_native_edit_segment_join(litryn_native_edit_segment *a,
-                                     const litryn_native_edit_segment *b)
-{
-    if (!a || !b || !a->chunk || a->chunk != b->chunk || b->cells != a->cells + a->count ||
-        (a->bends ? b->bends != a->bends + a->count : b->bends != NULL) || a->page != b->page ||
-        a->target != b->target || a->line != b->line || a->cluster != b->cluster ||
-        a->start != b->start || a->navigation_group != b->navigation_group || a->x != b->x ||
-        a->y != b->y)
-    {
-        return false;
-    }
-    litryn_native_edit_extent *x = &a->extent;
-    const litryn_native_edit_extent y = b->extent;
-#define LEAST(f) x->f = y.f < x->f ? y.f : x->f
-#define MOST(f) x->f = y.f > x->f ? y.f : x->f
-    LEAST(min_line);
-    MOST(max_line);
-    LEAST(min_target);
-    MOST(max_target);
-    LEAST(min_group);
-    MOST(max_group);
-    LEAST(min_start);
-#undef LEAST
-#undef MOST
-    x->first_cluster = x->has_clusters ? x->first_cluster : y.first_cluster;
-    x->last_cluster = y.has_clusters ? y.last_cluster : x->last_cluster;
-    x->has_clusters = x->has_clusters || y.has_clusters;
-    x->top = !x->has_box || (y.has_box && y.top < x->top) ? y.top : x->top;
-    x->bottom = !x->has_box || (y.has_box && y.bottom > x->bottom) ? y.bottom : x->bottom;
-    x->has_box = x->has_box || y.has_box;
-    x->words += y.words;
-    x->blanks += y.blanks;
-    x->gaps += y.gaps;
-    x->bent += y.bent;
-    if (x->ordered)
-    {
-        const size_t end = y.first_run + y.runs;
-        x->runs = end > x->first_run + x->runs ? end - x->first_run : x->runs;
-    }
-    a->count += b->count;
-    return true;
-}
-
-/* Segment g placed with the bases these cells give: their smallest numbers less g's smallest
- * relative ones (zero for a whole chunk), its offsets g's. */
-static litryn_native_edit_segment placed_on(const litryn_native_edit_segment *g,
-                                            const litryn_native_edit_cell *cells, size_t count)
-{
-    const litryn_native_edit_extent e = g->extent;
-    litryn_native_edit_segment placed = segment_bases(cells, 0, count);
-    placed.line -= e.min_line;
-    placed.target -= e.min_target;
-    placed.navigation_group -= e.min_group;
-    placed.start -= e.min_start;
-    placed.cluster = e.has_clusters ? placed.cluster - e.first_cluster : 0;
-    placed.chunk = g->chunk;
-    placed.cells = g->cells;
-    placed.bends = g->bends;
-    placed.x = g->x;
-    placed.y = g->y;
-    placed.extent = e;
-    return placed;
+    return c ? (litryn_native_edit_chunk_extent){.max_target = c->max_target,
+                                                 .max_line = c->max_line,
+                                                 .max_group = c->max_group,
+                                                 .first_cluster = c->first_cluster,
+                                                 .last_cluster = c->last_cluster,
+                                                 .bent = c->bent,
+                                                 .has_clusters = c->first_cluster != UINT32_MAX}
+             : (litryn_native_edit_chunk_extent){0};
 }
 
 bool litryn_native_edit_chunk_place(const litryn_native_edit_segment *g,
@@ -581,7 +454,11 @@ bool litryn_native_edit_chunk_place(const litryn_native_edit_segment *g,
             return false;
         }
     }
-    *out = placed_on(g, cells, count);
+    litryn_native_edit_segment placed = segment_bases(cells, 0, count);
+    placed.chunk = g->chunk;
+    placed.cells = g->cells;
+    placed.bends = g->bends;
+    *out = placed;
     return true;
 }
 
@@ -605,7 +482,9 @@ bool litryn_native_edit_chunk_matches(const litryn_native_edit_segment *g,
     {
         return false;
     }
-    const litryn_native_edit_segment placed = placed_on(g, cells, count);
+    litryn_native_edit_segment placed = segment_bases(cells, 0, count);
+    placed.chunk = g->chunk;
+    placed.cells = g->cells;
     if (!segment_equals(&placed, cells, NULL))
     {
         return false;
@@ -670,7 +549,7 @@ static litryn_result install(litryn_native_edit *v, const litryn_native_edit_cel
     for (size_t k = 0; k < count; ++k)
     {
         ++((litryn_native_edit_chunk *)(void *)segments[k].chunk)->references;
-        v->data.bent += segments[k].extent.bent;
+        v->data.bent += segments[k].chunk->bent;
     }
     v->segment_capacity = v->data.segment_count = count;
     v->storage += bytes;
@@ -716,7 +595,7 @@ static litryn_result pack(litryn_native_edit *v, const litryn_native_edit_cell *
             return LITRYN_ERROR_LIMIT;
         }
         TRY(chunk_make(v->allocator, cells, bends, i, end, &v->segments[v->data.segment_count]));
-        v->data.bent += v->segments[v->data.segment_count].extent.bent;
+        v->data.bent += v->segments[v->data.segment_count].chunk->bent;
         ++v->data.segment_count;
         v->storage += bytes;
         v->cell_storage += bytes;
@@ -1687,8 +1566,7 @@ static litryn_result create_with(litryn_allocator a, const litryn_native_edit_de
                                        .count = d->count,
                                        .framed = d->framed,
                                        .blanks = k.blanks,
-                                       .gaps = k.gaps,
-                                       .checked_cells = d->count},
+                                       .gaps = k.gaps},
                               .storage = sizeof(*v),
                               .leaves = 1,
                               .construction = construction,
@@ -2088,9 +1966,8 @@ litryn_result litryn_native_edit_assemble_pages(
         const litryn_native_edit_segment *seg = &segments[g];
         const litryn_native_edit_chunk *ch = seg->chunk;
         if (!ch || !seg->count || seg->first_cell != at || seg->count > d->count - at ||
-            seg->cells < chunk_cells(ch) || seg->count > ch->count ||
-            (size_t)(seg->cells - chunk_cells(ch)) > ch->count - seg->count ||
-            seg->page >= d->pages || (g && seg->page < segments[g - 1].page))
+            ch->count != seg->count || seg->page >= d->pages ||
+            (g && seg->page <= segments[g - 1].page))
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
@@ -2099,72 +1976,51 @@ litryn_result litryn_native_edit_assemble_pages(
         const litryn_native_edit *previous = sources[g];
         if (from[g] != SIZE_MAX && previous)
         {
-            /* Checked when its index was made, on the same page box and line boxes: this
-             * segment is that one or a range of it (its cells within the old segment's). */
+            /* Checked when its index was made, on the same page box and line boxes. */
             const litryn_native_edit_segment *old =
                 from[g] < previous->data.segment_count ? &previous->segments[from[g]] : NULL;
-            const litryn_native_edit_extent e = seg->extent;
-            /* Each sum is a number a cell holds; the smallest and largest are checked. */
-            const size_t line = seg->line + e.min_line;
-            const size_t lines = e.max_line - e.min_line;
-            const size_t was_line = old ? old->line + e.min_line : 0;
-            const litryn_i64 dx = old ? seg->x - old->x : 0;
-            const litryn_i64 dy = old ? seg->y - old->y : 0;
             bool same =
-                old && old->chunk == ch && seg->cells >= old->cells && seg->count <= old->count &&
-                (size_t)(seg->cells - old->cells) <= old->count - seg->count &&
+                old && old->chunk == ch && old->count == seg->count &&
                 litryn_page_box_equal(previous->data.page_boxes[old->page],
                                       d->page_boxes[seg->page]) &&
-                previous->data.framed == d->framed && e.min_line <= e.max_line &&
-                e.min_target <= e.max_target && e.min_group <= e.max_group &&
-                seg->target + e.min_target < d->targets &&
-                e.max_target - e.min_target < d->targets - (seg->target + e.min_target) &&
-                line < d->lines && lines < d->lines - line &&
-                (!e.has_clusters || (seg->cluster + e.first_cluster < d->clusters &&
-                                     e.last_cluster - e.first_cluster <
-                                         d->clusters - (seg->cluster + e.first_cluster))) &&
-                seg->navigation_group + e.min_group < ORDINAL_MAX &&
-                e.max_group - e.min_group < ORDINAL_MAX - (seg->navigation_group + e.min_group) &&
-                !d->page_boxes[seg->page].blank && e.ordered &&
-                (!e.blanks && !e.gaps && !e.bent ? true : !dx && !dy);
-            /* What check_cell requires of a line box is that it hold its standing cells' height
-             * (a blank, gap or bent cell reads more of it: those segments stay in place): a box
-             * moved with the cells does, as does one that holds every cell of the segment. */
-            for (size_t r = 0; same && d->framed && r <= lines; ++r)
+                previous->data.framed == d->framed &&
+                seg->target <= d->targets - 1 - ch->max_target && seg->line < d->lines &&
+                ch->max_line < d->lines - seg->line &&
+                (ch->first_cluster == UINT32_MAX ||
+                 (seg->cluster < d->clusters && ch->last_cluster < d->clusters - seg->cluster)) &&
+                seg->navigation_group < ORDINAL_MAX - ch->max_group &&
+                !d->page_boxes[seg->page].blank && ch->ordered;
+            for (size_t r = 0; same && d->framed && r <= ch->max_line; ++r)
             {
-                same = was_line + r < previous->data.lines;
-                const litryn_line_box x =
-                    same ? previous->data.line_boxes[was_line + r] : (litryn_line_box){0};
-                const litryn_line_box y = d->line_boxes[line + r];
-                const bool moved = x.left + dx == y.left && x.top + dy == y.top &&
-                                   x.right + dx == y.right && x.bottom + dy == y.bottom;
-                const bool holds =
-                    !e.blanks && !e.gaps && !e.bent &&
-                    (!e.has_box || (y.top <= e.top + seg->y && e.bottom + seg->y <= y.bottom));
-                same = same && (moved || holds) && x.page == old->page && y.page == seg->page;
+                const litryn_line_box x = previous->data.line_boxes[old->line + r];
+                const litryn_line_box y = d->line_boxes[seg->line + r];
+                same = old->line + r < previous->data.lines && x.left == y.left && x.top == y.top &&
+                       x.right == y.right && x.bottom == y.bottom && x.page == old->page &&
+                       y.page == seg->page;
             }
             if (!same)
             {
                 ordered = false; /* Read and checked the general way. */
                 break;
             }
-            if (k.blanks > l.blank_cells - e.blanks || k.gaps > l.gap_cells - e.gaps ||
-                k.blanks + e.blanks + k.gaps + e.gaps > l.singleton_stops)
+            if (k.blanks > l.blank_cells - ch->blanks || k.gaps > l.gap_cells - ch->gaps ||
+                k.blanks + ch->blanks + k.gaps + ch->gaps > l.singleton_stops)
             {
                 s = LITRYN_ERROR_LIMIT;
                 break;
             }
-            k.blanks += e.blanks;
-            k.gaps += e.gaps;
-            k.words += e.words;
-            if (e.has_clusters)
+            k.blanks += ch->blanks;
+            k.gaps += ch->gaps;
+            k.words += ch->words;
+            if (ch->first_cluster != UINT32_MAX)
             {
-                if (k.last_cluster != SIZE_MAX && seg->cluster + e.first_cluster <= k.last_cluster)
+                if (k.last_cluster != SIZE_MAX &&
+                    seg->cluster + ch->first_cluster <= k.last_cluster)
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
                     break;
                 }
-                k.last_cluster = seg->cluster + e.last_cluster;
+                k.last_cluster = seg->cluster + ch->last_cluster;
             }
             if (at)
             {
@@ -2177,16 +2033,13 @@ litryn_result litryn_native_edit_assemble_pages(
                     break;
                 }
             }
-            /* Each target's first cell: its run's first, or the segment's first for the run
-             * holding it. */
-            const target_run *runs = chunk_runs(ch);
-            const size_t offset = (size_t)(seg->cells - chunk_cells(ch));
-            for (size_t r = e.first_run; r < e.first_run + e.runs && r < ch->target_runs; ++r)
+            const target_run *runs = (const target_run *)(const void *)(seg->cells + seg->count);
+            for (size_t r = 0; r < ch->target_runs; ++r)
             {
                 const size_t t = seg->target + runs[r].target;
                 if (v->targets[t] == SIZE_MAX)
                 {
-                    v->targets[t] = at + (runs[r].first > offset ? runs[r].first - offset : 0);
+                    v->targets[t] = at + runs[r].first;
                 }
             }
         }
@@ -2220,7 +2073,6 @@ litryn_result litryn_native_edit_assemble_pages(
                                                    : LITRYN_ERROR_LIMIT;
                     break;
                 }
-                ++v->data.checked_cells;
                 s = check_cell(d, &l, &fresh[i], i + 1 < seg->count ? &fresh[i + 1] : NULL,
                                i    ? &fresh[i - 1]
                                : at ? &last

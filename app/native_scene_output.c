@@ -306,7 +306,7 @@ static litryn_result pixels_acquire(const litryn_native_scene *s, litryn_allocat
     {
         return LITRYN_OK;
     }
-    if (!*storage || count > (*storage - 1) / (sizeof(*out->graphics) + sizeof(*out->held)))
+    if (count > *storage / (sizeof(*out->graphics) + sizeof(*out->held)))
     {
         return LITRYN_ERROR_LIMIT;
     }
@@ -373,11 +373,6 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
     if ((pdf || page != SIZE_MAX) && s->bleed_status != LITRYN_OK)
     {
         return s->bleed_status;
-    }
-    /* A PDF holds pages: a scene with none is refused, never written as anything else. */
-    if (pdf && !s->bleed.length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_text_svg_page_extent *bleed = s->bleed.data;
     /* The editor's fragment previews the paper's colour; output, PDF or standalone SVG, does not
@@ -471,12 +466,6 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
                                (sizeof(const litryn_text_display *) + 2 * sizeof(size_t));
     const size_t bytes = order_bytes + logical_bytes + link_bytes + destination_bytes + tag_bytes +
                          line_tag_bytes + formula_bytes + span_bytes + story_bytes;
-    /* The tables sized up to one entry above hold that entry within the bound too, and leave the
-     * writer some of it. */
-    if (bytes >= limits.storage_bytes)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     litryn_text_svg_line *order = NULL;
     size_t *logical = NULL;
     litryn_text_svg_link *links = NULL;
@@ -791,7 +780,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
             tags[from[k].tag + tag_base[i]].mathml_length = mathml.length - at;
         }
     }
-    if (status == LITRYN_OK && mathml.capacity >= limits.storage_bytes - bytes)
+    if (status == LITRYN_OK && mathml.capacity > limits.storage_bytes - bytes)
     {
         status = LITRYN_ERROR_LIMIT;
     }
@@ -895,7 +884,7 @@ static litryn_result scene_paint(const litryn_native_scene *s, litryn_allocator 
                                                             (pdf ? 2 * sizeof(size_t) : 0)) +
                                   repeat_count * sizeof(litryn_text_svg_repeat) +
                                   s->graphics.length * sizeof(litryn_text_svg_graphic);
-        if (held_bytes >= limits.storage_bytes)
+        if (held_bytes > limits.storage_bytes)
         {
             repeat_release(&repeats);
             SCENE_RELEASE();

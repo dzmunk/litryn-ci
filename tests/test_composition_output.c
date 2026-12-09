@@ -94,14 +94,11 @@ static int compile_as(const char *source, const char *name, const char *ext, con
     return run(command);
 }
 
-/* A PDF the writer wrote at `path`, its file structure read whole (pdf_streams_structure), with
- * its object streams' objects in their places and its compressed streams inflated. */
+/* A PDF written at `path`, its compressed streams inflated (pdf_streams.h). */
 static bool read_pdf(const char *path, bytes *out)
 {
     bytes packed = {0};
     CHECK(read_file(path, &packed));
-    pdf_streams_file file;
-    CHECK(pdf_streams_structure(packed.data, packed.length, &file));
     litryn_vector expanded;
     const bool made = pdf_streams_expand(packed.data, packed.length, &expanded);
     bytes_free(&packed);

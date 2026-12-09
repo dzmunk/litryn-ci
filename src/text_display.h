@@ -412,9 +412,6 @@ typedef struct litryn_text_display_view
      * give them (a line of a paragraph composed again, whose signature names its new plan), or
      * SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
-    /* Of the matched lines, those carried: moved lines referenced as ranges of the previous
-     * display's chunks without their records being built (PUBLISHING "Proportionate updates"). */
-    size_t carried_lines;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
      * draws [0, exact_draws) have records; a later page is pending: placed (its page, line and
      * line boxes are exact) but holding no records or rules. A whole display's are its counts. */
@@ -427,26 +424,17 @@ typedef struct litryn_text_display_view
     size_t sources_exact;
 } litryn_text_display_view;
 
-/* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces: the last one
- * starting at or before it, found by halving (pieces are in record order). */
+/* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces. */
 static inline const litryn_text_display_piece *
 litryn_text_display_piece_of(const litryn_text_display_page_records *r, size_t k, bool draws)
 {
-    size_t lo = 0;
-    size_t hi = r->piece_count;
-    while (hi - lo > 1)
+    size_t i = 0;
+    while (i + 1 < r->piece_count &&
+           (draws ? r->pieces[i + 1].first_draw : r->pieces[i + 1].first_cluster) <= k)
     {
-        const size_t mid = lo + (hi - lo) / 2;
-        if ((draws ? r->pieces[mid].first_draw : r->pieces[mid].first_cluster) <= k)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
+        ++i;
     }
-    return &r->pieces[lo];
+    return &r->pieces[i];
 }
 
 /* Cluster k and draw k of a page as its chunk holds them: every number relative to the page's

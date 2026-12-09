@@ -1831,8 +1831,7 @@ static bool typed_space_relocation(void)
 /* Trying the last ready page counts is an exactness proof, never a guess: an edit that
  * keeps the count skips sizing. One that changes it is composed again at the counts the first
  * composition implies, kept only when that is exact (1 exact, 2 rejected and sized, 3 exact at
- * the implied counts), and every result equals composing the same bytes cold. A composition at
- * counts that are not exact stops once its lines are placed. */
+ * the implied counts), and every result equals composing the same bytes cold. */
 static bool flow_counts_tried_first(void)
 {
     litryn_live_native_policy native = session_native;
@@ -1909,7 +1908,6 @@ static bool flow_counts_tried_first(void)
             fprintf(stderr, "flow counts edit=%zu speculation=%u\n", e, report.flow_speculation);
         }
         CHECK(report.flow_speculation == edits[e].speculation);
-        CHECK(report.flow_speculation_stops == (edits[e].speculation == 3));
         CHECK(equals_cold(s, &report));
     }
     /* Undo restores the removed half: the overset first composition's lines at its rate of
@@ -1924,8 +1922,7 @@ static bool flow_counts_tried_first(void)
         revision = receipt.update.revision;
     }
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3 &&
-          report.flow_speculation_stops == 1);
+          report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3);
     CHECK(equals_cold(s, &report));
     /* Sixteen headings ahead of the body: the composition at the last counts places no line, so
      * it implies no counts; it is discarded and the flow sized, equal to cold. */
@@ -1940,7 +1937,7 @@ static bool flow_counts_tried_first(void)
           receipt.status == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
-          report.flow_speculation == 2 && report.flow_speculation_stops == 1);
+          report.flow_speculation == 2);
     CHECK(equals_cold(s, &report));
     litryn_editor_session_destroy(s);
     return true;

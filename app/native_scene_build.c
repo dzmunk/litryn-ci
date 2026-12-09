@@ -440,18 +440,14 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
             }
             TRY(add_regions(q, built, NULL, SIZE_MAX));
         }
-        /* The story's editing segments for this page, each placed: one, or several where lines
-         * moved onto it. */
-        const bool segmented = single && found;
-        while (single && found)
+        if (single && found)
         {
+            const litryn_native_edit_chunk_extent e = litryn_native_edit_chunk_extent_get(g.chunk);
             const litryn_glyph_geometry_line *top =
                 &c0->display.lines[lines[first_line].owner.local];
             litryn_native_edit_segment placed = g;
-            /* Unsigned arithmetic: each placed base is a number the scene's cells hold. */
             placed.line = g.line - lines[first_line].owner.local + first_line;
-            placed.cluster =
-                g.extent.has_clusters ? g.cluster - top->first_cluster + first_cluster : 0;
+            placed.cluster = e.has_clusters ? g.cluster - top->first_cluster + first_cluster : 0;
             placed.target = g.target + c0->targets;
             placed.navigation_group = g.navigation_group + c0->groups;
             TRY(charge(s, 1));
@@ -463,17 +459,8 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
             c0->cell += g.count;
             ++c0->segment;
             TRY(add_segment(q, placed, c0->owner->interaction.geometry, c0->segment - 1, &at));
-            litryn_native_edit_view v;
-            TRY(litryn_native_edit_get(c0->owner->interaction.geometry, &v));
-            found = false;
-            if (c0->segment < v.segment_count)
-            {
-                TRY(litryn_native_edit_segment_get(c0->owner->interaction.geometry, c0->segment,
-                                                   &g));
-                found = g.page == page && g.first_cell == c0->cell;
-            }
         }
-        if (!segmented && cells->length > first_cell)
+        else if (cells->length > first_cell)
         {
             litryn_native_edit_segment built;
             litryn_native_edit_bend *bends = NULL;

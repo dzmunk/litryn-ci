@@ -111,12 +111,6 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
-The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
-through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)). A
-sanitizer editor tree whose C and C++ compilers are both Clang and link `-fsanitize=fuzzer` also
-builds the same harness as the libFuzzer target `litryn_pdf_writer_fuzzer`;
-`litryn_pdf_writer_fuzz_tests --corpus DIR SEED...` writes its starting corpus, and a run is
-`litryn_pdf_writer_fuzzer -max_len=8192 DIR`.
 
 `cmake/Profiles.cmake` is the shared option source. Explicitly disabled dependencies
 and invalid combinations must still fail. The `editor` profile enables pinned

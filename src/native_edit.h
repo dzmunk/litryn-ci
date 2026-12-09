@@ -133,9 +133,6 @@ typedef struct litryn_native_edit_view
     size_t bent; /* Its turned cells (litryn_native_edit_cell.bent). */
     /* Its blank-paragraph and hard-line cells, and its vacant gaps, counted as it is built. */
     size_t blanks, gaps;
-    /* The cells read and checked one by one when it was made; the others were in segments
-     * proved by their extents (litryn_native_edit_assemble_pages). */
-    size_t checked_cells;
 } litryn_native_edit_view;
 
 /* A run of consecutive cells on one page, relative to that page (PUBLISHING
@@ -155,28 +152,7 @@ typedef struct litryn_native_edit_chunk_cell
     unsigned char kind, logical_before_word, logical_after_word;
 } litryn_native_edit_chunk_cell;
 
-/* What a run of a chunk's cells holds, every number relative to its segment's bases: its
- * smallest and largest line, target and group, its smallest start, its first and last text
- * clusters (has_clusters),
- * the top of its highest and the bottom of its lowest cell that stands on its line (not bent or
- * suppressed: has_box), its word edges, blank-paragraph and hard-line cells, vacant gaps and bent
- * cells, and, when its chunk's cells are in both orders (ordered), the chunk's target runs it
- * reads [first_run, first_run + runs). Read by an index assembled from chunks without reading
- * their cells. */
-typedef struct litryn_native_edit_extent
-{
-    size_t min_line, max_line, min_target, max_target, min_group, max_group, min_start;
-    size_t first_cluster, last_cluster;
-    size_t words, blanks, gaps, bent;
-    size_t first_run, runs;
-    litryn_i64 top, bottom;
-    bool has_clusters, has_box, ordered;
-} litryn_native_edit_extent;
-
-/* Where one chunk, or a run of its cells, stands in an index: its page, the number of its first
- * cell, its bases and the offsets its positions are moved by. A segment is a whole chunk or, for
- * lines moved from another page, the run of a chunk's cells on some of its lines
- * (litryn_native_edit_segment_range). */
+/* Where one chunk stands in an index: its page, the number of its first cell and its bases. */
 typedef struct litryn_native_edit_segment
 {
     const litryn_native_edit_chunk *chunk;
@@ -185,8 +161,6 @@ typedef struct litryn_native_edit_segment
     size_t count;
     size_t page, first_cell;
     size_t target, line, cluster, start, navigation_group;
-    litryn_i64 x, y;
-    litryn_native_edit_extent extent;
 } litryn_native_edit_segment;
 
 /* Cell i of a segment with every number made global. Inline: a caller reading two fields of it
@@ -201,10 +175,10 @@ litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
         .cluster = c->cluster == UINT32_MAX ? SIZE_MAX : s->cluster + c->cluster,
         .start = s->start + c->start,
         .navigation_group = s->navigation_group + c->navigation_group,
-        .left = c->left + s->x,
-        .top = c->top + s->y,
-        .right = c->right + s->x,
-        .bottom = c->bottom + s->y,
+        .left = c->left,
+        .top = c->top,
+        .right = c->right,
+        .bottom = c->bottom,
         .page = (litryn_u32)s->page,
         .line = (litryn_u32)(s->line + c->line),
         .length = c->length,
@@ -294,14 +268,12 @@ litryn_result litryn_native_edit_assemble(litryn_allocator, const litryn_native_
                                           litryn_native_edit_limits, litryn_native_edit **);
 /* An index assembled from page chunks without the cells beside them, for a host that needs
  * neither movement nor points (both limits set). descriptors.cells is unused; count is every
- * segment's cells. Segments are in cell order, pages not decreasing. from[k] names the segment of
- * index sources[k] that segment k is, or a range of (its chunk's cells, placed on this index's
- * page with its bases and offsets): such cells were checked when that index was made, so only
- * the page box, line boxes and bounds are checked again, by extent, and the first and last cells
- * against the segments beside it. A line box must have moved with the cells or hold their height.
- * A null source (or from SIZE_MAX) names a chunk made from cells just now, which are read and
- * checked like any. Cells out of order are read whole and assembled as by assemble. The index
- * holds its own reference on each chunk. */
+ * segment's cells. from[k] names the segment of index sources[k] that segment k is (its chunk,
+ * placed on this index's page with its bases): such a chunk was checked when that index was made,
+ * so only its page box, line boxes and bounds are checked again, and its first and last cells
+ * against the segments beside it. A null source (or from SIZE_MAX) names a chunk made from cells
+ * just now, which are read and checked like any. Cells out of order are read whole and assembled
+ * as by assemble. The index holds its own reference on each chunk. */
 litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
                                                 const litryn_native_edit_descriptors *,
                                                 const litryn_native_edit_segment *,
@@ -309,14 +281,17 @@ litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
                                                 const size_t *from, size_t segment_count,
                                                 litryn_native_edit_limits, litryn_native_edit **);
 
-/* Cells [first, end) of segment g as a segment of their own: the same chunk, bases and offsets,
- * its extent theirs (one read of each). A zeroed segment when the range is empty or past g. */
-litryn_native_edit_segment litryn_native_edit_segment_range(const litryn_native_edit_segment *g,
-                                                            size_t first, size_t end);
-/* Segment b joined to segment a when b's cells follow a's in their chunk and both stand alike
- * (page, bases, offsets): a then holds both, its extent theirs. False, a unchanged, otherwise. */
-bool litryn_native_edit_segment_join(litryn_native_edit_segment *a,
-                                     const litryn_native_edit_segment *b);
+/* A chunk's largest target, line and group and its first and last text clusters (has_clusters
+ * false: none), relative to its segment's bases. */
+typedef struct litryn_native_edit_chunk_extent
+{
+    size_t max_target, max_line, max_group, first_cluster, last_cluster;
+    size_t bent; /* Its turned cells. */
+    bool has_clusters;
+} litryn_native_edit_chunk_extent;
+
+litryn_native_edit_chunk_extent
+litryn_native_edit_chunk_extent_get(const litryn_native_edit_chunk *);
 /* Cells of one page as a new chunk with one reference, the caller's; first_cell is zero. bends is
  * per cell (read where a cell is bent), NULL when none is. */
 litryn_result litryn_native_edit_chunk_build(litryn_allocator, const litryn_native_edit_cell *,
