@@ -856,7 +856,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             }
             window.litrynCaret?.place(
                 pages[f.page]?.editOverlay.querySelector('[data-native-edit=caret]') ?? null,
-                !selection.collapsed,
             );
             return selection;
         };

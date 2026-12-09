@@ -1,10 +1,9 @@
 #include "native_policy.h"
+#include "platform.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
@@ -12,62 +11,6 @@
 #ifdef LITRYN_TEXT_LIANG
 #include "hyphenation_liang.h"
 #endif
-
-litryn_result litryn_native_read_file(litryn_allocator a, const char *path, size_t cap,
-                                      litryn_vector *out, struct stat *metadata)
-{
-    int fd = open(path, O_RDONLY);
-    if (fd < 0)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    struct stat st;
-    litryn_result s = LITRYN_OK;
-    litryn_vector v = {0};
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
-        (uintmax_t)st.st_size > cap)
-    {
-        s = LITRYN_ERROR_LIMIT;
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&v, a, 1, 1);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_reserve(&v, (size_t)st.st_size);
-    }
-    while (s == LITRYN_OK && v.length < (size_t)st.st_size)
-    {
-        ssize_t n = read(fd, (unsigned char *)v.data + v.length, (size_t)st.st_size - v.length);
-        if (n < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (n <= 0)
-        {
-            s = LITRYN_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        v.length += (size_t)n;
-    }
-    unsigned char extra;
-    if (s == LITRYN_OK && read(fd, &extra, 1) != 0)
-    {
-        s = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    (void)close(fd);
-    if (s != LITRYN_OK)
-    {
-        litryn_vector_destroy(&v);
-    }
-    else
-    {
-        *out = v;
-        *metadata = st;
-    }
-    return s;
-}
 
 /* A whole number of points, as a layout length. */
 static bool point_measure(const char *s, litryn_layout_unit *out)
@@ -167,7 +110,7 @@ litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_r
     return LITRYN_OK;
 }
 
-/* A decimal number of bytes from its text, optionally followed by " kB" (meminfo's KiB). */
+/* A decimal number from its text at *at, which moves past it. */
 static bool decimal(const char *text, size_t length, size_t *at, uint64_t *out)
 {
     uint64_t n = 0;
@@ -183,48 +126,6 @@ static bool decimal(const char *text, size_t length, size_t *at, uint64_t *out)
     }
     *out = n;
     return *at > start;
-}
-
-bool litryn_native_meminfo_available(const char *text, size_t length, uint64_t *out)
-{
-    static const char key[] = "MemAvailable:";
-    for (size_t line = 0; line < length;)
-    {
-        if (length - line >= sizeof(key) - 1 && !memcmp(text + line, key, sizeof(key) - 1))
-        {
-            size_t at = line + sizeof(key) - 1;
-            while (at < length && text[at] == ' ')
-            {
-                ++at;
-            }
-            uint64_t kib;
-            if (!decimal(text, length, &at, &kib) || length - at < 3 ||
-                memcmp(text + at, " kB", 3) || kib > UINT64_MAX / 1024)
-            {
-                return false;
-            }
-            *out = kib * 1024;
-            return true;
-        }
-        const char *end = memchr(text + line, '\n', length - line);
-        line = end ? (size_t)(end - text) + 1 : length;
-    }
-    return false;
-}
-
-bool litryn_native_cgroup_room(const char *max, size_t max_length, const char *current,
-                               size_t current_length, uint64_t *out)
-{
-    uint64_t limit, used;
-    size_t at = 0, used_at = 0;
-    if (!decimal(max, max_length, &at, &limit) || (at < max_length && max[at] != '\n') ||
-        !decimal(current, current_length, &used_at, &used) ||
-        (used_at < current_length && current[used_at] != '\n'))
-    {
-        return false; /* "max" (no limit), or text this reader does not know. */
-    }
-    *out = used < limit ? limit - used : 0;
-    return true;
 }
 
 size_t litryn_native_memory_headroom(uint64_t available)
@@ -274,100 +175,15 @@ bool litryn_native_memory_size(const char *text, size_t *out)
     return true;
 }
 
-#ifndef __EMSCRIPTEN__
-/* A small text file's bytes (a /proc or cgroup file reports its size as 0 or a page). */
-static size_t read_small(const char *path, char *out, size_t capacity)
-{
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-    {
-        return 0;
-    }
-    size_t length = 0;
-    while (length < capacity)
-    {
-        const ssize_t n = read(fd, out + length, capacity - length);
-        if (n < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (n <= 0)
-        {
-            break;
-        }
-        length += (size_t)n;
-    }
-    (void)close(fd);
-    return length;
-}
-
-/* The least room of the process's cgroup v2 and its ancestors; false when none is limited. */
-static bool cgroup_room(uint64_t *out)
-{
-    char membership[4096];
-    const size_t length = read_small("/proc/self/cgroup", membership, sizeof(membership) - 1);
-    membership[length] = 0;
-    /* cgroup v2 is the one line "0::/path". */
-    const char *line = strstr(membership, "0::/");
-    if (!line || (line != membership && line[-1] != '\n'))
-    {
-        return false;
-    }
-    char group[4096];
-    const char *end = strchr(line, '\n');
-    const size_t path_length = end ? (size_t)(end - line) - 3 : strlen(line + 3);
-    if (path_length >= sizeof(group) - 64)
-    {
-        return false;
-    }
-    memcpy(group, line + 3, path_length);
-    group[path_length] = 0;
-    bool limited = false;
-    for (size_t at = path_length;;)
-    {
-        char path[4200], max[64], current[64];
-        group[at] = 0;
-        (void)snprintf(path, sizeof(path), "/sys/fs/cgroup%s/memory.max", group);
-        const size_t max_length = read_small(path, max, sizeof(max));
-        (void)snprintf(path, sizeof(path), "/sys/fs/cgroup%s/memory.current", group);
-        const size_t current_length = read_small(path, current, sizeof(current));
-        uint64_t room;
-        if (litryn_native_cgroup_room(max, max_length, current, current_length, &room) &&
-            (!limited || room < *out))
-        {
-            *out = room;
-            limited = true;
-        }
-        while (at && group[at - 1] != '/')
-        {
-            --at;
-        }
-        if (at <= 1)
-        {
-            break;
-        }
-        --at; /* The parent: the path less its last component. */
-    }
-    return limited;
-}
-#endif
-
 size_t litryn_native_memory_quota(void)
 {
 #ifdef __EMSCRIPTEN__
     /* The module's maximum memory, past which its allocations fail as they would. */
     return emscripten_get_heap_max();
 #else
-    char meminfo[8192];
-    const size_t length = read_small("/proc/meminfo", meminfo, sizeof(meminfo));
-    uint64_t available = 0, room = 0;
-    bool known = litryn_native_meminfo_available(meminfo, length, &available);
-    if (cgroup_room(&room))
-    {
-        available = known && available < room ? available : room;
-        known = true;
-    }
-    return known ? litryn_native_memory_headroom(available) : SIZE_MAX;
+    uint64_t available;
+    return litryn_platform_memory_available(&available) ? litryn_native_memory_headroom(available)
+                                                        : SIZE_MAX;
 #endif
 }
 
@@ -419,16 +235,15 @@ static litryn_result load_pack(void *user, const char *file, size_t length, litr
 #else
     const int fetched = 2;
 #endif
-    struct stat st;
-    if (fetched == 2 && stat(path, &st) != 0 && errno == ENOENT)
+    litryn_platform_status st;
+    if (fetched == 2 && !litryn_platform_status_of(path, &st) && errno == ENOENT)
     {
         *out = LITRYN_HYPHENATION_LIANG_ABSENT;
         return LITRYN_OK;
     }
     litryn_vector read = {0};
-    struct stat ignored;
     const litryn_result r =
-        litryn_native_read_file(bytes->allocator, path, PACK_BYTES, &read, &ignored);
+        litryn_platform_read_file(bytes->allocator, path, PACK_BYTES, &read, NULL);
     if (r == LITRYN_ERROR_OUT_OF_MEMORY)
     {
         return r;
@@ -442,7 +257,7 @@ static litryn_result load_pack(void *user, const char *file, size_t length, litr
     if (fetched == 1)
     {
         /* The module's copy is the registry's now; the browser's cache keeps the file. */
-        (void)unlink(path);
+        (void)remove(path);
     }
     return LITRYN_OK;
 }
