@@ -51,23 +51,11 @@ if(LITRYN_BUILD_TESTS)
 endif()
 
 if(LITRYN_BUILD_EDITOR)
-    # The programs' one view of the operating system (app/platform.h): what both sides share, and
-    # this system's side.
-    if(WIN32)
-        add_library(litryn_platform STATIC app/platform.c app/platform_windows.c)
-        target_link_libraries(litryn_platform PUBLIC litryn::core shell32)
-    else()
-        add_library(litryn_platform STATIC app/platform.c app/platform_posix.c)
-        target_link_libraries(litryn_platform PUBLIC litryn::core)
-        target_compile_definitions(litryn_platform PRIVATE _POSIX_C_SOURCE=200809L)
-    endif()
-    target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
-    litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
     add_library(litryn_live_session STATIC app/live_session.c app/preview_policy.c app/evaluated_html.c
         app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
-    target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
+    target_link_libraries(litryn_live_session PUBLIC litryn::luajit)
     litryn_configure_target(litryn_live_session)
     add_library(litryn_editor_session STATIC app/editor_session.c app/frame_fit.c)
     target_include_directories(litryn_editor_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

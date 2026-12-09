@@ -9,7 +9,7 @@ static bool tool_available(const char *name, const char *probe)
 {
     char command[256];
     snprintf(command, sizeof(command), "%s > /dev/null 2>&1", probe);
-    if (run(command) == 0)
+    if (system(command) == 0)
     {
         return true;
     }
@@ -32,9 +32,7 @@ static bool pdftotext_read(const char *flags, const char *name, bytes *out)
 {
     char command[2048], path[1024];
     snprintf(path, sizeof(path), "%s/%s.txt", work, name);
-    /* Lines end in LF on every system (Poppler's default on Windows is CRLF). */
-    snprintf(command, sizeof(command), "pdftotext -eol unix %s '%s/%s.pdf' '%s'", flags, work, name,
-             path);
+    snprintf(command, sizeof(command), "pdftotext %s '%s/%s.pdf' '%s'", flags, work, name, path);
     CHECK(run(command) == 0);
     return read_file(path, out);
 }
