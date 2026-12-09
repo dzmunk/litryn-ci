@@ -1,6 +1,6 @@
 // The fields Properties for text writes on the caret's paragraph (LANGUAGE §6): Paragraph's
 // alignment and direction, and Composition's hyphenation, word, letter and glyph ranges, optical
-// margins and line-breaking penalties. Each has a provenance mark saying where its value comes
+// margins with their protrusion amounts and line-breaking penalties. Each has a provenance mark saying where its value comes
 // from; its menu's Reset removes what this paragraph writes.
 import { type KitField, type KitTextField } from '../kit/field';
 import { numberField } from '../kit/number_field';
@@ -17,6 +17,7 @@ import {
 } from './composition_properties';
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
+import { amountsField } from './protrusion_amounts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 export interface Bound {
@@ -91,6 +92,25 @@ export function paragraphFields(actions: FieldActions, bound: Bound[]) {
 }
 
 /** Composition: hyphenation, the ranges, optical margins and the penalties. */
+/** Optical margin alignment, and its own hangs for the characters it lists, before the face's and
+ * microtype's. */
+function opticalEdges(add: ReturnType<typeof binder>) {
+    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
+        selectField({
+            label: 'Optical margin alignment',
+            test: 'paragraph.toggle',
+            choices: OFF_ON('On'),
+            onChange,
+        }),
+    );
+    protrusion.element.dataset.testKey = 'protrusion';
+    const amounts = add('protrusion-amounts', 'Protrusion amounts', (onCommit) =>
+        amountsField({ label: 'Protrusion amounts', test: 'paragraph.amounts', onCommit }),
+    );
+    amounts.element.dataset.testKey = 'protrusion-amounts';
+    return [protrusion.element, amounts.element];
+}
+
 export function compositionFields(actions: FieldActions, bound: Bound[]) {
     const add = binder(actions, bound);
     const hyphenate = add('hyphenate', 'Hyphenation', (onChange) =>
@@ -115,15 +135,6 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
             }),
         ),
     );
-    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
-        selectField({
-            label: 'Optical margin alignment',
-            test: 'paragraph.toggle',
-            choices: OFF_ON('On'),
-            onChange,
-        }),
-    );
-    protrusion.element.dataset.testKey = 'protrusion';
     const penalty = (name: ParagraphField, label: string, slider = false) => {
         const field = add(name, label, (onCommit) =>
             slider
@@ -142,7 +153,7 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
     return [
         hyphenate.element,
         ...rows,
-        protrusion.element,
+        ...opticalEdges(add),
         penalty('scoring.line-penalty', 'Line penalty'),
         penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty', true),
     ];

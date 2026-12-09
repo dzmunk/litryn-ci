@@ -681,6 +681,10 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const unsigned char *litryn_typography_store_text(const litryn_typography_store *, size_t *length);
 /* The tab stop lists its paragraph records name by handle (litryn_publishing_tab_stops). */
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *);
+/* The `protrusion-amounts` tables its paragraph compositions name by digest
+ * (litryn_composition_spec.protrusion_amounts). */
+const litryn_protrusion_tables *
+litryn_typography_protrusion_tables(const litryn_typography_result *);
 /* The lists its lines' dashes and its gradients' stops name (litryn_typography_line.dash,
  * litryn_gradient.stops): its graph's, copied, so a handle names the same list in both, and those
  * it reads itself. */
