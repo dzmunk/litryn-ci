@@ -190,9 +190,6 @@ typedef struct litryn_publication_compile_report
 {
     litryn_publication_compile_stage stage;
     litryn_publication_speculation speculation;
-    /* Compositions of the speculation that stopped once a story's lines were placed, which showed
-     * its counts were not exact (litryn_native_publication_request.counts_exact). */
-    unsigned speculation_stops;
     litryn_publishing_outcome graph;
     litryn_authored_origin origin;           /* Refused declaration when graph is not READY. */
     litryn_publishing_hint hint;             /* The problem that refusal names, or none. */

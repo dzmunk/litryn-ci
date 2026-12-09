@@ -5344,7 +5344,6 @@ shaping:
         r.reuse_misses = optimized.reuse_misses;
         r.reuse_partner_hits = optimized.reuse_partner_hits;
         r.reuse_kept = optimized.reuse_kept;
-        r.reuse_restacked = optimized.reuse_restacked;
         r.kept_spacing_lines = optimized.kept_spacing_lines;
         r.kept_expansion_lines = optimized.kept_expansion_lines;
         r.copied_paragraphs = optimized.copied_paragraphs;
@@ -5913,11 +5912,6 @@ shaping:
                     break;
                 }
             }
-        }
-        if (q->placed && !q->placed(q->placed_user, &r))
-        {
-            r.placement_stopped = true;
-            goto cleanup;
         }
     }
     else
