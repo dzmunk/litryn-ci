@@ -1551,7 +1551,7 @@ static bool span_bytes(char *out, size_t size, const char *head, const char *out
  * from before it into it, or from it to after it, keep the span on the retained text. Each
  * commits, composes and equals a cold compile as the session's default and with plans, sections
  * and pages reused and verified, the caret where the edit left it, one Undo step back to the
- * exact bytes. In a heading the span splits with the heading, its rest the next heading.
+ * exact bytes. In a heading the span splits with the heading, its rest the next paragraph.
  * Published "it in her own hand.": the span's text from logical 3, "her" 6-8. */
 static bool span_breaks(void)
 {
@@ -1587,7 +1587,7 @@ static bool span_breaks(void)
         bool after; /* The caret on `from`'s after side, the previous cluster's: the span's end. */
     } keys[] = {
         {7, 7, true, NULL, "it \1\2in h\3\4\n\n\1\2er own hand\3\4.", 7, false},
-        {9, 9, true, NULL, "it \1\2in her\3\4\n\n\1\2 own hand\3\4.", 9, false},
+        {9, 9, true, NULL, "it \1\2in her\3\4\n\n\1\2own hand\3\4.", 9, false},
         {3, 3, true, NULL, "it \n\n\1\2in her own hand\3\4.", 2, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, true},
@@ -1746,7 +1746,7 @@ static bool span_breaks(void)
         CHECK(!memory.live_count);
     }
     /* In a heading's text the span closes with the heading, and the rest, the span reopened, is
-     * the next heading (EDITING "Enter in a heading or a list item"). */
+     * the next ordinary paragraph (EDITING "Enter in a heading or a list item"). */
     for (size_t k = 0; k < 2; ++k)
     {
         static const char heading[] =
@@ -1754,9 +1754,9 @@ static bool span_breaks(void)
             "Body.}\n";
         static const char *const split[] = {
             "\\style(lean,font-size:11pt)\n\\paginate(s){\\heading{it \\format(lean){in h}}\n\n"
-            "\\heading{\\format(lean){er}}\n\nBody.}\n",
+            "\\format(lean){er}\n\nBody.}\n",
             "\\style(lean,font-size:11pt)\n\\paginate(s){\\heading{it \\format(lean){in h}}\n\n"
-            "\\heading{\\format(lean){r}}\n\nBody.}\n"};
+            "\\format(lean){r}\n\nBody.}\n"};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         test_allocator_state memory = {0};
@@ -2501,6 +2501,28 @@ static bool history_leaves_the_caret(void)
     return true;
 }
 
+/* `bytes` are `original` but for one run of whitespace at the seam, at most: what a split and
+ * its join leave (EDITING "Enter": its separator absorbs the spaces beside it; "Joins": the
+ * separator and the whitespace at the seam go; an empty paragraph beside a block leaves its blank
+ * line). */
+static bool same_but_whitespace(const char *original, size_t length, const unsigned char *bytes,
+                                size_t now)
+{
+    size_t prefix = 0, suffix = 0;
+    while (prefix < now && prefix < length && bytes[prefix] == (unsigned char)original[prefix])
+        ++prefix;
+    while (suffix < now - prefix && suffix < length - prefix &&
+           bytes[now - 1 - suffix] == (unsigned char)original[length - 1 - suffix])
+        ++suffix;
+    for (size_t i = prefix; i < length - suffix; ++i)
+        if (original[i] != ' ' && original[i] != '\t' && original[i] != '\n')
+            return false;
+    for (size_t i = prefix; i < now - suffix; ++i)
+        if (bytes[i] != ' ' && bytes[i] != '\t' && bytes[i] != '\n')
+            return false;
+    return true;
+}
+
 /* The last stop of the text before `caret`'s: where Delete joins the paragraph Enter made. */
 static bool stop_before(litryn_editor_session *session, litryn_live_edit_target caret,
                         litryn_live_edit_target *out)
@@ -2564,11 +2586,11 @@ static bool key_at(litryn_editor_session *session, litryn_live_edit_target caret
 /* Backspace, Delete, Enter and typing at every caret place of paragraphs holding non-breaking
  * text (`\nobreak{ }`, `\nobreak{1908–1914}`) and curly quotes, of text written beside a `\quote`
  * or `\block` with no blank line between, and of paragraphs beside them with blank lines: each
- * commits, except where EDITING refuses it (`refusals`), and nothing is skipped. Enter removes
- * no byte; Enter then Backspace at the caret it leaves, and Enter then Delete at the end of the
- * paragraph before it, give back the bytes before the Enter exactly. Undo of each restores the
- * bytes, the caret where the key was pressed, as the session's default and as the worker runs it,
- * equal to cold. */
+ * commits, except where EDITING refuses it (`refusals`), and nothing is skipped. Enter then
+ * Backspace at the caret it leaves, and Enter then Delete at the end of the paragraph before it,
+ * join back to the bytes before the Enter, but for whitespace at the seam (same_but_whitespace).
+ * Undo of each restores the bytes, the caret where the key was pressed (or past the spaces Enter
+ * absorbed), as the session's default and as the worker runs it, equal to cold. */
 static bool keys_edit_at_every_stop(void)
 {
     static const char *const documents[] = {
@@ -2588,8 +2610,8 @@ static bool keys_edit_at_every_stop(void)
         "the papers.}\n\nYou will want it.\n\\block{The second box.}\nAfter it.}\n",
     };
 
-    /* Backspace at the story's start and Delete at its end, which change nothing; a join across a
-     * `\quote`'s or
+    /* Backspace at the story's start and Delete at its end; Enter inside `\nobreak{ }` beside its
+     * space, a run touching its scope's delimiters (EDITING "Enter"); a join across a `\quote`'s or
      * `\block`'s edge, which are no ordinary siblings (EDITING "Joins"); and Enter at the edge of a
      * block's text that shares its source paragraph with text, structure the split reaches (EDITING
      * "Presentation flow"). Enter's refusal refuses its joins too. */
@@ -2600,13 +2622,14 @@ static bool keys_edit_at_every_stop(void)
         size_t at;
         bool after;
     } refusals[] = {
-        {0, 0, 0, false},  {1, 0, 0, false},  {2, 0, 0, false},  {2, 0, 42, false},
-        {2, 2, 42, false}, {2, 1, 42, true},  {2, 0, 65, false}, {2, 1, 65, true},
-        {2, 2, 65, true},  {3, 0, 0, false},  {3, 0, 21, false}, {3, 1, 21, true},
-        {3, 0, 44, false}, {3, 1, 44, true},  {4, 0, 0, false},  {4, 0, 24, false},
-        {4, 1, 24, true},  {4, 0, 41, false}, {4, 2, 41, false}, {4, 1, 41, true},
-        {4, 0, 56, false}, {4, 1, 56, true},  {4, 2, 56, true},  {1, 1, 84, true},
-        {2, 1, 95, true},  {3, 1, 60, true},  {4, 1, 65, true},  {0, 1, 103, true},
+        {0, 0, 0, false},  {0, 2, 45, false}, {0, 2, 46, true},  {1, 0, 0, false},
+        {2, 0, 0, false},  {2, 0, 42, false}, {2, 2, 42, false}, {2, 1, 42, true},
+        {2, 0, 65, false}, {2, 1, 65, true},  {2, 2, 65, true},  {3, 0, 0, false},
+        {3, 0, 21, false}, {3, 1, 21, true},  {3, 0, 44, false}, {3, 1, 44, true},
+        {4, 0, 0, false},  {4, 0, 24, false}, {4, 1, 24, true},  {4, 0, 41, false},
+        {4, 2, 41, false}, {4, 1, 41, true},  {4, 0, 56, false}, {4, 1, 56, true},
+        {4, 2, 56, true},  {1, 1, 84, true},  {2, 1, 95, true},  {3, 1, 60, true},
+        {4, 1, 65, true},  {0, 1, 103, true},
     };
 
     static const char *const keys[] = {"Backspace", "Delete",           "Enter",
@@ -2655,12 +2678,12 @@ static bool keys_edit_at_every_stop(void)
                 {
                     CHECK(stop_on(session, at, after, &t));
                     bool committed = false, joined = true;
-                    size_t steps = 0;
+                    size_t steps = 0, absorbed = 0;
                     CHECK(key_at(session, t, key < 4 ? key : 2, sequence++, &committed));
                     steps += committed;
                     if (committed && key >= 2 && key != 3)
                     {
-                        /* Enter only inserts: every byte of the original stays. */
+                        /* The spaces Enter's separator absorbed: the original bytes it removed. */
                         size_t now = 0, prefix = 0, suffix = 0;
                         const unsigned char *bytes = litryn_editor_session_bytes(session, &now);
                         while (prefix < length && prefix < now &&
@@ -2670,7 +2693,9 @@ static bool keys_edit_at_every_stop(void)
                                bytes[now - 1 - suffix] ==
                                    (unsigned char)documents[d][length - 1 - suffix])
                             ++suffix;
-                        CHECK(prefix + suffix == length);
+                        absorbed = length - prefix - suffix;
+                        for (size_t i = prefix; i < prefix + absorbed; ++i)
+                            CHECK(documents[d][i] == ' ' || documents[d][i] == '\t');
                         if (key >= 4)
                         {
                             /* Backspace at the caret Enter left, or Delete at the end of the
@@ -2682,7 +2707,8 @@ static bool keys_edit_at_every_stop(void)
                                 CHECK(key_at(session, caret, key == 5, sequence++, &joined));
                             steps += joined;
                             bytes = litryn_editor_session_bytes(session, &now);
-                            joined = joined && now == length && !memcmp(bytes, documents[d], now);
+                            joined =
+                                joined && same_but_whitespace(documents[d], length, bytes, now);
                         }
                     }
                     bool listed_refusal = false;
@@ -2714,7 +2740,7 @@ static bool keys_edit_at_every_stop(void)
                         }
                     CHECK(bytes_are(session, documents[d]));
                     /* Delete's Undo leaves it past the text it restores. */
-                    if (steps && key != 1 && key != 5 && undone != at)
+                    if (steps && key != 1 && key != 5 && (undone < at || undone > at + absorbed))
                     {
                         fprintf(stderr, "keys: document %zu mode %d %s at %zu: Undo caret %zu\n", d,
                                 mode, keys[key], at, undone);

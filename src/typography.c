@@ -2576,13 +2576,21 @@ static litryn_result scope_composition(builder *b, const char *style, litryn_aut
         &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
     if (parent->paragraph_scope && parent->paragraph_composition.present)
     {
-        return litryn_composition_resolve_over(
+        TRY(litryn_composition_resolve_over(
             b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out);
+            b->budget, b->request->publishing, &parent->paragraph_composition, style, local, out));
     }
-    return litryn_composition_resolve_scope(
-        b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
-        b->budget, b->request->publishing, b->request->story, style, local, out);
+    else
+    {
+        TRY(litryn_composition_resolve_scope(
+            b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
+            b->budget, b->request->publishing, b->request->story, style, local, out));
+    }
+    /* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
+    return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
+               ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
+                                                   &b->result->store->protrusion)
+               : LITRYN_OK;
 }
 
 /* The paragraph, box and composition properties written on the element, over everything its
@@ -12135,6 +12143,10 @@ static litryn_result store_create(litryn_allocator allocator, bool distinct,
     {
         made = litryn_stop_table_init(&store->stop_lists, allocator);
     }
+    if (made == LITRYN_OK)
+    {
+        made = litryn_protrusion_tables_init(&store->protrusion, allocator);
+    }
     if (made == LITRYN_OK && graph)
     {
         made = litryn_tab_table_copy(&store->tab_lists, litryn_publishing_tab_lists(graph));
@@ -12174,7 +12186,8 @@ size_t litryn_typography_store_bytes(const litryn_typography_store *s)
     return s ? sizeof(*s) + s->contexts.capacity * s->contexts.element_size + s->text.capacity +
                    pool_bytes(&s->properties) + pool_bytes(&s->paragraphs) +
                    pool_bytes(&s->values) + litryn_held_names_bytes(&s->names) +
-                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists)
+                   litryn_tab_table_bytes(&s->tab_lists) + litryn_stop_table_bytes(&s->stop_lists) +
+                   litryn_protrusion_tables_bytes(&s->protrusion)
              : 0;
 }
 
@@ -12244,6 +12257,7 @@ void litryn_typography_store_drop(const litryn_typography_store *store)
     litryn_held_names_destroy(&s->names);
     litryn_tab_table_destroy(&s->tab_lists);
     litryn_stop_table_destroy(&s->stop_lists);
+    litryn_protrusion_tables_destroy(&s->protrusion);
     litryn_deallocate(s->allocator, s, sizeof(*s), _Alignof(litryn_typography_store));
 }
 
@@ -12257,6 +12271,12 @@ const litryn_typography_context *litryn_typography_store_contexts(const litryn_t
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *result)
 {
     return result && result->store ? &result->store->tab_lists : NULL;
+}
+
+const litryn_protrusion_tables *
+litryn_typography_protrusion_tables(const litryn_typography_result *result)
+{
+    return result && result->store ? &result->store->protrusion : NULL;
 }
 
 const litryn_stop_table *litryn_typography_stop_lists(const litryn_typography_result *result)

@@ -626,9 +626,6 @@ static bool text_at(const litryn_authored_result *result, litryn_authored_handle
     return false;
 }
 
-/* A structure row's expectation that the key changes nothing (an owned no-op). */
-static const char no_change[] = "(unchanged)";
-
 static bool structure(const char *marked, const char *expected,
                       litryn_authored_content_action action,
                       litryn_authored_edit_line_ending ending, unsigned mode)
@@ -767,9 +764,7 @@ static bool structure(const char *marked, const char *expected,
     test_allocator_state a = {0};
     CHECK(litryn_authored_content_structure_plan_create(test_allocator_make(&a), &r, scope, action,
                                                         &plan, &d, &cap, &work) == LITRYN_OK);
-    if (expected == no_change)
-        CHECK(!plan && d == LITRYN_AUTHORED_EDIT_NOOP);
-    else if (expected)
+    if (expected)
     {
         if (cap != LITRYN_AUTHORED_EDIT_CAPABLE)
             fprintf(stderr, "structural refusal %d: %s\n", cap, marked);
@@ -1032,8 +1027,7 @@ static bool structures(void)
             CHECK(structure("\\identity{|\\blankline{}}", "\\identity{}",
                             LITRYN_AUTHORED_CONTENT_DELETE_FORWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
-            /* The marker goes with one side's line endings, the other's staying as written. */
-            snprintf(expected, sizeof(expected), "\\identity{A\n\nB}");
+            snprintf(expected, sizeof(expected), "\\identity{A%sB}", separator);
             CHECK(structure("\\identity{A\n\n|\\blankline{}\n\nB}", expected,
                             LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
@@ -1051,10 +1045,9 @@ static bool structures(void)
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
     CHECK(structure("\\identity{First.|}", "\\identity{First.\n\n\\blankline{}}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
-    /* Nothing before a Content's first paragraph or after its last: the key changes nothing. */
-    CHECK(structure("Before.\n\n\\identity{|First.}\n\nAfter.", no_change,
+    CHECK(structure("Before.\n\n\\identity{|First.}\n\nAfter.", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD, 0, 0));
-    CHECK(structure("Before.\n\n\\identity{First.|}\n\nAfter.", no_change,
+    CHECK(structure("Before.\n\n\\identity{First.|}\n\nAfter.", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{First.|\n\n\\nested{Second.}\n\nThird.}", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
@@ -1062,11 +1055,8 @@ static bool structures(void)
                     "\\identity{Before \\strong{mid}\n\n\\strong{dle} after.}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
 
-    /* The spaces written at the seam stay as they are, the left paragraph's when both have
-     * some (EDITING "Joins"). */
-    CHECK(structure("\\identity{\\strong{A|  }\n\n\\emph{  B}}",
-                    "\\identity{\\strong{A  }\\emph{B}}", LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0,
-                    0));
+    CHECK(structure("\\identity{\\strong{A|  }\n\n\\emph{  B}}", "\\identity{\\strong{A}\\emph{B}}",
+                    LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{1|\n\n. item}", "\\identity{1. item}",
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     /* The join keeps a comment line between as a line of the joined paragraph. */

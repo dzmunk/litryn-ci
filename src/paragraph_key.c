@@ -181,7 +181,8 @@ static litryn_result close_span(key_writer *w, litryn_vector *spans)
 }
 
 static litryn_result input_key(key_writer *w, const litryn_linebreak_result *input, size_t pi,
-                               const litryn_composition_spec *defaults, litryn_vector *spans)
+                               const litryn_composition_spec *defaults,
+                               const litryn_protrusion_tables *tables, litryn_vector *spans)
 {
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
@@ -213,7 +214,27 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         N(composition->placement);
         N(composition->hyphenation);
         N(composition->direction);
-        N(composition->protrusion);
+        /* Its `protrusion-amounts` table, whole, where it has one; a key without one is as it
+         * always was. */
+        N((litryn_u64)composition->protrusion | (composition->protrusion_amounts ? 2u : 0u));
+        if (composition->protrusion_amounts)
+        {
+            const litryn_protrusion_amount *amounts = NULL;
+            size_t count = 0;
+            if (!litryn_protrusion_find(litryn_typography_protrusion_tables(items.typography),
+                                        composition->protrusion_amounts, &amounts, &count) &&
+                !litryn_protrusion_find(tables, composition->protrusion_amounts, &amounts, &count))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            N(count);
+            for (size_t i = 0; i < count; ++i)
+            {
+                N(amounts[i].scalar);
+                N(amounts[i].left);
+                N(amounts[i].right);
+            }
+        }
         N(LITRYN_RANGE_STRETCH(composition->word_spacing));
         N(LITRYN_RANGE_SHRINK(composition->word_spacing));
         N(LITRYN_RANGE_STRETCH(composition->glyph_scaling));
@@ -410,18 +431,20 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
 
 litryn_result litryn_paragraph_input_key(litryn_vector *v, size_t cap,
                                          const litryn_linebreak_result *input, size_t pi,
-                                         const litryn_composition_spec *defaults)
+                                         const litryn_composition_spec *defaults,
+                                         const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = cap};
-    TRY(input_key(&w, input, pi, defaults, NULL));
+    TRY(input_key(&w, input, pi, defaults, tables, NULL));
     return flush(&w);
 }
 
 litryn_result litryn_paragraph_resume_key(litryn_vector *v, litryn_vector *spans,
                                           const litryn_linebreak_result *input, size_t pi,
-                                          const litryn_composition_spec *defaults)
+                                          const litryn_composition_spec *defaults,
+                                          const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = SIZE_MAX};
-    TRY(input_key(&w, input, pi, defaults, spans));
+    TRY(input_key(&w, input, pi, defaults, tables, spans));
     return flush(&w);
 }
